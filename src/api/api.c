@@ -1,0 +1,294 @@
+/* Flat C API for ctypes / the test harness. Handles are opaque pointers. */
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+#include "modem/v8.h"
+
+void *sv_ansam_tx_new(double amp) { v8_ansam_tx *t = malloc(sizeof *t); v8_ansam_tx_init(t, amp); return t; }
+void  sv_ansam_tx_run(void *h, double *out, int n) { v8_ansam_tx_run(h, out, n); }
+
+void *sv_ans_rx_new(void) { v8_ans_rx *r = malloc(sizeof *r); v8_ans_rx_init(r); return r; }
+void  sv_ans_rx_run(void *h, const double *in, int n) { v8_ans_rx_run(h, in, n); }
+int   sv_ans_rx_detected(void *h) { return ((v8_ans_rx *)h)->detected; }
+
+void  sv_free(void *h) { free(h); }
+
+/* ---- V.21 test endpoints ---- */
+#include "modem/v21.h"
+
+typedef struct { v21_tx tx; const uint8_t *bits; int n, pos; } sv_v21_tx;
+static int v21_src(void *c) { sv_v21_tx *t = c; return t->pos < t->n ? t->bits[t->pos++] : 1; }
+void *sv_v21_tx_new(int high, double amp, const uint8_t *bits, int n)
+{
+    sv_v21_tx *t = calloc(1, sizeof *t);
+    t->bits = bits; t->n = n;
+    v21_tx_init(&t->tx, high, amp, v21_src, t);
+    v21_tx_start(&t->tx);
+    return t;
+}
+void sv_v21_tx_run(void *h, double *out, int n)
+{
+    sv_v21_tx *t = h;
+    for (int i = 0; i < n; i++) out[i] = v21_tx_sample(&t->tx);
+}
+int sv_v21_tx_pos(void *h) { return ((sv_v21_tx *)h)->pos; }
+
+typedef struct { v21_rx rx; uint8_t bits[1 << 16]; int n; int carrier_events; } sv_v21_rx;
+static void v21_sink(void *c, int b) { sv_v21_rx *r = c; if (r->n < (int)sizeof r->bits) r->bits[r->n++] = (uint8_t)b; }
+static void v21_ccb(void *c, int on) { sv_v21_rx *r = c; if (on) r->carrier_events++; }
+void *sv_v21_rx_new(int high, double min_amp)
+{
+    sv_v21_rx *r = calloc(1, sizeof *r);
+    v21_rx_init(&r->rx, high, min_amp, v21_sink, v21_ccb, r);
+    return r;
+}
+void sv_v21_rx_run(void *h, const double *in, int n)
+{
+    sv_v21_rx *r = h;
+    for (int i = 0; i < n; i++) v21_rx_push(&r->rx, in[i]);
+}
+int sv_v21_rx_bits(void *h, uint8_t *out, int max)
+{
+    sv_v21_rx *r = h; int n = r->n < max ? r->n : max;
+    for (int i = 0; i < n; i++) out[i] = r->bits[i];
+    return r->n;
+}
+int sv_v21_rx_carrier_events(void *h) { return ((sv_v21_rx *)h)->carrier_events; }
+
+/* ---- V.8 procedures ---- */
+static void menu_from_params(v8_menu *m, const int *p)
+{
+    memset(m, 0, sizeof *m);
+    m->callf = p[0]; m->modn = (unsigned)p[1]; m->has_prot = p[2]; m->lapm = p[3];
+    m->has_pcm = p[4]; m->pcm_analog = p[5]; m->pcm_digital = p[6]; m->pcm_v91 = p[7];
+    m->has_access = p[8]; m->acc_call_cell = p[9]; m->acc_ans_cell = p[10]; m->acc_digital = p[11];
+}
+static void menu_to_params(const v8_menu *m, int *p)
+{
+    p[0] = m->callf; p[1] = (int)m->modn; p[2] = m->has_prot; p[3] = m->lapm;
+    p[4] = m->has_pcm; p[5] = m->pcm_analog; p[6] = m->pcm_digital; p[7] = m->pcm_v91;
+    p[8] = m->has_access; p[9] = m->acc_call_cell; p[10] = m->acc_ans_cell; p[11] = m->acc_digital;
+    p[12] = m->modn_octets;
+}
+int sv_v8_menu_encode(const int *p, uint8_t *oct)
+{
+    v8_menu m; menu_from_params(&m, p);
+    return v8_menu_to_octets(&m, oct);
+}
+void sv_v8_menu_decode(const uint8_t *oct, int n, int *p)
+{
+    v8_menu m; v8_menu_from_octets(&m, oct, n); menu_to_params(&m, p);
+}
+int sv_v8_bits(const uint8_t *oct, int n, uint8_t *bits) { return v8_bits_from_octets(bits, oct, n); }
+
+void *sv_v8a_new(const int *caps, double ansam_amp, double fsk_amp)
+{
+    v8_answer *a = malloc(sizeof *a); v8_menu m; menu_from_params(&m, caps);
+    v8_answer_init(a, &m, ansam_amp, fsk_amp);
+    return a;
+}
+void sv_v8a_run(void *h, const double *rx, double *tx, int n) { v8_answer_run(h, rx, tx, n); }
+int  sv_v8a_status(void *h) { return ((v8_answer *)h)->status; }
+int  sv_v8a_sel(void *h, int *item) { v8_answer *a = h; *item = a->sel_item; return a->sel_pcm; }
+void sv_v8a_peer(void *h, int *p) { menu_to_params(&((v8_answer *)h)->peer, p); }
+void sv_v8a_sent(void *h, int *p) { menu_to_params(&((v8_answer *)h)->sent, p); }
+
+void *sv_v8c_new(const int *menu, long te, double fsk_amp)
+{
+    v8_call *c = malloc(sizeof *c); v8_menu m; menu_from_params(&m, menu);
+    v8_call_init(c, &m, te, fsk_amp);
+    return c;
+}
+void sv_v8c_run(void *h, const double *rx, double *tx, int n) { v8_call_run(h, rx, tx, n); }
+int  sv_v8c_status(void *h) { return ((v8_call *)h)->status; }
+int  sv_v8c_sel(void *h, int *item) { v8_call *c = h; *item = c->sel_item; return c->sel_pcm; }
+void sv_v8c_peer(void *h, int *p) { menu_to_params(&((v8_call *)h)->peer, p); }
+
+/* ---- INFO / tones ---- */
+#include "modem/info.h"
+#include "modem/tones.h"
+
+int sv_info0_pack(const int *p, uint8_t *bits)
+{
+    info0_t v = {p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[12], p[13]};
+    return info0_pack(&v, bits);
+}
+void sv_info0_unpack(const uint8_t *bits, int *p)
+{
+    info0_t v; info0_unpack(&v, bits);
+    int q[14] = {v.sr2743, v.sr2800, v.sr3429, v.lo3000, v.hi3000, v.lo3200, v.hi3200, v.allow3429,
+                 v.pwr_reduce_ok, v.max_sr_diff, v.cme, v.c1664, v.clock_src, v.ack};
+    memcpy(p, q, sizeof q);
+}
+/* info1c: p = [min, add, md, freq, (hi,pre,rate) x6] ; info1a: p = [min, add, md, freq, hi, pre, rate, a2c, c2a] */
+int sv_info1c_pack(const int *p, uint8_t *bits)
+{
+    info1c_t v; memset(&v, 0, sizeof v);
+    v.min_pwr_red = p[0]; v.add_pwr_red = p[1]; v.md_len = p[2]; v.freq_offset = p[3];
+    for (int i = 0; i < 6; i++) { v.r[i].hi_carrier = p[4 + 3 * i]; v.r[i].preemph = p[5 + 3 * i]; v.r[i].max_rate = p[6 + 3 * i]; }
+    return info1c_pack(&v, bits);
+}
+void sv_info1c_unpack(const uint8_t *bits, int *p)
+{
+    info1c_t v; info1c_unpack(&v, bits);
+    p[0] = v.min_pwr_red; p[1] = v.add_pwr_red; p[2] = v.md_len; p[3] = v.freq_offset;
+    for (int i = 0; i < 6; i++) { p[4 + 3 * i] = v.r[i].hi_carrier; p[5 + 3 * i] = v.r[i].preemph; p[6 + 3 * i] = v.r[i].max_rate; }
+}
+int sv_info1a_pack(const int *p, uint8_t *bits)
+{
+    info1a_t v; memset(&v, 0, sizeof v);
+    v.min_pwr_red = p[0]; v.add_pwr_red = p[1]; v.md_len = p[2]; v.freq_offset = p[3];
+    v.r.hi_carrier = p[4]; v.r.preemph = p[5]; v.r.max_rate = p[6]; v.sr_a2c = p[7]; v.sr_c2a = p[8];
+    return info1a_pack(&v, bits);
+}
+void sv_info1a_unpack(const uint8_t *bits, int *p)
+{
+    info1a_t v; info1a_unpack(&v, bits);
+    p[0] = v.min_pwr_red; p[1] = v.add_pwr_red; p[2] = v.md_len; p[3] = v.freq_offset;
+    p[4] = v.r.hi_carrier; p[5] = v.r.preemph; p[6] = v.r.max_rate; p[7] = v.sr_a2c; p[8] = v.sr_c2a;
+}
+int sv_info_check(const uint8_t *bits, int n) { return info_check(bits, n); }
+
+typedef struct { info_tx tx; const uint8_t *bits; int n, pos, repeat; } sv_info_tx;
+static int info_src(void *c)
+{
+    sv_info_tx *t = c;
+    if (t->pos >= t->n * t->repeat) return -1;
+    return t->bits[t->pos++ % t->n];
+}
+void *sv_info_tx_new(double fc, double amp, double guard, const uint8_t *bits, int n, int repeat)
+{
+    sv_info_tx *t = calloc(1, sizeof *t);
+    t->bits = bits; t->n = n; t->repeat = repeat;
+    info_tx_init(&t->tx, fc, amp, guard, info_src, t);
+    return t;
+}
+void sv_info_tx_run(void *h, double *out, int n)
+{
+    sv_info_tx *t = h;
+    for (int i = 0; i < n; i++) out[i] = info_tx_sample(&t->tx);
+}
+int sv_info_tx_done(void *h) { return info_tx_done(&((sv_info_tx *)h)->tx); }
+
+void *sv_info_rx_new(double fc, double min_amp) { info_rx *r = malloc(sizeof *r); info_rx_init(r, fc, min_amp); return r; }
+void sv_info_rx_run(void *h, const double *in, int n) { for (int i = 0; i < n; i++) info_rx_push(h, in[i]); }
+int  sv_info_rx_frames(void *h) { return ((info_rx *)h)->frames; }
+int  sv_info_rx_frame(void *h, uint8_t *bits) { info_rx *r = h; memcpy(bits, r->frame, (size_t)r->frame_n); return r->frame_n; }
+
+void *sv_tone_tx_new(double f, double amp, double gf, double gamp)
+{
+    tone_tx *t = malloc(sizeof *t); tone_tx_init(t, f, amp, gf, gamp); tone_tx_set(t, 1); return t;
+}
+/* reversals: sample indices (ascending) at which to flip the phase */
+void sv_tone_tx_run(void *h, double *out, int n, const long *rev, int nrev, long base)
+{
+    tone_tx *t = h;
+    int k = 0;
+    for (int i = 0; i < n; i++) {
+        while (k < nrev && rev[k] < base + i) k++; /* already in the past */
+        while (k < nrev && rev[k] == base + i) { tone_tx_reverse(t); k++; }
+        out[i] = tone_tx_sample(t);
+    }
+}
+void *sv_tone_rx_new(double f, double min_amp) { tone_rx *r = malloc(sizeof *r); tone_rx_init(r, f, min_amp); return r; }
+void sv_tone_rx_run(void *h, const double *in, int n) { for (int i = 0; i < n; i++) tone_rx_push(h, in[i]); }
+int  sv_tone_rx_present(void *h) { return ((tone_rx *)h)->present; }
+int  sv_tone_rx_revs(void *h, long *out, int max)
+{
+    tone_rx *r = h; int n = r->nrev < TONE_NREV ? r->nrev : TONE_NREV;
+    for (int i = 0; i < n && i < max; i++) out[i] = r->rev_at[i];
+    return r->nrev;
+}
+
+/* ---- INFO0d (V.90) ---- p = info0 params[14] + [tx_pwr, max_pwr, pwr_at_codec, alaw, up3429] */
+static void info0_from_params(info0_t *v, const int *p)
+{
+    info0_t t = {p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[12], p[13]};
+    *v = t;
+}
+int sv_info0d_pack(const int *p, uint8_t *bits)
+{
+    info0d_t d; info0_from_params(&d.base, p);
+    d.tx_pwr = p[14]; d.max_pwr = p[15]; d.pwr_at_codec = p[16]; d.alaw = p[17]; d.up3429 = p[18];
+    return info0d_pack(&d, bits);
+}
+void sv_info0d_unpack(const uint8_t *bits, int *p)
+{
+    info0d_t d; info0d_unpack(&d, bits);
+    sv_info0_unpack(bits, p);
+    p[14] = d.tx_pwr; p[15] = d.max_pwr; p[16] = d.pwr_at_codec; p[17] = d.alaw; p[18] = d.up3429;
+}
+
+/* ---- Phase 2 ranging ---- */
+#include "modem/phase2.h"
+static void d0_from_params(info0d_t *d, const int *p)
+{
+    memset(d, 0, sizeof *d);
+    if (p) { d->tx_pwr = p[0]; d->max_pwr = p[1]; d->pwr_at_codec = p[2]; d->alaw = p[3]; d->up3429 = p[4]; }
+}
+void *sv_p2_new(int role, int v90, const int *info0p, const int *d0p, double amp)
+{
+    phase2 *p = malloc(sizeof *p); info0_t i0; info0d_t d0;
+    info0_from_params(&i0, info0p); d0_from_params(&d0, d0p);
+    phase2_init(p, role, v90, &i0, &d0, amp);
+    return p;
+}
+void sv_p2_run(void *h, const double *rx, double *tx, int n) { phase2_run(h, rx, tx, n); }
+/* out: [status, rtd, sent_frames, peer_frames, recoveries, my_rev_at, state] ; returns peer frame length */
+int sv_p2_info(void *h, long *out, uint8_t *peer_bits)
+{
+    phase2 *p = h;
+    out[0] = p->status; out[1] = p->rtd; out[2] = p->sent_frames; out[3] = p->peer_frames;
+    out[4] = p->recoveries; out[5] = p->my_rev_at; out[6] = p->state;
+    memcpy(peer_bits, p->peer_bits, INFO_MAX_BITS);
+    return p->peer_n;
+}
+
+/* ---- Session: V.8 then phase 2, sample-exact hand-off (75 ms gap comes from V.8) ----
+ * server = V.8 answerer. Phase 2 role: V.90 negotiated -> server is the digital modem (call role,
+ * INFO0d), client the analogue modem (answer role). V.34 -> roles follow the V.8 call direction. */
+typedef struct {
+    int server, stage; /* 0 = V.8, 1 = phase 2, 2 = V.8 failed */
+    v8_answer a; v8_call c;
+    phase2 p2; info0_t i0; info0d_t d0; double amp;
+    long n, p2_start;
+} sv_sess;
+void *sv_sess_new(int server, const int *menu, const int *info0p, const int *d0p, double amp, long te)
+{
+    sv_sess *s = calloc(1, sizeof *s); v8_menu m; menu_from_params(&m, menu);
+    s->server = server; s->amp = amp;
+    info0_from_params(&s->i0, info0p); d0_from_params(&s->d0, d0p);
+    if (server) v8_answer_init(&s->a, &m, 6000.0, 4000.0);
+    else v8_call_init(&s->c, &m, te, 4000.0);
+    s->p2_start = -1;
+    return s;
+}
+void sv_sess_run(void *h, const double *rx, double *tx, int n)
+{
+    sv_sess *s = h;
+    for (int i = 0; i < n; i++, s->n++) {
+        if (s->stage == 0) {
+            int st, pcm, item;
+            if (s->server) { v8_answer_run(&s->a, rx + i, tx + i, 1); st = s->a.status; pcm = s->a.sel_pcm; item = s->a.sel_item; }
+            else { v8_call_run(&s->c, rx + i, tx + i, 1); st = s->c.status; pcm = s->c.sel_pcm; item = s->c.sel_item; }
+            if (st == V8_FAILED || (st == V8_DONE && !pcm && item != V8_ITEM_V34_FD)) s->stage = 2;
+            else if (st == V8_DONE) {
+                int role = pcm ? (s->server ? P2_CALL : P2_ANSWER) : (s->server ? P2_ANSWER : P2_CALL);
+                phase2_init(&s->p2, role, pcm, &s->i0, &s->d0, s->amp);
+                s->stage = 1;
+                s->p2_start = s->n + 1;
+            }
+        } else if (s->stage == 1) {
+            phase2_run(&s->p2, rx + i, tx + i, 1);
+        } else {
+            tx[i] = 0.0;
+        }
+    }
+}
+/* out: [stage, p2 role, p2 v90, p2 status, rtd, p2_start, recoveries] */
+void sv_sess_info(void *h, long *out)
+{
+    sv_sess *s = h;
+    out[0] = s->stage; out[1] = s->p2.role; out[2] = s->p2.v90; out[3] = s->p2.status;
+    out[4] = s->p2.rtd; out[5] = s->p2_start; out[6] = s->p2.recoveries;
+}

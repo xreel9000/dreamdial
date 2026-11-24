@@ -1,0 +1,520 @@
+"""ctypes binding to build/libsoftv90.so (built on demand) and endpoint wrappers for the harness."""
+import ctypes as C
+import subprocess
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+LIB = ROOT / "build" / "libsoftv90.so"
+
+
+def _load():
+    subprocess.run(["make", "-s", "-C", str(ROOT)], check=True)
+    lib = C.CDLL(str(LIB))
+    dp = C.POINTER(C.c_double)
+    lib.sv_ansam_tx_new.restype = C.c_void_p
+    lib.sv_ansam_tx_new.argtypes = [C.c_double]
+    lib.sv_ansam_tx_run.argtypes = [C.c_void_p, dp, C.c_int]
+    lib.sv_ans_rx_new.restype = C.c_void_p
+    lib.sv_ans_rx_run.argtypes = [C.c_void_p, dp, C.c_int]
+    lib.sv_ans_rx_detected.argtypes = [C.c_void_p]
+    lib.sv_free.argtypes = [C.c_void_p]
+    bp = C.POINTER(C.c_uint8)
+    lib.sv_v21_tx_new.restype = C.c_void_p
+    lib.sv_v21_tx_new.argtypes = [C.c_int, C.c_double, bp, C.c_int]
+    lib.sv_v21_tx_run.argtypes = [C.c_void_p, dp, C.c_int]
+    lib.sv_v21_tx_pos.argtypes = [C.c_void_p]
+    lib.sv_v21_rx_new.restype = C.c_void_p
+    lib.sv_v21_rx_new.argtypes = [C.c_int, C.c_double]
+    lib.sv_v21_rx_run.argtypes = [C.c_void_p, dp, C.c_int]
+    lib.sv_v21_rx_bits.argtypes = [C.c_void_p, bp, C.c_int]
+    lib.sv_v21_rx_carrier_events.argtypes = [C.c_void_p]
+    ip = C.POINTER(C.c_int)
+    lib.sv_v8_menu_encode.argtypes = [ip, bp]
+    lib.sv_v8_menu_decode.argtypes = [bp, C.c_int, ip]
+    lib.sv_v8_bits.argtypes = [bp, C.c_int, bp]
+    lib.sv_v8a_new.restype = C.c_void_p
+    lib.sv_v8a_new.argtypes = [ip, C.c_double, C.c_double]
+    lib.sv_v8a_run.argtypes = [C.c_void_p, dp, dp, C.c_int]
+    lib.sv_v8a_status.argtypes = [C.c_void_p]
+    lib.sv_v8a_sel.argtypes = [C.c_void_p, ip]
+    lib.sv_v8a_peer.argtypes = [C.c_void_p, ip]
+    lib.sv_v8a_sent.argtypes = [C.c_void_p, ip]
+    lib.sv_v8c_new.restype = C.c_void_p
+    lib.sv_v8c_new.argtypes = [ip, C.c_long, C.c_double]
+    lib.sv_v8c_run.argtypes = [C.c_void_p, dp, dp, C.c_int]
+    lib.sv_v8c_status.argtypes = [C.c_void_p]
+    lib.sv_v8c_sel.argtypes = [C.c_void_p, ip]
+    lib.sv_v8c_peer.argtypes = [C.c_void_p, ip]
+    lp = C.POINTER(C.c_long)
+    for nm in ("info0", "info1c", "info1a"):
+        getattr(lib, f"sv_{nm}_pack").argtypes = [ip, bp]
+        getattr(lib, f"sv_{nm}_unpack").argtypes = [bp, ip]
+    lib.sv_info_check.argtypes = [bp, C.c_int]
+    lib.sv_info_tx_new.restype = C.c_void_p
+    lib.sv_info_tx_new.argtypes = [C.c_double, C.c_double, C.c_double, bp, C.c_int, C.c_int]
+    lib.sv_info_tx_run.argtypes = [C.c_void_p, dp, C.c_int]
+    lib.sv_info_tx_done.argtypes = [C.c_void_p]
+    lib.sv_info_rx_new.restype = C.c_void_p
+    lib.sv_info_rx_new.argtypes = [C.c_double, C.c_double]
+    lib.sv_info_rx_run.argtypes = [C.c_void_p, dp, C.c_int]
+    lib.sv_info_rx_frames.argtypes = [C.c_void_p]
+    lib.sv_info_rx_frame.argtypes = [C.c_void_p, bp]
+    lib.sv_tone_tx_new.restype = C.c_void_p
+    lib.sv_tone_tx_new.argtypes = [C.c_double] * 4
+    lib.sv_tone_tx_run.argtypes = [C.c_void_p, dp, C.c_int, lp, C.c_int, C.c_long]
+    lib.sv_tone_rx_new.restype = C.c_void_p
+    lib.sv_tone_rx_new.argtypes = [C.c_double, C.c_double]
+    lib.sv_tone_rx_run.argtypes = [C.c_void_p, dp, C.c_int]
+    lib.sv_tone_rx_present.argtypes = [C.c_void_p]
+    lib.sv_tone_rx_revs.argtypes = [C.c_void_p, lp, C.c_int]
+    lib.sv_info0d_pack.argtypes = [ip, bp]
+    lib.sv_info0d_unpack.argtypes = [bp, ip]
+    lib.sv_p2_new.restype = C.c_void_p
+    lib.sv_p2_new.argtypes = [C.c_int, C.c_int, ip, ip, C.c_double]
+    lib.sv_p2_run.argtypes = [C.c_void_p, dp, dp, C.c_int]
+    lib.sv_p2_info.argtypes = [C.c_void_p, lp, bp]
+    lib.sv_sess_new.restype = C.c_void_p
+    lib.sv_sess_new.argtypes = [C.c_int, ip, ip, ip, C.c_double, C.c_long]
+    lib.sv_sess_run.argtypes = [C.c_void_p, dp, dp, C.c_int]
+    lib.sv_sess_info.argtypes = [C.c_void_p, lp]
+    return lib
+
+
+lib = _load()
+
+
+def _ptr(a):
+    return a.ctypes.data_as(C.POINTER(C.c_double))
+
+
+class AnsamTx:
+    """Endpoint: transmits ANSam, ignores rx."""
+    def __init__(self, amp=8000.0):
+        self.h = lib.sv_ansam_tx_new(amp)
+
+    def process(self, rx):
+        out = np.zeros(len(rx))
+        lib.sv_ansam_tx_run(self.h, _ptr(out), len(out))
+        return out
+
+    def __del__(self):
+        lib.sv_free(self.h)
+
+
+class AnsRx:
+    """Endpoint: listens for ANS/ANSam, transmits silence."""
+    def __init__(self):
+        self.h = lib.sv_ans_rx_new()
+
+    def process(self, rx):
+        rx = np.ascontiguousarray(rx, dtype=np.float64)
+        lib.sv_ans_rx_run(self.h, _ptr(rx), len(rx))
+        return np.zeros(len(rx))
+
+    @property
+    def detected(self):
+        return bool(lib.sv_ans_rx_detected(self.h))
+
+    def __del__(self):
+        lib.sv_free(self.h)
+
+
+class V21Tx:
+    """Endpoint: sends `bits` as V.21 FSK (then marks), starting immediately."""
+    def __init__(self, bits, high=False, amp=4000.0):
+        self.bits = np.ascontiguousarray(bits, dtype=np.uint8)
+        self.h = lib.sv_v21_tx_new(int(high), amp, self.bits.ctypes.data_as(C.POINTER(C.c_uint8)),
+                                   len(self.bits))
+
+    def process(self, rx):
+        out = np.zeros(len(rx))
+        lib.sv_v21_tx_run(self.h, _ptr(out), len(out))
+        return out
+
+    @property
+    def sent(self):
+        return lib.sv_v21_tx_pos(self.h)
+
+    def __del__(self):
+        lib.sv_free(self.h)
+
+
+class V21Rx:
+    """Endpoint: V.21 demodulator, silent transmitter."""
+    def __init__(self, high=False, min_amp=250.0):
+        self.h = lib.sv_v21_rx_new(int(high), min_amp)
+
+    def process(self, rx):
+        rx = np.ascontiguousarray(rx, dtype=np.float64)
+        lib.sv_v21_rx_run(self.h, _ptr(rx), len(rx))
+        return np.zeros(len(rx))
+
+    @property
+    def bits(self):
+        buf = (C.c_uint8 * 65536)()
+        n = lib.sv_v21_rx_bits(self.h, buf, 65536)
+        return np.frombuffer(buf, dtype=np.uint8)[:min(n, 65536)].copy()
+
+    @property
+    def carrier_events(self):
+        return lib.sv_v21_rx_carrier_events(self.h)
+
+    def __del__(self):
+        lib.sv_free(self.h)
+
+
+# ---------------------------------------------------------------- V.8
+V8_FIELDS = ["callf", "modn", "has_prot", "lapm", "has_pcm", "pcm_analog", "pcm_digital", "pcm_v91",
+             "has_access", "acc_call_cell", "acc_ans_cell", "acc_digital", "modn_octets"]
+CALLF_DATA = 6
+RUNNING, DONE, FAILED = 0, 1, 2
+
+
+def items(*ns):
+    return sum(1 << n for n in ns)
+
+
+def menu(**kw):
+    m = dict.fromkeys(V8_FIELDS, 0)
+    m["callf"] = CALLF_DATA
+    m.update(kw)
+    return m
+
+
+def _params(m):
+    return (C.c_int * 13)(*[int(m.get(k, 0)) for k in V8_FIELDS])
+
+
+def _menu_out(p):
+    return dict(zip(V8_FIELDS, list(p)))
+
+
+def menu_encode(m):
+    buf = (C.c_uint8 * 32)()
+    n = lib.sv_v8_menu_encode(_params(m), buf)
+    return bytes(buf[:n])
+
+
+def menu_decode(octets):
+    arr = (C.c_uint8 * len(octets))(*octets)
+    p = (C.c_int * 13)()
+    lib.sv_v8_menu_decode(arr, len(octets), p)
+    return _menu_out(p)
+
+
+def sequence_bits(octets):
+    arr = (C.c_uint8 * len(octets))(*octets)
+    out = (C.c_uint8 * (20 + 10 * len(octets)))()
+    n = lib.sv_v8_bits(arr, len(octets), out)
+    return np.frombuffer(out, dtype=np.uint8)[:n].copy()
+
+
+class V8Answer:
+    """Server-side V.8 (answer DCE) as a harness endpoint."""
+    def __init__(self, caps, ansam_amp=6000.0, fsk_amp=4000.0):
+        self.h = lib.sv_v8a_new(_params(caps), ansam_amp, fsk_amp)
+
+    def process(self, rx):
+        rx = np.ascontiguousarray(rx, dtype=np.float64)
+        out = np.zeros(len(rx))
+        lib.sv_v8a_run(self.h, _ptr(rx), _ptr(out), len(rx))
+        return out
+
+    @property
+    def status(self):
+        return lib.sv_v8a_status(self.h)
+
+    @property
+    def selected(self):
+        item = C.c_int()
+        pcm = lib.sv_v8a_sel(self.h, C.byref(item))
+        return bool(pcm), item.value
+
+    @property
+    def peer(self):
+        p = (C.c_int * 13)()
+        lib.sv_v8a_peer(self.h, p)
+        return _menu_out(p)
+
+    @property
+    def sent(self):
+        p = (C.c_int * 13)()
+        lib.sv_v8a_sent(self.h, p)
+        return _menu_out(p)
+
+    def __del__(self):
+        lib.sv_free(self.h)
+
+
+class V8Call:
+    """Client-side V.8 (call DCE) as a harness endpoint."""
+    def __init__(self, m, te=4000, fsk_amp=4000.0):
+        self.h = lib.sv_v8c_new(_params(m), te, fsk_amp)
+
+    def process(self, rx):
+        rx = np.ascontiguousarray(rx, dtype=np.float64)
+        out = np.zeros(len(rx))
+        lib.sv_v8c_run(self.h, _ptr(rx), _ptr(out), len(rx))
+        return out
+
+    @property
+    def status(self):
+        return lib.sv_v8c_status(self.h)
+
+    @property
+    def selected(self):
+        item = C.c_int()
+        pcm = lib.sv_v8c_sel(self.h, C.byref(item))
+        return bool(pcm), item.value
+
+    @property
+    def peer(self):
+        p = (C.c_int * 13)()
+        lib.sv_v8c_peer(self.h, p)
+        return _menu_out(p)
+
+    def __del__(self):
+        lib.sv_free(self.h)
+
+
+# ---------------------------------------------------------------- V.34 INFO / tones
+INFO0_FIELDS = ["sr2743", "sr2800", "sr3429", "lo3000", "hi3000", "lo3200", "hi3200", "allow3429",
+                "pwr_reduce_ok", "max_sr_diff", "cme", "c1664", "clock_src", "ack"]
+INFO1_COMMON = ["min_pwr_red", "add_pwr_red", "md_len", "freq_offset"]
+
+
+def _bits_buf(n):
+    return (C.c_uint8 * n)()
+
+
+def info0_pack(**kw):
+    v = dict.fromkeys(INFO0_FIELDS, 0)
+    v.update(kw)
+    buf = _bits_buf(49)
+    lib.sv_info0_pack((C.c_int * 14)(*[v[k] for k in INFO0_FIELDS]), buf)
+    return np.frombuffer(buf, dtype=np.uint8).copy()
+
+
+def info0_unpack(bits):
+    p = (C.c_int * 14)()
+    lib.sv_info0_unpack(np.ascontiguousarray(bits, dtype=np.uint8).ctypes.data_as(C.POINTER(C.c_uint8)), p)
+    return dict(zip(INFO0_FIELDS, list(p)))
+
+
+def info1c_pack(rates, **kw):
+    """rates: 6 tuples (hi_carrier, preemph, max_rate) for 2400, 2743, 2800, 3000, 3200, 3429."""
+    v = dict.fromkeys(INFO1_COMMON, 0)
+    v.update(kw)
+    flat = [x for r in rates for x in r]
+    buf = _bits_buf(109)
+    lib.sv_info1c_pack((C.c_int * 22)(*[v[k] for k in INFO1_COMMON], *flat), buf)
+    return np.frombuffer(buf, dtype=np.uint8).copy()
+
+
+def info1c_unpack(bits):
+    p = (C.c_int * 22)()
+    lib.sv_info1c_unpack(np.ascontiguousarray(bits, dtype=np.uint8).ctypes.data_as(C.POINTER(C.c_uint8)), p)
+    p = list(p)
+    out = dict(zip(INFO1_COMMON, p[:4]))
+    out["rates"] = [tuple(p[4 + 3 * i:7 + 3 * i]) for i in range(6)]
+    return out
+
+
+def info1a_pack(rate=(0, 0, 0), sr_a2c=0, sr_c2a=0, **kw):
+    v = dict.fromkeys(INFO1_COMMON, 0)
+    v.update(kw)
+    buf = _bits_buf(70)
+    lib.sv_info1a_pack((C.c_int * 9)(*[v[k] for k in INFO1_COMMON], *rate, sr_a2c, sr_c2a), buf)
+    return np.frombuffer(buf, dtype=np.uint8).copy()
+
+
+def info1a_unpack(bits):
+    p = (C.c_int * 9)()
+    lib.sv_info1a_unpack(np.ascontiguousarray(bits, dtype=np.uint8).ctypes.data_as(C.POINTER(C.c_uint8)), p)
+    p = list(p)
+    out = dict(zip(INFO1_COMMON, p[:4]))
+    out.update(rate=tuple(p[4:7]), sr_a2c=p[7], sr_c2a=p[8])
+    return out
+
+
+def info_check(bits):
+    b = np.ascontiguousarray(bits, dtype=np.uint8)
+    return bool(lib.sv_info_check(b.ctypes.data_as(C.POINTER(C.c_uint8)), len(b)))
+
+
+class InfoTx:
+    """Endpoint: DPSK INFO sequence(s) at carrier fc. Silent before `start` samples."""
+    def __init__(self, bits, fc, amp=4000.0, guard=0.0, repeat=1, start=0):
+        self.bits = np.ascontiguousarray(bits, dtype=np.uint8)
+        self.h = lib.sv_info_tx_new(fc, amp, guard, self.bits.ctypes.data_as(C.POINTER(C.c_uint8)),
+                                    len(self.bits), repeat)
+        self.start, self.n = start, 0
+
+    def process(self, rx):
+        out = np.zeros(len(rx))
+        if self.n + len(rx) > self.start:
+            buf = np.zeros(len(rx))
+            lib.sv_info_tx_run(self.h, _ptr(buf), len(buf))
+            out = buf if self.n >= self.start else np.where(np.arange(len(rx)) + self.n >= self.start, buf, 0.0)
+        self.n += len(rx)
+        return out
+
+    @property
+    def done(self):
+        return bool(lib.sv_info_tx_done(self.h))
+
+    def __del__(self):
+        lib.sv_free(self.h)
+
+
+class InfoRx:
+    def __init__(self, fc, min_amp=200.0):
+        self.h = lib.sv_info_rx_new(fc, min_amp)
+        self.frames_seen = []
+        self._last = 0
+
+    def process(self, rx):
+        rx = np.ascontiguousarray(rx, dtype=np.float64)
+        lib.sv_info_rx_run(self.h, _ptr(rx), len(rx))
+        k = lib.sv_info_rx_frames(self.h)
+        if k != self._last:
+            buf = _bits_buf(109)
+            n = lib.sv_info_rx_frame(self.h, buf)
+            self.frames_seen.append(np.frombuffer(buf, dtype=np.uint8)[:n].copy())
+            self._last = k
+        return np.zeros(len(rx))
+
+    @property
+    def frames(self):
+        return lib.sv_info_rx_frames(self.h)
+
+    def __del__(self):
+        lib.sv_free(self.h)
+
+
+class ToneTx:
+    """Endpoint: tone (+guard) with phase reversals at the given absolute sample indices."""
+    def __init__(self, freq, amp=4000.0, guard_freq=0.0, guard_amp=0.0, reversals=(), start=0):
+        self.h = lib.sv_tone_tx_new(freq, amp, guard_freq, guard_amp)
+        self.rev = np.asarray(sorted(reversals), dtype=np.int64)
+        self.start, self.n = start, 0
+
+    def process(self, rx):
+        buf = np.zeros(len(rx))
+        rev = (C.c_long * max(len(self.rev), 1))(*self.rev.tolist())
+        lib.sv_tone_tx_run(self.h, _ptr(buf), len(buf), rev, len(self.rev), self.n)
+        mask = (np.arange(len(rx)) + self.n) >= self.start
+        self.n += len(rx)
+        return np.where(mask, buf, 0.0)
+
+    def __del__(self):
+        lib.sv_free(self.h)
+
+
+class ToneRx:
+    def __init__(self, freq, min_amp=200.0):
+        self.h = lib.sv_tone_rx_new(freq, min_amp)
+
+    def process(self, rx):
+        rx = np.ascontiguousarray(rx, dtype=np.float64)
+        lib.sv_tone_rx_run(self.h, _ptr(rx), len(rx))
+        return np.zeros(len(rx))
+
+    @property
+    def present(self):
+        return bool(lib.sv_tone_rx_present(self.h))
+
+    @property
+    def reversals(self):
+        buf = (C.c_long * 16)()
+        n = lib.sv_tone_rx_revs(self.h, buf, 16)
+        return list(buf[:min(n, 16)])
+
+    def __del__(self):
+        lib.sv_free(self.h)
+
+
+# ---------------------------------------------------------------- V.90 INFO0d / phase 2
+INFO0D_EXTRA = ["tx_pwr", "max_pwr", "pwr_at_codec", "alaw", "up3429"]
+
+
+def info0d_pack(**kw):
+    v = dict.fromkeys(INFO0_FIELDS + INFO0D_EXTRA, 0)
+    v.update(kw)
+    buf = _bits_buf(62)
+    lib.sv_info0d_pack((C.c_int * 19)(*[v[k] for k in INFO0_FIELDS + INFO0D_EXTRA]), buf)
+    return np.frombuffer(buf, dtype=np.uint8).copy()
+
+
+def info0d_unpack(bits):
+    p = (C.c_int * 19)()
+    lib.sv_info0d_unpack(np.ascontiguousarray(bits, dtype=np.uint8).ctypes.data_as(C.POINTER(C.c_uint8)), p)
+    return dict(zip(INFO0_FIELDS + INFO0D_EXTRA, list(p)))
+
+
+P2_CALL, P2_ANSWER = 0, 1
+P2_RUNNING, P2_RANGED, P2_FAILED = 0, 1, 2
+DEFAULT_INFO0 = dict(sr2743=1, sr2800=1, sr3429=1, lo3000=1, hi3000=1, lo3200=1, hi3200=1,
+                     allow3429=1, pwr_reduce_ok=1, max_sr_diff=5, c1664=1)
+DEFAULT_INFO0D = dict(tx_pwr=3, max_pwr=12)
+
+
+def _info0_params(info0):
+    v = dict.fromkeys(INFO0_FIELDS, 0)
+    v.update(DEFAULT_INFO0 if info0 is None else info0)
+    return (C.c_int * 14)(*[int(v[k]) for k in INFO0_FIELDS])
+
+
+def _d0_params(d0):
+    v = dict.fromkeys(INFO0D_EXTRA, 0)
+    v.update(DEFAULT_INFO0D if d0 is None else d0)
+    return (C.c_int * 5)(*[int(v[k]) for k in INFO0D_EXTRA])
+
+
+class Phase2:
+    """Phase 2 INFO0 exchange + Tone A/B ranging. role P2_CALL also covers the V.90 digital modem."""
+    def __init__(self, role, v90=False, info0=None, d0=None, amp=4000.0, start=0):
+        self.h = lib.sv_p2_new(role, int(v90), _info0_params(info0), _d0_params(d0), amp)
+        self.start, self.n = start, 0
+
+    def process(self, rx):
+        rx = np.ascontiguousarray(rx, dtype=np.float64)
+        out = np.zeros(len(rx))
+        if self.n >= self.start:
+            lib.sv_p2_run(self.h, _ptr(rx), _ptr(out), len(rx))
+        self.n += len(rx)
+        return out
+
+    def info(self):
+        out = (C.c_long * 7)()
+        bits = _bits_buf(109)
+        n = lib.sv_p2_info(self.h, out, bits)
+        keys = ["status", "rtd", "sent_frames", "peer_frames", "recoveries", "my_rev_at", "state"]
+        d = dict(zip(keys, list(out)))
+        d["peer_bits"] = np.frombuffer(bits, dtype=np.uint8)[:n].copy()
+        return d
+
+    def __del__(self):
+        lib.sv_free(self.h)
+
+
+class Session:
+    """V.8 followed by phase 2 with a sample-exact hand-off. server=True is the V.8 answerer."""
+    def __init__(self, server, m, info0=None, d0=None, amp=4000.0, te=4000):
+        self.h = lib.sv_sess_new(int(server), _params(m), _info0_params(info0), _d0_params(d0), amp, te)
+
+    def process(self, rx):
+        rx = np.ascontiguousarray(rx, dtype=np.float64)
+        out = np.zeros(len(rx))
+        lib.sv_sess_run(self.h, _ptr(rx), _ptr(out), len(rx))
+        return out
+
+    def info(self):
+        out = (C.c_long * 7)()
+        lib.sv_sess_info(self.h, out)
+        return dict(zip(["stage", "role", "v90", "status", "rtd", "p2_start", "recoveries"], list(out)))
+
+    def __del__(self):
+        lib.sv_free(self.h)

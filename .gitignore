@@ -1,0 +1,11 @@
+build/
+__pycache__/
+*.pyc
+.pytest_cache/
+# separate upstream clone; re-create with: git clone https://github.com/Kazade/dreampi reference/dreampi && git -C reference/dreampi checkout e50cbbe
+reference/dreampi/
+
+# Personal ITU-T reference copies
+/reference/specs/*.pdf
+/reference/specs/*.txt
+/ref/itu-v90/

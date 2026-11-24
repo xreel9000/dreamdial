@@ -1,0 +1,9 @@
+[project]
+name = "softv90"
+version = "0.0.0"
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "matplotlib"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
