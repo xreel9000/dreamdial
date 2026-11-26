@@ -1,0 +1,104 @@
+# dreampi-linux
+
+DreamPi without the Raspberry Pi or VM: one Python script you run on a normal
+Linux PC (it also works from a USB key). Your PC keeps working normally while it runs.
+
+Based on [DreamPi](https://github.com/Kazade/dreampi) (MIT, © Luke Benstead) and
+the packet-fix helpers by Jonas Karlsson (MIT), re-implemented in Python.
+
+## What you need
+
+- A USB voice modem (the same ones DreamPi supports, e.g. Conexant-based)
+- A line voltage inducer between the modem and the Dreamcast
+- On the PC: `python3` (3.7+), `pppd`, and `iptables` (or `nft` for the basics)
+  - Arch/CachyOS: `sudo pacman -S ppp`
+  - Debian/Ubuntu: `sudo apt install ppp`
+
+No Python packages are needed.
+
+The dial tone is the standard North American one (350 + 440 Hz at −13 dBm0 per tone,
+ITU-T E.300 Suppl. 3). `dial-tone.wav` is DreamPi's own recording (MIT). Select it
+with `--dial-tone recording` or the Settings switch. Both have been tested to connect.
+`dial-tone-samples/` holds comparison recordings.
+
+## Run
+
+**With the GUI** (run as your normal user, not sudo):
+
+```sh
+python3 dreampi_gui.py
+```
+
+It opens in its own window (app mode if Chromium, Chrome, Brave, Edge or
+Vivaldi is installed, otherwise a normal browser tab). Press **Start** and enter
+your password. If your desktop's password dialog doesn't work, the window asks
+for it itself and uses sudo. You get:
+
+- the live connection status, a timer, the game server the Dreamcast last looked up, and the log
+- a **Dreamcast Now** profile: set your username and Gravatar avatar directly.
+  It's the same form as dreamcast.online/now/configure, but it skips the
+  "detect your DreamPi on the network" step that often fails.
+- who's online right now, with game covers
+- settings toggles, saved in `~/.config/dreampi-linux/settings.json`
+
+The UI only listens on 127.0.0.1 and needs a secret token in its URL. Closing the
+window stops DreamPi and quits.
+
+**From a terminal:**
+
+```sh
+sudo python3 dreampi_linux.py
+```
+
+Use `python3 script.py` instead of `./script.py`, because USB keys are often
+mounted `noexec`. When it says `Waiting for the Dreamcast to dial...`, connect
+from the Dreamcast as usual. Any phone number works. Press **Ctrl+C** to stop.
+
+| Option | Use |
+|---|---|
+| `--port-forwarding` | forward game ports to the Dreamcast (adds UPnP mappings on the router if it supports UPnP) |
+| `--pap` | ask the Dreamcast for a PAP login like DreamPi does. Try this if a game fails at login |
+| `-v` | verbose (shows modem commands and pppd debug output) |
+| `--device /dev/ttyACM0` | skip auto-detection |
+| `--no-dcnow` | don't report to Dreamcast Now |
+| `--no-fixes` / `--no-redirects` / `--no-dns-proxy` | turn off individual DreamPi features |
+| `--dial-tone recording` | DreamPi's recorded dial tone instead of the standard one |
+| `--tone-level DBM0` | standard tone level per tone (default −13) |
+| `--no-dial-tone` | send silence instead of a dial tone |
+| `--dns IP` | different upstream DNS server (repeatable) |
+| `--local-ip` / `--dc-ip` | choose the private PPP link addresses |
+
+## DreamPi features included
+
+| DreamPi | Here |
+|---|---|
+| Dial tone, DTMF detection, answer, pppd | same modem commands |
+| dnsmasq → revival DNS servers | built-in DNS proxy (it also prints what the Dreamcast looks up) |
+| Dreamcast Now status | same API. It sends a hash of this PC's MAC address and a hash of the game hostname |
+| `dcnatrules` (redirects dead server IPs) | same list, downloaded at start and cached in `dcnat.txt` |
+| `dcgamespy` (SYN+PSH fix) / `dc2k2` (NBA 2K2 challenges) / `dcvoip` (Planet Ring voice) | re-implemented in Python via NFQUEUE. A self-test at startup turns them off if the kernel won't accept modified packets |
+| TTL 30→64 fix, PowerSmash double-SYN fix | same iptables rules |
+| `--enable-port-forwarding` (UPnP) | `--port-forwarding`, same port list, and mappings are removed again on exit |
+
+## Not included
+
+- **Netlink / XBAND direct dial** (calling another player's Dreamcast, e.g. by
+  dialling `0`, `#ip#` or the XBAND numbers). It's 2,000+ lines, needs a
+  Pi-only binary for DCNet mode and optional extra USB hardware.
+- **DCNet VPN**. The VPN configs ship inside the DreamPi SD image, not in the source code.
+  The one server redirect that needs the VPN is skipped.
+- Auto-updater, web config page, BBA mode (for the Broadband Adapter, not the modem).
+
+## What it changes on the PC (all undone on exit)
+
+- Stops ModemManager if it is running (it fights over USB modems), and restarts it on exit
+- Turns on IPv4 forwarding if it was off, and restores the old value on exit
+- Adds iptables rules that match only the Dreamcast's private IP (NAT, DNS,
+  redirects, packet fixes, and with `--port-forwarding` the game ports arriving
+  on your LAN interface), and removes them on exit
+- With firewalld: runtime-only masquerade/trusted-source rules
+- With `--port-forwarding` and a UPnP router: port mappings, deleted on exit
+- With `--pap` only: temporarily rewrites `/etc/ppp/pap-secrets`, and restores it on exit
+
+The Dreamcast gets its own private link (e.g. `10.250.250.2`) and is NATed
+through the PC. DreamPi instead gives it an IP on your home network.
