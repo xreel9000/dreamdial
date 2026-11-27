@@ -107,14 +107,34 @@ exist. DreamPi source cloned to `reference/dreampi/` (not yet read).
   recovery runs, all ranged within 1.4 s.
 - Open: Tone A guard level (V.34 text says nominal for Tone A, -7 dB for INFO; we use -7 dB for both).
 
+## Line probing L1/L2 (done 2026-11-27, offline)
+- `src/modem/probe.c/h`: L1/L2 generator (one 160-sample table = 3 periods of the 150 Hz comb; L2 power =
+  amp^2/2, L1 +6 dB) and receiver. The receiver cuts the input into 160-sample frames (every tone lands on
+  its own 50 Hz bin for any alignment), detects the comb (purity >= 0.7, >= 15 tones present), splits
+  L1 / L2 by the 6 dB step (the straddling frame is dropped), stores up to 48 L2 frames.
+- `probe_analyse`: drift model dF(f) = c0 + c1 f (carrier offset + clock ppm), per-frame joint
+  least-squares fit of DC + 21 cos/sin pairs at the corrected frequencies (plain correlation leaks via
+  the negative-frequency images once there is an offset), derotation, per-tone gain and SNR (50 Hz bin).
+  Per symbol rate/carrier: MMSE-DFE SNR (geometric mean over the Nyquist band, density = tone SNR - 4.77 dB),
+  rate = floor(S log2(1 + SNR/gap) / 2400) with gap 8 dB, pre-emphasis = flattest received spectrum using
+  Figure 1/2 shapes (alpha*f/S for 0-5; 0 below 0.8 S then beta..gamma at 1.2 S for 6-10).
+  `probe_fill_info1` fills INFO1c/INFO1d bits 25:88 from the result + peer INFO0a capabilities.
+- Real Dreamcast L2 (recordings/6, from 17.8 s): L1 17.92 s, L2 18.10-18.74 s (32 frames), offset +0.005 Hz,
+  clock drift 6.4 ppm, response flat +-1 dB 150-3150 Hz then -13 dB at 3750, SNR 45-56 dB mid-band
+  (35 dB at 150 Hz: hum), equalised SNR ~45 dB -> every symbol rate projects to its V.34 maximum (33.6k at
+  3429). Note this measures upstream with us silent; full duplex adds echo-canceller residual.
+- Python: `native.ProbeTx`, `ProbeRx` (state/analyse/info1). Tests: `tests/test_probe.py` (18; 151 total).
+- Heuristics to revisit with real phase 3 results: the 8 dB gap, pre-emphasis criterion, carrier tie-break.
+
 ## Next steps
-1. Line probing L1/L2 (V.34 10.1.2.4, Table 17: 150 Hz comb, 25 tones 150-3750 Hz with some omitted,
-   L1 = 160 ms at +6 dB, L2 up to 550 ms), transmitter in both roles; then the receiver side: spectral
-   analysis (per-tone SNR / channel response, 1050 Hz frequency offset) to choose symbol rate, carrier,
-   pre-emphasis and projected data rate. Continue phase2.c from ST_A_REV2 / ST_C_WAIT2 per
-   11.2.1.1.5-8 and 11.2.1.2.5-9.
-2. INFO1c/INFO1d/INFO1a exchange to finish phase 2 (V.90 INFO1a has a different layout, Table 10:
-   UINFO, symbol rate code 6 = V.90).
-3. DSP still needed for phase 3/4: QAM modulator at fractional symbol rates, adaptive equalizer, echo canceller.
+1. Wire probing into phase2.c (digital modem, V.90 9.2.1.1.5-8): after RANGED keep a probe_rx running,
+   once L1 + enough L2 (<= 500 ms) is in, send Tone B; detect Tone A + its reversal, reverse Tone B at
+   40 ms, 10 ms tail, send our L1 (160 ms) + L2 (ProbeTx exists), wait for Tone A, send INFO1d built by
+   probe_fill_info1, then receive INFO1a. Needs a V.90 INFO1a unpack (Table 10: MD length, UINFO,
+   upstream symbol rate 3..5, code 6, freq offset) - the current info1a_unpack is the V.34 layout.
+   Recording 6 shows the Dreamcast sending a 2400 Hz burst at 18.75 s and re-starting Tone A at 21.05 s
+   because we never sent Tone B. Also check why phase 2 needed recoveries=1 in the last live run.
+2. Phase 3/4 DSP: QAM modulator at fractional symbol rates, adaptive equalizer, echo canceller.
+3. Data mode / PPP.
 4. Hardware (optional, any time): USB sound card + 600:600 transformer as a passive tap to record a
    real Dreamcast/Lenovo handshake (verifies INFO CRC convention and levels). See HARDWARE.md.

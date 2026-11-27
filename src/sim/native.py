@@ -79,6 +79,15 @@ def _load():
     lib.sv_sess_new.argtypes = [C.c_int, ip, ip, ip, C.c_double, C.c_long]
     lib.sv_sess_run.argtypes = [C.c_void_p, dp, dp, C.c_int]
     lib.sv_sess_info.argtypes = [C.c_void_p, lp]
+    lib.sv_probe_tx_new.restype = C.c_void_p
+    lib.sv_probe_tx_new.argtypes = [C.c_double]
+    lib.sv_probe_tx_run.argtypes = [C.c_void_p, dp, C.c_int, bp]
+    lib.sv_probe_rx_new.restype = C.c_void_p
+    lib.sv_probe_rx_new.argtypes = [C.c_double]
+    lib.sv_probe_rx_run.argtypes = [C.c_void_p, dp, C.c_int]
+    lib.sv_probe_rx_state.argtypes = [C.c_void_p, lp]
+    lib.sv_probe_analyse.argtypes = [C.c_void_p, C.c_double, dp, ip]
+    lib.sv_probe_info1.argtypes = [C.c_void_p, C.c_double, ip, bp]
     return lib
 
 
@@ -518,3 +527,56 @@ class Session:
 
     def __del__(self):
         lib.sv_free(self.h)
+
+
+# ------------------------------------------------------------------ line probing L1/L2
+PROBE_FREQ = [150, 300, 450, 600, 750, 1050, 1350, 1500, 1650, 1950, 2100,
+              2250, 2550, 2700, 2850, 3000, 3150, 3300, 3450, 3600, 3750]
+SYM_RATES = [2400, 2743, 2800, 3000, 3200, 3429]
+PR_IDLE, PR_L1, PR_GAP, PR_L2, PR_END = range(5)
+
+
+class ProbeTx:
+    """L1/L2 generator. amp = single-tone amplitude at nominal power (L2 power = amp^2/2)."""
+    def __init__(self, amp=4000.0):
+        self.h = lib.sv_probe_tx_new(amp)
+
+    def generate(self, n, l1=False):
+        out = np.zeros(n)
+        flags = np.full(n, 1 if l1 else 0, dtype=np.uint8)
+        lib.sv_probe_tx_run(self.h, _ptr(out), n, flags.ctypes.data_as(C.POINTER(C.c_uint8)))
+        return out
+
+
+class ProbeRx:
+    def __init__(self, min_pow=1e4):
+        self.h = lib.sv_probe_rx_new(min_pow)
+
+    def process(self, rx):
+        rx = np.ascontiguousarray(rx, dtype=np.float64)
+        lib.sv_probe_rx_run(self.h, _ptr(rx), len(rx))
+        return np.zeros(len(rx))
+
+    def state(self):
+        out = (C.c_long * 6)()
+        lib.sv_probe_rx_state(self.h, out)
+        return dict(zip(("state", "l1_at", "l2_at", "end_at", "n1", "n2"), list(out)))
+
+    def analyse(self, gap_db=8.0):
+        nt = len(PROBE_FREQ)
+        d = np.zeros(3 + 2 * nt + 12)
+        iv = (C.c_int * 27)()
+        lib.sv_probe_analyse(self.h, gap_db, _ptr(d), iv)
+        iv = list(iv)
+        g = 3
+        return dict(ok=bool(iv[0]), nframes=iv[1], from_l1=bool(iv[2]),
+                    level_dbfs=d[0], freq_off=d[1], ppm=d[2],
+                    gain_db=d[g:g + nt].copy(), snr_db=d[g + nt:g + 2 * nt].copy(),
+                    snr_eq=d[g + 2 * nt:].reshape(6, 2).copy(),
+                    rate=np.array(iv[3:15]).reshape(6, 2), preemph=np.array(iv[15:27]).reshape(6, 2))
+
+    def info1(self, peer_info0=None, gap_db=8.0):
+        """INFO1c/INFO1d bits (109) from this measurement; peer_info0 = INFO0a dict."""
+        buf = _bits_buf(109)
+        lib.sv_probe_info1(self.h, gap_db, _info0_params(peer_info0), buf)
+        return np.frombuffer(buf, dtype=np.uint8).copy()

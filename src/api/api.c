@@ -304,3 +304,44 @@ int sv_sess_v8dbg(void *h, long *out, uint8_t *oct)
     memcpy(oct, a->seq.last, n);
     return n;
 }
+
+/* ---- Line probing L1/L2 ---- */
+#include "modem/probe.h"
+void *sv_probe_tx_new(double amp) { probe_tx *t = malloc(sizeof *t); probe_tx_init(t, amp); return t; }
+/* l1: per-sample flag (NULL = all L2) */
+void sv_probe_tx_run(void *h, double *out, int n, const uint8_t *l1)
+{
+    for (int i = 0; i < n; i++) out[i] = probe_tx_sample(h, l1 ? l1[i] : 0);
+}
+void *sv_probe_rx_new(double min_pow) { probe_rx *r = malloc(sizeof *r); probe_rx_init(r, min_pow); return r; }
+void sv_probe_rx_run(void *h, const double *in, int n) { for (int i = 0; i < n; i++) probe_rx_push(h, in[i]); }
+/* out: [state, l1_at, l2_at, end_at, n1, n2] */
+void sv_probe_rx_state(void *h, long *out)
+{
+    probe_rx *r = h;
+    out[0] = r->state; out[1] = r->l1_at; out[2] = r->l2_at; out[3] = r->end_at; out[4] = r->n1; out[5] = r->n2;
+}
+/* d (doubles): [level_dbfs, freq_off, ppm, gain x21, snr x21, snr_eq x12 (rate-major, lo/hi)]
+ * i (ints): [ok, nframes, from_l1, rate x12, preemph x12] */
+void sv_probe_analyse(void *h, double gap_db, double *d, int *iv)
+{
+    probe_result res; probe_analyse(h, gap_db, &res);
+    d[0] = res.level_dbfs; d[1] = res.freq_off; d[2] = res.ppm;
+    for (int t = 0; t < PROBE_NT; t++) { d[3 + t] = res.gain_db[t]; d[3 + PROBE_NT + t] = res.snr_db[t]; }
+    for (int i = 0; i < 6; i++)
+        for (int c = 0; c < 2; c++) {
+            d[3 + 2 * PROBE_NT + 2 * i + c] = res.snr_eq[i][c];
+            iv[3 + 2 * i + c] = res.rate[i][c];
+            iv[15 + 2 * i + c] = res.preemph[i][c];
+        }
+    iv[0] = res.ok; iv[1] = res.nframes; iv[2] = res.from_l1;
+}
+/* INFO1d/INFO1c bits from the receiver's measurement and the peer's INFO0a params[14] */
+int sv_probe_info1(void *h, double gap_db, const int *peer_info0, uint8_t *bits)
+{
+    probe_result res; probe_analyse(h, gap_db, &res);
+    info0_t peer; info0_from_params(&peer, peer_info0);
+    info1c_t v; memset(&v, 0, sizeof v);
+    probe_fill_info1(&res, &peer, &v);
+    return info1c_pack(&v, bits);
+}
