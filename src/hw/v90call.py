@@ -28,6 +28,8 @@ ap.add_argument("--caller", choices=("dreamcast", "lenovo"), default="dreamcast"
 ap.add_argument("--tty", default="/dev/ttyACM0", help="Lenovo serial port (--caller lenovo)")
 ap.add_argument("--secs", type=float, default=60.0, help="max seconds of call after answering starts")
 ap.add_argument("--data-secs", type=float, default=20.0, help="seconds to stay on line once data mode is reached")
+ap.add_argument("--down-max", type=int, default=0,
+                help="cap the downstream rate offered in Jd, bit/s (e.g. 40000; 0 = all up to 56000)")
 ap.add_argument("--cidx-rev", action="store_true",
                 help="experiment: apply the CP per-interval constellation indices in reverse interval order")
 ap.add_argument("--up-max", type=int, default=12,
@@ -137,6 +139,7 @@ def log_phase4(sess, last):
             + (f", error {i['err']} ({ {1: 'bad CPt', 2: 'timeout', 3: 'bad CP', 4: 'cleardown', 5: 'renegotiation timeout'}.get(i['err'], '?') })" if i["err"] else ""))
         if i["cpt_ok"] and (last is None or not last[1]):
             log("  " + fmt_cp(p4.cp(0)))
+        if i["state"] == 2 and (last is None or last[0] != 2) and not i["renegs"]:
             e = p4.enc()
             log(f"  phase 4 encoder: K {e['K']}, S {e['S']}, Sr {e['Sr']}, ld {e['ld']}, M {e['M']}")
         if i["cp_ok"] and (last is None or not last[2] or (i["state"] == 6 and last[0] != 6)):
@@ -431,6 +434,8 @@ def main():
             sess, answer_n = Session(True, V90_SERVER), n
             sess.set_up_max(ARGS.up_max)
             sess.set_cidx_rev(ARGS.cidx_rev)
+            sess.set_down_max(ARGS.down_max)
+            if ARGS.down_max: log(f"downstream capped at {ARGS.down_max} bit/s (Jd rate mask)")
             if ARGS.cidx_rev: log("EXPERIMENT: CP constellation indices applied in reverse interval order")
         tx = sess.process(rx) * ARGS.gain if sess else caller.tx(rx, n)
         am.write(tx)

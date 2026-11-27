@@ -141,6 +141,7 @@ def _load():
     lib.sv_p34_ec.argtypes = [C.c_void_p, dp]
     lib.sv_p34_set_ec.argtypes = [C.c_void_p, C.c_int]
     lib.sv_sess_set_cidx_rev.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_sess_set_down_max.argtypes = [C.c_void_p, C.c_int]
     lib.sv_p3rx_mse_all.restype = C.c_double
     lib.sv_p3rx_mse_all.argtypes = [C.c_void_p]
     lib.sv_probe_tx_new.restype = C.c_void_p
@@ -666,6 +667,10 @@ class Session:
         d = np.zeros(3)
         lib.sv_sess_ec(self.h, _ptr(d))
         return dict(delay=int(d[0]), trained=int(d[1]), erle_db=float(d[2]))
+
+    def set_down_max(self, bps):
+        """Cap the downstream rates enabled in Jd (bit/s, 0 = all up to 56 000)."""
+        lib.sv_sess_set_down_max(self.h, int(bps))
 
     def set_cidx_rev(self, on):
         """Experiment: read the CP per-interval constellation indices in reverse interval order."""

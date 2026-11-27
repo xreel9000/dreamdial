@@ -284,6 +284,7 @@ typedef struct {
     p3d p3;
     double p3_S, p3_fc; int p3_uinfo;
     p4d p4; long p4_start; int up_max, cidx_rev;
+    uint32_t jd_rates;          /* downstream rates enabled in Jd (0 = all) */
     echo_c ec; int use_ec;
 } sv_sess;
 
@@ -304,6 +305,7 @@ static int start_phase3(sv_sess *s)
     s->p3_fc = probe_carrier[sr][d.r[sr].hi_carrier ? PROBE_HI : PROBE_LO];
     s->p3_uinfo = a.uinfo;
     p3d_init(&s->p3, s->p3_S, s->p3_fc, a.uinfo, p->rtd, s->amp);
+    if (s->jd_rates) { s->p3.jd.rates = s->jd_rates; jd_pack(&s->p3.jd, s->p3.jd_bits); }
     return 1;
 }
 void *sv_sess_new(int server, const int *menu, const int *info0p, const int *d0p, double amp, long te)
@@ -630,3 +632,10 @@ void sv_p3rx_z(void *h, long m0, int n, uint8_t *out) { p3rx *r = h; for (int i 
 long sv_p3rx_m(void *h) { return ((p3rx *)h)->m; }
 void sv_p34_set_ec(void *h, int on) { ((sv_p34 *)h)->use_ec = on; }
 void sv_sess_set_cidx_rev(void *h, int on) { ((sv_sess *)h)->cidx_rev = on; }
+/* cap the downstream rate offered in Jd: rates 28000 + i * 8000/6 <= max_bps */
+void sv_sess_set_down_max(void *h, int max_bps)
+{
+    uint32_t m = 0;
+    for (int i = 0; i < JD_NRATES; i++) if (28000 + i * 8000 / 6 <= max_bps) m |= 1u << i;
+    ((sv_sess *)h)->jd_rates = max_bps > 0 ? (m ? m : 1u) : 0;
+}
