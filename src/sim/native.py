@@ -142,6 +142,9 @@ def _load():
     lib.sv_p34_set_ec.argtypes = [C.c_void_p, C.c_int]
     lib.sv_sess_set_cidx_rev.argtypes = [C.c_void_p, C.c_int]
     lib.sv_sess_set_down_max.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_sess_write.argtypes = [C.c_void_p, bp, C.c_int]
+    lib.sv_sess_txq.argtypes = [C.c_void_p, lp]
+    lib.sv_p34_write.argtypes = [C.c_void_p, bp, C.c_int]
     lib.sv_p3rx_mse_all.restype = C.c_double
     lib.sv_p3rx_mse_all.argtypes = [C.c_void_p]
     lib.sv_probe_tx_new.restype = C.c_void_p
@@ -668,6 +671,15 @@ class Session:
         lib.sv_sess_ec(self.h, _ptr(d))
         return dict(delay=int(d[0]), trained=int(d[1]), erle_db=float(d[2]))
 
+    def write(self, data):
+        """Queue bytes for data mode (sent as async 8N1 characters). Returns how many were accepted."""
+        b = (C.c_uint8 * len(data)).from_buffer_copy(bytes(data))
+        return lib.sv_sess_write(self.h, b, len(data))
+
+    def txq(self):
+        o = (C.c_long * 2)(); lib.sv_sess_txq(self.h, o)
+        return dict(queued=o[0], sent=o[1])
+
     def set_down_max(self, bps):
         """Cap the downstream rates enabled in Jd (bit/s, 0 = all up to 56 000)."""
         lib.sv_sess_set_down_max(self.h, int(bps))
@@ -1018,6 +1030,10 @@ class P34D:
 
     def p4_start(self):
         return lib.sv_p34_p4_start(self.h)
+
+    def write(self, data):
+        b = (C.c_uint8 * len(data)).from_buffer_copy(bytes(data))
+        return lib.sv_p34_write(self.h, b, len(data))
 
     def __del__(self):
         lib.sv_free(self.h)

@@ -283,3 +283,40 @@ def test_two_rate_renegotiations_in_a_row():
     i = srv.p4.info()
     assert N.P4D_STATES[i["state"]] == "DATA" and i["renegs"] == 2 and i["err"] == 0, i
     assert "b1d3" in cli.events, cli.events
+
+
+# ------------------------------------------------------------------ data mode: async characters
+def async_decode(bits):
+    """V.14-style async: idle ones, start bit 0, 8 data bits LSB first, stop bit 1."""
+    out, i = bytearray(), 0
+    while i + 10 <= len(bits):
+        if bits[i] == 0:
+            ch = sum(int(bits[i + 1 + k]) << k for k in range(8))
+            if bits[i + 9] == 1:
+                out.append(ch)
+            i += 10
+        else:
+            i += 1
+    return bytes(out)
+
+
+class Writer:
+    """Queues text into the digital modem once it reaches data mode."""
+    def __init__(self, srv, text):
+        self.srv, self.text, self.done = srv, text, False
+
+    def process(self, rx):
+        out = self.srv.process(rx)
+        if not self.done and N.P4D_STATES[self.srv.p4.info()["state"]] == "DATA":
+            assert self.srv.write(self.text) == len(self.text)
+            self.done = True
+        return out
+
+
+def test_data_mode_carries_async_text():
+    text = b"".join(b"%04d THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG\r\n" % i for i in range(40))
+    srv = N.P34D(93)
+    cli = AnalogSim4(make_dil(12, seed=12), 93, srv.p3.info()["scale"])
+    run_duplex(Writer(srv, text), cli, ChannelConfig.ideal(), 8000 * 6)
+    bits = np.concatenate([f[2] for f in cli.frames if f[1] == "B1d"][2:])
+    assert async_decode(bits) == text

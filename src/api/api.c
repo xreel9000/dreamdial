@@ -639,3 +639,7 @@ void sv_sess_set_down_max(void *h, int max_bps)
     for (int i = 0; i < JD_NRATES; i++) if (28000 + i * 8000 / 6 <= max_bps) m |= 1u << i;
     ((sv_sess *)h)->jd_rates = max_bps > 0 ? (m ? m : 1u) : 0;
 }
+/* data mode: queue bytes to send (phase 4 DATA); returns accepted. info: [queued, sent] */
+int sv_sess_write(void *h, const uint8_t *buf, int n) { sv_sess *s = h; return s->stage == 4 ? p4d_write(&s->p4, buf, n) : 0; }
+void sv_sess_txq(void *h, long *out) { p4d *d = &((sv_sess *)h)->p4; out[0] = d->txq_head - d->txq_tail; out[1] = d->bytes_sent; }
+int sv_p34_write(void *h, const uint8_t *buf, int n) { sv_p34 *x = h; return x->stage == 1 ? p4d_write(&x->p4, buf, n) : 0; }

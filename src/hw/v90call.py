@@ -313,15 +313,25 @@ class Port:
         return txt
 
     def monitor(self):
+        """Log result lines; after CONNECT, keep every byte (the data the Lenovo received) in self.raw."""
         buf = b""
+        self.raw, self.connected = bytearray(), False
         while not self.stop:
-            buf += self.read(0.1)
-            while b"\r" in buf or b"\n" in buf:
+            chunk = self.read(0.1)
+            if self.connected:
+                self.raw += chunk
+                continue
+            buf += chunk
+            while not self.connected and (b"\r" in buf or b"\n" in buf):
                 i = min(x for x in (buf.find(b"\r"), buf.find(b"\n")) if x >= 0)
                 line, buf = buf[:i].strip(), buf[i + 1:]
                 if line:
                     log(f"lenovo says: {line.decode(errors='replace')}")
                     self.lines.append(line)
+                    if line.startswith(b"CONNECT"):
+                        self.connected = True
+                        self.raw += buf.lstrip(b"\r\n")
+                        buf = b""
 
 
 # ----------------------------------------------------------------------------- call
@@ -333,10 +343,35 @@ class Caller:
     def finish(self): pass
 
 
+def test_line(i):
+    return b"%06d THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 0123456789\r\n" % i
+
+
+def compare_lines(sent_lines, raw):
+    """Match received text against the numbered test lines: (lines ok, lines damaged, lines missing)."""
+    got = {}
+    for ln in raw.split(b"\n"):
+        ln = ln + b"\n"
+        if len(ln) >= 7 and ln[:6].isdigit():
+            got.setdefault(int(ln[:6]), ln)
+    ok = bad = 0
+    for i in range(sent_lines):
+        if i in got:
+            ok += got[i] == test_line(i)
+            bad += got[i] != test_line(i)
+    return ok, bad, sent_lines - ok - bad
+
+
 class LenovoCaller(Caller):
     def __init__(self):
         self.p = Port(ARGS.tty)
-        self.p.cmd("ATZ"); self.p.cmd("ATE0V1"); self.p.cmd("AT+MS?")
+        self.p.cmd("ATZ"); self.p.cmd("ATE0V1")
+        # plain data path: no V.42 error correction, no compression (we see the raw downstream bytes),
+        # long carrier wait (our start-up takes ~17 s), report the DCE rate on CONNECT
+        for c in ("AT\\N0", "AT%C0", "AT+ES=0", "AT+DS=0", "ATS7=120", "ATW2"):
+            self.p.cmd(c)
+        self.p.cmd("AT+MS?")
+        self.sent_lines = 0
 
     def start(self):
         time.sleep(0.5)
@@ -346,9 +381,29 @@ class LenovoCaller(Caller):
 
     def ready(self, n): return n >= int((0.5 + ARGS.answer_at) * FS)
 
+    def feed(self, sess):
+        """Data mode: keep SoftV90's async queue topped up with numbered test lines."""
+        while sess.txq()["queued"] < 1500:
+            if sess.write(test_line(self.sent_lines)) == 0:
+                break
+            self.sent_lines += 1
+
+    def report(self):
+        raw = bytes(getattr(self.p, "raw", b""))
+        ok, bad, miss = compare_lines(self.sent_lines, raw)
+        return f"Lenovo received {len(raw)} bytes; test lines sent {self.sent_lines}: ok {ok}, damaged {bad}, missing {miss}"
+
     def finish(self):
-        self.p.write("\r"); time.sleep(0.5)               # any character aborts the Lenovo's handshake
+        if getattr(self.p, "connected", False):
+            time.sleep(1.2); self.p.write("+++"); time.sleep(1.5)    # escape to command mode
+        else:
+            self.p.write("\r"); time.sleep(0.5)           # any character aborts the Lenovo's handshake
         self.p.stop = True; time.sleep(0.2)
+        raw = bytes(getattr(self.p, "raw", b""))
+        with open(f"{ARGS.out}-lenovo-rx.bin", "wb") as f: f.write(raw)
+        with open(f"{ARGS.out}-lenovo-tx.bin", "wb") as f: f.write(b"".join(test_line(i) for i in range(self.sent_lines)))
+        log(self.report())
+        log(f"wrote {ARGS.out}-lenovo-rx.bin (received) and -lenovo-tx.bin (sent)")
         self.p.cmd("ATH0")
 
 
@@ -484,6 +539,10 @@ def main():
                 p4key = log_phase4(sess, p4key)
             p3_end = i["stage"] == 3 and sess.p3().info()["state"] == 9      # phase 3 FAILED
             p4i = sess.p4().info() if i["stage"] == 4 else None
+            if lenovo and p4i and p4i["state"] == 6:
+                lenovo.feed(sess)
+                if (n // BLOCK) % 250 == 0:
+                    log("  " + lenovo.report())
             if done_at is None and p4i and p4i["state"] == 6:
                 done_at, linger = n, ARGS.data_secs
                 log(f"SoftV90: DATA MODE reached; staying on line {linger:.0f} s (no data decoder yet)")

@@ -106,6 +106,7 @@ enum { P4D_RI = 0, P4D_RIBAR, P4D_TRN2D, P4D_MP, P4D_ED, P4D_B1D, P4D_DATA, P4D_
 #define P4D_RENEG_TIMEOUT 40000      /* 9.6.1: no E within 5000 ms (+ 2 RTD) of Rd-bar -> retrain */
 
 #define P4D_OUTQ 8
+#define P4D_TXQ 8192
 typedef struct {
     p3rx   *rx;
     int     state;                   /* what is on the line now */
@@ -134,9 +135,16 @@ typedef struct {
     long    rdbar_at;
     double  rephase_deg;
     int     cidx_rev;                /* experiment: CP constellation index fields in reverse interval order */
+    /* data mode source: V.14-style async characters (start 0, 8 data bits LSB first, stop 1), idle = ones */
+    uint8_t txq[P4D_TXQ];
+    long    txq_head, txq_tail;      /* bytes written / consumed */
+    int     ch_bits, ch_pos;         /* character being sent: 10-bit frame, next bit index (10 = none) */
+    long    bytes_sent;
     int     err;                     /* FAILED: 1 bad CPt, 2 timeout, 3 bad CP, 4 cleardown, 5 reneg timeout */
 } p4d;
 void p4d_init(p4d *d, p3rx *rx, int uinfo, double scale, long rtd, int up_max);
 void p4d_run(p4d *d, const double *rx, double *tx, int n);
+/* queue bytes for data mode; returns the number accepted */
+int  p4d_write(p4d *d, const uint8_t *buf, int n);
 
 #endif

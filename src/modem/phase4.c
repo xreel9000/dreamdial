@@ -315,6 +315,7 @@ void p4d_init(p4d *d, p3rx *rx, int uinfo, double scale, long rtd, int up_max)
     d->rtd = rtd > 0 ? rtd : 0;
     d->up_max = up_max >= 2 && up_max <= 14 ? up_max : 12;
     d->fpos = 6;
+    d->ch_pos = 10;
     rx->ext_parse = cp_hook;
     rx->ext_ctx = d;
     d->mp.drn = d->up_max;
@@ -376,8 +377,24 @@ static int next_bit(p4d *d)
         return b;
     }
     case SRC_ZEROS: return 0;
-    default: return 1;
+    default:
+        if (d->gen_tag != P4D_DATA) return 1;
+        /* data mode: async characters (V.14 style), ones when idle */
+        if (d->ch_pos >= 10) {
+            if (d->txq_tail == d->txq_head) return 1;
+            d->ch_bits = (d->txq[d->txq_tail++ % P4D_TXQ] << 1) | (1 << 9);   /* start 0, data, stop 1 */
+            d->ch_pos = 0;
+            d->bytes_sent++;
+        }
+        return (d->ch_bits >> d->ch_pos++) & 1;
     }
+}
+
+int p4d_write(p4d *d, const uint8_t *buf, int n)
+{
+    int k = 0;
+    while (k < n && d->txq_head - d->txq_tail < P4D_TXQ) d->txq[d->txq_head++ % P4D_TXQ] = buf[k++];
+    return k;
 }
 
 static void q_push(p4d *d, const int *u, const int *s, int tag)
