@@ -207,4 +207,9 @@ exist. DreamPi source cloned to `reference/dreampi/` (not yet read).
    B1. Needs: CP parser (constellation / rate parameters for the downstream encoder), Ri / TRN2d / MP / Ed
    definitions (8.6), and the data-mode PCM encoder (5.4: modulus encoder, mapper, sign / spectral shaping).
 2. Data mode: V.90 downstream encoder + V.34 upstream decoder (trellis, precoding), then PPP.
+3. Later roadmap (agreed order 2026-11-27): PPP into dreampi-linux with V.14 async framing first ->
+   V.42 LAPM + V.42bis (Dreamcast CM offers LAPM) -> full V.34 fallback (QAM transmitter: trellis,
+   precoding, shell mapping, V.34 phases 3/4; for the Japanese Dreamcast and plain V.34 modems; reuses
+   the V.90 upstream receiver) -> optional older modulations (V.32bis, V.22bis, V.21/Bell 103; no V.8,
+   separate small implementations). V.92 not needed (the Dreamcast is V.90).
 4. Hardware (optional, any time): parallel constant-current inducer / battery supply to lower hum.
