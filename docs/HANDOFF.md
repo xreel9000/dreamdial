@@ -259,10 +259,23 @@ exist. DreamPi source cloned to `reference/dreampi/` (not yet read).
   - Replay offset fix: live Session starts 1601 samples before the first ANSam sample, not 1600.
   - tests: renegotiation loop and echo-canceller tests (221 total); p3sim `jd_wait`, p4sim reneg.
 
+## LIVE 2026-11-27 night: clean CONNECT (recordings/10)
+- With renegotiation: 42 667 -> 41 333 -> 40 000 bit/s; garbage on the Dreamcast screen at the first two,
+  clean at 40 000. The 42.7k / 41.3k constellations put eight adjacent Ucodes at the top (96..103,
+  spacing 512 on the 16-bit mu-law scale); 40k spaces them by two. --cidx-rev made no difference.
+- `--down-max 40000` (Jd rate mask): the Dreamcast picked 36 000 (mixed 13 / 12-point constellations),
+  printed CONNECT, no garbage, no renegotiation for 31 s, then cleardown (CP drn 0) after its PPP timed
+  out. Downstream V.90 encoding is therefore verified, including mixed per-interval constellations.
+- Downstream noise is the limit above ~40k (Apple modem transmit noise; the Dreamcast measures DIL while
+  silent, then transmits in data mode). Levers: --gain, quieter inducer supply, constant-current inducer.
+
 ## Next steps
-1. Live test of echo canceller + renegotiation: does the Dreamcast step down to a rate it can hold
-   (log shows RATE RENEGOTIATION and the new CP)? Also try `--gain 1.4` for downstream SNR. Then
-   respond to retrains (Tone A in phases 3/4 -> 9.5.1.2) so a missed Sd costs seconds, not the call.
+1. Upstream data decoder (V.34 data mode as the analogue modem sends it, V.90 clause 6 / V.34 9-10:
+   superframes, 16-state trellis (MP asked for it), no precoding, minimum shaping, Θ = 0), then V.14 async
+   / V.42 detection and PPP into dreampi-linux. The Dreamcast already reaches CONNECT and sends PPP.
+2. Raise the clean downstream rate: `--gain 1.4`, quieter inducer supply; step --down-max up.
+3. Respond to retrains (Tone A in phases 3/4 -> 9.5.1.2) so a missed Sd costs seconds, not the call.
+   Treat CP cleardown (drn 0) as a normal hang-up in the log, not a failure.
 2. Data mode: V.34 upstream decoder (trellis, 16-state as requested in MP, no precoding), echo
    canceller, then V.14 async / V.42 framing and PPP. The downstream encoder (5.4) is done.
 3. Later roadmap (agreed order 2026-11-27): PPP into dreampi-linux with V.14 async framing first ->
