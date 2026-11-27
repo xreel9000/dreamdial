@@ -173,6 +173,17 @@ void info1a_unpack(info1a_t *v, const uint8_t *b)
     v->freq_offset = sext(get(b, 40, 10), 10);
 }
 
+/* receiver check: leading fill + sync + CRC; the trailing fill bits are not required (the Lenovo /
+ * Conexant modem stops sending after two of them, recordings/11) */
+static int info_check_rx(const uint8_t *b, int n)
+{
+    static const uint8_t sync[8] = {0, 1, 1, 1, 0, 0, 1, 0};
+    for (int i = 0; i < 4; i++) if (b[i] != 1) return 0;
+    for (int i = 0; i < 8; i++) if (b[4 + i] != sync[i]) return 0;
+    int crc_at = n - 20;
+    return info_crc(b, 12, crc_at - 1) == (uint16_t)get(b, crc_at, 16);
+}
+
 int info_check(const uint8_t *b, int n)
 {
     static const uint8_t sync[8] = {0, 1, 1, 1, 0, 0, 1, 0};
@@ -316,8 +327,11 @@ void info_rx_push(info_rx *r, double x)
                 static const int lens[4] = {INFO0_BITS, INFO0D_BITS, INFO1A_BITS, INFO1C_BITS};
                 for (int li = 0; li < 4; li++) {
                     int L = lens[li];
-                    if (*nb >= L && info_check(b + *nb - L, L) && r->n - r->last_at > (long)(2 * T)) {
-                        memcpy(r->frame, b + *nb - L, (size_t)L);
+                    /* the frame ends 4 fill bits after the CRC; accept it as soon as the CRC is in */
+                    /* (info_check_rx reads only bits 0 .. L-5, so L-4 received bits suffice) */
+                    if (*nb >= L - 4 && info_check_rx(b + *nb - (L - 4), L) && r->n - r->last_at > (long)(2 * T)) {
+                        memcpy(r->frame, b + *nb - (L - 4), (size_t)(L - 4));
+                        memset(r->frame + L - 4, 1, 4);
                         r->frame_n = L;
                         r->frames++;
                         r->last_at = r->n;
