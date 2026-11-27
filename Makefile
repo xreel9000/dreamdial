@@ -13,10 +13,16 @@ build/%.o: src/%.c $(wildcard src/*/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
+# Hardware tool for the Apple USB Modem (needs libusb-1.0); not part of `all`.
+applemodem: build/applemodem
+build/applemodem: src/hw/applemodem.c
+	@mkdir -p build
+	$(CC) -O2 -g -Wall -Wextra -std=c11 $(shell pkg-config --cflags libusb-1.0) -o $@ $< $(shell pkg-config --libs libusb-1.0) -lm
+
 clean:
 	rm -rf build
 
 test: all
 	python3 -m pytest -q
 
-.PHONY: all clean test
+.PHONY: all clean test applemodem
