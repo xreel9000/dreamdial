@@ -194,12 +194,17 @@ exist. DreamPi source cloned to `reference/dreampi/` (not yet read).
 - Replay of recordings/7 through the Session: Ja decoded at 19.66 s, Sd starts at 19.705 s (the
   Dreamcast's Ja began ~19.42 s; it retrains 1.5 s after starting Ja). 23 phase 3 tests, 188 total.
 
+## LIVE 2026-11-27: phase 3 complete with the real Dreamcast (recordings/8)
+- Jd accepted (CRC convention right), Dreamcast waited ~4 s, then S; Jd', DIL (one repetition, 2.1 s),
+  its S + S-bar ended DIL on a segment boundary. SoftV90 phase 3 DONE. It stays silent during DIL.
+- Then phase 4: the Dreamcast sends CPt (~2 s of QAM at 3200 baud) waiting for Ri, then retrains (Tone A).
+  recordings/8 holds a real CPt to build the CP decoder offline.
+
 ## Next steps
-1. Live test (`sudo python3 src/hw/v90call.py`). Watch: does the Dreamcast stop Ja after our Sd-bar, does
-   it send S after Jd (our CRC/format guess for Jd), its S -> S-bar after Jd', DIL length/end. Unknown:
-   PCM through the Apple TX path (HF boost/clipping seen at 0.6 FS; DIL peaks ~0.35 FS at --gain 1),
-   S detection over our own PCM echo. After DIL the Dreamcast expects phase 4 (Ri), not implemented yet,
-   so it will retrain or hang up there.
-2. Phase 4 (9.4: Ri, TRN2d, CP from the analogue modem with the chosen constellations/rates, MP...).
-3. Phase 4, then data mode (V.90 PCM downstream encoder, V.34 upstream decoder with trellis), then PPP.
+1. Phase 4 (V.90 9.4, Figure 7), digital side: send Ri (>= 192T) while decoding CPt (8.5.2, CP format,
+   sent like V.34 MP: scrambled/differential 4-point, CRC), then Ri-bar 24T, TRN2d (>= 2040T), MP / MP'
+   (8.6.3, PCM sign-coded like Jd) until CP' or E; then Ed, B1d (data-mode PCM encoder, 5.4) and receive
+   B1. Needs: CP parser (constellation / rate parameters for the downstream encoder), Ri / TRN2d / MP / Ed
+   definitions (8.6), and the data-mode PCM encoder (5.4: modulus encoder, mapper, sign / spectral shaping).
+2. Data mode: V.90 downstream encoder + V.34 upstream decoder (trellis, precoding), then PPP.
 4. Hardware (optional, any time): parallel constant-current inducer / battery supply to lower hum.
