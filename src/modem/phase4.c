@@ -324,9 +324,12 @@ void p4d_init(p4d *d, p3rx *rx, int uinfo, double scale, long rtd, int up_max)
 
 static void enter(p4d *d, int st) { d->state = st; d->t_state = d->n; d->k = 0; }
 
+/* Table 14: bits 103:106 = interval 0 ... 124:127 = interval 5. g_cidx_rev reverses that (experiment:
+ * with the Dreamcast, rates whose CP mixes constellations across intervals showed garbage). */
+static int g_cidx_rev;
 static void masks_of(const cp_t *c, const uint8_t *m[6])
 {
-    for (int i = 0; i < 6; i++) m[i] = c->mask[c->cidx[i]];
+    for (int i = 0; i < 6; i++) m[i] = c->mask[c->cidx[g_cidx_rev ? 5 - i : i]];
 }
 
 /* the encoder for a CP / CPt: masks per interval, K = D - S */
@@ -387,6 +390,7 @@ static void q_push(p4d *d, const int *u, const int *s, int tag)
 
 static void start_b1d(p4d *d)
 {
+    g_cidx_rev = d->cidx_rev;
     if (!enc_from_cp(&d->enc, &d->cp)) { d->err = 3; d->state = P4D_FAILED; return; }
     v34_scr_init(&d->scr, 0);               /* 8.6.1: scrambler, differential, shaper from zero */
     d->src_kind = SRC_ONES;
@@ -430,6 +434,7 @@ static void gen_frame(p4d *d)
  * TRN2d of trn_len symbols (0 = straight to MP with the given ack) */
 static void enc_start(p4d *d, int reneg, int trn_len, int ack)
 {
+    g_cidx_rev = d->cidx_rev;
     int ok = reneg ? enc_reneg(&d->enc, &d->cpt, &d->cp) : enc_from_cp(&d->enc, &d->cpt);
     if (!ok) { d->err = reneg ? 3 : 1; enter(d, P4D_FAILED); return; }
     v34_scr_init(&d->scr, 0);               /* 8.6.5: scrambler, differential, shaper memory from zero */
@@ -494,6 +499,7 @@ void p4d_run(p4d *d, const double *rx, double *tx, int n)
                 break;
             case P4D_SIL:     /* 9.6.1.2.6: CP with bit 30 clear -> Rt 384T + Rt-bar 24T, then MP */
                 if (d->cp_clear) {
+                    g_cidx_rev = d->cidx_rev;
                     const uint8_t *m[6];
                     masks_of(&d->cpt, m);
                     for (int j = 0; j < 6; j++) { int u = 127; while (u > 0 && !m[j][u]) u--; d->pat_u[j] = u; }

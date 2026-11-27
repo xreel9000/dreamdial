@@ -140,6 +140,7 @@ def _load():
     lib.sv_sess_use_ec.argtypes = [C.c_void_p, C.c_int]
     lib.sv_p34_ec.argtypes = [C.c_void_p, dp]
     lib.sv_p34_set_ec.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_sess_set_cidx_rev.argtypes = [C.c_void_p, C.c_int]
     lib.sv_p3rx_mse_all.restype = C.c_double
     lib.sv_p3rx_mse_all.argtypes = [C.c_void_p]
     lib.sv_probe_tx_new.restype = C.c_void_p
@@ -665,6 +666,10 @@ class Session:
         d = np.zeros(3)
         lib.sv_sess_ec(self.h, _ptr(d))
         return dict(delay=int(d[0]), trained=int(d[1]), erle_db=float(d[2]))
+
+    def set_cidx_rev(self, on):
+        """Experiment: read the CP per-interval constellation indices in reverse interval order."""
+        lib.sv_sess_set_cidx_rev(self.h, int(on))
 
     def use_ec(self, on):
         lib.sv_sess_use_ec(self.h, int(on))

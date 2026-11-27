@@ -133,6 +133,7 @@ typedef struct {
     int     renegs, reneg_pending, cp_base, rev_base, cps_ack, cp_clear;
     long    rdbar_at;
     double  rephase_deg;
+    int     cidx_rev;                /* experiment: CP constellation index fields in reverse interval order */
     int     err;                     /* FAILED: 1 bad CPt, 2 timeout, 3 bad CP, 4 cleardown, 5 reneg timeout */
 } p4d;
 void p4d_init(p4d *d, p3rx *rx, int uinfo, double scale, long rtd, int up_max);

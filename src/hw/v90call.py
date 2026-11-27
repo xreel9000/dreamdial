@@ -28,6 +28,8 @@ ap.add_argument("--caller", choices=("dreamcast", "lenovo"), default="dreamcast"
 ap.add_argument("--tty", default="/dev/ttyACM0", help="Lenovo serial port (--caller lenovo)")
 ap.add_argument("--secs", type=float, default=60.0, help="max seconds of call after answering starts")
 ap.add_argument("--data-secs", type=float, default=20.0, help="seconds to stay on line once data mode is reached")
+ap.add_argument("--cidx-rev", action="store_true",
+                help="experiment: apply the CP per-interval constellation indices in reverse interval order")
 ap.add_argument("--up-max", type=int, default=12,
                 help="max upstream rate offered in MP, in units of 2400 bit/s (12 = 28 800)")
 ap.add_argument("--wait", type=float, default=180.0, help="dreamcast: max seconds to wait for off-hook + dialing")
@@ -428,6 +430,8 @@ def main():
             log("SoftV90 answering (V.8 server, offering V.90 digital)")
             sess, answer_n = Session(True, V90_SERVER), n
             sess.set_up_max(ARGS.up_max)
+            sess.set_cidx_rev(ARGS.cidx_rev)
+            if ARGS.cidx_rev: log("EXPERIMENT: CP constellation indices applied in reverse interval order")
         tx = sess.process(rx) * ARGS.gain if sess else caller.tx(rx, n)
         am.write(tx)
         rx_all.append(raw); tx_all.append(tx)

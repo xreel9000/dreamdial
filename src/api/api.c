@@ -283,7 +283,7 @@ typedef struct {
     long n, p2_start, p3_start;
     p3d p3;
     double p3_S, p3_fc; int p3_uinfo;
-    p4d p4; long p4_start; int up_max;
+    p4d p4; long p4_start; int up_max, cidx_rev;
     echo_c ec; int use_ec;
 } sv_sess;
 
@@ -342,6 +342,7 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
             if (s->p3.state == P3D_DONE) {
                 /* phase 4 starts on the next symbol: frame alignment from Sd is kept */
                 p4d_init(&s->p4, &s->p3.rx, s->p3_uinfo, s->p3.scale, s->p2.rtd, s->up_max);
+                s->p4.cidx_rev = s->cidx_rev;
                 s->stage = 4; s->p4_start = s->n + 1;
             }
         } else if (s->stage == 4) {
@@ -628,3 +629,4 @@ void sv_p34_ec(void *h, double *out) { echo_c *e = &((sv_p34 *)h)->ec; out[0] = 
 void sv_p3rx_z(void *h, long m0, int n, uint8_t *out) { p3rx *r = h; for (int i = 0; i < n; i++) out[i] = r->zr[(m0 + i) & 0xFFFF]; }
 long sv_p3rx_m(void *h) { return ((p3rx *)h)->m; }
 void sv_p34_set_ec(void *h, int on) { ((sv_p34 *)h)->use_ec = on; }
+void sv_sess_set_cidx_rev(void *h, int on) { ((sv_sess *)h)->cidx_rev = on; }
