@@ -193,7 +193,9 @@ void v8_seq_rx_bit(v8_seq_rx *s, int b)
 {
     s->sr = ((s->sr << 1) | (uint32_t)(b & 1)) & 0xFFFFFu;
     if (s->state == SQ_HUNT) {
-        if (s->sr == V8_SYNC_PATTERN) {
+        /* "0000001111" preceded by >= 9 of 10 ONEs: a real caller's bit clock can stretch the
+         * zero run by one bit (seen with a Dreamcast), eating one of the preamble ONEs */
+        if ((s->sr & 0x3FFu) == 0x00Fu && __builtin_popcount((s->sr >> 10) & 0x3FFu) >= 9) {
             s->state = SQ_OCT;
             s->fcount = 0;
             s->n = 0;
@@ -234,7 +236,11 @@ enum { A_SILENCE, A_ANSAM, A_JM, A_FINAL, A_DONE, A_FAIL };
 
 static int  a_src(void *c) { v8_answer *a = c; int b = a->bits[a->pos]; a->pos = (a->pos + 1) % a->nbits; return b; }
 static void a_bit(void *c, int b) { v8_seq_rx_bit(&((v8_answer *)c)->seq, b); }
-static void a_car(void *c, int on) { if (!on) v8_seq_rx_carrier_lost(&((v8_answer *)c)->seq); }
+static void a_car(void *c, int on)
+{
+    v8_answer *a = c;
+    if (!on) { v8_seq_rx_carrier_lost(&a->seq); a->cm_lost = 1; }
+}
 
 void v8_answer_init(v8_answer *a, const v8_menu *caps, double ansam_amp, double fsk_amp)
 {
@@ -270,6 +276,7 @@ void v8_answer_run(v8_answer *a, const double *rx, double *tx, int n)
                 a->nbits = v8_bits_from_octets(a->bits, o, no);
                 a->pos = 0;
                 a->seq.cj = 0;
+                a->cm_lost = 0;
                 a->state = A_JM; a->t = 0;
                 v21_tx_start(&a->tx);
                 y = 0.0;
@@ -279,7 +286,9 @@ void v8_answer_run(v8_answer *a, const double *rx, double *tx, int n)
             break;
         case A_JM:
             y = v21_tx_sample(&a->tx);
-            if (a->seq.cj) {
+            /* CJ, or the caller's CM carrier ending (it follows CJ; covers a CJ we failed to
+             * frame) once JM has run long enough to be heard (two JM sequences) */
+            if (a->seq.cj || (a->cm_lost && a->t > 2 * a->nbits * (long)(SV_FS / 300))) {
                 v21_tx_stop(&a->tx);
                 a->state = A_FINAL; a->t = 0; y = 0.0;
             } else if (++a->t > T_JM_MAX) {

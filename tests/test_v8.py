@@ -135,3 +135,46 @@ def test_ansam_has_phase_reversals_in_v8_exchange():
     s0 = np.angle(np.mean(np.exp(1j * ph[1000:2600])))
     s1 = np.angle(np.mean(np.exp(1j * ph[3600 + 1000:3600 + 2600])))
     assert abs(abs(np.angle(np.exp(1j * (s0 - s1)))) - np.pi) < 0.3
+
+
+# ------------------------------------------------------------ real-caller quirks
+DREAMCAST_CM = bytes.fromhex("c16513940d2710")   # captured from a NA Dreamcast, 2026-11-27
+
+
+def _frames(octets):
+    return [b for o in octets for b in [0] + [(o >> i) & 1 for i in range(8)] + [1]]
+
+
+def _scripted_caller(stretched_sync=True, cj=True, n_cm=6):
+    """CM with the sync zero run stretched to 7 bits (as a Dreamcast's V.21 arrived through the
+    Apple modem), followed directly by CJ."""
+    sync = [0] * (7 if stretched_sync else 6) + [1] * 4
+    bits = [1] * 300
+    for _ in range(n_cm):
+        bits += [1] * 10 + sync + _frames(DREAMCAST_CM)
+    if cj:
+        bits += _frames([0, 0, 0])
+    return np.array(bits, dtype=np.uint8)
+
+
+def _run_answer(bits, secs=8.0, stop_carrier=False):
+    from sim.native import V21Tx
+    srv, cli = V8Answer(V90_SERVER), V21Tx(bits)
+    for n in range(0, int(secs * FS), 80):
+        tx = cli.process(np.zeros(80))
+        if stop_carrier and cli.sent >= len(bits):
+            tx = np.zeros(80)                             # caller goes silent after its last bit
+        srv.process(tx)
+    return srv
+
+
+def test_stretched_sync_and_cj_are_accepted():
+    srv = _run_answer(_scripted_caller())
+    assert srv.status == DONE
+    assert srv.selected == (True, 1)                      # V.90 (PCM) with V.34 duplex
+    assert srv.peer["pcm_analog"] == 1
+
+
+def test_cm_carrier_loss_ends_jm_without_cj():
+    srv = _run_answer(_scripted_caller(cj=False), stop_carrier=True)
+    assert srv.status == DONE

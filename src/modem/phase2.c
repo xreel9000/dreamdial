@@ -168,12 +168,13 @@ void phase2_run(phase2 *p, const double *rx, double *tx, int n)
          * one reversal at first). Real reversals are followed by plain tone or silence.
          * Confirmation at rv + 35 ms still leaves time to place our reply at rv + 40 ms. */
         if (newrev) {
-            if (p->pend_rv >= 0 && rv - p->pend_rv < P2_VERIFY) p->pend_rv = -1;
+            if (p->pend_rv >= 0 && rv - p->pend_rv < (p->state == ST_C_WAIT2 ? P2_VERIFY_L1 : P2_VERIFY)) p->pend_rv = -1;
             else if (pre_quiet >= P2_PRE_REV) { p->pend_rv = rv; p->pend_bad = 0; }
         }
         int  confirmed = 0;
         long crv = -1;
-        if (p->pend_rv >= 0 && now >= p->pend_rv + P2_VERIFY) {
+        long verify = p->state == ST_C_WAIT2 ? P2_VERIFY_L1 : P2_VERIFY;
+        if (p->pend_rv >= 0 && now >= p->pend_rv + verify) {
             confirmed = 1;
             crv = p->pend_rv;
             p->pend_rv = -1;

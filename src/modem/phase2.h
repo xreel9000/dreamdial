@@ -30,6 +30,8 @@ enum { P2_RUNNING = 0, P2_RANGED = 1, P2_FAILED = 2 };
 #define P2_GUARD_AFTER_INFO 240  /* ignore reversals within 30 ms after an INFO frame (DPSK tail) */
 #define P2_STEADY     320    /* tone counts as "detected" after 40 ms without reversals */
 #define P2_VERIFY     280    /* 35 ms: no further flip may follow a reversal (INFO fill = 1111) */
+#define P2_VERIFY_L1  64     /* 8 ms: the answer side's 2nd reversal is followed by only 10 ms of
+                                 * Tone A, then L1 (11.2.1.2.5; seen with a Dreamcast) */
 #define P2_CHECK_FROM 100    /* start of the DPSK check after a candidate reversal */
 #define P2_PRE_REV    320    /* a reversal counts only after >= 40 ms of steady tone */
 #define P2_STEADY_NOINFO 480 /* 60 ms: tone detected while INFO0 not yet received (recovery) */

@@ -199,3 +199,38 @@ def test_session_v34_fallback():
     assert s["role"] == P2_ANSWER and c["role"] == P2_CALL  # plain V.34: V.8 roles carry over
     assert s["status"] == P2_RANGED and c["status"] == P2_RANGED
     assert abs(s["rtd"] - true_rtd(80)) <= 8
+
+
+# ------------------------------------------------------------------ real-modem behaviour
+class L1After:
+    """Answer side that, like a real V.90 analogue modem (Dreamcast, 2026-11-27), starts L1
+    (150 Hz-spaced tones, V.34 10.1.3.6) right after its 10 ms of Tone A following the second
+    reversal, instead of going silent."""
+    def __init__(self, inner):
+        self.inner, self.n, self.l1_from = inner, 0, None
+        k = np.arange(1, 26)
+        self.f = 150.0 * k
+        self.ph = np.pi * (k * k) / 25                    # spread phases to limit the peak
+
+    def process(self, rx):
+        y = self.inner.process(rx)
+        if self.l1_from is None and self.inner.info()["status"] == P2_RANGED:
+            self.l1_from = self.n + len(rx)
+        if self.l1_from is not None:
+            t = (self.n + np.arange(len(rx)) - self.l1_from) / 8000.0
+            l1 = 300.0 * np.cos(2 * np.pi * self.f[:, None] * t + self.ph[:, None]).sum(0)
+            y = y + np.where(t >= 0, l1, 0.0)
+        self.n += len(rx)
+        return y
+
+    def info(self):
+        return self.inner.info()
+
+
+@pytest.mark.parametrize("delay", [0, 200, 600])
+def test_call_side_ranges_when_answer_starts_l1(delay):
+    c, a = Phase2(P2_CALL, v90=True), L1After(Phase2(P2_ANSWER, v90=True))
+    run_duplex(c, a, cfg_with("pstn_good", delay), 8000 * 4)
+    ci = c.info()
+    assert ci["status"] == P2_RANGED and ci["recoveries"] == 0
+    assert abs(ci["rtd"] - true_rtd(delay)) <= 8, ci["rtd"]
