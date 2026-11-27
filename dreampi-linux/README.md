@@ -67,6 +67,8 @@ from the Dreamcast as usual. Any phone number works. Press **Ctrl+C** to stop.
 | `--no-dial-tone` | send silence instead of a dial tone |
 | `--dns IP` | different upstream DNS server (repeatable) |
 | `--local-ip` / `--dc-ip` | choose the private PPP link addresses |
+| `--no-vmu` | don't serve the VMU saves page to the Dreamcast |
+| `--vmu-dir DIR` | where VMU saves are kept (default `~/.local/share/dreampi-linux/vmu`) |
 
 ## DreamPi features included
 
@@ -79,6 +81,25 @@ from the Dreamcast as usual. Any phone number works. Press **Ctrl+C** to stop.
 | `dcgamespy` (SYN+PSH fix) / `dc2k2` (NBA 2K2 challenges) / `dcvoip` (Planet Ring voice) | re-implemented in Python via NFQUEUE. A self-test at startup turns them off if the kernel won't accept modified packets |
 | TTL 30→64 fix, PowerSmash double-SYN fix | same iptables rules |
 | `--enable-port-forwarding` (UPnP) | `--port-forwarding`, same port list, and mappings are removed again on exit |
+
+## VMU saves
+
+While the Dreamcast is connected, open **`http://vmu.local`** in its web browser
+(Planetweb or Dream Passport). From there you can back up a save from the VMU to the PC,
+or pick a stored save and **Save** it back to a VMU. The page is served on the
+PC's end of the PPP link, and only the Dreamcast can reach it.
+
+The GUI's **VMU** tab manages the same folder: drop in `.VMS`/`.VMI` or `.DCI` files
+(DreamShell, emulators), download saves as `.DCI` or `.VMS`+`.VMI`, or delete them.
+Saves are stored as `NAME.VMS` + `NAME.VMI`, the same layout as
+[dreamcast-cloud-vmu](https://github.com/RobertDaleSmith/dreamcast-cloud-vmu)'s `uploads/`
+folder, so you can copy saves between the two. The browser upload decoding follows
+dreamcast-cloud-vmu (MIT, © Robert Dale Smith) and
+[dreamuploader](https://github.com/ticky/dreamuploader) (MIT, by ticky),
+and the Dreamcast page's layout follows dreamcast-cloud-vmu's.
+
+Copy-protected saves (e.g. Phantasy Star Online characters) may be refused by the
+browser or by the game on another VMU. That's how the Dreamcast works, not a bug here.
 
 ## Not included
 

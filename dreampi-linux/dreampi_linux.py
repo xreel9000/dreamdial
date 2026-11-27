@@ -59,6 +59,19 @@ LINK_CANDIDATES = [
 ]
 
 LOG_FILE = "/tmp/dreampi-linux.log"   # full debug log of the last run
+
+
+def load_vmu_module():
+    """dreampi_vmu.py from next to this file (we run with python -I, so it
+    isn't on sys.path). Returns None if it's missing."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dreampi_vmu.py")
+    if not os.path.isfile(path):
+        return None
+    spec = importlib.util.spec_from_file_location("dreampi_vmu", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 SERIAL_SPEED = 57600         # DreamPi caps at 56k; irrelevant for USB CDC-ACM
 DIGIT_TIMEOUT = 2.0           # seconds of silence that ends a dialled number
 ANSWER_DELAY = 8.0            # DreamPi waits this long after the number before ATA
@@ -529,6 +542,12 @@ table ip dreampi_linux {
             self._ipt("filter", "INPUT", ["-s", self.dc_ip, "-d", local_ip, "-p", "udp",
                                           "--dport", "53", "-j", "ACCEPT"])
 
+    def allow_tcp(self, local_ip, port):
+        """Same, for a TCP service of ours (the VMU page)."""
+        if self.use_iptables:
+            self._ipt("filter", "INPUT", ["-s", self.dc_ip, "-d", local_ip, "-p", "tcp",
+                                          "--dport", str(port), "-j", "ACCEPT"])
+
     def add_packet_fixes(self, queue):
         """Send the packets DreamPi's dcgamespy/dc2k2/dcvoip handle to our
         NFQUEUE. --queue-bypass lets traffic through if the handler isn't running."""
@@ -666,11 +685,28 @@ def dns_query_a(name, server, timeout=3.0):
     return None
 
 
+def dns_local_answer(msg, ip):
+    """Reply to a query with one A record (or no records for other types)."""
+    off = 12
+    while msg[off] != 0:
+        off += 1 + msg[off]
+    qend = off + 5
+    qtype = struct.unpack_from("!H", msg, off + 1)[0]
+    question = msg[12:qend]
+    answers = b""
+    if qtype in (1, 255):
+        answers = struct.pack("!HHHIH", 0xC00C, 1, 1, 60, 4) + socket.inet_aton(ip)
+    rd = struct.unpack_from("!H", msg, 2)[0] & 0x0100
+    return (struct.pack("!HHHHHH", struct.unpack_from("!H", msg)[0], 0x8480 | rd, 1,
+                        1 if answers else 0, 0, 0) + question + answers)
+
+
 class DnsProxy(threading.Thread):
-    def __init__(self, listen_ip, upstreams, on_query=None):
+    def __init__(self, listen_ip, upstreams, on_query=None, local_names=None):
         super().__init__(daemon=True)
         self.upstreams = upstreams
         self.on_query = on_query
+        self.local_names = local_names or {}   # name -> IP we answer ourselves
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_IP, IP_FREEBIND, 1)
         self.sock.bind((listen_ip, 53))
@@ -694,6 +730,12 @@ class DnsProxy(threading.Thread):
                 self.on_query(name)
             except Exception:
                 log.exception("DNS query hook failed")
+        if name in self.local_names:
+            try:
+                self.sock.sendto(dns_local_answer(msg, self.local_names[name]), client)
+            except (OSError, IndexError, struct.error):
+                pass
+            return
         for server in self.upstreams:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             s.settimeout(2.5)
@@ -1293,6 +1335,30 @@ def start_services(opts, net, local_ip, dc_ip, dcnow, upnp):
     threads = []
     upstream = opts.dns or DEFAULT_DNS
 
+    # VMU saves page for the Dreamcast's browser (http://vmu.local)
+    local_names = {}
+    if not opts.no_vmu:
+        vmu = load_vmu_module()
+        if vmu is None:
+            log.warning("dreampi_vmu.py is missing; VMU saves page disabled")
+        else:
+            try:
+                store = vmu.VmuStore(opts.vmu_dir or vmu.default_dir())
+                store.ensure()
+                web = vmu.VmuWebServer(local_ip, store, allow_ip=dc_ip,
+                                       on_change=lambda what: status("vmu", what))
+                web.start()
+                threads.append(web)
+                net.allow_tcp(local_ip, web.port)
+                local_names = {name: local_ip for name in vmu.HOSTNAMES}
+                url = web.url if not opts.no_dns_proxy else "http://%s%s/" % (
+                    local_ip, "" if web.port == 80 else ":%d" % web.port)
+                log.info("VMU saves page: %s in the Dreamcast's browser (saves in %s)",
+                         url, store.path)
+                status("vmu_url", url)
+            except OSError as e:
+                log.warning("VMU saves page unavailable: %s", e)
+
     # DNS proxy (lets us see lookups for Dreamcast Now and in the log)
     dns_for_dc = upstream
     if not opts.no_dns_proxy:
@@ -1301,7 +1367,7 @@ def start_services(opts, net, local_ip, dc_ip, dcnow, upnp):
             status("dns", name)
             dcnow.saw_query(name)
         try:
-            proxy = DnsProxy(local_ip, upstream, on_query)
+            proxy = DnsProxy(local_ip, upstream, on_query, local_names)
             proxy.start()
             threads.append(proxy)
             net.allow_dns(local_ip)
@@ -1375,6 +1441,10 @@ def main():
                     help="disable the dcnatrules server redirects")
     ap.add_argument("--no-dns-proxy", action="store_true",
                     help="give the Dreamcast the upstream DNS servers directly")
+    ap.add_argument("--no-vmu", action="store_true",
+                    help="don't serve the VMU saves page (http://vmu.local) to the Dreamcast")
+    ap.add_argument("--vmu-dir", metavar="DIR",
+                    help="folder for VMU saves (default ~/.local/share/dreampi-linux/vmu)")
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--gui", action="store_true", help=argparse.SUPPRESS)
     opts = ap.parse_args()

@@ -12,6 +12,7 @@ typed into the UI if the desktop's password dialog isn't available.
 Closing the window stops DreamPi and quits. Standard library only.
 """
 
+import base64
 import hashlib
 import html
 import http.cookiejar
@@ -22,6 +23,7 @@ import re
 import secrets
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -43,9 +45,22 @@ DCNOW_LIST = "https://dreamcast.online/now/"
 UA = "Mozilla/5.0 (X11; Linux x86_64) dreampi-linux"
 IDLE_QUIT_SECONDS = 20   # no UI window connected for this long -> stop and quit
 
+
+def _load_vmu():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("dreampi_vmu", os.path.join(HERE, "dreampi_vmu.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+VMU = _load_vmu()
+VMU_STORE = VMU.VmuStore(VMU.default_dir())
+
 DEFAULTS = {
     "dcnow": True, "fixes": True, "redirects": True, "port_forwarding": False,
-    "pap": False, "verbose": False, "recorded_tone": False,
+    "pap": False, "verbose": False, "recorded_tone": False, "theme": "console",
+    "discord": False, "discord_app_id": "", "vmu": True,
     "device": "", "username": "", "email": "",
 }
 
@@ -101,14 +116,54 @@ def dcnow_save_profile(dc_id, username, email):
     m = re.search(r'name="username" value="([^"]*)"', check.read().decode("utf-8", "replace"))
     stored = html.unescape(m.group(1)) if m else None
     if stored != username:
-        raise RuntimeError("Dreamcast Now accepted the form but didn't store the name (it still "
-                           "shows '%s'). This is on their side - the same happens from the "
-                           "website itself. Try a different name, or ask the Dreamcast Now admins."
-                           % stored)
+        raise RuntimeError("Dreamcast Now didn't keep the name (it still shows '%s'). It seems "
+                           "to only save while your Dreamcast is online - it will be sent again "
+                           "automatically the next time you connect." % stored)
+
+
+DCNOW_JSON = "https://dreamcast.online/now/api/users.json"
+SYLVERANT_STATUS = "https://account.sylverant.net/status"
+LEARNED_FILE = os.path.join(CONFIG_DIR, "learned_games.json")
+
+# Game servers we can recognise from the Dreamcast's DNS lookups straight away.
+# Matched as hostname suffixes. More get learned from Dreamcast Now as you play.
+KNOWN_GAME_HOSTS = {
+    "sylverant.net": "Phantasy Star Online (Sylverant)",
+    "schtserv.com": "Phantasy Star Online (Schthack)",
+}
+# Lookups that say nothing about which game is running.
+GENERIC_HOSTS = ("appspot.com", "gamespy.com", "dreamcast.online", "dreamcastlive.net",
+                 "google", "gstatic", "msftncsi", "ntp.")
+
+
+def game_for_host(host, learned):
+    host = host.lower().rstrip(".")
+    for table in (KNOWN_GAME_HOSTS, learned):
+        for suffix, game in table.items():
+            if host == suffix or host.endswith("." + suffix):
+                return game
+    return None
+
+
+def dcnow_online_json():
+    req = urllib.request.Request(DCNOW_JSON, headers={"User-Agent": UA})
+    return json.loads(urllib.request.urlopen(req, timeout=15).read()).get("users", [])
+
+
+def sylverant_status():
+    """{'total': n, 'ships': [(name, hunters, teams)], 'login': n} from Sylverant's status page."""
+    req = urllib.request.Request(SYLVERANT_STATUS, headers={"User-Agent": UA})
+    page = urllib.request.urlopen(req, timeout=15).read().decode("utf-8", "replace")
+    text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<script.*?</script>", "", page, flags=re.S))))
+    ships = [(m.group(1), int(m.group(2)), int(m.group(3))) for m in
+             re.finditer(r"([A-Z][A-Za-z]+) (\d+) hunters? online (\d+) teams? active", text)]
+    total = re.search(r"Total Hunters Online: (\d+)", text)
+    return {"total": int(total.group(1)) if total else sum(h for _, h, _ in ships), "ships": ships}
 
 
 def dcnow_players():
-    """{'online': [...], 'offline': [...]} scraped from the public Dreamcast Now page."""
+    """{'online': [...], 'offline': [...]}: online players from the Dreamcast Now JSON
+    feed (with their current game), offline ones from the public page."""
     req = urllib.request.Request(DCNOW_LIST, headers={"User-Agent": UA})
     page = urllib.request.urlopen(req, timeout=15).read().decode("utf-8", "replace")
 
@@ -139,7 +194,107 @@ def dcnow_players():
             })
         return players
 
-    return {"online": section("online"), "offline": section("offline")[:150]}
+    online = []
+    try:
+        for u in dcnow_online_json():
+            av = u.get("avatar") or ""
+            online.append({"name": u.get("username", ""), "activity": ("Playing " + u["current_game_display"])
+                           if u.get("current_game_display") else "Online",
+                           "game": u.get("current_game_display") or "", "flag": u.get("flag") or "",
+                           "cover": urllib.parse.urljoin(DCNOW_LIST, "/static/img/games/covers/US/%s.jpg" % u["current_game"])
+                           if u.get("current_game") else "",
+                           "avatar": "https:" + av if av.startswith("//") else av})
+    except Exception:
+        online = section("online")
+    return {"online": online, "offline": section("offline")[:150]}
+
+
+# --------------------------------------------------------------------------- #
+# Discord Rich Presence over the local IPC socket (Discord, Vesktop/arRPC, flatpak, snap)
+# --------------------------------------------------------------------------- #
+
+class DiscordPresence:
+    def __init__(self):
+        self.sock = None
+        self.client_id = None
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def _socket_paths():
+        run = os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid()
+        bases = [run, os.path.join(run, "app", "com.discordapp.Discord"),
+                 os.path.join(run, "app", "dev.vencord.Vesktop"), os.path.join(run, "snap.discord"),
+                 os.environ.get("TMPDIR", "/tmp")]
+        return [os.path.join(b, "discord-ipc-%d" % i) for b in bases for i in range(10)]
+
+    def _send(self, op, payload):
+        data = json.dumps(payload).encode()
+        self.sock.sendall(struct.pack("<ii", op, len(data)) + data)
+        hdr = self._recv_exact(8)
+        rop, length = struct.unpack("<ii", hdr)
+        resp = json.loads(self._recv_exact(length) or b"{}")
+        if rop == 2:   # CLOSE
+            raise ConnectionError(resp.get("message", "Discord closed the connection"))
+        return resp
+
+    def _recv_exact(self, n):
+        buf = b""
+        while len(buf) < n:
+            chunk = self.sock.recv(n - len(buf))
+            if not chunk:
+                raise ConnectionError("Discord closed the connection")
+            buf += chunk
+        return buf
+
+    def _connect(self, client_id):
+        self.close()
+        for path in self._socket_paths():
+            if not os.path.exists(path):
+                continue
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(5)
+            try:
+                s.connect(path)
+            except OSError:
+                s.close()
+                continue
+            self.sock = s
+            try:
+                resp = self._send(0, {"v": 1, "client_id": client_id})
+                if resp.get("evt") == "READY" or resp.get("cmd") == "DISPATCH":
+                    self.client_id = client_id
+                    return True
+            except (OSError, ConnectionError, ValueError):
+                pass
+            self.close()
+        return False
+
+    def set(self, client_id, activity):
+        """activity=None clears it. Returns an error string or None."""
+        with self.lock:
+            if not client_id:
+                return "no Discord application ID set"
+            try:
+                if self.sock is None or self.client_id != client_id:
+                    if not self._connect(client_id):
+                        return "Discord isn't running (or doesn't accept Rich Presence)"
+                resp = self._send(1, {"cmd": "SET_ACTIVITY", "nonce": str(uuid.uuid4()),
+                                      "args": {"pid": os.getpid(), "activity": activity}})
+                if resp.get("evt") == "ERROR":
+                    return (resp.get("data") or {}).get("message", "Discord refused the status")
+                return None
+            except (OSError, ConnectionError, ValueError) as e:
+                self.close()
+                return str(e)
+
+    def close(self):
+        if self.sock:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+        self.sock = None
+        self.client_id = None
 
 
 # --------------------------------------------------------------------------- #
@@ -160,6 +315,63 @@ class Controller:
         self.clients = []           # one queue per open UI window
         self.last_client_seen = time.monotonic()
         self.saw_status = False
+        self.last_game_host = None
+        try:
+            with open(LEARNED_FILE) as f:
+                self.learned = json.load(f)
+        except (OSError, ValueError):
+            self.learned = {}
+        self.discord = DiscordPresence()
+        self.game_cover = ""
+        threading.Thread(target=self._dcnow_watch, daemon=True).start()
+
+    def me_names(self):
+        return {(self.settings.get("username") or "").lower(), ("unnamed_" + self.id[:6]).lower()} - {""}
+
+    def _saw_lookup(self, host):
+        self.set_info("lookup", host)
+        if any(g in host.lower() for g in GENERIC_HOSTS):
+            return
+        self.last_game_host = host
+        game = game_for_host(host, self.learned)
+        if game:
+            if "Phantasy Star Online" in game:
+                self.game_cover = urllib.parse.urljoin(DCNOW_LIST, "/static/img/games/covers/US/PSO.jpg")
+            self.set_info("game", game)
+
+    def _dcnow_watch(self):
+        """While connected, ask Dreamcast Now what we're playing; remember which
+        server address that game used, so next time it's recognised instantly."""
+        while True:
+            time.sleep(30)
+            if self.state != "connected" or not self.settings.get("dcnow"):
+                continue
+            try:
+                me = next((u for u in dcnow_online_json()
+                           if u.get("username", "").lower() in self.me_names()), None)
+            except Exception:
+                continue
+            game = (me or {}).get("current_game_display")
+            if not game:
+                continue
+            if me.get("current_game"):
+                cover = urllib.parse.urljoin(DCNOW_LIST, "/static/img/games/covers/US/%s.jpg" % me["current_game"])
+                if cover != self.game_cover:
+                    self.game_cover = cover
+                    self.update_discord()
+            if not self.info.get("game"):
+                self.set_info("game", game)
+            host = self.last_game_host
+            if host and not game_for_host(host, self.learned):
+                host = host.lower().rstrip(".")
+                self.learned[host] = game
+                try:
+                    os.makedirs(CONFIG_DIR, exist_ok=True)
+                    with open(LEARNED_FILE, "w") as f:
+                        json.dump(self.learned, f, indent=2)
+                    self.add_log("(learned: %s = %s)\n" % (host, game))
+                except OSError:
+                    pass
 
     # ----- broadcasting -----
     def snapshot(self):
@@ -179,10 +391,33 @@ class Controller:
         self.state, self.detail = state, detail
         if state == "connected":
             self.connected_since = time.time()
+            threading.Thread(target=self._push_profile, daemon=True).start()
         elif state in ("listening", "stopped", "ended", "error"):
             self.connected_since = None
+            if self.info.get("game"):
+                self.info.pop("game", None)
+                self.emit({"type": "info", "key": "game", "value": ""})
+            self.last_game_host = None
+            self.game_cover = ""
         self.emit({"type": "state", "state": state, "detail": detail,
                    "connected_for": self._connected_for(), "running": self.running()})
+        if state in ("connected", "listening", "stopped", "ended", "error"):
+            self.update_discord()
+
+    def _push_profile(self):
+        """Dreamcast Now seems to keep a name only while that DreamPi is online, so
+        send the saved name/avatar again once the connection has been reported."""
+        name = (self.settings.get("username") or "").strip()
+        if not name or not self.settings.get("dcnow"):
+            return
+        time.sleep(45)
+        if self.state != "connected":
+            return
+        try:
+            dcnow_save_profile(self.id, name, self.settings.get("email") or "")
+            self.add_log("Dreamcast Now: your name '%s' is saved.\n" % name)
+        except Exception as e:
+            self.add_log("WARNING Dreamcast Now didn't take your name: %s\n" % e)
 
     def add_log(self, line):
         self.log.append(line)
@@ -192,6 +427,29 @@ class Controller:
     def set_info(self, key, value):
         self.info[key] = value
         self.emit({"type": "info", "key": key, "value": value})
+        if key == "game":
+            self.update_discord()
+
+    def update_discord(self):
+        """Show 'Playing <app name>' with the game and connection time on Discord."""
+        s = self.settings
+        if not s.get("discord"):
+            return
+        activity = None
+        if self.state == "connected":
+            game = self.info.get("game")
+            activity = {"details": game or "Online on Dreamcast",
+                        "state": "Dial-up via DreamPi for Linux",
+                        "timestamps": {"start": int(self.connected_since or time.time())},
+                        "assets": {"large_image": self.game_cover or "dreamcast",
+                                   "large_text": game or "Sega Dreamcast"}}
+
+        def work():
+            err = self.discord.set(s.get("discord_app_id", "").strip(), activity)
+            msg = ("Discord: " + err) if err else ("Discord: showing %s" % (activity["details"] if activity else "nothing"))
+            if msg != self.info.get("discord"):
+                self.set_info("discord", msg)
+        threading.Thread(target=work, daemon=True).start()
 
     def running(self):
         return self.proc is not None and self.proc.poll() is None
@@ -214,6 +472,11 @@ class Controller:
             args += ["--dial-tone", "recording"]
         if s["device"]:
             args += ["--device", s["device"]]
+        if s["vmu"]:
+            VMU_STORE.ensure()   # created as you, so the backend's files stay yours
+            args += ["--vmu-dir", VMU_STORE.path]
+        else:
+            args.append("--no-vmu")
         return args
 
     def start(self, password=None):
@@ -307,11 +570,15 @@ class Controller:
         elif key == "modem":
             self.set_info("modem", value)
         elif key == "dns":
-            self.set_info("lookup", value)
+            self._saw_lookup(value)
         elif key == "dcnow":
             self.set_info("dcnow", value)
         elif key == "fixes":
             self.set_info("fixes", "Active" if value == "on" else "Unavailable on this kernel")
+        elif key == "vmu_url":
+            self.set_info("vmu", value)
+        elif key == "vmu":
+            self.emit({"type": "vmu", "what": value})
 
     def update_settings(self, new):
         for k, v in new.items():
@@ -321,6 +588,13 @@ class Controller:
             save_settings(self.settings)
         except OSError:
             pass
+        if "discord" in new or "discord_app_id" in new:
+            if self.settings.get("discord"):
+                self.update_discord()
+            else:
+                threading.Thread(target=lambda: (self.discord.set(self.settings.get("discord_app_id", ""), None),
+                                                 self.discord.close()), daemon=True).start()
+                self.set_info("discord", "")
 
 
 # --------------------------------------------------------------------------- #
@@ -343,12 +617,14 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").split(":")[0]
         return secrets.compare_digest(tok, TOKEN) and host in ("127.0.0.1", "localhost")
 
-    def _send(self, code, body, ctype="application/json"):
+    def _send(self, code, body, ctype="application/json", download=None):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        if download:
+            self.send_header("Content-Disposition", 'attachment; filename="%s"' % download)
         self.end_headers()
         self.wfile.write(data)
 
@@ -368,11 +644,31 @@ class Handler(BaseHTTPRequestHandler):
                     with open(f, "rb") as fh:
                         return self._send(200, fh.read(), ctype)
             return self._send(404, {"error": "no logo"})
+        if path == "/api/sylverant":
+            try:
+                return self._send(200, sylverant_status())
+            except Exception as e:
+                return self._send(200, {"error": str(e)})
         if path == "/api/players":
             try:
                 return self._send(200, dcnow_players())
             except Exception as e:
                 return self._send(200, {"error": str(e)})
+        if path == "/api/vmu":
+            saves = VMU_STORE.entries()
+            return self._send(200, {"dir": VMU_STORE.path, "saves": saves,
+                                    "blocks": sum(e["blocks"] for e in saves)})
+        m = re.fullmatch(r"/vmu/icon/([A-Za-z0-9_\-]+)\.gif", path)
+        if m:
+            gif = VMU_STORE.icon(m.group(1))
+            return self._send(200, gif, "image/gif") if gif else self._send(404, {"error": "no icon"})
+        m = re.fullmatch(r"/vmu/file/([A-Za-z0-9_\-]+)\.(vms|vmi|dci)", path)
+        if m:
+            got = VMU_STORE.export(m.group(1), m.group(2))
+            if not got:
+                return self._send(404, {"error": "no such save"})
+            name, mime, data = got
+            return self._send(200, data, mime, download=name)
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
@@ -380,7 +676,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "forbidden"})
         path = urllib.parse.urlparse(self.path).path
         try:
-            body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 32 * 1024 * 1024:
+                return self._send(413, {"error": "too large"})
+            body = json.loads(self.rfile.read(length) or b"{}")
         except ValueError:
             body = {}
         if path == "/api/start":
@@ -392,6 +691,24 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             CTRL.update_settings(body)
             return self._send(200, {"settings": CTRL.settings})
+        if path == "/api/vmu/import":
+            files = []
+            for f in body.get("files") or []:
+                try:
+                    files.append((str(f["name"]), base64.b64decode(f["data"])))
+                except (KeyError, TypeError, ValueError):
+                    pass
+            added, errors = VMU_STORE.import_files(files)
+            return self._send(200, {"added": added, "errors": errors})
+        if path == "/api/vmu/delete":
+            return self._send(200, {"ok": VMU_STORE.delete(str(body.get("id", "")))})
+        if path == "/api/vmu/folder":
+            VMU_STORE.ensure()
+            opener = shutil.which("xdg-open")
+            if opener:
+                subprocess.Popen([opener, VMU_STORE.path], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            return self._send(200, {"ok": bool(opener), "dir": VMU_STORE.path})
         if path == "/api/profile":
             name = str(body.get("username", "")).strip()
             email = str(body.get("email", "")).strip()
@@ -469,6 +786,7 @@ def main():
         deadline = time.monotonic() + 25
         while CTRL.running() and time.monotonic() < deadline:
             time.sleep(0.3)
+    CTRL.discord.close()
     srv.shutdown()
 
 
@@ -505,7 +823,8 @@ header .sub{color:var(--muted);font-size:11.5px}
 .status{display:flex;gap:10px;align-items:stretch;flex:none}
 .lcd{flex:1;min-width:0;border-radius:9px;padding:8px 14px;position:relative;overflow:hidden;display:flex;align-items:center;gap:14px;
   background:linear-gradient(160deg,var(--lcd),var(--lcd2));color:var(--lcdink);
-  box-shadow:inset 0 2px 5px rgba(0,0,0,.35),inset 0 0 0 2px #7f977c;
+  box-shadow:inset 0 2px 5px rgba(0,0,0,.35),inset 0 0 0 2px var(--lcdedge,#7f977c);
+  transition:background .3s,color .3s;
   font-family:ui-monospace,"DejaVu Sans Mono","Liberation Mono",monospace}
 .lcd::after{content:"";position:absolute;inset:0;pointer-events:none;
   background:repeating-linear-gradient(0deg,rgba(0,0,0,.05) 0 1px,transparent 1px 3px),repeating-linear-gradient(90deg,rgba(0,0,0,.04) 0 1px,transparent 1px 3px)}
@@ -516,6 +835,11 @@ header .sub{color:var(--muted);font-size:11.5px}
 .lcd .ic{display:flex;gap:5px}
 .lcd .ic i{width:9px;height:9px;border-radius:2px;background:var(--lcdink);opacity:.18}
 .lcd .ic i.on{opacity:.85}
+/* status colours: gray = offline, blue = ready for the call, yellow = getting connected, green = connected, red = failed */
+.lcd[data-tone=off]{--lcd:#c9cbc9;--lcd2:#b1b3b1;--lcdink:#2a2c2a;--lcdedge:#8f918f}
+.lcd[data-tone=ready]{--lcd:#b4cde6;--lcd2:#93b4d6;--lcdink:#0f2a47;--lcdedge:#6688ad}
+.lcd[data-tone=busy]{--lcd:#ecd88f;--lcd2:#dcc266;--lcdink:#3a2e05;--lcdedge:#a8913f}
+.lcd[data-tone=err]{--lcd:#eaa9a6;--lcd2:#d98682;--lcdink:#4a1110;--lcdedge:#a85a57}
 .blink{animation:blink 1.1s steps(2,start) infinite}@keyframes blink{to{visibility:hidden}}
 .go{flex:none;align-self:center;min-width:96px;border:1px solid #cf5714;border-radius:10px;padding:9px 16px;cursor:pointer;
   font:inherit;font-weight:700;color:#fff;background:var(--orange);box-shadow:0 2px 0 #b44610}
@@ -541,6 +865,8 @@ header .sub{color:var(--muted);font-size:11.5px}
 .p .a{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .p .cv{margin-left:auto;width:28px;height:28px;border-radius:6px;object-fit:cover;flex:none}
 .empty{color:var(--muted);text-align:center;padding:40px 0}
+.syl{flex:none;margin-top:8px;padding-top:7px;border-top:1px dashed var(--edge);font-size:12px;color:var(--muted)}
+.syl b{color:var(--ink)}
 .btn{border:1px solid var(--edge);background:var(--plastic);color:var(--ink);border-radius:10px;padding:8px 14px;font:inherit;font-weight:650;cursor:pointer;box-shadow:0 1px 0 #fff inset}
 .btn:hover{background:#fff}.btn.pri{background:var(--orange);color:#fff;border-color:#cf5714;box-shadow:0 2px 0 #b44610}
 .btn.pri:hover{filter:brightness(1.05)} .btn:disabled{opacity:.55;cursor:default}
@@ -562,6 +888,109 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
 .modal{position:fixed;inset:0;background:rgba(40,35,25,.45);display:none;place-items:center;backdrop-filter:blur(2px)}
 .modal.on{display:grid}.modal .panel{width:min(420px,92vw)}
 @media (max-width:760px){.main,.sgrid{grid-template-columns:1fr}}
+/* VMU saves */
+.vbar{display:flex;gap:8px;align-items:center;flex:none;flex-wrap:wrap}
+.vbar .msg{margin-right:auto}
+.vhint{flex:none;font-size:12px;color:var(--muted);margin:8px 2px}
+.vhint b{color:var(--ink)} .vhint code{font:12px ui-monospace,monospace;background:var(--plastic);border:1px solid var(--edge);border-radius:6px;padding:1px 5px}
+.vgrid{flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;align-content:start;
+  border-radius:12px;padding:2px;outline:2px dashed transparent;outline-offset:-2px;transition:outline-color .15s}
+.vgrid.drop{outline-color:var(--orange);background:rgba(240,102,28,.06)}
+.sv{display:flex;gap:10px;background:#fff;border:1px solid var(--edge);border-radius:10px;padding:8px;min-width:0}
+.sv .ico{width:64px;height:64px;flex:none;border-radius:8px;background:var(--plastic);image-rendering:pixelated;object-fit:contain}
+.sv .bd{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
+.sv .t{font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sv .n{font:12px ui-monospace,monospace;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sv .m{font-size:12px;color:var(--muted)}
+.sv .tag{font-size:10px;font-weight:750;letter-spacing:.6px;border-radius:5px;padding:0 5px;margin-left:4px;background:var(--plastic);border:1px solid var(--edge);color:var(--muted)}
+.sv .tag.game{color:var(--blue)} .sv .tag.lock{color:var(--red)}
+.sv .acts{display:flex;gap:4px;margin-top:auto;padding-top:4px}
+.sv .acts button{border:1px solid var(--edge);background:var(--plastic);color:var(--ink);border-radius:7px;padding:2px 8px;font:inherit;font-size:11.5px;font-weight:650;cursor:pointer}
+.sv .acts button:hover{background:#fff} .sv .acts .del{margin-left:auto;color:var(--red)}
+body[data-theme=midnight] .sv{background:#1d212b} body[data-theme=midnight] .sv .acts button:hover{background:#262b37}
+body[data-theme=vmu] .sv{background:#a9c1a5;border-radius:4px} body[data-theme=vmu] .sv .ico{filter:grayscale(1) contrast(1.2) sepia(.4) hue-rotate(60deg)}
+body[data-theme=classic] .sv,body[data-theme=classic] .sv .acts button{border-radius:2px}
+body[data-theme=bios] .sv{background:rgba(255,255,255,.9)}
+/* ===================== themes ===================== */
+/* Classic: plain desktop-app look, like the first Tk version */
+body[data-theme=classic]{--plastic:#d9d9d9;--plastic2:#e4e4e4;--edge:#a3a3a3;--shadow:none;--ink:#111;--muted:#555;--orange:#e8641b;
+  background:#d9d9d9;font:12.5px/1.4 "DejaVu Sans","Noto Sans",Arial,sans-serif}
+body[data-theme=classic] .panel{border-radius:3px;background:#e4e4e4}
+body[data-theme=classic] .panel h2{text-transform:none;letter-spacing:0;font-size:13px;color:#111}
+body[data-theme=classic] .panel h2::before{display:none}
+body[data-theme=classic] .nav,body[data-theme=classic] .seg{border-radius:3px;padding:2px;box-shadow:none}
+body[data-theme=classic] .nav button,body[data-theme=classic] .seg button{border-radius:2px}
+body[data-theme=classic] .nav button.on,body[data-theme=classic] .seg button.on{background:#fff;box-shadow:inset 0 0 0 1px #a3a3a3}
+body[data-theme=classic] .lcd{background:#e4e4e4;box-shadow:none;border-radius:2px;color:#111;font-family:inherit;padding:4px 6px}
+body[data-theme=classic] .lcd::after{display:none}
+body[data-theme=classic] .lcd .st{text-transform:none;letter-spacing:0;font-size:17px}
+body[data-theme=classic] .lcd .ic i{border-radius:50%}
+body[data-theme=classic] .go,body[data-theme=classic] .btn{border-radius:3px;background:#ececec;color:#111;border:1px solid #8c8c8c;box-shadow:inset 1px 1px 0 #fff;font-weight:500}
+body[data-theme=classic] .go:hover,body[data-theme=classic] .btn:hover{background:#f6f6f6;filter:none}
+body[data-theme=classic] .btn.pri{background:#ececec;color:#111;border-color:#8c8c8c}
+body[data-theme=classic] .screen{border-radius:0;border:1px solid #777;background:#111;box-shadow:none}
+body[data-theme=classic] .p{border-radius:2px}
+body[data-theme=classic] .p .av,body[data-theme=classic] .p .cv{border-radius:2px}
+body[data-theme=classic] input[type=text],body[data-theme=classic] input[type=email],body[data-theme=classic] input[type=password],
+body[data-theme=classic] .idrow code{border-radius:2px}
+body[data-theme=classic] .sw span{border-radius:3px}body[data-theme=classic] .sw span::before{border-radius:2px}
+body[data-theme=classic] .sw input:checked+span{background:#3a75c4}
+
+/* System Menu: bright blue sky and white panels, like the console's menu screens */
+body[data-theme=bios]{--plastic:#eaf2fc;--plastic2:rgba(255,255,255,.82);--edge:#b9cfe9;--ink:#13315c;--muted:#5874a0;--orange:#f0661c;
+  --shadow:0 4px 16px rgba(20,60,120,.15);
+  background:radial-gradient(1200px 600px at 20% -10%,#ffffff,transparent 60%),linear-gradient(170deg,#3f7fd4 0%,#86b4ea 45%,#dcebfb 100%) fixed}
+body[data-theme=bios] .panel{backdrop-filter:blur(6px);border-radius:16px}
+body[data-theme=bios] header h1{color:#13315c}
+body[data-theme=bios] header .sub{color:#3d5f93}
+body[data-theme=bios] .lcd{background:linear-gradient(180deg,#ffffff,#dbe9fa);color:#13315c;box-shadow:inset 0 0 0 1px #b9cfe9,inset 0 -8px 16px rgba(60,120,200,.12);
+  font-family:inherit;border-radius:12px}
+body[data-theme=bios] .lcd::after{display:none}
+body[data-theme=bios] .lcd .st{letter-spacing:.5px;text-transform:none;font-size:19px}
+body[data-theme=bios] .lcd .ic i{background:#2f6fd0;border-radius:50%}
+body[data-theme=bios] .go{border-radius:999px}
+body[data-theme=bios] .screen{background:#0e2140;border-color:#1d3a66;color:#d6e6ff}
+body[data-theme=bios] .p{background:rgba(255,255,255,.9)}
+body[data-theme=bios] .sw input:checked+span{background:#2f6fd0}
+
+/* Midnight: dark, with an amber status display */
+body[data-theme=midnight]{--plastic:#1d212b;--plastic2:#161920;--edge:#2a2f3c;--ink:#e6e8ee;--muted:#8b92a3;--orange:#ff7a1a;
+  --shadow:0 1px 0 rgba(255,255,255,.03) inset;background:#0d0f14}
+body[data-theme=midnight] .lcd{background:#120d05;color:#ffb347;box-shadow:inset 0 0 0 1px #3a2a12,inset 0 0 18px rgba(255,140,0,.12);text-shadow:0 0 6px rgba(255,160,40,.45)}
+body[data-theme=midnight] .lcd::after{opacity:.5}
+body[data-theme=midnight] .lcd .ic i{background:#ffb347}
+body[data-theme=midnight] .go.stop{background:#262b37;color:#e6e8ee;border-color:#353b4a;box-shadow:0 2px 0 #11141a}
+body[data-theme=midnight] .p{background:#1d212b}
+body[data-theme=midnight] .seg button.on,body[data-theme=midnight] .nav button.on{background:#2a2f3c;color:#fff}
+body[data-theme=midnight] .btn:hover{background:#262b37}
+body[data-theme=midnight] .btn.pri{color:#1a0d00}
+body[data-theme=midnight] input[type=text],body[data-theme=midnight] input[type=email],body[data-theme=midnight] input[type=password]{background:#0d0f14;color:#e6e8ee}
+body[data-theme=midnight] .screen{background:#090b10;border-color:#1d212b;box-shadow:none}
+body[data-theme=midnight] .sw span{background:#3a4050}
+
+/* VMU: everything on the memory card's green LCD */
+body[data-theme=vmu]{--plastic:#9fb79b;--plastic2:#a9c1a5;--edge:#1e2b1f;--ink:#1e2b1f;--muted:#3f5540;--orange:#1e2b1f;--green:#1e2b1f;--red:#5a1d1d;
+  --shadow:none;background:#8fa78b;font:13px/1.4 ui-monospace,"DejaVu Sans Mono","Liberation Mono",monospace}
+body[data-theme=vmu] .panel{border-width:2px;border-radius:6px}
+body[data-theme=vmu] .panel h2::before{border-radius:1px}
+body[data-theme=vmu] .lcd{box-shadow:none;border:2px solid #1e2b1f;border-radius:4px}
+body[data-theme=vmu] .go,body[data-theme=vmu] .btn.pri{background:#1e2b1f;color:#a9c1a5;border-color:#1e2b1f;box-shadow:none;border-radius:4px}
+body[data-theme=vmu] .go.stop{background:#a9c1a5;color:#1e2b1f;border:2px solid #1e2b1f}
+body[data-theme=vmu] .btn{border-radius:4px;box-shadow:none}
+body[data-theme=vmu] .screen{background:#a9c1a5;color:#1e2b1f;border:2px solid #1e2b1f;box-shadow:none;border-radius:4px}
+body[data-theme=vmu] .screen .w,body[data-theme=vmu] .screen .e,body[data-theme=vmu] .screen .c,body[data-theme=vmu] .screen .g{color:#1e2b1f;font-weight:700}
+body[data-theme=vmu] .p{background:#a9c1a5;border-radius:4px}
+body[data-theme=vmu] .p .av,body[data-theme=vmu] .p .cv{filter:grayscale(1) contrast(1.2) sepia(.4) hue-rotate(60deg);border-radius:3px}
+body[data-theme=vmu] .seg button.on,body[data-theme=vmu] .nav button.on{background:#1e2b1f;color:#a9c1a5}
+body[data-theme=vmu] input[type=text],body[data-theme=vmu] input[type=email],body[data-theme=vmu] input[type=password]{background:#b6ccb2;border-radius:4px}
+body[data-theme=vmu] .sw span{background:#7f977c}body[data-theme=vmu] .sw input:checked+span{background:#1e2b1f}
+body[data-theme=vmu] .sw span::before{background:#b6ccb2}
+/* theme picker */
+.themes{display:flex;gap:8px;flex-wrap:wrap}
+.th{border:1px solid var(--edge);background:var(--plastic);color:var(--ink);border-radius:10px;padding:6px 10px 6px 6px;cursor:pointer;font:inherit;
+  display:flex;align-items:center;gap:8px}
+.th.on{outline:2px solid var(--orange);outline-offset:1px}
+.th i{width:30px;height:20px;border-radius:5px;display:block;border:1px solid rgba(0,0,0,.2)}
 </style></head>
 <body><div class="wrap">
 <header>
@@ -572,13 +1001,13 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
     <circle cx="37.4" cy="38.3" r="2.6" fill="#2f6fd0"/>
   </svg>
   <div><h1>Dream<span>Pi</span> for Linux</h1><div class="sub">Dreamcast dial-up from your PC</div></div>
-  <nav class="nav"><button class="on" data-v="home">Home</button><button data-v="settings">Settings</button></nav>
+  <nav class="nav"><button class="on" data-v="home">Home</button><button data-v="vmu">VMU</button><button data-v="sylverant">Sylverant</button><button data-v="settings">Settings</button></nav>
 </header>
 
 <section class="view on" id="v-home" style="gap:10px">
   <div class="panel" style="flex:none">
     <div class="status">
-      <div class="lcd">
+      <div class="lcd" id="lcd" data-tone="off">
         <div class="txt"><div class="st" id="state">Stopped</div><div class="dt" id="detail"></div></div>
         <div class="tm" id="timer"></div>
         <div class="ic"><i id="ic-modem" title="Modem"></i><i id="ic-call" title="Call"></i><i id="ic-net" title="Online"></i></div>
@@ -586,7 +1015,7 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
       <button class="go" id="go">Start</button>
     </div>
     <div class="info">
-      <span>Modem: <b id="i-modem">-</b></span><span>Last lookup: <b id="i-lookup">-</b></span>
+      <span>Playing: <b id="i-game">-</b></span><span>Modem: <b id="i-modem">-</b></span><span>Last lookup: <b id="i-lookup">-</b></span>
       <span>Dreamcast Now: <b id="i-dcnow">-</b></span><span>Game fixes: <b id="i-fixes">-</b></span>
     </div>
   </div>
@@ -601,12 +1030,40 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
         <div class="seg"><button class="on" data-l="online" id="seg-on">Online</button><button data-l="offline" id="seg-off">Offline</button></div>
       </h2>
       <div class="players" id="players"><div class="empty">Loading…</div></div>
+      <div class="syl" id="syl" title="Sylverant (PSO server) - includes players Dreamcast Now doesn't see"></div>
     </div>
   </div>
   </div>
 </section>
 
+<section class="view" id="v-vmu">
+  <div class="panel" style="flex:1;min-height:0;display:flex;flex-direction:column">
+    <h2>VMU saves</h2>
+    <div class="vbar">
+      <span class="msg" id="vsum">Loading…</span>
+      <button class="btn pri" id="vadd">Add saves…</button>
+      <button class="btn" id="vfolder">Open folder</button>
+      <input type="file" id="vfile" multiple accept=".vms,.vmi,.dci,.VMS,.VMI,.DCI" style="display:none">
+    </div>
+    <div class="vhint" id="vhint"></div>
+    <div class="vgrid" id="vgrid"></div>
+  </div>
+</section>
+
+<section class="view" id="v-sylverant" style="gap:8px">
+  <div class="flex" style="display:flex;gap:6px;align-items:center;flex:none">
+    <button class="btn" data-syl="https://sylverant.net/">Home</button>
+    <button class="btn" data-syl="https://account.sylverant.net/status">Server status</button>
+    <button class="btn" data-syl="https://sylverant.net/quest-list/">Quests</button>
+    <button class="btn" data-syl="https://sylverant.net/server-commands/">Commands</button>
+    <button class="btn" data-syl="https://account.sylverant.net/">Account</button>
+    <span class="msg" id="sylcount" style="margin-left:auto"></span>
+  </div>
+  <iframe id="sylframe" style="flex:1;min-height:0;width:100%;border:1px solid var(--edge);border-radius:12px;background:#fff" referrerpolicy="no-referrer"></iframe>
+</section>
+
 <section class="view" id="v-settings">
+  <div class="panel" style="flex:none;margin-bottom:10px"><h2>Look</h2><div class="themes" id="themes"></div></div>
   <div class="sgrid">
     <div class="panel">
       <h2>Dreamcast Now profile</h2>
@@ -622,6 +1079,9 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
     <div class="panel">
       <h2>Features</h2>
       <div id="toggles"></div>
+      <label class="f" for="discordid">Discord application ID <span style="font-weight:500">(for "Playing …" on Discord)</span></label>
+      <input type="text" id="discordid" placeholder="e.g. 1234567890123456789">
+      <div class="hint" id="discordmsg"></div>
       <label class="f" for="device">Modem device</label>
       <input type="text" id="device" placeholder="Auto-detect (e.g. /dev/ttyACM0)">
       <div class="hint">Changes apply the next time you press Start.</div>
@@ -646,8 +1106,8 @@ const STATES={
   stopped:["Stopped","Press Start, then connect from the Dreamcast."],
   starting:["Starting","Getting the modem ready…"],
   listening:["Ready","Connect from the Dreamcast now - any number works."],
-  answering:["Ringing","The Dreamcast is calling. Answering…"],
-  connected:["Online","Have fun!"],
+  answering:["Connecting","The Dreamcast is calling. Answering…"],
+  connected:["Connected","Have fun!"],
   ended:["Hung up","Resetting the modem…"],
   error:["Error","Check the log below."]
 };
@@ -658,6 +1118,8 @@ const TOGGLES=[
   ["port_forwarding","Port forwarding","For peer-to-peer games. Uses UPnP on your router if available."],
   ["pap","Ask for a login (PAP)","Try this if a game fails while logging in."],
   ["recorded_tone","DreamPi's recorded dial tone","Play DreamPi's recording instead of the standard 350 + 440 Hz tone."],
+  ["discord","Show on Discord","Show what you're playing as your Discord status while connected."],
+  ["vmu","VMU saves page","Back up and restore saves from the Dreamcast's web browser at vmu.local while connected."],
   ["verbose","Verbose log","Show every modem command and pppd's debug output here."]
 ];
 let S={settings:{},running:false,id:""}, since=null, me=new Set(), list="online", PL={online:[],offline:[]};
@@ -666,12 +1128,14 @@ function setState(st,detail,cf,running){
   const [label,hint]=STATES[st]||[st,""];
   $("state").textContent=label; $("state").classList.toggle("blink",st==="answering");
   $("detail").textContent=detail||hint;
+  $("lcd").dataset.tone={connected:"on",listening:"ready",starting:"busy",answering:"busy",error:"err"}[st]||"off";
   since=(cf!=null)?Date.now()-cf*1000:null; tick();
   $("ic-modem").classList.toggle("on",["listening","answering","connected","ended"].includes(st));
   $("ic-call").classList.toggle("on",["answering","connected"].includes(st));
   $("ic-net").classList.toggle("on",st==="connected");
+  S.state=st; showGame();
   S.running=running; $("go").classList.toggle("stop",running);
-  $("go").textContent=running?"Stop":"Start";
+  $("go").textContent=running?"Stop":"Start"; vmuHint();
 }
 function tick(){
   if(since==null){$("timer").textContent="";return}
@@ -679,7 +1143,10 @@ function tick(){
   $("timer").textContent=[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map((n,i)=>i?String(n).padStart(2,"0"):n).join(":");
 }
 setInterval(tick,1000);
-function setInfo(k,v){const el=$("i-"+k); if(el){el.textContent=v||"-"; el.title=v||""}}
+function setInfo(k,v){const el=$("i-"+k); if(el){el.textContent=v||"-"; el.title=v||""}
+  if(k==="discord") $("discordmsg").textContent=v||"";}
+function showGame(){ const g=(S.info||{}).game;
+  if(S.state==="connected"){ $("detail").textContent=g?("Playing "+g):"Have fun!"; $("state").textContent="Connected"; } }
 function addLog(line){
   const el=$("log"), atEnd=el.scrollTop+el.clientHeight>=el.scrollHeight-24, sp=document.createElement("span");
   sp.textContent=line;
@@ -688,15 +1155,30 @@ function addLog(line){
   el.appendChild(sp); while(el.childNodes.length>2000) el.removeChild(el.firstChild);
   if(atEnd) el.scrollTop=el.scrollHeight;
 }
+const THEMES=[
+  ["console","Console","linear-gradient(135deg,#f6f5f1 50%,#a9c1a5 50%)"],
+  ["classic","Classic","linear-gradient(135deg,#d9d9d9 50%,#111 50%)"],
+  ["bios","System Menu","linear-gradient(135deg,#3f7fd4 50%,#ffffff 50%)"],
+  ["midnight","Midnight","linear-gradient(135deg,#161920 50%,#ffb347 50%)"],
+  ["vmu","VMU","linear-gradient(135deg,#a9c1a5 50%,#1e2b1f 50%)"]
+];
+function applyTheme(t){document.body.dataset.theme=t||"console";
+  document.querySelectorAll(".th").forEach(b=>b.classList.toggle("on",b.dataset.t===document.body.dataset.theme))}
+function renderThemes(){
+  $("themes").innerHTML=THEMES.map(([k,n,sw])=>`<button class="th" data-t="${k}"><i style="background:${sw}"></i>${n}</button>`).join("");
+  document.querySelectorAll(".th").forEach(b=>b.onclick=()=>{applyTheme(b.dataset.t); S.settings.theme=b.dataset.t; api("/api/settings",{theme:b.dataset.t})});
+  applyTheme(S.settings.theme);
+}
 function renderSettings(){
-  const s=S.settings;
+  const s=S.settings; renderThemes();
   $("toggles").innerHTML=TOGGLES.map(([k,t,d])=>`<div class="tg"><div><div>${t}</div><div class="d">${d}</div></div>
     <label class="sw"><input type="checkbox" data-k="${k}" ${s[k]?"checked":""}><span></span></label></div>`).join("");
-  document.querySelectorAll("#toggles input").forEach(i=>i.onchange=()=>api("/api/settings",{[i.dataset.k]:i.checked}).then(r=>S.settings=r.settings));
-  $("device").value=s.device||""; $("user").value=s.username||""; $("email").value=s.email||"";
+  document.querySelectorAll("#toggles input").forEach(i=>i.onchange=()=>api("/api/settings",{[i.dataset.k]:i.checked}).then(r=>{S.settings=r.settings; vmuHint()}));
+  $("device").value=s.device||""; $("user").value=s.username||""; $("email").value=s.email||""; $("discordid").value=s.discord_app_id||"";
   me=new Set([(s.username||"").toLowerCase(),("unnamed_"+(S.id||"").slice(0,6))]);
 }
 $("device").onchange=()=>api("/api/settings",{device:$("device").value});
+$("discordid").onchange=()=>api("/api/settings",{discord_app_id:$("discordid").value.trim()}).then(r=>S.settings=r.settings);
 
 function connect(){
   const es=new EventSource("/events?t="+T);
@@ -705,13 +1187,14 @@ function connect(){
     if(m.type==="snapshot"){
       S=m; $("dcid").textContent=m.id; renderSettings(); renderPlayers();
       $("log").textContent=""; m.log.forEach(addLog);
-      ["modem","lookup","dcnow","fixes"].forEach(k=>setInfo(k,m.info[k]));
+      ["game","modem","lookup","dcnow","fixes","discord"].forEach(k=>setInfo(k,m.info[k])); vmuHint();
       setState(m.state,m.detail,m.connected_for,m.running);
     } else if(m.type==="state"){ setState(m.state,m.detail,m.connected_for,m.running); if(m.state==="connected") setTimeout(loadPlayers,20000) }
     else if(m.type==="log") addLog(m.line);
-    else if(m.type==="info") setInfo(m.key,m.value);
-    else if(m.type==="info_reset") ["modem","lookup","dcnow","fixes"].forEach(k=>setInfo(k,""));
+    else if(m.type==="info"){ setInfo(m.key,m.value); if(m.key==="vmu"){S.info=Object.assign(S.info||{},{vmu:m.value}); vmuHint();} if(m.key==="game"||m.key==="discord") S.info=Object.assign(S.info||{},{[m.key]:m.value}); showGame(); }
+    else if(m.type==="info_reset") ["game","modem","lookup","dcnow","fixes"].forEach(k=>setInfo(k,""));
     else if(m.type==="need_password") askPassword(m.reason);
+    else if(m.type==="vmu") loadVmu();
   };
   es.onerror=()=>{es.close(); setTimeout(connect,2000)};
 }
@@ -762,10 +1245,81 @@ document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{
   list=b.dataset.l; document.querySelectorAll(".seg button").forEach(x=>x.classList.toggle("on",x===b)); renderPlayers();
 });
 loadPlayers(); setInterval(loadPlayers,60000);
+async function loadSylverant(){
+  const r=await api("/api/sylverant").catch(e=>({error:String(e)})), el=$("syl");
+  if(r.error){el.textContent="Sylverant: status unavailable"; return}
+  const ships=r.ships.filter(x=>x[1]>0).map(x=>`${x[0]} ${x[1]}`).join(" · ");
+  el.innerHTML=`<b>Sylverant (PSO):</b> ${r.total} hunter${r.total===1?"":"s"} online${ships?" - "+ships:""}`;
+  $("sylcount").innerHTML=el.innerHTML;
+}
+loadSylverant(); setInterval(loadSylverant,60000);
+document.querySelectorAll("[data-syl]").forEach(b=>b.onclick=()=>{$("sylframe").src=b.dataset.syl});
+// ---- VMU saves ----
+let VS={saves:[],dir:""};
+function vmuHint(){
+  const url=S.running&&(S.info||{}).vmu, on=(S.settings||{}).vmu!==false;
+  $("vhint").innerHTML=!on?'The Dreamcast page is off (Settings → Features). You can still manage saves here.'
+    :url?`Dreamcast page is up: open <code>${url.replace(/[<>&]/g,"")}</code> in the Dreamcast's web browser to back up or restore saves.`
+    :'While the Dreamcast is connected, open <code>http://vmu.local</code> in its web browser to back up or restore saves. Or drop <b>.VMS</b>/<b>.VMI</b>/<b>.DCI</b> files here.';
+}
+async function loadVmu(){
+  const r=await api("/api/vmu").catch(e=>({error:String(e)}));
+  if(r.error){$("vsum").textContent="Couldn't read the saves folder"; return}
+  VS=r; renderVmu();
+}
+function renderVmu(){
+  const n=VS.saves.length;
+  $("vsum").textContent=n?`${n} save${n===1?"":"s"} · ${VS.blocks} blocks (a VMU holds 200)`:"No saves yet";
+  $("vsum").title=VS.dir;
+  const g=$("vgrid"); g.innerHTML="";
+  if(!n){g.innerHTML='<div class="empty" style="grid-column:1/-1">No saves yet. Upload one from the Dreamcast\'s browser, or drop save files here.</div>'; return}
+  VS.saves.forEach(s=>{
+    const d=document.createElement("div"); d.className="sv";
+    const img=document.createElement("img"); img.className="ico"; img.alt="";
+    if(s.frames) img.src=`/vmu/icon/${s.id}.gif?t=${T}&v=${s.mtime}`;
+    const bd=document.createElement("div"); bd.className="bd";
+    const t=document.createElement("div"); t.className="t"; t.textContent=s.long||s.short||s.vmu_name; t.title=t.textContent;
+    const nm=document.createElement("div"); nm.className="n"; nm.textContent=s.vmu_name;
+    const tag=document.createElement("span"); tag.className="tag"+(s.type==="game"?" game":""); tag.textContent=s.type.toUpperCase(); nm.append(tag);
+    if(s.protected){const l=document.createElement("span"); l.className="tag lock"; l.textContent="NO COPY"; l.title="Copy-protected: the game may refuse it on another VMU"; nm.append(l)}
+    const m=document.createElement("div"); m.className="m"; m.textContent=`${s.date} · ${s.blocks} block${s.blocks===1?"":"s"}`;
+    const a=document.createElement("div"); a.className="acts";
+    const b=(label,title,fn,cls)=>{const x=document.createElement("button"); x.textContent=label; x.title=title; if(cls) x.className=cls; x.onclick=fn; a.append(x)};
+    const dl=f=>{const l=document.createElement("a"); l.href=`/vmu/file/${s.id}.${f}?t=${T}`; l.download=""; document.body.append(l); l.click(); l.remove()};
+    b("DCI","Download as .DCI (DreamShell, emulators)",()=>dl("dci"));
+    b("VMS+VMI","Download the .VMS and .VMI pair",()=>{dl("vms"); setTimeout(()=>dl("vmi"),300)});
+    b("Delete","Delete from this PC",async()=>{ if(!confirm(`Delete ${s.vmu_name} (${t.textContent}) from this PC?`)) return;
+      await api("/api/vmu/delete",{id:s.id}); loadVmu(); },"del");
+    bd.append(t,nm,m,a); d.append(img,bd); g.append(d);
+  });
+}
+async function importFiles(list){
+  const files=await Promise.all([...list].map(f=>f.arrayBuffer().then(buf=>{
+    let bin=""; const u=new Uint8Array(buf); for(let i=0;i<u.length;i+=8192) bin+=String.fromCharCode.apply(null,u.subarray(i,i+8192));
+    return {name:f.name,data:btoa(bin)};})));
+  if(!files.length) return;
+  $("vsum").textContent="Adding…";
+  const r=await api("/api/vmu/import",{files}).catch(e=>({errors:[String(e)],added:[]}));
+  await loadVmu();
+  if(r.errors&&r.errors.length) alert((r.added.length?`Added ${r.added.length}. `:"")+"Couldn't add:\n"+r.errors.join("\n"));
+}
+$("vadd").onclick=()=>$("vfile").click();
+$("vfile").onchange=()=>{importFiles($("vfile").files); $("vfile").value=""};
+$("vfolder").onclick=()=>api("/api/vmu/folder",{}).then(r=>{if(!r.ok) alert("Saves folder: "+r.dir)});
+(()=>{const g=$("vgrid");
+  g.ondragover=e=>{e.preventDefault(); g.classList.add("drop")};
+  g.ondragleave=e=>{if(!g.contains(e.relatedTarget)) g.classList.remove("drop")};
+  g.ondrop=e=>{e.preventDefault(); g.classList.remove("drop"); importFiles(e.dataTransfer.files)};
+})();
+loadVmu();
+
 document.querySelectorAll(".nav button").forEach(t=>t.onclick=()=>{
   document.querySelectorAll(".nav button").forEach(x=>x.classList.toggle("on",x===t));
   document.querySelectorAll(".view").forEach(v=>v.classList.toggle("on",v.id==="v-"+t.dataset.v));
+  if(t.dataset.v==="sylverant" && !$("sylframe").src) $("sylframe").src="https://sylverant.net/";
+  if(t.dataset.v==="vmu") loadVmu();
 });
+if(location.hash.length>1){const b=document.querySelector(`.nav button[data-v="${location.hash.slice(1)}"]`); if(b) b.click();}
 </script>
 </body></html>
 """
