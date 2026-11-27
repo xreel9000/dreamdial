@@ -52,7 +52,10 @@ typedef struct {
     double  pow_long;
     int     s_run, rev_run;
     cplx    s_ref;
-    long    s_at, rev_at;                 /* T/2 index of S start / S-bar start */
+    long    s_at, rev_at;                 /* T/2 index of S start / S-bar start (first ones) */
+    int     det;                          /* continuous detector: 0 searching S, 1 in S */
+    int     n_s, n_rev;                   /* S starts / S -> S-bar transitions seen so far */
+    long    last_s_at, last_rev_at;
     /* alignment */
     long    st;                           /* T/2 index of PP symbol 0 */
     long    trn0;                         /* symbol index (rel. to st) of TRN symbol 0 */
@@ -84,9 +87,55 @@ typedef struct {
     int     ntrn, z;
     long    silence;                      /* samples of initial silence left */
     v34_scr scr;
-    int     stop;                         /* stop after the current Ja descriptor */
+    /* after Ja: a queue of commands (see p3a_cmd); empty queue = silence */
+    int     cmd_mode, ncmd;
+    int     cmd_kind[8];
+    long    cmd_left[8];
+    long    seg_k;
 } p3a_tx;
+enum { P3A_SILENCE = 0, P3A_S, P3A_SBAR, P3A_SCR };
+/* Queue nsym symbols of a signal (S lengths are rounded up to even). The first command ends Ja.
+ * flush: cut the running command short (at an even length) and drop queued ones. */
+void   p3a_cmd(p3a_tx *t, int kind, int nsym, int flush);
 void   p3a_tx_init(p3a_tx *t, double S, double fc, double amp, int ntrn, const dil_t *dil);
 double p3a_tx_sample(p3a_tx *t);
+
+/* ---------- PCM codewords (Table 1/V.90) ---------- */
+int ucode_linear(int u);     /* mu-law linear value on the 16-bit scale: 0, 8, 16 ... 32124 */
+/* Peak of a -9 dBm0 sine on that scale (0 dBm0 sine peak = 22656). INFO0d tx_pwr = 3 declares
+ * phase 2 at -9 dBm0, so PCM is scaled by amp / P3_NOM_PEAK to keep tones and PCM consistent. */
+#define P3_NOM_PEAK 8031.0
+
+/* ---------- Jd (Table 13/V.90) ---------- */
+#define JD_BITS 72
+#define JD_NRATES 22         /* 28000 + i * 8000/6 bit/s, i = 0..21 (56000) */
+typedef struct { uint32_t rates; int cp16, reneg16, lookahead; } jd_t;
+int jd_pack(const jd_t *v, uint8_t *bits);              /* 72 */
+int jd_parse(const uint8_t *bits, int avail, jd_t *v);  /* 72 ok, 0 need more, -1 invalid */
+
+/* ---------- digital-modem phase 3: receiver + PCM transmitter (9.3.1) ---------- */
+enum { P3D_RX = 0, P3D_WAIT, P3D_SD, P3D_SDBAR, P3D_TRN1D, P3D_JD, P3D_JDP, P3D_DIL, P3D_DONE, P3D_FAILED };
+#define P3D_JA_WAIT 400      /* 50 ms after Ja is decoded (<= 500 ms allowed) */
+#define P3D_TRN1D_LEN 2040       /* >= 2040T, multiple of 6 */
+
+typedef struct {
+    p3rx    rx;
+    int     state;
+    long    n, t_state, k;   /* 8 kHz sample = PCM symbol counter; k = symbols in this state */
+    int     uinfo;
+    double  scale;
+    long    rtd;
+    v34_scr scr;
+    int     sign;            /* differential encoder: last transmitted sign (1 = positive) */
+    jd_t    jd;
+    uint8_t jd_bits[JD_BITS];
+    int     jd_pos, jd_sent;
+    long    trn1d_at;
+    int     s_base, rev_base, stop;
+    int     seg, seg_pos, seg_len, dil_reps;
+    long    dil_syms;
+} p3d;
+void p3d_init(p3d *d, double S, double fc, int uinfo, long rtd, double amp);
+void p3d_run(p3d *d, const double *rx, double *tx, int n);
 
 #endif

@@ -85,6 +85,9 @@ def _load():
     lib.sv_p2_set_uinfo.argtypes = [C.c_void_p, C.c_int]
     lib.sv_sess_p2.restype = C.c_void_p
     lib.sv_sess_p2.argtypes = [C.c_void_p]
+    lib.sv_sess_p3.restype = C.c_void_p
+    lib.sv_sess_p3.argtypes = [C.c_void_p]
+    lib.sv_sess_p3cfg.argtypes = [C.c_void_p, dp]
     lib.sv_info1av_pack.argtypes = [ip, bp]
     lib.sv_info1av_unpack.argtypes = [bp, ip]
     lib.sv_dil_pack.argtypes = [ip, bp, bp, bp]
@@ -97,6 +100,16 @@ def _load():
     lib.sv_p3a_new.restype = C.c_void_p
     lib.sv_p3a_new.argtypes = [C.c_double, C.c_double, C.c_double, C.c_int, ip, bp, bp]
     lib.sv_p3a_run.argtypes = [C.c_void_p, dp, C.c_int]
+    lib.sv_ucode_linear.argtypes = [C.c_int]
+    lib.sv_jd_pack.argtypes = [ip, bp]
+    lib.sv_jd_parse.argtypes = [bp, C.c_int, ip]
+    lib.sv_p3d_new.restype = C.c_void_p
+    lib.sv_p3d_new.argtypes = [C.c_double, C.c_double, C.c_int, C.c_long, C.c_double]
+    lib.sv_p3d_run.argtypes = [C.c_void_p, dp, dp, C.c_int]
+    lib.sv_p3d_info.argtypes = [C.c_void_p, lp, dp]
+    lib.sv_p3d_rx.restype = C.c_void_p
+    lib.sv_p3d_rx.argtypes = [C.c_void_p]
+    lib.sv_p3a_cmd.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_int]
     lib.sv_probe_tx_new.restype = C.c_void_p
     lib.sv_probe_tx_new.argtypes = [C.c_double]
     lib.sv_probe_tx_run.argtypes = [C.c_void_p, dp, C.c_int, bp]
@@ -588,7 +601,7 @@ class Session:
         out = (C.c_long * 7)()
         lib.sv_sess_info(self.h, out)
         d = dict(zip(["stage", "role", "v90", "status", "rtd", "p2_start", "recoveries"], list(out)))
-        d["ranged"] = d["stage"] == 1 and d["rtd"] >= 0 and d["status"] in (P2_RANGED, P2_DONE)
+        d["ranged"] = d["stage"] in (1, 3) and d["rtd"] >= 0 and d["status"] in (P2_RANGED, P2_DONE)
         return d
 
     def p2_info(self):
@@ -600,6 +613,18 @@ class Session:
 
     def probe(self):
         return ProbeRx.view(lib.sv_p2_probe_rx(lib.sv_sess_p2(self.h))).analyse()
+
+    def p3(self):
+        """Phase 3 (digital side) view: P3D-like object sharing the session's memory."""
+        v = P3D.__new__(P3D)
+        v.h = lib.sv_sess_p3(self.h)
+        v.rx = P3Rx.view(lib.sv_p3d_rx(v.h))
+        return v
+
+    def p3_config(self):
+        d = np.zeros(4)
+        lib.sv_sess_p3cfg(self.h, _ptr(d))
+        return dict(S=d[0], fc=d[1], uinfo=int(d[2]), start=int(d[3]))
 
     def __del__(self):
         lib.sv_free(self.h)
@@ -707,6 +732,12 @@ class P3Rx:
     def __init__(self, S=3200.0, fc=SYM_CARRIER_3200_LO, min_pow=1e4):
         self.h = lib.sv_p3rx_new(S, fc, min_pow)
 
+    @classmethod
+    def view(cls, handle):
+        r = cls.__new__(cls)
+        r.h = handle
+        return r
+
     def process(self, rx):
         rx = np.ascontiguousarray(rx, dtype=np.float64)
         lib.sv_p3rx_run(self.h, _ptr(rx), len(rx))
@@ -727,7 +758,8 @@ class P3Rx:
 
 
 class P3ATx:
-    """Analogue-modem phase 3 transmitter (simulation): silence, S, S-bar, PP, TRN, then Ja forever."""
+    """Analogue-modem phase 3 transmitter (simulation): silence, S, S-bar, PP, TRN, then Ja until the
+    first cmd(); then the queued commands (S, S-bar, SCR, silence), silence when the queue is empty."""
     def __init__(self, dil, S=3200.0, fc=SYM_CARRIER_3200_LO, amp=3000.0, ntrn=1024):
         p, sp, tp = _dil_args(dil)
         self.h = lib.sv_p3a_new(S, fc, amp, ntrn, p, sp, tp)
@@ -736,3 +768,49 @@ class P3ATx:
         out = np.zeros(len(rx))
         lib.sv_p3a_run(self.h, _ptr(out), len(rx))
         return out
+
+    def cmd(self, kind, nsym, flush=False):
+        lib.sv_p3a_cmd(self.h, kind, nsym, int(flush))
+
+
+P3A_SILENCE, P3A_S, P3A_SBAR, P3A_SCR = range(4)
+P3D_STATES = ["rx", "wait", "Sd", "Sd-bar", "TRN1d", "Jd", "Jd'", "DIL", "DONE", "FAILED"]
+JD_RATES = [28000 + i * 8000 / 6 for i in range(22)]
+
+
+def ucode_linear(u):
+    return lib.sv_ucode_linear(int(u))
+
+
+def jd_pack(rates=(1 << 22) - 1, cp16=0, reneg16=0, lookahead=1):
+    buf = _bits_buf(72)
+    lib.sv_jd_pack((C.c_int * 4)(rates, cp16, reneg16, lookahead), buf)
+    return np.frombuffer(buf, dtype=np.uint8).copy()
+
+
+def jd_parse(bits):
+    b = np.ascontiguousarray(bits, dtype=np.uint8)
+    p = (C.c_int * 4)()
+    r = lib.sv_jd_parse(b.ctypes.data_as(C.POINTER(C.c_uint8)), len(b), p)
+    return r, (dict(rates=p[0], cp16=p[1], reneg16=p[2], lookahead=p[3]) if r > 0 else None)
+
+
+class P3D:
+    """Digital-modem phase 3: receives S..Ja, then sends Sd, Sd-bar, TRN1d, Jd, Jd', DIL (PCM)."""
+    def __init__(self, uinfo, S=3200.0, fc=SYM_CARRIER_3200_LO, rtd=0, amp=4000.0):
+        self.h = lib.sv_p3d_new(S, fc, uinfo, rtd, amp)
+        self.rx = P3Rx.view(lib.sv_p3d_rx(self.h))
+
+    def process(self, rx):
+        rx = np.ascontiguousarray(rx, dtype=np.float64)
+        out = np.zeros(len(rx))
+        lib.sv_p3d_run(self.h, _ptr(rx), _ptr(out), len(rx))
+        return out
+
+    def info(self):
+        out = (C.c_long * 9)(); d = np.zeros(1)
+        lib.sv_p3d_info(self.h, out, _ptr(d))
+        keys = ["state", "n_s", "n_rev", "jd_sent", "dil_reps", "dil_syms", "rx_state", "dil_count", "trn1d_at"]
+        r = dict(zip(keys, list(out)))
+        r["scale"] = d[0]
+        return r

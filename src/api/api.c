@@ -232,6 +232,7 @@ void sv_info0d_unpack(const uint8_t *bits, int *p)
 
 /* ---- Phase 2 ranging ---- */
 #include "modem/phase2.h"
+#include "modem/phase3.h"
 static void d0_from_params(info0d_t *d, const int *p)
 {
     memset(d, 0, sizeof *d);
@@ -274,11 +275,30 @@ void sv_p2_set_uinfo(void *h, int u) { ((phase2 *)h)->uinfo = u; }
  * server = V.8 answerer. Phase 2 role: V.90 negotiated -> server is the digital modem (call role,
  * INFO0d), client the analogue modem (answer role). V.34 -> roles follow the V.8 call direction. */
 typedef struct {
-    int server, stage; /* 0 = V.8, 1 = phase 2, 2 = V.8 failed */
+    int server, stage; /* 0 = V.8, 1 = phase 2, 2 = V.8 failed, 3 = phase 3 (digital side) */
     v8_answer a; v8_call c;
     phase2 p2; info0_t i0; info0d_t d0; double amp;
-    long n, p2_start;
+    long n, p2_start, p3_start;
+    p3d p3;
+    double p3_S, p3_fc; int p3_uinfo;
 } sv_sess;
+
+/* After phase 2 as the V.90 digital modem with INFO1a mode 6: phase 3 at the upstream symbol rate the
+ * analogue modem chose, on the carrier our INFO1d gave for that rate. */
+static int start_phase3(sv_sess *s)
+{
+    phase2 *p = &s->p2;
+    if (!(p->role == P2_CALL && p->v90 && p->status == P2_DONE && p->peer1_n == INFO1A_BITS)) return 0;
+    if (info1a_mode(p->peer1_bits) != INFO1A_V90_CODE) return 0;
+    info1av_t a; info1av_unpack(&a, p->peer1_bits);
+    info1c_t d; info1c_unpack(&d, p->info1_bits);
+    int sr = a.sr_a2c >= 3 && a.sr_a2c <= 5 ? a.sr_a2c : 4;
+    s->p3_S = probe_sym_rate[sr];
+    s->p3_fc = probe_carrier[sr][d.r[sr].hi_carrier ? PROBE_HI : PROBE_LO];
+    s->p3_uinfo = a.uinfo;
+    p3d_init(&s->p3, s->p3_S, s->p3_fc, a.uinfo, p->rtd, s->amp);
+    return 1;
+}
 void *sv_sess_new(int server, const int *menu, const int *info0p, const int *d0p, double amp, long te)
 {
     sv_sess *s = calloc(1, sizeof *s); v8_menu m; menu_from_params(&m, menu);
@@ -306,6 +326,9 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
             }
         } else if (s->stage == 1) {
             phase2_run(&s->p2, rx + i, tx + i, 1);
+            if (s->p2.status == P2_DONE && start_phase3(s)) { s->stage = 3; s->p3_start = s->n + 1; }
+        } else if (s->stage == 3) {
+            p3d_run(&s->p3, rx + i, tx + i, 1);
         } else {
             tx[i] = 0.0;
         }
@@ -320,6 +343,13 @@ void sv_sess_info(void *h, long *out)
 }
 
 void *sv_sess_p2(void *h) { return &((sv_sess *)h)->p2; }
+void *sv_sess_p3(void *h) { return &((sv_sess *)h)->p3; }
+/* [S, fc, uinfo, p3_start] */
+void sv_sess_p3cfg(void *h, double *out)
+{
+    sv_sess *s = h;
+    out[0] = s->p3_S; out[1] = s->p3_fc; out[2] = s->p3_uinfo; out[3] = (double)s->p3_start;
+}
 
 /* V.8 answerer debug view of a session: [state, status, frames seen, identical, last_n, sel_pcm,
  * sel_item, v21 carrier] + up to 16 octets of the last received sequence. */
@@ -419,3 +449,24 @@ void *sv_p3a_new(double S, double fc, double amp, int ntrn, const int *p, const 
     p3a_tx *t = malloc(sizeof *t); p3a_tx_init(t, S, fc, amp, ntrn, &d); return t;
 }
 void sv_p3a_run(void *h, double *out, int n) { for (int i = 0; i < n; i++) out[i] = p3a_tx_sample(h); }
+int sv_ucode_linear(int u) { return ucode_linear(u); }
+/* jd: [rates, cp16, reneg16, lookahead] */
+int sv_jd_pack(const int *p, uint8_t *bits) { jd_t v = { (uint32_t)p[0], p[1], p[2], p[3] }; return jd_pack(&v, bits); }
+int sv_jd_parse(const uint8_t *bits, int avail, int *p)
+{
+    jd_t v; int r = jd_parse(bits, avail, &v);
+    if (r > 0) { p[0] = (int)v.rates; p[1] = v.cp16; p[2] = v.reneg16; p[3] = v.lookahead; }
+    return r;
+}
+void *sv_p3d_new(double S, double fc, int uinfo, long rtd, double amp) { p3d *d = malloc(sizeof *d); p3d_init(d, S, fc, uinfo, rtd, amp); return d; }
+void sv_p3d_run(void *h, const double *rx, double *tx, int n) { p3d_run(h, rx, tx, n); }
+/* out: [state, n_s, n_rev, jd_sent, dil_reps, dil_syms, rx state, dil_count, trn1d_at] ; d: scale */
+void sv_p3d_info(void *h, long *out, double *d)
+{
+    p3d *p = h;
+    out[0] = p->state; out[1] = p->rx.n_s; out[2] = p->rx.n_rev; out[3] = p->jd_sent; out[4] = p->dil_reps;
+    out[5] = p->dil_syms; out[6] = p->rx.state; out[7] = p->rx.dil_count; out[8] = p->trn1d_at;
+    d[0] = p->scale;
+}
+void *sv_p3d_rx(void *h) { return &((p3d *)h)->rx; }
+void sv_p3a_cmd(void *h, int kind, int nsym, int flush) { p3a_cmd(h, kind, nsym, flush); }

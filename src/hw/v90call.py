@@ -19,8 +19,8 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "src"))
-from sim.native import (P2_RANGED, PROBE_FREQ, SYM_RATES, Session, info1av_unpack,  # noqa: E402,F401
-                        info1c_unpack, items, menu, lib)
+from sim.native import (P2_RANGED, P3D_STATES, P3RX_STATES, PROBE_FREQ, SYM_RATES,  # noqa: E402,F401
+                        Session, info1av_unpack, info1c_unpack, items, menu, lib)
 lib.sv_sess_v8dbg.argtypes = [C.c_void_p, C.POINTER(C.c_long), C.POINTER(C.c_uint8)]
 
 ap = argparse.ArgumentParser()
@@ -84,6 +84,26 @@ def log_phase2_result(sess):
         log(f"  INFO1a received: mode {a['mode']} ({'V.90' if a['mode'] == 6 else 'V.34'}), "
             f"upstream symbol rate {SYM_RATES[a['sr_a2c']] if a['sr_a2c'] < 6 else a['sr_a2c']}, "
             f"UINFO {a['uinfo']}, MD length {a['md_len']}, freq offset {a['freq_offset']}")
+
+
+def log_phase3(sess, last):
+    """Log phase 3 progress; returns the new (state, rx state) key."""
+    p3 = sess.p3()
+    i = p3.info()
+    key = (i["state"], i["rx_state"], i["n_s"], i["n_rev"])
+    if key != last:
+        r = p3.rx.info()
+        log(f"SoftV90: phase 3 | tx {P3D_STATES[i['state']]}, rx {P3RX_STATES[r['state']]}, "
+            f"S seen {i['n_s']}, S->S-bar {i['n_rev']}, rx SNR {r['snr']:.1f} dB (PP {r['pp_snr']:.1f}), "
+            f"Jd sent {i['jd_sent']}, DIL reps {i['dil_reps']}")
+        if last is None:
+            c = sess.p3_config()
+            log(f"  phase 3 config: upstream {c['S']:.0f} baud, carrier {c['fc']:.1f} Hz, UINFO {c['uinfo']}")
+        if r["dil_count"] and (last is None or last[1] < 6 <= key[1]):
+            d = p3.rx.dil()
+            log(f"  Ja / DIL request: N={d['n']} LSP={d['lsp']} LTP={d['ltp']} H={d['h']} REF={d['ref']}")
+            log(f"  Ucodes: {d['ucode']}")
+    return key
 
 
 def log(msg):
@@ -362,6 +382,7 @@ def main():
     caller.start()
 
     sess, rx_all, tx_all, last, n, answer_n, done_at, dk = None, [], [], None, 0, None, None, None
+    p2_logged, p3key = False, None
     limit = (ARGS.wait if not lenovo else 0) + ARGS.secs
     while n < limit * FS:
         raw = am.read()
@@ -384,12 +405,12 @@ def main():
             log(f"{ARGS.secs:.0f} s call limit reached"); break
         if sess:
             i = sess.info()
-            p2s = sess.p2_info()["state"] if i["stage"] == 1 else -1
+            p2s = sess.p2_info()["state"] if i["stage"] in (1, 3) else -1
             key = (i["stage"], i["v90"], i["status"], i["role"], p2s)
             if key != last:
-                stage = {0: "V.8", 1: "phase 2", 2: "V.8 failed / no common mode"}[i["stage"]]
+                stage = {0: "V.8", 1: "phase 2", 2: "V.8 failed / no common mode", 3: "phase 2 done -> phase 3"}[i["stage"]]
                 extra = ""
-                if i["stage"] >= 1:
+                if i["stage"] in (1, 3):
                     extra = (f" | {'V.90 (PCM)' if i['v90'] else 'V.34'} negotiated, role "
                              f"{'call/digital' if i['role'] == 0 else 'answer'}, p2 status "
                              f"{P2_STATUS[i['status']]}, rtd {i['rtd']} samples, "
@@ -402,7 +423,13 @@ def main():
                 dk = dkey
                 log(f"  V.8 rx: {V8_STATES.get(d['state'], d['state'])}, V.21 carrier {'ON' if d['carrier'] else 'off'}, "
                     f"sequences {d['frames']}, identical {d['identical']}, last [{d['last']}]")
-            if done_at is None and (i["stage"] == 2 or i["status"] in (2, 3)):
+            if i["stage"] == 3 and not p2_logged:
+                log_phase2_result(sess)
+                p2_logged = True
+            if i["stage"] == 3:
+                p3key = log_phase3(sess, p3key)
+            p3_end = i["stage"] == 3 and sess.p3().info()["state"] >= 8      # DONE / FAILED
+            if done_at is None and (i["stage"] == 2 or (i["stage"] == 1 and i["status"] in (2, 3)) or p3_end):
                 done_at = n
                 if i["stage"] == 1:
                     log_phase2_result(sess)

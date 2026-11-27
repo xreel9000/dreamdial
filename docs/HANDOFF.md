@@ -173,12 +173,33 @@ exist. DreamPi source cloned to `reference/dreampi/` (not yet read).
   3000 / 3200 / 3429 baud. Tests: tests/test_phase3.py (15; 180 total).
 - Prototype scripts were in /tmp/p3 (temporary).
 
+## Phase 3 transmit side + Session wiring (done 2026-11-27, simulation + replay)
+- phase3.c: `ucode_linear` (Table 1 mu-law linear, 16-bit scale), `jd_pack/jd_parse` (Table 13; same
+  framing/CRC as the DIL descriptor, all 22 rates enabled, lookahead 1, 4-point CP/E/SCR), and `p3d`, the
+  digital modem's phase 3 (9.3.1): p3rx until Ja is decoded, 50 ms, Sd 384T {+W,+0,+W,-W,-0,-W} with
+  W = Ucode UINFO+16, Sd-bar 48T, TRN1d 2040T (+-UINFO, signs = GPC-scrambled ones), Jd repeated until
+  the analogue modem's S (then finish the frame), Jd' (12 zeros), DIL (8.4.1: segments of (H[chord]+1)*6
+  symbols, SP/TP patterns restarted per segment, REF per chord) repeated until the 2nd S->S-bar after
+  TRN1d, ending on a segment boundary. Jd / Jd' bits are GPC-scrambled and differentially encoded into the
+  sign. Timeouts: no S 5100 ms + RTD after TRN1d -> FAILED; DIL > 6 s -> FAILED.
+- PCM level: scale = amp / 8031 (8031 = peak of a -9 dBm0 sine on the mu-law linear scale; INFO0d
+  tx_pwr 3 declares phase 2 at -9 dBm0), so tones and PCM keep the network's relationship.
+  With amp 4000: TRN1d (Ucode 93) +-3696, Sd W +-7456, DIL Ucode 118 +-11400 (0.35 FS) before --gain.
+- p3rx's S / S-bar detector now runs continuously (n_s, n_rev counters).
+- Session: stage 3 = phase 3 after phase 2 DONE with INFO1a mode 6; symbol rate from INFO1a, carrier
+  from our INFO1d for that rate, UINFO from INFO1a.
+- v90call.py logs phase 3 (states, rx SNR, DIL request) and runs until phase 3 DONE/FAILED (+3 s).
+- tests/p3sim.py: simulated analogue modem (C transmitter + Python PCM decoder that stops Ja on Sd-bar,
+  answers Jd with S, Jd' with S-bar, and ends DIL with S + S-bar after checking it sample for sample).
+- Replay of recordings/7 through the Session: Ja decoded at 19.66 s, Sd starts at 19.705 s (the
+  Dreamcast's Ja began ~19.42 s; it retrains 1.5 s after starting Ja). 23 phase 3 tests, 188 total.
+
 ## Next steps
-1. Phase 3 transmit side (digital modem, V.90 8.4 / 9.3.1.3-6): PCM transmitter for Sd (384T), Sd-bar (48T),
-   TRN1d (>= 2040T), Jd, then the DIL itself (8.4.1: segments of the requested Ucodes with SP/TP sign and
-   training patterns, H/REF), and Jd' / the analogue modem's S detection to end it. "T" here is the
-   8000 Hz PCM symbol. Needs the mu-law Ucode table (V.90 Table 1/2) and the digital modem's framing.
-2. Wire p3rx + the transmitter into the Session after phase 2 DONE (receiver starts right after INFO1a;
-   reply within 500 ms of Ja, the Dreamcast retrains 1.5 s after starting Ja), then live test.
+1. Live test (`sudo python3 src/hw/v90call.py`). Watch: does the Dreamcast stop Ja after our Sd-bar, does
+   it send S after Jd (our CRC/format guess for Jd), its S -> S-bar after Jd', DIL length/end. Unknown:
+   PCM through the Apple TX path (HF boost/clipping seen at 0.6 FS; DIL peaks ~0.35 FS at --gain 1),
+   S detection over our own PCM echo. After DIL the Dreamcast expects phase 4 (Ri), not implemented yet,
+   so it will retrain or hang up there.
+2. Phase 4 (9.4: Ri, TRN2d, CP from the analogue modem with the chosen constellations/rates, MP...).
 3. Phase 4, then data mode (V.90 PCM downstream encoder, V.34 upstream decoder with trellis), then PPP.
 4. Hardware (optional, any time): parallel constant-current inducer / battery supply to lower hum.

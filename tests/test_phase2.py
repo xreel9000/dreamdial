@@ -182,7 +182,7 @@ def test_session_v90(name):
     srv, cli = Session(True, V90_SERVER), Session(False, V90_CLIENT)
     res = run_duplex(srv, cli, cfg_with(name, 160), 8000 * 9)
     s, c = srv.info(), cli.info()
-    assert s["stage"] == 1 and c["stage"] == 1
+    assert s["stage"] in (1, 3) and c["stage"] == 1      # server goes on to phase 3 after phase 2
     assert s["v90"] == 1 and c["v90"] == 1
     assert s["role"] == P2_CALL and c["role"] == P2_ANSWER  # server = digital modem = call role
     assert s["ranged"] and c["ranged"]
@@ -269,8 +269,14 @@ def test_session_v90_completes_phase2():
     s, c = Session(True, V90_SERVER), Session(False, V90_CLIENT)
     run_duplex(s, c, cfg_with("pstn_good", 100), 8000 * 10)
     assert s.info()["status"] == P2_DONE and c.info()["status"] == P2_DONE
-    assert info1av_unpack(s.p2_bits(2))["mode"] == 6
+    i1a = info1av_unpack(s.p2_bits(2))
+    assert i1a["mode"] == 6
     assert s.probe()["ok"]
+    # phase 3 starts with the analogue modem's choice: upstream symbol rate and UINFO
+    assert s.info()["stage"] == 3
+    cfg = s.p3_config()
+    assert abs(cfg["S"] - [0, 0, 0, 3000, 3200, 8000 * 3 / 7][i1a["sr_a2c"]]) < 1e-6
+    assert cfg["uinfo"] == i1a["uinfo"] == 100
 
 
 REC6 = Path(__file__).resolve().parents[1] / "recordings/6-dreamcast-v90-negotiated-phase2"
