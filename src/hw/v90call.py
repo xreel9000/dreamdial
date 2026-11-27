@@ -19,14 +19,17 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "src"))
-from sim.native import (P2_RANGED, P3D_STATES, P3RX_STATES, PROBE_FREQ, SYM_RATES,  # noqa: E402,F401
+from sim.native import (P2_RANGED, P3D_STATES, P3RX_STATES, P4D_STATES, PROBE_FREQ, SYM_RATES,  # noqa: E402,F401
                         Session, info1av_unpack, info1c_unpack, items, menu, lib)
 lib.sv_sess_v8dbg.argtypes = [C.c_void_p, C.POINTER(C.c_long), C.POINTER(C.c_uint8)]
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--caller", choices=("dreamcast", "lenovo"), default="dreamcast")
 ap.add_argument("--tty", default="/dev/ttyACM0", help="Lenovo serial port (--caller lenovo)")
-ap.add_argument("--secs", type=float, default=30.0, help="max seconds of call after answering starts")
+ap.add_argument("--secs", type=float, default=60.0, help="max seconds of call after answering starts")
+ap.add_argument("--data-secs", type=float, default=20.0, help="seconds to stay on line once data mode is reached")
+ap.add_argument("--up-max", type=int, default=12,
+                help="max upstream rate offered in MP, in units of 2400 bit/s (12 = 28 800)")
 ap.add_argument("--wait", type=float, default=180.0, help="dreamcast: max seconds to wait for off-hook + dialing")
 ap.add_argument("--answer-at", type=float, default=2.0, help="lenovo: seconds after dialing to start answering")
 ap.add_argument("--answer-delay", type=float, default=0.5,
@@ -103,6 +106,39 @@ def log_phase3(sess, last):
             d = p3.rx.dil()
             log(f"  Ja / DIL request: N={d['n']} LSP={d['lsp']} LTP={d['ltp']} H={d['h']} REF={d['ref']}")
             log(f"  Ucodes: {d['ucode']}")
+    return key
+
+
+def fmt_cp(c):
+    rate = (c["drn"] + (20 if c["is_cp"] else 8)) * 8000 / 6
+    shp = f"Sr {c['sr']} ld {c['ld']} a1 {c['a1'] / 64:+.3f} a2 {c['a2'] / 64:+.3f} b1 {c['b1'] / 64:+.3f} b2 {c['b2'] / 64:+.3f}"
+    consts = "; ".join(f"#{k}: {len(u)} pts {u[0]}..{u[-1]}" for k, u in enumerate(c["consts"]) if u)
+    return (f"{'CP' if c['is_cp'] else 'CPt'}{chr(39) if c['ack'] else ''} drn {c['drn']} = {rate:.0f} bit/s, {shp}, "
+            f"intervals {c['cidx']}, {consts}, upstream mask {c['rates']:#06x}, {'A' if c['alaw'] else 'mu'}-law")
+
+
+def log_phase4(sess, last):
+    p4 = sess.p4()
+    i = p4.info()
+    key = (i["state"], i["cpt_ok"], min(i["cp_ok"], 1), i["cpp_at"] > 0, i["e_at"] > 0, i["renegs"])
+    if key != last:
+        if last is None:
+            e = sess.ec()
+            log(f"  echo canceller: bulk delay {e['delay'] + 32} samples, trained on {e['trained']} samples of Jd")
+        if last is not None and i["renegs"] != last[5]:
+            log(f"SoftV90: RATE RENEGOTIATION #{i['renegs']} requested by the Dreamcast (S -> S-bar); "
+                f"carrier phase re-acquired {i['rephase_x10'] / 10:+.1f} deg, sending Rd")
+        log(f"SoftV90: phase 4 | tx {P4D_STATES[i['state']]}, CPt {'yes' if i['cpt_ok'] else 'no'}, "
+            f"CP {i['cp_ok']}, CP' {'yes' if i['cpp_at'] else 'no'}, E {'yes' if i['e_at'] else 'no'}, "
+            f"MP sent {i['mp_sent']}, MP' sent {i['mpp_sent']}, rx SNR {p4.rx.info()['snr']:.1f} dB"
+            + (f", renegotiations {i['renegs']}" if i["renegs"] else "")
+            + (f", error {i['err']} ({ {1: 'bad CPt', 2: 'timeout', 3: 'bad CP', 4: 'cleardown', 5: 'renegotiation timeout'}.get(i['err'], '?') })" if i["err"] else ""))
+        if i["cpt_ok"] and (last is None or not last[1]):
+            log("  " + fmt_cp(p4.cp(0)))
+            e = p4.enc()
+            log(f"  phase 4 encoder: K {e['K']}, S {e['S']}, Sr {e['Sr']}, ld {e['ld']}, M {e['M']}")
+        if i["cp_ok"] and (last is None or not last[2] or (i["state"] == 6 and last[0] != 6)):
+            log("  " + fmt_cp(p4.cp(1)))
     return key
 
 
@@ -382,7 +418,7 @@ def main():
     caller.start()
 
     sess, rx_all, tx_all, last, n, answer_n, done_at, dk = None, [], [], None, 0, None, None, None
-    p2_logged, p3key = False, None
+    p2_logged, p3key, p4key, linger = False, None, None, 3.0
     limit = (ARGS.wait if not lenovo else 0) + ARGS.secs
     while n < limit * FS:
         raw = am.read()
@@ -391,6 +427,7 @@ def main():
         if sess is None and caller.ready(n):
             log("SoftV90 answering (V.8 server, offering V.90 digital)")
             sess, answer_n = Session(True, V90_SERVER), n
+            sess.set_up_max(ARGS.up_max)
         tx = sess.process(rx) * ARGS.gain if sess else caller.tx(rx, n)
         am.write(tx)
         rx_all.append(raw); tx_all.append(tx)
@@ -408,7 +445,8 @@ def main():
             p2s = sess.p2_info()["state"] if i["stage"] in (1, 3) else -1
             key = (i["stage"], i["v90"], i["status"], i["role"], p2s)
             if key != last:
-                stage = {0: "V.8", 1: "phase 2", 2: "V.8 failed / no common mode", 3: "phase 2 done -> phase 3"}[i["stage"]]
+                stage = {0: "V.8", 1: "phase 2", 2: "V.8 failed / no common mode", 3: "phase 2 done -> phase 3",
+                         4: "phase 3 done -> phase 4"}[i["stage"]]
                 extra = ""
                 if i["stage"] in (1, 3):
                     extra = (f" | {'V.90 (PCM)' if i['v90'] else 'V.34'} negotiated, role "
@@ -426,14 +464,21 @@ def main():
             if i["stage"] == 3 and not p2_logged:
                 log_phase2_result(sess)
                 p2_logged = True
-            if i["stage"] == 3:
+            if i["stage"] in (3, 4):
                 p3key = log_phase3(sess, p3key)
-            p3_end = i["stage"] == 3 and sess.p3().info()["state"] >= 8      # DONE / FAILED
-            if done_at is None and (i["stage"] == 2 or (i["stage"] == 1 and i["status"] in (2, 3)) or p3_end):
-                done_at = n
+            if i["stage"] == 4:
+                p4key = log_phase4(sess, p4key)
+            p3_end = i["stage"] == 3 and sess.p3().info()["state"] == 9      # phase 3 FAILED
+            p4i = sess.p4().info() if i["stage"] == 4 else None
+            if done_at is None and p4i and p4i["state"] == 6:
+                done_at, linger = n, ARGS.data_secs
+                log(f"SoftV90: DATA MODE reached; staying on line {linger:.0f} s (no data decoder yet)")
+            if done_at is None and (i["stage"] == 2 or (i["stage"] == 1 and i["status"] in (2, 3)) or p3_end
+                                    or (p4i and p4i["state"] == 7)):
+                done_at, linger = n, 3.0
                 if i["stage"] == 1:
                     log_phase2_result(sess)
-            if done_at is not None and n - done_at > 3 * FS:
+            if done_at is not None and n - done_at > linger * FS:
                 break
 
     # save first, so a problem below can't lose the recordings

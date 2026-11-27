@@ -61,6 +61,13 @@ typedef struct {
     long    trn0;                         /* symbol index (rel. to st) of TRN symbol 0 */
     long    m;                            /* next symbol to equalise */
     double  pp_snr, mse;                  /* LS SNR on PP (dB), running MSE (linear) */
+    double  pp_pow;                       /* mean T/2 input power during PP (adaptation freeze ref) */
+    int     frozen;                       /* 1 while the input is too weak to adapt on (peer silent) */
+    double  mse_all;                      /* decision MSE updated even while frozen (diagnostics) */
+    cplx    yr[64];                       /* recent equaliser outputs (phase re-acquisition) */
+    uint8_t zr[1 << 16];                  /* diagnostics: decided Z (0..3) per symbol, ring by m */
+    int     yri;
+    int     hold;                         /* set by the owner: no adaptation (peer sends non-4-point data) */
     int     zprev;
     v34_scr ref_scr;                      /* TRN reference generator */
     v34_scr dscr;                         /* Ja descrambler */
@@ -72,10 +79,19 @@ typedef struct {
     dil_t   dil;
     long    ja_at;                        /* symbol index where the valid descriptor started */
     int     dil_count;                    /* valid descriptors decoded */
+    /* After the DIL descriptor: an external parser for the frames that follow (phase 4 CP). Same
+     * return convention as dil_parse; called on every sync candidate (17 ones + 0). */
+    int   (*ext_parse)(void *ctx, const uint8_t *bits, int avail, long at);
+    void   *ext_ctx;
+    long    ones_run;                     /* current run of decoded ones (E = 20 ones) */
 } p3rx;
 void p3rx_init(p3rx *r, double S, double fc, double min_pow);
 void p3rx_push(p3rx *r, double x);
 double p3rx_snr(const p3rx *r);           /* running decision SNR, dB */
+/* After a long hold (data mode) the carrier phase has drifted: re-estimate it from the last 64 equaliser
+ * outputs (4th power, the 90-degree ambiguity is harmless with differential coding), rotate the taps
+ * and resume adaptation. Call when the peer's S -> S-bar arrives. Returns the correction in degrees. */
+double p3rx_rephase(p3rx *r);
 
 /* ---------- analogue-modem transmitter (simulation) ---------- */
 typedef struct {
@@ -92,8 +108,13 @@ typedef struct {
     int     cmd_kind[8];
     long    cmd_left[8];
     long    seg_k;
+    /* bit patterns for P3A_BITS + slot: sent scrambled + differentially encoded (V.34 10.1.3.3,
+     * 4-point), restarting at bit 0 with every command (phase 4 CPt / CP / E in simulation) */
+    uint8_t xbits[4][1200];
+    int     xn[4], xpos;
 } p3a_tx;
-enum { P3A_SILENCE = 0, P3A_S, P3A_SBAR, P3A_SCR };
+enum { P3A_SILENCE = 0, P3A_S, P3A_SBAR, P3A_SCR, P3A_BITS };   /* P3A_BITS + slot (0..3) */
+void   p3a_set_bits(p3a_tx *t, int slot, const uint8_t *bits, int n);
 /* Queue nsym symbols of a signal (S lengths are rounded up to even). The first command ends Ja.
  * flush: cut the running command short (at an even length) and drop queued ones. */
 void   p3a_cmd(p3a_tx *t, int kind, int nsym, int flush);

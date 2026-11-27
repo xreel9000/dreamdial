@@ -1,4 +1,4 @@
-# Session handoff (last updated 2026-11-23)
+# Session handoff (last updated 2026-11-27)
 
 ## Where we are
 Planning only. No code written. Project skeleton, README and docs (PLAN, ARCHITECTURE, HARDWARE)
@@ -200,13 +200,71 @@ exist. DreamPi source cloned to `reference/dreampi/` (not yet read).
 - Then phase 4: the Dreamcast sends CPt (~2 s of QAM at 3200 baud) waiting for Ri, then retrains (Tone A).
   recordings/8 holds a real CPt to build the CP decoder offline.
 
+## Phase 4 digital side (done 2026-11-27, simulation + replay; not yet run live)
+- Real Dreamcast CPt (recordings/8, decoded offline with valid CRC, 40 repetitions): drn 9 (phase 4
+  rate 22 667 bit/s, D = 17 -> K = 12, S = 5), Sr = 1, ld = 1, a1 = 1.0 (others 0: a DC null), one
+  constellation {58, 83, 95, 102} for all six intervals (4^6 = 2^12), upstream mask 0x1fff, mu-law,
+  RMS ratio 1.0. CRC convention = Jd / DIL (INFO CRC over payload groups without start bits). It pads CP
+  to 290 bits (1 fill bit, Table 14 says 3).
+- `src/modem/phase4.c/h`: cp_pack/cp_parse (Table 14, up to 6 constellations + codec constellations),
+  mp_pack/mp_parse (Table 16, type 0/1, padded to whole data frames), `pcm_enc` (5.4: parser with sign
+  bits first, modulus encoder, mapper with label 0 = largest Ucode, Sr = 0 differential signs, Sr = 1..3
+  2-state trellis sign shaper with look-ahead ld over 2^(ld+1) rule sequences, metric filter 5.4.5.6),
+  and `p4d` (9.4.1): Ri (+++--- of UINFO) until CPt and >= 192T, Ri-bar 24T, TRN2d 4080T (scrambled
+  ones, CPt parameters), MP (type 0: up to 28 800 upstream by default, 16-state trellis, no precoding,
+  no nonlinear / shaping) -> MP' after CP -> Ed (2 frames of zeros) after MP' + (CP' or E) -> B1d
+  (48 frames, CP parameters, scrambler / differential / shaper reset) -> DATA (scrambled ones for now).
+  The encoder runs ld frames ahead of the line; each queued frame carries its state tag so `state`
+  follows what is actually being sent. Timeout 15 s + 5 RTD -> FAILED (no retrain yet).
+- Sign-shaper conventions (the spec is ambiguous; chosen so the receiver decodes without knowing the
+  shaper's choices): t_j = p'_j XOR t_{j-1} with the UNMODIFIED previous initial bits; trellis
+  A 0->0, B 0->1, C 1->0, D 1->1. Receiver: d = $ XOR $_prev, e = d(0) fixes even bits and the first
+  odd bit. Verified only against our own decoder (tests/p4sim.py); the live call is the real test.
+- Receiver: p3rx keeps decoding the upstream 4-point stream after Ja. New: NLMS adaptation is frozen
+  while the input power is < 1/4 of the PP level (the Dreamcast is silent for seconds during Jd / DIL
+  and adapting on noise / our echo wrecked the equaliser); an external frame parser hook (CP) and a
+  ones-run counter (E = 20 ones after CP').
+- No echo canceller: our TRN2d/MP echo arrives ~16 dB under the Dreamcast's CP. Mixing recorded echo
+  onto the real CPt: all frames decode at the real level, decoding breaks at ~-6 dB. Data mode upstream
+  (up to 33.6k) will need an echo canceller.
+- Session: stage 4 = phase 4, entered on the sample after phase 3 DONE (frame alignment from Sd kept).
+  `sv_p34` / `native.P34D` = phase 3 + 4 without V.8 / phase 2 for simulation. v90call.py logs phase 4
+  (CPt / CP contents, encoder parameters, states), `--up-max`, stays on line `--data-secs` (10 s)
+  after DATA, `--secs` default 45.
+- Replay of recordings/8: phase 4 starts at 28.395 s, CPt decoded 97 ms later, Ri-bar, TRN2d from
+  28.50 s, MP from 29.01 s (the live Dreamcast sent CPt for ~2 s before retraining).
+- Tests: tests/test_phase4.py (30; 218 total), tests/p4sim.py (simulated analogue modem: independent
+  PCM decoder, CPt / CP / CP' / E replies; p3a_tx got P3A_BITS commands for arbitrary bit patterns).
+
+## LIVE 2026-11-27: phase 4 complete, data mode reached (recordings/9)
+- First try that evening failed in phase 3: the Dreamcast never stopped Ja after our (bit-identical) Sd
+  and retrained 1.5 s after starting Ja (9.3.2.4). Second try went all the way: CPt as in recording 8,
+  Dreamcast accepted TRN2d / MP (so the 5.4 encoder, the shaper convention and the MP CRC are right),
+  CP = 42 667 bit/s (two constellations of 23 / 22 points), CP', E, our Ed / B1d / data.
+- In data mode the Dreamcast showed garbage text and after 5.5 s asked for a rate renegotiation
+  (S -> S-bar, SCR waiting for Rd), then retrained. Our data-mode samples decode cleanly with the CP
+  parameters (all ones after 2 frames), so the cause is most likely downstream SNR (Apple modem transmit
+  noise, the Dreamcast's own echo) at that aggressive rate; renegotiation should let it step down.
+- Fixes after this call (simulation + replay):
+  - Echo canceller `src/modem/ec.c`: rx high-pass 300 Hz (DC / hum of the Apple modem), bulk delay by
+    cross-correlation (608 samples here = the USB round trip = phase 2 RTD), 128 taps, least-squares
+    Toeplitz solve over Jd (NLMS failed: hum swamps it). CP decision SNR on recording 9: 15 -> 35 dB.
+    In the Session and P34D; `use_ec`.
+  - Rate renegotiation response (9.6.1.2): on S -> S-bar in data mode, re-acquire the carrier phase
+    (p3rx_rephase, 4th power; +29 deg after 6 s of hold on recording 9), Rd 384T / Rd-bar 24T (largest
+    code per interval of the data constellation), TRN2d 2040T and MP with the CPt constellations and K
+    and the old CP's shaping (8.6), MP' after CP, Ed, B1d with the new CP. CPs (silence) path: MP' until
+    CPs', Ed, Ucode-0 silence, then on CP with bit 30 clear Rt / Rt-bar and MP' (untested live). Cleardown
+    (CP drn 0) -> FAILED err 4. The equaliser is held from E on (V.34 data upstream is not 4-point).
+  - Replay offset fix: live Session starts 1601 samples before the first ANSam sample, not 1600.
+  - tests: renegotiation loop and echo-canceller tests (221 total); p3sim `jd_wait`, p4sim reneg.
+
 ## Next steps
-1. Phase 4 (V.90 9.4, Figure 7), digital side: send Ri (>= 192T) while decoding CPt (8.5.2, CP format,
-   sent like V.34 MP: scrambled/differential 4-point, CRC), then Ri-bar 24T, TRN2d (>= 2040T), MP / MP'
-   (8.6.3, PCM sign-coded like Jd) until CP' or E; then Ed, B1d (data-mode PCM encoder, 5.4) and receive
-   B1. Needs: CP parser (constellation / rate parameters for the downstream encoder), Ri / TRN2d / MP / Ed
-   definitions (8.6), and the data-mode PCM encoder (5.4: modulus encoder, mapper, sign / spectral shaping).
-2. Data mode: V.90 downstream encoder + V.34 upstream decoder (trellis, precoding), then PPP.
+1. Live test of echo canceller + renegotiation: does the Dreamcast step down to a rate it can hold
+   (log shows RATE RENEGOTIATION and the new CP)? Also try `--gain 1.4` for downstream SNR. Then
+   respond to retrains (Tone A in phases 3/4 -> 9.5.1.2) so a missed Sd costs seconds, not the call.
+2. Data mode: V.34 upstream decoder (trellis, 16-state as requested in MP, no precoding), echo
+   canceller, then V.14 async / V.42 framing and PPP. The downstream encoder (5.4) is done.
 3. Later roadmap (agreed order 2026-11-27): PPP into dreampi-linux with V.14 async framing first ->
    V.42 LAPM + V.42bis (Dreamcast CM offers LAPM) -> full V.34 fallback (QAM transmitter: trellis,
    precoding, shell mapping, V.34 phases 3/4; for the Japanese Dreamcast and plain V.34 modems; reuses

@@ -233,6 +233,8 @@ void sv_info0d_unpack(const uint8_t *bits, int *p)
 /* ---- Phase 2 ranging ---- */
 #include "modem/phase2.h"
 #include "modem/phase3.h"
+#include "modem/phase4.h"
+#include "modem/ec.h"
 static void d0_from_params(info0d_t *d, const int *p)
 {
     memset(d, 0, sizeof *d);
@@ -281,7 +283,12 @@ typedef struct {
     long n, p2_start, p3_start;
     p3d p3;
     double p3_S, p3_fc; int p3_uinfo;
+    p4d p4; long p4_start; int up_max;
+    echo_c ec; int use_ec;
 } sv_sess;
+
+/* echo canceller training window: we send Jd and the analogue modem is silent until its S */
+static int ec_train_now(const p3d *p) { return p->state == P3D_JD && p->rx.n_s == p->s_base; }
 
 /* After phase 2 as the V.90 digital modem with INFO1a mode 6: phase 3 at the upstream symbol rate the
  * analogue modem chose, on the carrier our INFO1d gave for that rate. */
@@ -307,6 +314,8 @@ void *sv_sess_new(int server, const int *menu, const int *info0p, const int *d0p
     if (server) v8_answer_init(&s->a, &m, 6000.0, 4000.0);
     else v8_call_init(&s->c, &m, te, 4000.0);
     s->p2_start = -1;
+    s->up_max = 12;
+    ec_init(&s->ec); s->use_ec = 1;
     return s;
 }
 void sv_sess_run(void *h, const double *rx, double *tx, int n)
@@ -328,10 +337,20 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
             phase2_run(&s->p2, rx + i, tx + i, 1);
             if (s->p2.status == P2_DONE && start_phase3(s)) { s->stage = 3; s->p3_start = s->n + 1; }
         } else if (s->stage == 3) {
-            p3d_run(&s->p3, rx + i, tx + i, 1);
+            double rc = s->use_ec ? ec_process(&s->ec, rx[i], ec_train_now(&s->p3)) : rx[i];
+            p3d_run(&s->p3, &rc, tx + i, 1);
+            if (s->p3.state == P3D_DONE) {
+                /* phase 4 starts on the next symbol: frame alignment from Sd is kept */
+                p4d_init(&s->p4, &s->p3.rx, s->p3_uinfo, s->p3.scale, s->p2.rtd, s->up_max);
+                s->stage = 4; s->p4_start = s->n + 1;
+            }
+        } else if (s->stage == 4) {
+            double rc = s->use_ec ? ec_process(&s->ec, rx[i], 0) : rx[i];
+            p4d_run(&s->p4, &rc, tx + i, 1);
         } else {
             tx[i] = 0.0;
         }
+        ec_tx(&s->ec, tx[i]);
     }
 }
 /* out: [stage, p2 role, p2 v90, p2 status, rtd, p2_start, recoveries] */
@@ -470,3 +489,142 @@ void sv_p3d_info(void *h, long *out, double *d)
 }
 void *sv_p3d_rx(void *h) { return &((p3d *)h)->rx; }
 void sv_p3a_cmd(void *h, int kind, int nsym, int flush) { p3a_cmd(h, kind, nsym, flush); }
+/* raw decoded (descrambled) bit stream of a p3rx: returns nbits, *base = absolute index of bits[0] */
+int sv_p3rx_bits(void *h, uint8_t *out, int max, long *base)
+{
+    p3rx *r = h; int n = r->nbits < max ? r->nbits : max;
+    memcpy(out, r->bits + r->nbits - n, n); *base = r->bits_base + r->nbits - n; return n;
+}
+
+/* ================= phase 4 ================= */
+void *sv_sess_p4(void *h) { return &((sv_sess *)h)->p4; }
+long sv_sess_p4_start(void *h) { return ((sv_sess *)h)->p4_start; }
+void sv_sess_set_up_max(void *h, int drn) { ((sv_sess *)h)->up_max = drn; }
+
+/* cp ints: [is_cp, drn, silence, sr, ack, alaw, rates, ld, rms, a1, a2, b1, b2, cidx0..5, codec_diff,
+ * nconst] (21); masks: 12 x 128 */
+static void cp_to_ints(const cp_t *c, int *p, uint8_t *masks)
+{
+    int v[21] = { c->is_cp, c->drn, c->silence, c->sr, c->ack, c->alaw, c->rates, c->ld, c->rms,
+                  c->a1, c->a2, c->b1, c->b2, c->cidx[0], c->cidx[1], c->cidx[2], c->cidx[3],
+                  c->cidx[4], c->cidx[5], c->codec_diff, c->nconst };
+    memcpy(p, v, sizeof v);
+    if (masks) memcpy(masks, c->mask, sizeof c->mask);
+}
+static void cp_from_ints(cp_t *c, const int *p, const uint8_t *masks)
+{
+    memset(c, 0, sizeof *c);
+    c->is_cp = p[0]; c->drn = p[1]; c->silence = p[2]; c->sr = p[3]; c->ack = p[4]; c->alaw = p[5];
+    c->rates = p[6]; c->ld = p[7]; c->rms = p[8]; c->a1 = p[9]; c->a2 = p[10]; c->b1 = p[11]; c->b2 = p[12];
+    for (int i = 0; i < 6; i++) c->cidx[i] = p[13 + i];
+    c->codec_diff = p[19]; c->nconst = p[20];
+    memcpy(c->mask, masks, sizeof c->mask);
+}
+int sv_cp_pack(const int *p, const uint8_t *masks, uint8_t *bits) { cp_t c; cp_from_ints(&c, p, masks); return cp_pack(&c, bits); }
+int sv_cp_parse(const uint8_t *bits, int avail, int *p, uint8_t *masks)
+{
+    cp_t c; int r = cp_parse(bits, avail, &c);
+    if (r > 0) cp_to_ints(&c, p, masks);
+    return r;
+}
+/* mp ints: [type, drn, trellis, nonlin, shaping, ack, rates, h0..h5] (13) */
+int sv_mp_pack(const int *p, uint8_t *bits, int D)
+{
+    mp_t m = { p[0], p[1], p[2], p[3], p[4], p[5], p[6], { p[7], p[8], p[9], p[10], p[11], p[12] } };
+    return mp_pack(&m, bits, D);
+}
+int sv_mp_parse(const uint8_t *bits, int avail, int *p)
+{
+    mp_t m; int r = mp_parse(bits, avail, &m);
+    if (r > 0) { int v[13] = { m.type, m.drn, m.trellis, m.nonlin, m.shaping, m.ack, m.rates,
+                               m.h[0], m.h[1], m.h[2], m.h[3], m.h[4], m.h[5] }; memcpy(p, v, sizeof v); }
+    return r;
+}
+/* PCM encoder: masks = 6 x 128 */
+void *sv_pe_new(int K, int Sr, int ld, const uint8_t *masks, int a1, int a2, int b1, int b2)
+{
+    const uint8_t *m[6];
+    for (int i = 0; i < 6; i++) m[i] = masks + 128 * i;
+    pcm_enc *e = malloc(sizeof *e);
+    if (!pcm_enc_init(e, K, Sr, ld, m, a1, a2, b1, b2)) { free(e); return NULL; }
+    return e;
+}
+void sv_pe_reset(void *h) { pcm_enc_reset(h); }
+/* push nframes x D bits, pop whatever is ready into ucode/sign (6 per frame); returns frames popped */
+int sv_pe_run(void *h, const uint8_t *bits, int nframes, int *ucode, int *sign, int flush)
+{
+    pcm_enc *e = h; int D = pcm_enc_D(e), out = 0;
+    for (int f = 0; f < nframes; f++) {
+        pcm_enc_push(e, bits + f * D);
+        while (pcm_enc_pop(e, ucode + 6 * out, sign + 6 * out, 0)) out++;
+    }
+    if (flush) while (pcm_enc_pop(e, ucode + 6 * out, sign + 6 * out, 1)) out++;
+    return out;
+}
+
+/* phase 3 followed by phase 4 (the Session's stages 3-4 without V.8 / phase 2), for simulation */
+typedef struct { p3d p3; p4d p4; int stage, up_max; long p4_start, n; echo_c ec; int use_ec; } sv_p34;
+void *sv_p34_new(double S, double fc, int uinfo, long rtd, double amp, int up_max)
+{
+    sv_p34 *x = calloc(1, sizeof *x);
+    p3d_init(&x->p3, S, fc, uinfo, rtd, amp);
+    x->up_max = up_max; x->p4_start = -1;
+    ec_init(&x->ec); x->use_ec = 1;
+    return x;
+}
+void sv_p34_run(void *h, const double *rx, double *tx, int n)
+{
+    sv_p34 *x = h;
+    for (int i = 0; i < n; i++, x->n++) {
+        double rc = x->use_ec ? ec_process(&x->ec, rx[i], x->stage == 0 && ec_train_now(&x->p3)) : rx[i];
+        if (x->stage == 0) {
+            p3d_run(&x->p3, &rc, tx + i, 1);
+            if (x->p3.state == P3D_DONE) {
+                p4d_init(&x->p4, &x->p3.rx, x->p3.uinfo, x->p3.scale, x->p3.rtd, x->up_max);
+                x->stage = 1; x->p4_start = x->n + 1;
+            } else if (x->p3.state == P3D_FAILED) x->stage = 2;
+        } else if (x->stage == 1) p4d_run(&x->p4, &rc, tx + i, 1);
+        else tx[i] = 0.0;
+        ec_tx(&x->ec, tx[i]);
+    }
+}
+void *sv_p34_p3(void *h) { return &((sv_p34 *)h)->p3; }
+void *sv_p34_p4(void *h) { return &((sv_p34 *)h)->p4; }
+long sv_p34_p4_start(void *h) { return ((sv_p34 *)h)->p4_start; }
+
+/* out: [state, cpt_ok, cp_ok, mp_sent, mpp_sent, err, cpt_at, cp_at, cpp_at, e_at, mp_at, ed_at,
+ *       b1d_at, data_at, n, k, renegs, rdbar_at, rephase x10] (19) */
+void sv_p4d_info(void *h, long *out)
+{
+    p4d *d = h;
+    long v[19] = { d->state, d->cpt_ok, d->cp_ok, d->mp_sent, d->mpp_sent, d->err, d->cpt_at, d->cp_at,
+                   d->cpp_at, d->e_at, d->mp_at, d->ed_at, d->b1d_at, d->data_at, d->n, d->k,
+                   d->renegs, d->rdbar_at, (long)(d->rephase_deg * 10) };
+    memcpy(out, v, sizeof v);
+}
+/* which: 0 = CPt, 1 = latest CP; returns 1 if present */
+int sv_p4d_cp(void *h, int which, int *p, uint8_t *masks)
+{
+    p4d *d = h;
+    if (which == 0 ? !d->cpt_ok : !d->cp_ok) return 0;
+    cp_to_ints(which == 0 ? &d->cpt : &d->cp, p, masks);
+    return 1;
+}
+/* encoder parameters in use: [K, S, Sr, ld, M0..M5] */
+void sv_p4d_enc(void *h, int *out)
+{
+    pcm_enc *e = &((p4d *)h)->enc;
+    out[0] = e->K; out[1] = e->S; out[2] = e->Sr; out[3] = e->ld;
+    for (int i = 0; i < 6; i++) out[4 + i] = e->M[i];
+}
+void *sv_p4d_rx(void *h) { return ((p4d *)h)->rx; }
+void sv_p3a_set_bits(void *h, int slot, const uint8_t *bits, int n) { p3a_set_bits(h, slot, bits, n); }
+double sv_p3rx_mse_all(void *h) { return ((p3rx *)h)->mse_all; }
+/* echo canceller: [d0, trained samples, ERLE dB] ; set use */
+void sv_sess_ec(void *h, double *out) { echo_c *e = &((sv_sess *)h)->ec; out[0] = e->d0; out[1] = e->trained; out[2] = ec_erle_db(e); }
+void sv_sess_use_ec(void *h, int on) { ((sv_sess *)h)->use_ec = on; }
+void sv_p34_ec(void *h, double *out) { echo_c *e = &((sv_p34 *)h)->ec; out[0] = e->d0; out[1] = e->trained; out[2] = ec_erle_db(e); }
+/* diagnostics: decided 4-point symbols z for symbol indices [m0, m0 + n) (ring of 65536) */
+void sv_p3rx_z(void *h, long m0, int n, uint8_t *out) { p3rx *r = h; for (int i = 0; i < n; i++) out[i] = r->zr[(m0 + i) & 0xFFFF]; }
+long sv_p3rx_m(void *h) { return ((p3rx *)h)->m; }
+void sv_p34_set_ec(void *h, int on) { ((sv_p34 *)h)->use_ec = on; }

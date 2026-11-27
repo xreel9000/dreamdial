@@ -110,6 +110,38 @@ def _load():
     lib.sv_p3d_rx.restype = C.c_void_p
     lib.sv_p3d_rx.argtypes = [C.c_void_p]
     lib.sv_p3a_cmd.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_int]
+    lib.sv_p3a_set_bits.argtypes = [C.c_void_p, C.c_int, bp, C.c_int]
+    lib.sv_p3rx_bits.argtypes = [C.c_void_p, bp, C.c_int, lp]
+    # phase 4
+    for nm in ("sv_sess_p4", "sv_p34_new", "sv_p34_p3", "sv_p34_p4", "sv_p4d_rx", "sv_pe_new"):
+        getattr(lib, nm).restype = C.c_void_p
+    lib.sv_sess_p4.argtypes = [C.c_void_p]
+    lib.sv_sess_p4_start.restype = C.c_long
+    lib.sv_sess_p4_start.argtypes = [C.c_void_p]
+    lib.sv_sess_set_up_max.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_cp_pack.argtypes = [ip, bp, bp]
+    lib.sv_cp_parse.argtypes = [bp, C.c_int, ip, bp]
+    lib.sv_mp_pack.argtypes = [ip, bp, C.c_int]
+    lib.sv_mp_parse.argtypes = [bp, C.c_int, ip]
+    lib.sv_pe_new.argtypes = [C.c_int, C.c_int, C.c_int, bp, C.c_int, C.c_int, C.c_int, C.c_int]
+    lib.sv_pe_reset.argtypes = [C.c_void_p]
+    lib.sv_pe_run.argtypes = [C.c_void_p, bp, C.c_int, ip, ip, C.c_int]
+    lib.sv_p34_new.argtypes = [C.c_double, C.c_double, C.c_int, C.c_long, C.c_double, C.c_int]
+    lib.sv_p34_run.argtypes = [C.c_void_p, dp, dp, C.c_int]
+    lib.sv_p34_p3.argtypes = [C.c_void_p]
+    lib.sv_p34_p4.argtypes = [C.c_void_p]
+    lib.sv_p34_p4_start.restype = C.c_long
+    lib.sv_p34_p4_start.argtypes = [C.c_void_p]
+    lib.sv_p4d_info.argtypes = [C.c_void_p, lp]
+    lib.sv_p4d_cp.argtypes = [C.c_void_p, C.c_int, ip, bp]
+    lib.sv_p4d_enc.argtypes = [C.c_void_p, ip]
+    lib.sv_p4d_rx.argtypes = [C.c_void_p]
+    lib.sv_sess_ec.argtypes = [C.c_void_p, dp]
+    lib.sv_sess_use_ec.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_p34_ec.argtypes = [C.c_void_p, dp]
+    lib.sv_p34_set_ec.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_p3rx_mse_all.restype = C.c_double
+    lib.sv_p3rx_mse_all.argtypes = [C.c_void_p]
     lib.sv_probe_tx_new.restype = C.c_void_p
     lib.sv_probe_tx_new.argtypes = [C.c_double]
     lib.sv_probe_tx_run.argtypes = [C.c_void_p, dp, C.c_int, bp]
@@ -601,7 +633,7 @@ class Session:
         out = (C.c_long * 7)()
         lib.sv_sess_info(self.h, out)
         d = dict(zip(["stage", "role", "v90", "status", "rtd", "p2_start", "recoveries"], list(out)))
-        d["ranged"] = d["stage"] in (1, 3) and d["rtd"] >= 0 and d["status"] in (P2_RANGED, P2_DONE)
+        d["ranged"] = d["stage"] in (1, 3, 4) and d["rtd"] >= 0 and d["status"] in (P2_RANGED, P2_DONE)
         return d
 
     def p2_info(self):
@@ -620,6 +652,26 @@ class Session:
         v.h = lib.sv_sess_p3(self.h)
         v.rx = P3Rx.view(lib.sv_p3d_rx(v.h))
         return v
+
+    def p4(self):
+        """Phase 4 (digital side) view, valid once stage == 4."""
+        return P4D.view(lib.sv_sess_p4(self.h))
+
+    def p4_start(self):
+        return lib.sv_sess_p4_start(self.h)
+
+    def ec(self):
+        """Echo canceller: bulk delay (samples, -1 = not trained), samples trained, ERLE in dB."""
+        d = np.zeros(3)
+        lib.sv_sess_ec(self.h, _ptr(d))
+        return dict(delay=int(d[0]), trained=int(d[1]), erle_db=float(d[2]))
+
+    def use_ec(self, on):
+        lib.sv_sess_use_ec(self.h, int(on))
+
+    def set_up_max(self, drn):
+        """Max upstream rate offered in MP, in units of 2400 bit/s (default 12 = 28 800)."""
+        lib.sv_sess_set_up_max(self.h, int(drn))
 
     def p3_config(self):
         d = np.zeros(4)
@@ -772,8 +824,13 @@ class P3ATx:
     def cmd(self, kind, nsym, flush=False):
         lib.sv_p3a_cmd(self.h, kind, nsym, int(flush))
 
+    def set_bits(self, slot, bits):
+        """Bit pattern for cmd(P3A_BITS + slot, nsym): scrambled, differential 4-point."""
+        b = np.ascontiguousarray(bits, dtype=np.uint8)
+        lib.sv_p3a_set_bits(self.h, slot, b.ctypes.data_as(C.POINTER(C.c_uint8)), len(b))
 
-P3A_SILENCE, P3A_S, P3A_SBAR, P3A_SCR = range(4)
+
+P3A_SILENCE, P3A_S, P3A_SBAR, P3A_SCR, P3A_BITS = range(5)
 P3D_STATES = ["rx", "wait", "Sd", "Sd-bar", "TRN1d", "Jd", "Jd'", "DIL", "DONE", "FAILED"]
 JD_RATES = [28000 + i * 8000 / 6 for i in range(22)]
 
@@ -814,3 +871,143 @@ class P3D:
         r = dict(zip(keys, list(out)))
         r["scale"] = d[0]
         return r
+
+
+def p3rx_bits(handle, maxbits=8000):
+    """Newest decoded (descrambled) bits of a p3rx: (absolute index of the first, array)."""
+    buf = _bits_buf(maxbits); base = C.c_long()
+    n = lib.sv_p3rx_bits(handle, buf, maxbits, C.byref(base))
+    return base.value, np.frombuffer(buf, dtype=np.uint8)[:n].copy()
+
+
+# ------------------------------------------------------------------ phase 4
+CP_KEYS = ["is_cp", "drn", "silence", "sr", "ack", "alaw", "rates", "ld", "rms", "a1", "a2", "b1", "b2",
+           "c0", "c1", "c2", "c3", "c4", "c5", "codec_diff", "nconst"]
+MP_KEYS = ["type", "drn", "trellis", "nonlin", "shaping", "ack", "rates"]
+P4D_STATES = ["Ri", "Ri-bar", "TRN2d", "MP", "Ed", "B1d", "DATA", "FAILED", "Rd", "Rd-bar", "silence", "Rt", "Rt-bar"]
+P4D_KEYS = ["state", "cpt_ok", "cp_ok", "mp_sent", "mpp_sent", "err", "cpt_at", "cp_at", "cpp_at", "e_at",
+            "mp_at", "ed_at", "b1d_at", "data_at", "n", "k", "renegs", "rdbar_at", "rephase_x10"]
+
+
+def _cp_out(p, masks):
+    d = dict(zip(CP_KEYS, list(p)))
+    d["cidx"] = [d.pop(f"c{i}") for i in range(6)]
+    m = np.frombuffer(masks, dtype=np.uint8).reshape(12, 128)
+    nsl = d["nconst"] * (2 if d["codec_diff"] else 1)
+    d["consts"] = [[int(u) for u in np.nonzero(m[c])[0]] for c in range(nsl)]
+    return d
+
+
+def cp_pack(cp):
+    """cp: dict as returned by cp_parse (consts = list of Ucode lists)."""
+    v = dict(cp)
+    for i in range(6):
+        v[f"c{i}"] = cp["cidx"][i]
+    p = (C.c_int * 21)(*[int(v.get(k, 0)) for k in CP_KEYS])
+    masks = np.zeros((12, 128), np.uint8)
+    for c, us in enumerate(cp["consts"]):
+        masks[c, us] = 1
+    buf = _bits_buf(2000)
+    n = lib.sv_cp_pack(p, masks.ctypes.data_as(C.POINTER(C.c_uint8)), buf)
+    return np.frombuffer(buf, dtype=np.uint8)[:n].copy()
+
+
+def cp_parse(bits):
+    """-> (length, dict); length 0 = need more bits, -1 = invalid"""
+    b = np.ascontiguousarray(bits, dtype=np.uint8)
+    p = (C.c_int * 21)(); masks = (C.c_uint8 * (12 * 128))()
+    r = lib.sv_cp_parse(b.ctypes.data_as(C.POINTER(C.c_uint8)), len(b), p, masks)
+    return r, (_cp_out(p, masks) if r > 0 else None)
+
+
+def mp_pack(mp, D=0):
+    h = list(mp.get("h", [0] * 6))
+    p = (C.c_int * 13)(*([int(mp.get(k, 0)) for k in MP_KEYS] + h))
+    buf = _bits_buf(256)
+    n = lib.sv_mp_pack(p, buf, int(D))
+    return np.frombuffer(buf, dtype=np.uint8)[:n].copy()
+
+
+def mp_parse(bits):
+    b = np.ascontiguousarray(bits, dtype=np.uint8)
+    p = (C.c_int * 13)()
+    r = lib.sv_mp_parse(b.ctypes.data_as(C.POINTER(C.c_uint8)), len(b), p)
+    if r <= 0:
+        return r, None
+    d = dict(zip(MP_KEYS, list(p)[:7]))
+    d["h"] = list(p)[7:]
+    return r, d
+
+
+class PcmEncoder:
+    """V.90 5.4 encoder. consts: 6 lists of Ucodes (one per data frame interval)."""
+    def __init__(self, K, Sr, ld, consts, a1=0, a2=0, b1=0, b2=0):
+        m = np.zeros((6, 128), np.uint8)
+        for i, us in enumerate(consts):
+            m[i, us] = 1
+        self.h = lib.sv_pe_new(K, Sr, ld, m.ctypes.data_as(C.POINTER(C.c_uint8)), a1, a2, b1, b2)
+        if not self.h:
+            raise ValueError("invalid encoder parameters")
+        self.D = K + 6 - Sr
+
+    def encode(self, bits, flush=True):
+        """bits: multiple of D (scrambled). Returns (ucodes, signs) for the frames released."""
+        b = np.ascontiguousarray(bits, dtype=np.uint8)
+        nf = len(b) // self.D
+        u = (C.c_int * (6 * nf + 64))(); s = (C.c_int * (6 * nf + 64))()
+        k = lib.sv_pe_run(self.h, b.ctypes.data_as(C.POINTER(C.c_uint8)), nf, u, s, int(flush))
+        return np.array(u[:6 * k]), np.array(s[:6 * k])
+
+    def reset(self):
+        lib.sv_pe_reset(self.h)
+
+    def __del__(self):
+        if getattr(self, "h", None):
+            lib.sv_free(self.h)
+
+
+class P4D:
+    """Digital-modem phase 4 view (owned by a Session or P34D)."""
+    @classmethod
+    def view(cls, handle):
+        v = cls.__new__(cls)
+        v.h = handle
+        v.rx = P3Rx.view(lib.sv_p4d_rx(handle))
+        return v
+
+    def info(self):
+        out = (C.c_long * 19)()
+        lib.sv_p4d_info(self.h, out)
+        return dict(zip(P4D_KEYS, list(out)))
+
+    def cp(self, which):
+        """0 = the CPt in use, 1 = the latest CP; None if not received."""
+        p = (C.c_int * 21)(); masks = (C.c_uint8 * (12 * 128))()
+        return _cp_out(p, masks) if lib.sv_p4d_cp(self.h, which, p, masks) else None
+
+    def enc(self):
+        o = (C.c_int * 10)()
+        lib.sv_p4d_enc(self.h, o)
+        return dict(K=o[0], S=o[1], Sr=o[2], ld=o[3], M=list(o)[4:])
+
+
+class P34D:
+    """Digital-modem phase 3 then phase 4 (simulation endpoint)."""
+    def __init__(self, uinfo, S=3200.0, fc=SYM_CARRIER_3200_LO, rtd=0, amp=4000.0, up_max=12):
+        self.h = lib.sv_p34_new(S, fc, uinfo, rtd, amp, up_max)
+        self.p3 = P3D.__new__(P3D)
+        self.p3.h = lib.sv_p34_p3(self.h)
+        self.p3.rx = P3Rx.view(lib.sv_p3d_rx(self.p3.h))
+        self.p4 = P4D.view(lib.sv_p34_p4(self.h))
+
+    def process(self, rx):
+        rx = np.ascontiguousarray(rx, dtype=np.float64)
+        out = np.zeros(len(rx))
+        lib.sv_p34_run(self.h, _ptr(rx), _ptr(out), len(rx))
+        return out
+
+    def p4_start(self):
+        return lib.sv_p34_p4_start(self.h)
+
+    def __del__(self):
+        lib.sv_free(self.h)

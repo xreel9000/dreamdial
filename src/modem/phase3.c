@@ -121,6 +121,7 @@ static void push_bit(p3rx *r, int b)
         r->ncand = k;
     }
     r->bits[r->nbits++] = (uint8_t)b;
+    r->ones_run = b ? r->ones_run + 1 : 0;
     long a = r->bits_base + r->nbits - 1;
     /* sync: 17 ones then the 0 start bit */
     if (b == 0 && r->nbits >= 18) {
@@ -132,7 +133,14 @@ static void push_bit(p3rx *r, int b)
     for (int i = 0; i < r->ncand; i++) {
         long off = r->cand[i] - r->bits_base;
         dil_t d;
-        int res = dil_parse(r->bits + off, r->nbits - (int)off, &d);
+        int res;
+        if (r->ext_parse && r->dil_count > 0) {
+            res = r->ext_parse(r->ext_ctx, r->bits + off, r->nbits - (int)off, r->cand[i]);
+            if (res != 0) continue;                    /* consumed or invalid */
+            r->cand[k++] = r->cand[i];
+            continue;
+        }
+        res = dil_parse(r->bits + off, r->nbits - (int)off, &d);
         if (res > 0) {
             if (r->dil_count == 0) { r->dil = d; r->ja_at = r->m; }
             r->dil_count++;
@@ -165,6 +173,9 @@ static void align_pp(p3rx *r, long st0)
     }
     r->eq = beq;
     r->pp_snr = best;
+    double pw = 0;
+    for (int m = 0; m < 2 * 288; m++) { cplx v = ring_at(r, r->st + m); pw += creal(v * conj(v)); }
+    r->pp_pow = pw / (2 * 288);
 }
 
 static void find_trn(p3rx *r)
@@ -191,6 +202,7 @@ static void symbol(p3rx *r)
     cplx x[P3_EQ_TAPS];
     vec(r, r->st, r->m, x);
     cplx y = qam_eq_out(&r->eq, x);
+    r->yr[r->yri++ & 63] = y;
     long m = r->m;
     if (m >= r->trn0) {
         int z;
@@ -202,8 +214,16 @@ static void symbol(p3rx *r)
             if (r->state == P3RX_TRN) r->state = P3RX_JA;
         }
         cplx e = qam4_point(z) - y;
-        qam_eq_update(&r->eq, x, e);
-        if (m >= r->trn0 + 64) r->mse += 0.01 * (creal(e * conj(e)) - r->mse);
+        /* the peer goes silent for seconds (during Jd / DIL): adapting on noise would wreck the
+         * equaliser, so freeze it while the input power is well below the PP level */
+        double pw = r->pow_long / LONG_W;
+        r->frozen = r->hold || pw < 0.25 * r->pp_pow;
+        r->mse_all += 0.01 * (creal(e * conj(e)) - r->mse_all);
+        if (!r->frozen) {
+            qam_eq_update(&r->eq, x, e);
+            if (m >= r->trn0 + 64) r->mse += 0.01 * (creal(e * conj(e)) - r->mse);
+        }
+        r->zr[m & 0xFFFF] = (uint8_t)z;
         if (m > r->trn0) {
             int in = (z - r->zprev + 4) & 3;
             push_bit(r, v34_descramble(&r->dscr, in & 1));
@@ -301,6 +321,18 @@ void p3rx_push(p3rx *r, double x)
 
 double p3rx_snr(const p3rx *r) { return -10.0 * log10(r->mse + 1e-30); }
 
+double p3rx_rephase(p3rx *r)
+{
+    cplx acc = 0.0;
+    for (int i = 0; i < 64; i++) { cplx v = r->yr[i] * r->yr[i]; acc += v * v; }
+    /* every 4-point symbol^4 = -|y|^4, so arg(-acc) / 4 is the rotation */
+    double th = carg(-acc) / 4.0;
+    cplx rot = cexp(-I * th);
+    for (int i = 0; i < r->eq.n; i++) r->eq.w[i] *= rot;
+    r->hold = 0;
+    return th * 180.0 / PI;
+}
+
 /* ================= analogue-modem transmitter (simulation) ================= */
 static int p3a_src(void *ctx, cplx *sym)
 {
@@ -333,6 +365,16 @@ static int p3a_src(void *ctx, cplx *sym)
         long j = t->seg_k++;
         if (kind == P3A_S) *sym = qam4_point(0) * ((j & 1) ? I : 1.0);
         else if (kind == P3A_SBAR) *sym = -qam4_point(0) * ((j & 1) ? I : 1.0);
+        else if (kind >= P3A_BITS && kind < P3A_BITS + 4) {
+            int sl = kind - P3A_BITS;
+            if (j == 0) t->xpos = 0;
+            int b1 = 1, b2 = 1;
+            if (t->xn[sl]) { b1 = t->xbits[sl][t->xpos]; t->xpos = (t->xpos + 1) % t->xn[sl]; }
+            if (t->xn[sl]) { b2 = t->xbits[sl][t->xpos]; t->xpos = (t->xpos + 1) % t->xn[sl]; }
+            b1 = v34_scramble(&t->scr, b1); b2 = v34_scramble(&t->scr, b2);
+            t->z = (t->z + b1 + 2 * b2) & 3;
+            *sym = qam4_point(t->z);
+        }
         else if (kind == P3A_SCR) {
             int b1 = v34_scramble(&t->scr, 1), b2 = v34_scramble(&t->scr, 1);
             *sym = qam4_point(b1 + 2 * b2);
@@ -362,6 +404,13 @@ double p3a_tx_sample(p3a_tx *t)
 {
     if (t->silence > 0) { t->silence--; return 0.0; }
     return qam_tx_sample(&t->tx);
+}
+
+void p3a_set_bits(p3a_tx *t, int slot, const uint8_t *bits, int n)
+{
+    if (slot < 0 || slot > 3 || n < 0 || n > 1200) return;
+    memcpy(t->xbits[slot], bits, n);
+    t->xn[slot] = n;
 }
 
 void p3a_cmd(p3a_tx *t, int kind, int nsym, int flush)

@@ -37,11 +37,12 @@ class GpcDescrambler:
 
 
 class AnalogSim:
-    def __init__(self, dil, uinfo, scale, ntrn=1024, dil_reps_before_end=1):
+    def __init__(self, dil, uinfo, scale, ntrn=1024, dil_reps_before_end=1, jd_wait=0):
         self.tx = N.P3ATx(dil, ntrn=ntrn)
         self.dil, self.uinfo, self.scale = dil, uinfo, scale
         self.W = N.ucode_linear(uinfo + 16) * scale
         self.reps = dil_reps_before_end
+        self.jd_wait = jd_wait          # symbols of silence after Jd before S (the Dreamcast waits ~4 s)
         self.x = []
         self.n = 0                    # next sample to examine
         self.state = 0
@@ -111,6 +112,8 @@ class AnalogSim:
                     self.jd = v
                     self.jd_end = len(b)
                     self.events["jd"] = n
+                    if self.jd_wait:
+                        self.tx.cmd(N.P3A_SILENCE, self.jd_wait)
                     self.tx.cmd(N.P3A_S, 4000)             # S until Jd' is seen
                     self.state = 3
         elif self.state == 3 and (len(b) - self.jd_end) % 72 == 12:
