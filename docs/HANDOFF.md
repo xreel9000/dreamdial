@@ -147,11 +147,18 @@ exist. DreamPi source cloned to `reference/dreampi/` (not yet read).
 - v90call.py: stops 3 s after DONE/FAILED (was: after RANGED), logs each phase 2 state, the probe
   measurement, INFO1d sent and INFO1a received.
 
+## LIVE 2026-11-27: phase 2 complete with the real Dreamcast (recordings/7)
+- DONE with no recoveries, RTD 607. Dreamcast INFO1a: mode 6 (V.90), upstream 3200 baud, UINFO 93,
+  MD length 0, freq offset -1. INFO CRC convention now verified both ways (it accepted our INFO1d).
+- The Dreamcast then starts phase 3: 70 ms silence, S 128T, S-bar 16T, PP, TRN, then Ja, all at 3200 baud
+  QAM on the low carrier (1829 Hz, as our INFO1d said). It waits for our Sd (V.90 9.3.2.4).
+
 ## Next steps
-1. Live test: `sudo python3 src/hw/v90call.py`. Watch for: Dreamcast reacting to Tone B (Tone A 50 ms +
-   reversal), our Tone B reversal timing, Dreamcast INFO1a (mode 6, UINFO, upstream rate). Unknowns:
-   the Dreamcast's L2 length limit vs our 320 ms, Apple USB latency inside the 40 ms turnarounds.
-   Also check why phase 2 needed recoveries=1 in the last live run.
+1. Phase 3, digital side (V.90 9.3.1): detect S -> S-bar, train an equaliser on PP / first 512T of TRN
+   (3200 baud, carrier 1829, pre-emphasis 6), decode Ja (DIL request), then send Sd 384T, Sd-bar 48T,
+   TRN1d (PCM, >= 2040T), Jd; then DIL. Recordings/7 holds a real S/PP/TRN/Ja to build the receiver
+   offline. Needs: QAM demodulator at 3200 baud, timing recovery, adaptive equaliser, V.34 scrambler,
+   Ja bit decoding (V.90 8.4), PCM transmitter for Sd/TRN1d/Jd (V.90 8.3/8.4).
 2. Phase 3/4 DSP: QAM modulator at fractional symbol rates, adaptive equalizer, echo canceller.
 3. Data mode / PPP.
 4. Hardware (optional, any time): USB sound card + 600:600 transformer as a passive tap to record a

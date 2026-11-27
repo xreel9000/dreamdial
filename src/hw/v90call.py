@@ -414,11 +414,16 @@ def main():
                        ("tx", np.clip(np.round(np.concatenate(tx_all)), -32767, 32767).astype("<i2").tobytes())):
         with wave.open(f"{ARGS.out}-{name}.wav", "wb") as w:
             w.setnchannels(1); w.setsampwidth(2); w.setframerate(FS); w.writeframes(data)
+    try:
+        from combine import combine   # src/hw/combine.py: stereo, left = line, right = SoftV90
+        combine(f"{ARGS.out}-rx.wav", f"{ARGS.out}-tx.wav", f"{ARGS.out}-both.wav")
+    except Exception as e:  # never lose the call over the extra file
+        log(f"could not write {ARGS.out}-both.wav: {e}")
     if sess:
         log(f"final SoftV90 state: {sess.info()} | V.8: {v8dbg(sess)}")
     caller.finish()
     am.close()
-    log(f"wrote {ARGS.out}-rx.wav, {ARGS.out}-tx.wav, {ARGS.out}-applemodem.log")
+    log(f"wrote {ARGS.out}-rx.wav, {ARGS.out}-tx.wav, {ARGS.out}-both.wav (stereo), {ARGS.out}-applemodem.log")
 
 
 if __name__ == "__main__":
