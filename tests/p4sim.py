@@ -84,7 +84,7 @@ def default_cp(sr=1, ld=1):
 
 class AnalogSim4(AnalogSim):
     def __init__(self, dil, uinfo, scale, cpt=None, cp=None, scr_ms=100, mute_cp=False,
-                 reneg_after=None, cp2=None, **kw):
+                 reneg_after=None, cp2=None, n_renegs=1, **kw):
         super().__init__(dil, uinfo, scale, **kw)
         self.cpt = cpt or default_cpt()
         self.cp = cp or default_cp()
@@ -100,6 +100,8 @@ class AnalogSim4(AnalogSim):
         self.U = N.ucode_linear(uinfo) * scale
         self.reneg_after, self.cp2 = reneg_after, cp2
         self.renegs = 0
+        self.n_renegs = n_renegs
+        self.b1d_from = 0                 # index in frames where the current data mode started
 
     # ----- phase 3 end -> CPt
     def _step(self, n):
@@ -183,15 +185,15 @@ class AnalogSim4(AnalogSim):
         self.bits4.extend(bits)
         if self.p4 == 3:
             self._look_mp(n)
-        elif self.p4 == 5 and self.reneg_after and not self.renegs:
-            if sum(1 for f in self.frames if f[1] == "B1d") >= self.reneg_after:
+        elif self.p4 == 5 and self.reneg_after and self.renegs < self.n_renegs:
+            if sum(1 for f in self.frames[self.b1d_from:] if f[1] == "B1d") >= self.reneg_after:
                 self._start_reneg(n)
         elif self.p4 == 6:
             self._watch_rd(n, us, sg)
 
     def _start_reneg(self, n):
         self.renegs += 1
-        self.events["reneg"] = n
+        self.events["reneg" if self.renegs == 1 else f"reneg{self.renegs}"] = n
         self.tx.cmd(N.P3A_S, 128, flush=True)
         self.tx.cmd(N.P3A_SBAR, 16)
         self.tx.cmd(N.P3A_SCR, int(self.scr_ms * 3.2))
@@ -228,7 +230,8 @@ class AnalogSim4(AnalogSim):
         old = self.dec
         self.dec = FrameDecoder([self.cp["consts"][c] for c in self.cp["cidx"]], self._K(self.cp), self.cp["sr"])
         self.dec.sprev, self.dec.dodd, self.dec.s5 = old.sprev, old.dodd, old.s5
-        self.events["b1d" if not self.renegs else "b1d2"] = (redo[0][0] - 5) if redo else n + 1
+        self.events["b1d" if not self.renegs else f"b1d{self.renegs + 1}"] = (redo[0][0] - 5) if redo else n + 1
+        self.b1d_from = len(self.frames)
         assert not redo, "B1d frames decoded with the wrong parameters"
 
     def _look_mp(self, n):

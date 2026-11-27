@@ -270,3 +270,16 @@ def test_echo_canceller_lets_cp_through_strong_echo(use_ec):
         assert abs(d[0] + 32 - 401) <= 2                 # bulk delay found (tap 0 is 32 before the peak)
     else:
         assert i["cp_ok"] == 0                          # echo ~ as loud as the CP: undecodable
+
+
+def test_two_rate_renegotiations_in_a_row():
+    """recordings/10: the Dreamcast renegotiated twice ~5 s apart; the second one must not inherit the
+    first one's timeout."""
+    cp2 = default_cp(sr=1, ld=1)
+    cp2["consts"] = [cp2["consts"][0]] * 2
+    cp2["drn"] = 24 + 5 - 20
+    # > 5 s of data between them (the live gap was 4.6 s of data, 5.4 s after the first Rd-bar)
+    srv, cli, _ = run_p34(secs=17.0, reneg_after=6800, cp2=cp2, n_renegs=2)
+    i = srv.p4.info()
+    assert N.P4D_STATES[i["state"]] == "DATA" and i["renegs"] == 2 and i["err"] == 0, i
+    assert "b1d3" in cli.events, cli.events

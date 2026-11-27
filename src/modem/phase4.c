@@ -460,6 +460,7 @@ static void begin_reneg(p4d *d)
     d->reneg_pending = 0;
     d->cp_base = d->cp_ok;
     d->cpp_at = d->e_at = 0;
+    d->rdbar_at = 0;                     /* the renegotiation timeout restarts at this Rd-bar */
     d->cps_ack = d->cp_clear = 0;
     d->mp_sent = d->mpp_sent = 0;
     enter(d, P4D_RD);
