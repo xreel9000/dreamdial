@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""Real-hardware V.90 start-up: SoftV90 answers through the Apple USB Modem (applemodem --pipe)
+and runs V.8 + phase 2 against a real analogue modem.
+
+Callers:
+  --caller dreamcast (default): the Dreamcast is on the other inducer port. We hold the Apple
+      modem off-hook and wait for loop current (series inducer: current only flows once the
+      Dreamcast picks up), play a dial tone, listen for its DTMF digits, then answer.
+  --caller lenovo: the Lenovo AT modem dials blind (ATX3DT1) and we answer after --answer-at s.
+      Note: on the series inducer the Lenovo oscillates (1778 Hz) in originate mode.
+
+SoftV90 currently stops after phase 2 ranging, so the call cannot reach data mode; this shows
+how far a real modem gets with our code. Run as root:  sudo python3 src/hw/v90call.py
+Build first as your user: make && make applemodem
+"""
+import argparse, ctypes as C, os, re, select, signal, subprocess, sys, termios, threading, time, tty, wave
+
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "src"))
+from sim.native import P2_RANGED, Session, items, menu, lib  # noqa: E402,F401
+lib.sv_sess_v8dbg.argtypes = [C.c_void_p, C.POINTER(C.c_long), C.POINTER(C.c_uint8)]
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--caller", choices=("dreamcast", "lenovo"), default="dreamcast")
+ap.add_argument("--tty", default="/dev/ttyACM0", help="Lenovo serial port (--caller lenovo)")
+ap.add_argument("--secs", type=float, default=30.0, help="max seconds of call after answering starts")
+ap.add_argument("--wait", type=float, default=180.0, help="dreamcast: max seconds to wait for off-hook + dialing")
+ap.add_argument("--answer-at", type=float, default=2.0, help="lenovo: seconds after dialing to start answering")
+ap.add_argument("--answer-delay", type=float, default=0.5,
+                help="dreamcast: seconds after the end of dialing before answering")
+ap.add_argument("--digit-gap", type=float, default=2.0, help="dreamcast: silence that ends the number (as DreamPi)")
+ap.add_argument("--blind-after", type=float, default=15.0,
+                help="dreamcast: answer anyway this long after off-hook if no digits were heard (0 = never)")
+ap.add_argument("--no-dial-tone", action="store_true", help="dreamcast: send silence instead (blind-dial setting)")
+ap.add_argument("--dt-dbm0", type=float, default=-13.0,
+                help="dial tone level per tone, assuming G.711 full scale (default -13, as DreamPi)")
+ap.add_argument("--reg26", default="0x02",
+                help="DAA reg 26 (DC termination) before off-hook; 0x02 = ILIM, stops the series-inducer oscillation; '' = leave")
+ap.add_argument("--gain", type=float, default=1.0, help="scale SoftV90 output before the line")
+ap.add_argument("--am-arg", action="append", default=[],
+                help="extra applemodem argument, repeatable (e.g. --am-arg=--reg-write --am-arg=26=0x00)")
+ap.add_argument("--out", default="/tmp/v90call", help="prefix for -rx.wav / -tx.wav / -applemodem.log")
+ap.add_argument("--selftest", action="store_true", help="test the DTMF detector on synthetic audio and exit")
+ARGS = ap.parse_args()
+
+FS = 8000
+BLOCK = 80
+V8_STATES = {0: "silence", 1: "ANSam, waiting for CM", 2: "sending JM", 3: "final gap", 4: "done", 5: "failed"}
+V90_SERVER = menu(modn=items(1, 2), has_pcm=1, pcm_digital=1, has_access=1, acc_digital=1)
+T0 = time.time()
+
+
+def log(msg):
+    print(f"[{time.time() - T0:6.2f}s] {msg}", flush=True)
+
+
+def v8dbg(sess):
+    out = (C.c_long * 8)(); oct_ = (C.c_uint8 * 16)()
+    n = lib.sv_sess_v8dbg(sess.h, out, oct_)
+    return dict(state=out[0], status=out[1], frames=out[2], identical=out[3], last_n=out[4],
+                sel_pcm=out[5], sel_item=out[6], carrier=out[7], last=bytes(oct_[:n]).hex(" "))
+
+
+# ----------------------------------------------------------------------------- DTMF
+ROWS = (697.0, 770.0, 852.0, 941.0)
+COLS = (1209.0, 1336.0, 1477.0, 1633.0)
+KEYS = ("123A", "456B", "789C", "*0#D")
+
+
+class Dtmf:
+    """Goertzel DTMF detector: 205-sample window, re-evaluated every 80-sample block.
+    A digit counts after 3 consecutive hits (~45 ms) and ends after 3 misses."""
+    N = 205
+
+    def __init__(self, min_rms=150.0):
+        n = np.arange(self.N)
+        self.basis = np.exp(-2j * np.pi * np.outer(ROWS + COLS, n) / FS)
+        self.buf = np.zeros(self.N)
+        self.min_rms = min_rms
+        self.cand, self.hits, self.misses, self.current = None, 0, 0, None
+        self.last_key_level = 0.0
+
+    def classify(self, x):
+        e_tot = float(np.dot(x, x))
+        if e_tot < self.N * self.min_rms ** 2:
+            return None
+        e = 2.0 * np.abs(self.basis @ x) ** 2 / self.N   # ~= energy of each tone in the window
+        r, c = e[:4], e[4:]
+        ri, ci = int(np.argmax(r)), int(np.argmax(c))
+        if r[ri] + c[ci] < 0.6 * e_tot:                  # most energy must be the two tones
+            return None
+        if np.sort(r)[-2] > r[ri] / 6 or np.sort(c)[-2] > c[ci] / 6:
+            return None
+        twist = r[ri] / c[ci]
+        if not 1 / 8 < twist < 8:                        # within ~9 dB of each other
+            return None
+        self.last_key_level = 10 * np.log10(e_tot / self.N / 32768 ** 2 + 1e-12)
+        return KEYS[ri][ci]
+
+    def feed(self, block):
+        """Returns a digit when one is first confirmed, else None."""
+        self.buf = np.concatenate([self.buf[len(block):], block])
+        k = self.classify(self.buf)
+        if k is not None and k == self.cand:
+            self.hits += 1
+        else:
+            self.cand, self.hits = k, (1 if k else 0)
+        if k is None:
+            self.misses += 1
+            if self.misses >= 3:
+                self.current = None
+        else:
+            self.misses = 0
+        if self.cand and self.hits >= 3 and self.current != self.cand:
+            self.current = self.cand
+            return self.cand
+        return None
+
+
+def dial_tone(dbm0):
+    amp = 32767 * 0.6134 * 10 ** (dbm0 / 20)
+    t = np.arange(FS) / FS                               # 1 s, whole cycles of both tones
+    return amp * (np.sin(2 * np.pi * 350 * t) + np.sin(2 * np.pi * 440 * t))
+
+
+def selftest():
+    rng = np.random.default_rng(1)
+    det, got = Dtmf(), ""
+    seq = "5551234#"
+    sig = [np.zeros(4000)]
+    for k in seq:
+        ri = [i for i, row in enumerate(KEYS) if k in row][0]; ci = KEYS[ri].index(k)
+        t = np.arange(int(0.08 * FS)) / FS
+        sig += [6000 * np.sin(2 * np.pi * ROWS[ri] * t) + 4500 * np.sin(2 * np.pi * COLS[ci] * t),
+                np.zeros(int(0.07 * FS))]
+    x = np.concatenate(sig + [np.zeros(4000)]) + rng.normal(0, 300, sum(map(len, sig)) + 4000)
+    x[:4000] += dial_tone(-13)[:4000]                     # dial tone echo must not trigger
+    for i in range(0, len(x) - BLOCK + 1, BLOCK):
+        d = det.feed(x[i:i + BLOCK])
+        if d: got += d
+    print(f"sent {seq!r}, detected {got!r} ->", "OK" if got == seq else "FAIL")
+    return got == seq
+
+
+# ----------------------------------------------------------------------------- applemodem
+class AppleModem:
+    def __init__(self, secs):
+        cmd = [os.path.join(ROOT, "build", "applemodem"), "--pipe", "-t", str(secs)]
+        if ARGS.caller == "dreamcast":
+            cmd += ["--lc-poll", "0.2"]
+        if ARGS.reg26:
+            cmd += ["--reg-write", f"26={ARGS.reg26}"]
+        self.p = subprocess.Popen(cmd + ARGS.am_arg, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, bufsize=0)
+        os.set_blocking(self.p.stdout.fileno(), True)
+        self.lc, self.lc_seq = None, 0                    # latest loop current, poll counter
+        self.logf = open(ARGS.out + "-applemodem.log", "w")
+        threading.Thread(target=self._stderr, daemon=True).start()
+        self.p.stdin.write(bytes(2 * 2 * BLOCK))         # 20 ms playback cushion
+
+    def _stderr(self):
+        for raw in self.p.stderr:
+            line = raw.decode(errors="replace")
+            self.logf.write(line); self.logf.flush()
+            m = re.match(r"lc (\d+) fdt (\d)", line)
+            if m:
+                self.lc, self.lc_seq = int(m.group(1)), self.lc_seq + 1
+            elif "loop current" in line or "hook:" in line or "error" in line.lower():
+                log("applemodem: " + line.strip())
+
+    def read(self):
+        raw = b""
+        while len(raw) < 2 * BLOCK:
+            chunk = self.p.stdout.read(2 * BLOCK - len(raw))
+            if not chunk: return None
+            raw += chunk
+        return raw
+
+    def write(self, tx):
+        self.p.stdin.write(np.clip(np.round(tx), -32767, 32767).astype("<i2").tobytes())
+
+    def close(self):
+        self.p.send_signal(signal.SIGINT)                 # goes on-hook and exits
+        threading.Thread(target=lambda: self.p.stdout.read(), daemon=True).start()
+        try: self.p.stdin.close()
+        except BrokenPipeError: pass
+        try: self.p.wait(timeout=5)
+        except subprocess.TimeoutExpired: self.p.kill(); log("applemodem had to be killed")
+
+
+# ----------------------------------------------------------------------------- Lenovo (AT modem)
+class Port:
+    def __init__(self, path):
+        self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY)
+        tty.setraw(self.fd)
+        a = termios.tcgetattr(self.fd); a[4] = a[5] = termios.B115200
+        termios.tcsetattr(self.fd, termios.TCSANOW, a)
+        self.lines, self.stop = [], False
+
+    def write(self, s): os.write(self.fd, s.encode())
+
+    def read(self, t):
+        r, _, _ = select.select([self.fd], [], [], t)
+        return os.read(self.fd, 4096) if r else b""
+
+    def cmd(self, c, timeout=3.0):
+        self.write(c + "\r")
+        buf, end = b"", time.time() + timeout
+        while time.time() < end and b"OK" not in buf and b"ERROR" not in buf:
+            buf += self.read(0.1)
+        txt = " ".join(buf.decode(errors="replace").split())
+        log(f"lenovo {c!r} -> {txt}")
+        return txt
+
+    def monitor(self):
+        buf = b""
+        while not self.stop:
+            buf += self.read(0.1)
+            while b"\r" in buf or b"\n" in buf:
+                i = min(x for x in (buf.find(b"\r"), buf.find(b"\n")) if x >= 0)
+                line, buf = buf[:i].strip(), buf[i + 1:]
+                if line:
+                    log(f"lenovo says: {line.decode(errors='replace')}")
+                    self.lines.append(line)
+
+
+# ----------------------------------------------------------------------------- call
+class Caller:
+    """Decides when SoftV90 should answer. tx(rx, n) returns the samples to send before answering."""
+    def ready(self, n): raise NotImplementedError
+    def tx(self, rx, n): return np.zeros(BLOCK)
+    def hung_up(self): return False
+    def finish(self): pass
+
+
+class LenovoCaller(Caller):
+    def __init__(self):
+        self.p = Port(ARGS.tty)
+        self.p.cmd("ATZ"); self.p.cmd("ATE0V1"); self.p.cmd("AT+MS?")
+
+    def start(self):
+        time.sleep(0.5)
+        log("Lenovo dialing (ATX3DT1, blind dial)")
+        self.p.write("ATX3DT1\r")
+        threading.Thread(target=self.p.monitor, daemon=True).start()
+
+    def ready(self, n): return n >= int((0.5 + ARGS.answer_at) * FS)
+
+    def finish(self):
+        self.p.write("\r"); time.sleep(0.5)               # any character aborts the Lenovo's handshake
+        self.p.stop = True; time.sleep(0.2)
+        self.p.cmd("ATH0")
+
+
+class DreamcastCaller(Caller):
+    def __init__(self, am):
+        self.am, self.state = am, "wait"
+        self.tone = np.zeros(FS) if ARGS.no_dial_tone else dial_tone(ARGS.dt_dbm0)
+        self.tpos, self.dtmf, self.digits = 0, Dtmf(), ""
+        self.offhook_n = self.last_digit_n = self.end_n = None
+        self.seen_seq, self.on_count, self.off_count = 0, 0, 0
+        self.pulse_breaks = 0
+
+    def start(self):
+        log("Apple modem off-hook. Start a dial-up on the Dreamcast now "
+            f"(waiting up to {ARGS.wait:.0f} s for it to pick up)")
+
+    def _poll_lc(self, n):
+        if self.am.lc_seq == self.seen_seq: return
+        self.seen_seq, lc = self.am.lc_seq, self.am.lc
+        if lc > 0:
+            self.on_count, self.off_count = self.on_count + 1, 0
+        else:
+            self.off_count, self.on_count = self.off_count + 1, 0
+        if self.state == "wait" and self.on_count >= 2:
+            self.offhook_n = n
+            self.state = "dialtone"
+            log(f"Dreamcast off-hook (loop current {lc}); "
+                + ("sending silence (--no-dial-tone)" if ARGS.no_dial_tone else "playing dial tone"))
+        elif self.state in ("dialtone", "digits") and self.off_count == 1:
+            self.pulse_breaks += 1                        # short breaks could be pulse dialing
+
+    def hung_up(self):
+        return self.state != "wait" and self.off_count >= 5      # ~1 s without loop current
+
+    def ready(self, n):
+        return self.state == "answer"
+
+    def tx(self, rx, n):
+        self._poll_lc(n)
+        if self.state == "wait":
+            return np.zeros(BLOCK)
+        d = self.dtmf.feed(rx)
+        if d:
+            if not self.digits:
+                log("Hearing digits (dial tone stopped)")
+            self.digits += d
+            self.last_digit_n = n
+            log(f"  DTMF '{d}' at {self.dtmf.last_key_level:.1f} dBFS -> number so far {self.digits}")
+            self.state = "digits"
+        if self.state == "dialtone":
+            if ARGS.blind_after and n - self.offhook_n > ARGS.blind_after * FS:
+                log(f"No digits after {ARGS.blind_after:.0f} s off-hook "
+                    f"(pulse dialing? {self.pulse_breaks} loop breaks seen); answering anyway")
+                self.state = "answer"
+                return np.zeros(BLOCK)
+            i = (self.tpos + np.arange(BLOCK)) % FS
+            self.tpos = (self.tpos + BLOCK) % FS
+            return self.tone[i]
+        if self.state == "digits" and n - self.last_digit_n > ARGS.digit_gap * FS:
+            if self.digits in ("*70", "*69"):
+                log(f"Prefix {self.digits}, still listening"); self.digits = ""
+                self.last_digit_n = n
+            elif self.end_n is None:
+                self.end_n = n
+                log(f"Dialed number: {self.digits}")
+        if self.end_n is not None and n - self.end_n >= ARGS.answer_delay * FS:
+            self.state = "answer"
+        return np.zeros(BLOCK)
+
+
+def main():
+    lenovo = LenovoCaller() if ARGS.caller == "lenovo" else None
+    am = AppleModem((ARGS.wait if not lenovo else 0) + ARGS.secs + 5)
+    caller = lenovo or DreamcastCaller(am)
+    caller.start()
+
+    sess, rx_all, tx_all, last, n, answer_n, done_at, dk = None, [], [], None, 0, None, None, None
+    limit = (ARGS.wait if not lenovo else 0) + ARGS.secs
+    while n < limit * FS:
+        raw = am.read()
+        if raw is None: log("applemodem stream ended"); break
+        rx = np.frombuffer(raw, "<i2").astype(np.float64)
+        if sess is None and caller.ready(n):
+            log("SoftV90 answering (V.8 server, offering V.90 digital)")
+            sess, answer_n = Session(True, V90_SERVER), n
+        tx = sess.process(rx) * ARGS.gain if sess else caller.tx(rx, n)
+        am.write(tx)
+        rx_all.append(raw); tx_all.append(tx)
+        n += BLOCK
+        if not lenovo:
+            caller._poll_lc(n)
+            if caller.hung_up():
+                log("Dreamcast hung up (no loop current)"); break
+            if sess is None and caller.state == "wait" and n > ARGS.wait * FS:
+                log("Dreamcast never picked up"); break
+        if answer_n is not None and n - answer_n > ARGS.secs * FS:
+            log(f"{ARGS.secs:.0f} s call limit reached"); break
+        if sess:
+            i = sess.info()
+            key = (i["stage"], i["v90"], i["status"], i["role"])
+            if key != last:
+                stage = {0: "V.8", 1: "phase 2", 2: "V.8 failed / no common mode"}[i["stage"]]
+                extra = ""
+                if i["stage"] >= 1:
+                    extra = (f" | {'V.90 (PCM)' if i['v90'] else 'V.34'} negotiated, role "
+                             f"{'call/digital' if i['role'] == 0 else 'answer'}, p2 status "
+                             f"{ {0: 'running', 1: 'RANGED', 2: 'FAILED'}[i['status']] }, rtd {i['rtd']} samples")
+                log(f"SoftV90: {stage}{extra}")
+                last = key
+            d = v8dbg(sess)
+            dkey = (d["state"], d["frames"], d["identical"], d["carrier"])
+            if i["stage"] == 0 and dkey != dk:
+                dk = dkey
+                log(f"  V.8 rx: {V8_STATES.get(d['state'], d['state'])}, V.21 carrier {'ON' if d['carrier'] else 'off'}, "
+                    f"sequences {d['frames']}, identical {d['identical']}, last [{d['last']}]")
+            if done_at is None and (i["stage"] == 2 or i["status"] != 0):
+                done_at = n
+            if done_at is not None and n - done_at > 3 * FS:
+                break
+
+    # save first, so a problem below can't lose the recordings
+    for name, data in (("rx", b"".join(rx_all)),
+                       ("tx", np.clip(np.round(np.concatenate(tx_all)), -32767, 32767).astype("<i2").tobytes())):
+        with wave.open(f"{ARGS.out}-{name}.wav", "wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(FS); w.writeframes(data)
+    if sess:
+        log(f"final SoftV90 state: {sess.info()} | V.8: {v8dbg(sess)}")
+    caller.finish()
+    am.close()
+    log(f"wrote {ARGS.out}-rx.wav, {ARGS.out}-tx.wav, {ARGS.out}-applemodem.log")
+
+
+if __name__ == "__main__":
+    if ARGS.selftest:
+        sys.exit(0 if selftest() else 1)
+    if os.geteuid() != 0: sys.exit("run with sudo (USB" + (" + serial port)" if ARGS.caller == "lenovo" else ")"))
+    main()

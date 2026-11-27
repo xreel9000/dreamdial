@@ -292,3 +292,15 @@ void sv_sess_info(void *h, long *out)
     out[0] = s->stage; out[1] = s->p2.role; out[2] = s->p2.v90; out[3] = s->p2.status;
     out[4] = s->p2.rtd; out[5] = s->p2_start; out[6] = s->p2.recoveries;
 }
+
+/* V.8 answerer debug view of a session: [state, status, frames seen, identical, last_n, sel_pcm,
+ * sel_item, v21 carrier] + up to 16 octets of the last received sequence. */
+int sv_sess_v8dbg(void *h, long *out, uint8_t *oct)
+{
+    sv_sess *s = h; v8_answer *a = &s->a;
+    out[0] = a->state; out[1] = a->status; out[2] = a->seq.total; out[3] = a->seq.identical;
+    out[4] = a->seq.last_n; out[5] = a->sel_pcm; out[6] = a->sel_item; out[7] = a->rx.carrier;
+    int n = a->seq.last_n < 16 ? a->seq.last_n : 16;
+    memcpy(oct, a->seq.last, n);
+    return n;
+}

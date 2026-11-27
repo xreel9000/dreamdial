@@ -38,6 +38,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #define VID 0x05ac
 #define PID 0x1401
@@ -72,7 +74,32 @@ static uint64_t g_rec_pkts, g_rec_bad, g_rec_samples;
 static double g_rms_acc; static uint64_t g_rms_n; static int g_peak;
 
 /* ---- playback ---- */
-enum { SRC_SILENCE, SRC_DIALTONE, SRC_SINE, SRC_FILE };
+enum { SRC_SILENCE, SRC_DIALTONE, SRC_SINE, SRC_FILE, SRC_PIPE };
+/* --pipe: recorded samples go to stdout, samples to play come from stdin
+ * (both raw 16-bit LE mono). Underruns play silence. */
+static int g_pipe;
+#define PIPE_RING (1 << 16)
+static int16_t g_pring[PIPE_RING]; static unsigned g_pr_w, g_pr_r;
+static uint8_t g_pin_odd[1]; static int g_pin_has_odd;
+static uint64_t g_pipe_underruns;
+static void pipe_fill(void)
+{
+    uint8_t buf[4096];
+    for (;;) {
+        ssize_t n = read(0, buf, sizeof buf);
+        if (n <= 0) return;
+        size_t i = 0;
+        if (g_pin_has_odd) {
+            int16_t v = (int16_t)(g_pin_odd[0] | buf[0] << 8); i = 1; g_pin_has_odd = 0;
+            if (g_pr_w - g_pr_r < PIPE_RING) g_pring[g_pr_w++ & (PIPE_RING - 1)] = v;
+        }
+        for (; i + 1 < (size_t)n; i += 2) {
+            int16_t v = (int16_t)(buf[i] | buf[i + 1] << 8);
+            if (g_pr_w - g_pr_r < PIPE_RING) g_pring[g_pr_w++ & (PIPE_RING - 1)] = v;
+        }
+        if (i < (size_t)n) { g_pin_odd[0] = buf[i]; g_pin_has_odd = 1; }
+    }
+}
 static int g_src = SRC_SILENCE;
 static double g_sine_hz = 1000.0, g_amp = 0.25;
 static int16_t *g_play_buf; static size_t g_play_len, g_play_pos;
@@ -169,6 +196,9 @@ static int16_t next_sample(void)
     case SRC_SINE:
         v = sin(g_phase1); g_phase1 += 2*M_PI*g_sine_hz/g_rate;
         break;
+    case SRC_PIPE:
+        if (g_pr_r == g_pr_w) { g_pipe_underruns++; return 0; }
+        return g_pring[g_pr_r++ & (PIPE_RING - 1)];
     case SRC_FILE: {
         int16_t s = g_play_buf[g_play_pos++];
         if (g_play_pos >= g_play_len) g_play_pos = 0;  /* loop */
@@ -200,6 +230,7 @@ static void cb_rec(struct libusb_transfer *t)
             }
             g_rec_samples += len / 2;
             if (g_wav) { fwrite(s, 1, len, g_wav); g_rec_bytes += len; }
+            if (g_pipe && fwrite(s, 1, len, stdout) != len) g_stop = 1;
         }
     } else if (t->status != LIBUSB_TRANSFER_CANCELLED) {
         fprintf(stderr, "rec transfer status %d\n", t->status);
@@ -214,6 +245,7 @@ static void fill_play(struct libusb_transfer *t)
     int nominal = g_rate / 1000;  /* used before feedback is available */
     int frac_acc = 0;
     size_t off = 0;
+    if (g_pipe) { pipe_fill(); fflush(stdout); }
     for (int i = 0; i < t->num_iso_packets; i++) {
         int n;
         if (g_fb_r != g_fb_w && g_fb_ring[g_fb_r & 255]) {
@@ -462,6 +494,10 @@ static void usage(const char *p)
 "  --reg-read R    read DAA register R (repeatable; dec or 0x hex)\n"
 "  --reg-write R=V write DAA register R (repeatable), before hook/streaming\n"
 "  --loopback      DAA digital loopback on (reg 10 = 1) while running\n"
+"  --dump-at SEC   read DAA registers 1..59 again SEC seconds into the run\n"
+"  --pipe          live audio: line -> stdout, stdin -> line (raw s16le mono)\n"
+"  --ctl-fifo PATH read commands while running: \"w REG VAL\" / \"r REG\" (one per line)\n"
+"  --lc-poll SEC   while off-hook, print \"lc N fdt F\" (reg 12) to stderr every SEC\n"
 "  --no-stream     do control work only (with --hook/--ctrl), then wait -t SEC\n"
 "  -v              verbose (log control transfers)\n"
 "Interrupt notifications from EP 0x81 are always printed.\n", p);
@@ -469,7 +505,7 @@ static void usage(const char *p)
 
 int main(int argc, char **argv)
 {
-    double secs = 10; const char *out = NULL, *in = NULL;
+    double secs = 10, dump_at = -1, lc_poll = 0; const char *ctl_path = NULL; int ctl_fd = -1; const char *out = NULL, *in = NULL;
     int hook = HOOK_OFF, do_probe = 0, stream = 1;
     const char *ctrls[16]; int nctrl = 0;
     const char *reads[32], *writes[32]; int nreads = 0, nwrites = 0, dump = 0, loopback = 0;
@@ -477,7 +513,7 @@ int main(int argc, char **argv)
         {"dialtone", 0, 0, 'D'}, {"sine", 1, 0, 'S'}, {"hook", 1, 0, 'H'},
         {"ctrl", 1, 0, 'C'}, {"probe", 0, 0, 'P'}, {"no-stream", 0, 0, 'N'},
         {"daa-dump", 0, 0, 'X'}, {"reg-read", 1, 0, 'R'}, {"reg-write", 1, 0, 'W'},
-        {"loopback", 0, 0, 'L'}, {"help", 0, 0, 'h'}, {0}
+        {"loopback", 0, 0, 'L'}, {"pipe", 0, 0, 'Q'}, {"dump-at", 1, 0, 'U'}, {"lc-poll", 1, 0, 'K'}, {"ctl-fifo", 1, 0, 'F'}, {"help", 0, 0, 'h'}, {0}
     };
     int c;
     while ((c = getopt_long(argc, argv, "t:r:o:p:a:vh", lo, NULL)) != -1) {
@@ -504,12 +540,20 @@ int main(int argc, char **argv)
         case 'R': if (nreads < 32) reads[nreads++] = optarg; break;
         case 'W': if (nwrites < 32) writes[nwrites++] = optarg; break;
         case 'L': loopback = 1; break;
+        case 'U': dump_at = atof(optarg); break;
+        case 'K': lc_poll = atof(optarg); break;
+        case 'F': ctl_path = optarg; break;
+        case 'Q': g_pipe = 1; g_src = SRC_PIPE; break;
         default: usage(argv[0]); return c == 'h' ? 0 : 2;
         }
     }
     if (g_rate * 2 / 1000 + 2 > MAXPKT) { fprintf(stderr, "rate too high\n"); return 2; }
     if (in && wav_load(in, g_rate)) return 1;
 
+    if (g_pipe) {
+        fcntl(0, F_SETFL, fcntl(0, F_GETFL) | O_NONBLOCK);
+        static char obuf[1 << 14]; setvbuf(stdout, obuf, _IOFBF, sizeof obuf);
+    }
     int r = libusb_init(NULL);
     if (r) { die_usb("libusb_init", r); return 1; }
     g_h = libusb_open_device_with_vid_pid(NULL, VID, PID);
@@ -530,6 +574,7 @@ int main(int argc, char **argv)
     }
 
     signal(SIGINT, on_sig); signal(SIGTERM, on_sig);
+    signal(SIGPIPE, SIG_IGN);   /* --pipe: a closed reader stops the run cleanly (on-hook) */
 
     if (do_probe) { probe(); rc = 0; goto out; }
 
@@ -573,7 +618,12 @@ int main(int argc, char **argv)
     }
     if (hook == HOOK_SNOOP) set_monitor(1);
     else if (hook >= 0) set_hook(hook);
-    if (hook == HOOK_OFF) { pump(0.3); daa_line_status("daa: after off-hook: "); }
+    if (hook == HOOK_OFF) {
+        pump(0.3); daa_line_status("daa: after off-hook: ");
+        int r5 = daa_read(5), r6 = daa_read(6);
+        fprintf(stderr, "daa: after off-hook: reg 5 = 0x%02x (OH bit0 = %d), reg 6 = 0x%02x\n",
+                r5 & 0xff, r5 >= 0 ? (r5 & 1) : -1, r6 & 0xff);
+    }
 
     if (stream) {
         if (out) {
@@ -599,12 +649,42 @@ int main(int argc, char **argv)
         }
     }
 
-    double t0 = now_s(), last = t0;
+    /* O_RDWR keeps the FIFO open (no EOF) when writers come and go */
+    ctl_fd = ctl_path ? open(ctl_path, O_RDWR | O_NONBLOCK) : -1;
+    if (ctl_path && ctl_fd < 0) perror(ctl_path);
+    char ctl_buf[512]; size_t ctl_len = 0;
+    double t0 = now_s(), last = t0, last_lc = t0;
     while (!g_stop) {
         struct timeval tv = { 0, 100000 };
         libusb_handle_events_timeout_completed(NULL, &tv, NULL);
         double t = now_s();
         if (secs > 0 && t - t0 >= secs) break;
+        if (dump_at >= 0 && t - t0 >= dump_at) { fprintf(stderr, "--- DAA dump at %.1f s ---\n", t - t0); daa_dump(); dump_at = -1; }
+        if (ctl_fd >= 0) {
+            ssize_t k = read(ctl_fd, ctl_buf + ctl_len, sizeof ctl_buf - 1 - ctl_len);
+            if (k > 0) ctl_len += (size_t)k;
+            char *nl;
+            while ((nl = memchr(ctl_buf, '\n', ctl_len))) {
+                *nl = 0;
+                char op; unsigned reg, val;
+                int n = sscanf(ctl_buf, " %c %i %i", &op, (int *)&reg, (int *)&val);
+                if (n == 3 && op == 'w' && reg < 60 && val < 256) {
+                    daa_write((uint8_t)reg, (uint8_t)val);
+                    fprintf(stderr, "ctl: w %u 0x%02x t %.2f\n", reg, val, t - t0);
+                } else if (n >= 2 && op == 'r' && reg < 60) {
+                    int v = daa_read((uint8_t)reg);
+                    fprintf(stderr, "ctl: r %u = %d t %.2f\n", reg, v, t - t0);
+                } else if (ctl_buf[0]) fprintf(stderr, "ctl: bad command '%s'\n", ctl_buf);
+                size_t used = (size_t)(nl - ctl_buf) + 1;
+                memmove(ctl_buf, nl + 1, ctl_len - used); ctl_len -= used;
+            }
+            if (ctl_len == sizeof ctl_buf - 1) ctl_len = 0;
+        }
+        if (lc_poll > 0 && hook == HOOK_OFF && t - last_lc >= lc_poll) {
+            int v = daa_read(12);
+            if (v >= 0) fprintf(stderr, "lc %d fdt %d t %.2f\n", v & 0x1f, (v >> 6) & 1, t - t0);
+            last_lc = t;
+        }
         if (stream && t - last >= 1.0) {
             double rms = g_rms_n ? sqrt(g_rms_acc / g_rms_n) : 0;
             fprintf(stderr, "[%5.1fs] in: %llu samp (%.1f Hz eff), rms %.0f (%.1f dBFS), peak %d, bad pkts %llu | out pkts %llu\n",
@@ -614,13 +694,14 @@ int main(int argc, char **argv)
             if (g_rate_fb_up || g_rate_fb_down)
                 fprintf(stderr, "         rate feedback: %lu x fewer, %lu x more\n", g_rate_fb_down, g_rate_fb_up);
             g_rate_fb_up = g_rate_fb_down = 0;
-            if (hook == HOOK_OFF) daa_line_status("         ");
+            if (hook == HOOK_OFF && lc_poll <= 0) daa_line_status("         ");
             g_rms_acc = 0; g_rms_n = 0; g_peak = 0; last = t;
         }
     }
 
 stop:
     g_stop = 1;
+    if (ctl_fd >= 0) close(ctl_fd);
     for (int i = 0; i < NXFER; i++) {
         if (tr[i]) libusb_cancel_transfer(tr[i]);
         if (tp[i]) libusb_cancel_transfer(tp[i]);
@@ -638,6 +719,7 @@ stop:
         libusb_set_interface_alt_setting(g_h, IF_REC, 0);
         libusb_set_interface_alt_setting(g_h, IF_PLAY, 0);
     }
+    if (g_pipe) fprintf(stderr, "pipe: %llu playback underrun samples\n", (unsigned long long)g_pipe_underruns);
     if (g_wav) {
         wav_header(g_wav, g_rate, g_rec_bytes); fclose(g_wav);
         fprintf(stderr, "wrote %s: %u samples (%.2f s)\n", out, g_rec_bytes / 2,
