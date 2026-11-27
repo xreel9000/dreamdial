@@ -366,9 +366,10 @@ class LenovoCaller(Caller):
     def __init__(self):
         self.p = Port(ARGS.tty)
         self.p.cmd("ATZ"); self.p.cmd("ATE0V1")
-        # plain data path: no V.42 error correction, no compression (we see the raw downstream bytes),
+        # plain data path: buffered mode without V.42 error correction (\N0; +ES=1 = buffered only,
+        # NOT +ES=0, which is V.250 "direct mode" and delivered nothing over USB), no compression,
         # long carrier wait (our start-up takes ~17 s), report the DCE rate on CONNECT
-        for c in ("AT\\N0", "AT%C0", "AT+ES=0", "AT+DS=0", "ATS7=120", "ATW2"):
+        for c in ("AT\\N0", "AT%C0", "AT+ES=1,0,1", "AT+DS=0", "ATS7=120", "ATW2", "AT+ES?"):
             self.p.cmd(c)
         self.p.cmd("AT+MS?")
         self.sent_lines = 0
