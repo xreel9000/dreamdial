@@ -373,3 +373,49 @@ int sv_probe_info1(void *h, double gap_db, const int *peer_info0, uint8_t *bits)
     probe_fill_info1(&res, &peer, &v);
     return info1c_pack(&v, bits);
 }
+
+/* ---- Phase 3 (V.90 9.3): digital-modem receiver, analogue-modem transmitter, DIL descriptor ---- */
+#include "modem/phase3.h"
+/* DIL as ints: [n, lsp, ltp, h x8, ref x8, ucode x255] + sp/tp bytes (128 each) */
+static void dil_to_ints(const dil_t *d, int *p, uint8_t *sp, uint8_t *tp)
+{
+    p[0] = d->n; p[1] = d->lsp; p[2] = d->ltp;
+    for (int i = 0; i < 8; i++) { p[3 + i] = d->h[i]; p[11 + i] = d->ref[i]; }
+    for (int i = 0; i < DIL_MAX_N; i++) p[19 + i] = d->ucode[i];
+    memcpy(sp, d->sp, 128); memcpy(tp, d->tp, 128);
+}
+static void dil_from_ints(dil_t *d, const int *p, const uint8_t *sp, const uint8_t *tp)
+{
+    memset(d, 0, sizeof *d);
+    d->n = p[0]; d->lsp = p[1]; d->ltp = p[2];
+    for (int i = 0; i < 8; i++) { d->h[i] = p[3 + i]; d->ref[i] = p[11 + i]; }
+    for (int i = 0; i < DIL_MAX_N; i++) d->ucode[i] = p[19 + i];
+    memcpy(d->sp, sp, 128); memcpy(d->tp, tp, 128);
+}
+int sv_dil_pack(const int *p, const uint8_t *sp, const uint8_t *tp, uint8_t *bits)
+{
+    dil_t d; dil_from_ints(&d, p, sp, tp); return dil_pack(&d, bits);
+}
+int sv_dil_parse(const uint8_t *bits, int avail, int *p, uint8_t *sp, uint8_t *tp)
+{
+    dil_t d; int r = dil_parse(bits, avail, &d);
+    if (r > 0) dil_to_ints(&d, p, sp, tp);
+    return r;
+}
+void *sv_p3rx_new(double S, double fc, double min_pow) { p3rx *r = malloc(sizeof *r); p3rx_init(r, S, fc, min_pow); return r; }
+void sv_p3rx_run(void *h, const double *in, int n) { for (int i = 0; i < n; i++) p3rx_push(h, in[i]); }
+/* out: [state, s_at, rev_at, st, trn0, m, ja_at, dil_count, nh] ; d: [pp_snr, snr] */
+void sv_p3rx_info(void *h, long *out, double *d)
+{
+    p3rx *r = h;
+    out[0] = r->state; out[1] = r->s_at; out[2] = r->rev_at; out[3] = r->st; out[4] = r->trn0;
+    out[5] = r->m; out[6] = r->ja_at; out[7] = r->dil_count; out[8] = r->nh;
+    d[0] = r->pp_snr; d[1] = p3rx_snr(r);
+}
+void sv_p3rx_dil(void *h, int *p, uint8_t *sp, uint8_t *tp) { dil_to_ints(&((p3rx *)h)->dil, p, sp, tp); }
+void *sv_p3a_new(double S, double fc, double amp, int ntrn, const int *p, const uint8_t *sp, const uint8_t *tp)
+{
+    dil_t d; dil_from_ints(&d, p, sp, tp);
+    p3a_tx *t = malloc(sizeof *t); p3a_tx_init(t, S, fc, amp, ntrn, &d); return t;
+}
+void sv_p3a_run(void *h, double *out, int n) { for (int i = 0; i < n; i++) out[i] = p3a_tx_sample(h); }

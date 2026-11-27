@@ -153,13 +153,32 @@ exist. DreamPi source cloned to `reference/dreampi/` (not yet read).
 - The Dreamcast then starts phase 3: 70 ms silence, S 128T, S-bar 16T, PP, TRN, then Ja, all at 3200 baud
   QAM on the low carrier (1829 Hz, as our INFO1d said). It waits for our Sd (V.90 9.3.2.4).
 
+## Phase 3 receive side (done 2026-11-27, offline on recordings/7 + simulation)
+- `src/modem/qam.c/h`: QAM modulator (RRC evaluated at exact symbol instants, any V.34 rate), receive
+  front end (mixer, 49-tap low-pass at 0.65 S, windowed-sinc interpolator to T/2), T/2 complex
+  equaliser (least-squares Cholesky training + NLMS mu 0.25), V.34 scrambler (GPA/GPC), 4-point
+  mapping (point 0 = (1,1), Z = clockwise quarter turns).
+- `src/modem/phase3.c/h`: `p3rx` (digital side, V.90 9.3.1.1-3): S detection (DC term with a steady phase
+  for 10 ms, so the INFO1a 1800 Hz guard, ~29 Hz from DC at 1829 Hz, cannot trigger it), S-bar by sign flip,
+  PP alignment by least squares over +-6 symbols, TRN start searched 0..4 symbols after PP (the Dreamcast
+  leaves one), 512 known TRN symbols, then decision-directed; Ja = differential decode + GPA descrambling,
+  sync (17 ones + 0) and `dil_parse` with CRC. `p3a_tx`: analogue-side transmitter for simulation.
+- DIL descriptor CRC (found by search on the real Ja): INFO CRC over the descriptor bits after the
+  17-bit sync with the start bits removed, LSB first. dil_pack/dil_parse in phase3.c.
+- Real Dreamcast Ja (recordings/7): PP LS 42.5 dB, running SNR 39.5 dB, TRN ~2.06 s long, descriptor 1498
+  bits: N = 119 segments, LSP 127, LTP 126, H = 30 30 23 23 23 23 12 9, REF = 93 x8 (= UINFO),
+  Ucodes 1..118 then 0. Decoded 3 times with valid CRC.
+- Simulation: DIL recovered on all presets (SNR 49 / 39 / 28 / 14.5 dB ideal / pi_direct / pstn_good /
+  pstn_poor, 2-4 dB under the probe's MMSE-DFE estimate, as expected for a linear equaliser) and at
+  3000 / 3200 / 3429 baud. Tests: tests/test_phase3.py (15; 180 total).
+- Prototype scripts were in /tmp/p3 (temporary).
+
 ## Next steps
-1. Phase 3, digital side (V.90 9.3.1): detect S -> S-bar, train an equaliser on PP / first 512T of TRN
-   (3200 baud, carrier 1829, pre-emphasis 6), decode Ja (DIL request), then send Sd 384T, Sd-bar 48T,
-   TRN1d (PCM, >= 2040T), Jd; then DIL. Recordings/7 holds a real S/PP/TRN/Ja to build the receiver
-   offline. Needs: QAM demodulator at 3200 baud, timing recovery, adaptive equaliser, V.34 scrambler,
-   Ja bit decoding (V.90 8.4), PCM transmitter for Sd/TRN1d/Jd (V.90 8.3/8.4).
-2. Phase 3/4 DSP: QAM modulator at fractional symbol rates, adaptive equalizer, echo canceller.
-3. Data mode / PPP.
-4. Hardware (optional, any time): USB sound card + 600:600 transformer as a passive tap to record a
-   real Dreamcast/Lenovo handshake (verifies INFO CRC convention and levels). See HARDWARE.md.
+1. Phase 3 transmit side (digital modem, V.90 8.4 / 9.3.1.3-6): PCM transmitter for Sd (384T), Sd-bar (48T),
+   TRN1d (>= 2040T), Jd, then the DIL itself (8.4.1: segments of the requested Ucodes with SP/TP sign and
+   training patterns, H/REF), and Jd' / the analogue modem's S detection to end it. "T" here is the
+   8000 Hz PCM symbol. Needs the mu-law Ucode table (V.90 Table 1/2) and the digital modem's framing.
+2. Wire p3rx + the transmitter into the Session after phase 2 DONE (receiver starts right after INFO1a;
+   reply within 500 ms of Ja, the Dreamcast retrains 1.5 s after starting Ja), then live test.
+3. Phase 4, then data mode (V.90 PCM downstream encoder, V.34 upstream decoder with trellis), then PPP.
+4. Hardware (optional, any time): parallel constant-current inducer / battery supply to lower hum.

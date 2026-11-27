@@ -87,6 +87,16 @@ def _load():
     lib.sv_sess_p2.argtypes = [C.c_void_p]
     lib.sv_info1av_pack.argtypes = [ip, bp]
     lib.sv_info1av_unpack.argtypes = [bp, ip]
+    lib.sv_dil_pack.argtypes = [ip, bp, bp, bp]
+    lib.sv_dil_parse.argtypes = [bp, C.c_int, ip, bp, bp]
+    lib.sv_p3rx_new.restype = C.c_void_p
+    lib.sv_p3rx_new.argtypes = [C.c_double, C.c_double, C.c_double]
+    lib.sv_p3rx_run.argtypes = [C.c_void_p, dp, C.c_int]
+    lib.sv_p3rx_info.argtypes = [C.c_void_p, lp, dp]
+    lib.sv_p3rx_dil.argtypes = [C.c_void_p, ip, bp, bp]
+    lib.sv_p3a_new.restype = C.c_void_p
+    lib.sv_p3a_new.argtypes = [C.c_double, C.c_double, C.c_double, C.c_int, ip, bp, bp]
+    lib.sv_p3a_run.argtypes = [C.c_void_p, dp, C.c_int]
     lib.sv_probe_tx_new.restype = C.c_void_p
     lib.sv_probe_tx_new.argtypes = [C.c_double]
     lib.sv_probe_tx_run.argtypes = [C.c_void_p, dp, C.c_int, bp]
@@ -653,3 +663,76 @@ class ProbeRx:
         buf = _bits_buf(109)
         lib.sv_probe_info1(self.h, gap_db, _info0_params(peer_info0), buf)
         return np.frombuffer(buf, dtype=np.uint8).copy()
+
+
+# ------------------------------------------------------------------ phase 3 (V.90 9.3)
+P3RX_STATES = ["search", "S", "S-bar", "PP", "TRN", "Ja", "DONE"]
+SYM_CARRIER_3200_LO = 3200 * 4 / 7
+
+
+def _dil_args(d):
+    p = (C.c_int * (19 + 255))()
+    p[0], p[1], p[2] = d["n"], d["lsp"], d["ltp"]
+    for i in range(8):
+        p[3 + i], p[11 + i] = d["h"][i], d["ref"][i]
+    for i, u in enumerate(d["ucode"]):
+        p[19 + i] = u
+    sp = (C.c_uint8 * 128)(*d["sp"]); tp = (C.c_uint8 * 128)(*d["tp"])
+    return p, sp, tp
+
+
+def _dil_out(p, sp, tp):
+    n = p[0]
+    return dict(n=n, lsp=p[1], ltp=p[2], h=list(p[3:11]), ref=list(p[11:19]), ucode=list(p[19:19 + n]),
+                sp=list(sp[:p[1]]), tp=list(tp[:p[2]]))
+
+
+def dil_pack(d):
+    p, sp, tp = _dil_args(d)
+    buf = _bits_buf(2700)
+    n = lib.sv_dil_pack(p, sp, tp, buf)
+    return np.frombuffer(buf, dtype=np.uint8)[:n].copy()
+
+
+def dil_parse(bits):
+    """-> (length, dict) ; length 0 = need more bits, -1 = invalid"""
+    b = np.ascontiguousarray(bits, dtype=np.uint8)
+    p = (C.c_int * (19 + 255))(); sp = (C.c_uint8 * 128)(); tp = (C.c_uint8 * 128)()
+    r = lib.sv_dil_parse(b.ctypes.data_as(C.POINTER(C.c_uint8)), len(b), p, sp, tp)
+    return r, (_dil_out(p, sp, tp) if r > 0 else None)
+
+
+class P3Rx:
+    """Digital-modem phase 3 receiver: analogue modem's S / S-bar / PP / TRN / Ja."""
+    def __init__(self, S=3200.0, fc=SYM_CARRIER_3200_LO, min_pow=1e4):
+        self.h = lib.sv_p3rx_new(S, fc, min_pow)
+
+    def process(self, rx):
+        rx = np.ascontiguousarray(rx, dtype=np.float64)
+        lib.sv_p3rx_run(self.h, _ptr(rx), len(rx))
+        return np.zeros(len(rx))
+
+    def info(self):
+        out = (C.c_long * 9)(); d = np.zeros(2)
+        lib.sv_p3rx_info(self.h, out, _ptr(d))
+        keys = ["state", "s_at", "rev_at", "st", "trn0", "m", "ja_at", "dil_count", "nh"]
+        r = dict(zip(keys, list(out)))
+        r.update(pp_snr=d[0], snr=d[1])
+        return r
+
+    def dil(self):
+        p = (C.c_int * (19 + 255))(); sp = (C.c_uint8 * 128)(); tp = (C.c_uint8 * 128)()
+        lib.sv_p3rx_dil(self.h, p, sp, tp)
+        return _dil_out(p, sp, tp)
+
+
+class P3ATx:
+    """Analogue-modem phase 3 transmitter (simulation): silence, S, S-bar, PP, TRN, then Ja forever."""
+    def __init__(self, dil, S=3200.0, fc=SYM_CARRIER_3200_LO, amp=3000.0, ntrn=1024):
+        p, sp, tp = _dil_args(dil)
+        self.h = lib.sv_p3a_new(S, fc, amp, ntrn, p, sp, tp)
+
+    def process(self, rx):
+        out = np.zeros(len(rx))
+        lib.sv_p3a_run(self.h, _ptr(out), len(rx))
+        return out
