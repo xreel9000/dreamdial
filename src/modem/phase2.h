@@ -1,4 +1,5 @@
-/* Phase 2 start-up, first part: INFO0 exchange and Tone A/B ranging (round-trip delay).
+/* Phase 2 start-up: INFO0 exchange, Tone A/B ranging (round-trip delay), line probing L1/L2 in both
+ * directions and the INFO1 exchange.
  *
  * Roles follow V.34 11.2 naming:
  *   P2_CALL   = V.34 call modem, and also the V.90 DIGITAL modem (V.90 9.2.1): sends INFO0c / INFO0d
@@ -10,8 +11,11 @@
  * 49-bit frame in both Recommendations.
  *
  * Implemented: 11.2.1.1.1-4 / 11.2.1.2.1-5 (and V.90 9.2.x.1.1-4) incl. the INFO0 recovery of
- * 11.2.2.x.1 (repeat INFO0 with ack bit 28) and the 2000 ms reversal timeouts.
- * Stops (status P2_RANGED) where line probing L1/L2 would begin. Not yet: L1/L2, INFO1.
+ * 11.2.2.x.1 (repeat INFO0 with ack bit 28) and the 2000 ms reversal timeouts; then V.90 9.2.1.1.5-8
+ * (digital) / 9.2.2.1.5-9 (analogue), same flow as V.34 11.2.1.1.5-8 / 11.2.1.2.5-9: receive L1/L2,
+ * Tone B / Tone A handshake, send L1/L2, INFO1d (or INFO1c) -> INFO1a.
+ * Status: P2_RUNNING -> P2_RANGED (RTD known, probing under way) -> P2_DONE (INFO1a exchanged).
+ * Recovery after ranging is minimal: timeouts resend INFO1 or fail (retrains are not implemented).
  *
  * Time base: one sample counter for rx and tx ("line terminals" = this object's I/O). */
 #ifndef SV_PHASE2_H
@@ -19,9 +23,10 @@
 #include <stdint.h>
 #include "modem/info.h"
 #include "modem/tones.h"
+#include "modem/probe.h"
 
 enum { P2_CALL = 0, P2_ANSWER = 1 };
-enum { P2_RUNNING = 0, P2_RANGED = 1, P2_FAILED = 2 };
+enum { P2_RUNNING = 0, P2_RANGED = 1, P2_FAILED = 2, P2_DONE = 3 };
 
 #define P2_TURN       320    /* 40 ms reversal turnaround */
 #define P2_TAIL       80     /* 10 ms of tone after a reversal */
@@ -35,7 +40,25 @@ enum { P2_RUNNING = 0, P2_RANGED = 1, P2_FAILED = 2 };
 #define P2_CHECK_FROM 100    /* start of the DPSK check after a candidate reversal */
 #define P2_PRE_REV    320    /* a reversal counts only after >= 40 ms of steady tone */
 #define P2_STEADY_NOINFO 480 /* 60 ms: tone detected while INFO0 not yet received (recovery) */
-#define P2_FAIL_TMO   80000  /* 10 s overall guard */
+#define P2_FAIL_TMO   120000 /* 15 s overall guard */
+#define P2_PRE_REV_SHORT 120 /* Tone A after probing lasts only 50 ms before its reversal */
+#define P2_SD_N       160    /* sliding DFT for tone presence: orthogonal to the L1/L2 comb */
+#define P2_SD_AMP     300.0  /* tone amplitude threshold (int16 units) */
+#define P2_SD_HOLD    160    /* tone counts as present after 20 ms above threshold */
+#define P2_L2_FRAMES  16     /* receive 320 ms of L2 (<= 500 ms allowed), then answer */
+#define P2_PROBE_TMO  8000   /* 1 s without L1 after ranging: go on without a measurement */
+#define P2_TONEA_PRE  400    /* analogue: Tone A 50 ms before its reversal (9.2.2.1.6) */
+#define P2_INFO1_TRIES 3
+#define P2_UINFO_DEFAULT 100 /* analogue role (simulation): Ucode for the 2-point train */
+
+/* presence of one tone via a 160-sample sliding DFT */
+typedef struct {
+    double w, cr[P2_SD_N], ci[P2_SD_N], sr, si;
+    int    pos, run;
+    long   n, since;          /* since: n when it became present (-1 absent) */
+    long   on_from, on_to;    /* latest presence run, kept after it ends (a reversal inside the
+                               * window dips the bin, so detection must not need it "now") */
+} p2_sd;
 
 typedef struct {
     int     role, v90, status, state;
@@ -78,6 +101,22 @@ typedef struct {
     long    first_rev_rx;      /* call: first Tone A reversal (timeout reference) */
     long    rtd;               /* round-trip delay estimate, samples (-1 unknown) */
     int     recoveries;        /* times a recovery path was taken (diagnostic) */
+
+    /* line probing and INFO1 */
+    p2_sd   sd;                /* peer tone (Tone A at the call side, Tone B at the answer side) */
+    probe_rx prx;
+    probe_tx ptx;
+    int     ptx_on;
+    long    l1_from;           /* n where our L1 starts */
+    long    probe_rx_from;     /* n where probe reception started */
+    probe_result probe;        /* our measurement of the peer's L1/L2 */
+    int     info1_mode;        /* currently sending an INFO1 frame (no INFO0 repack) */
+    int     info1_tries;
+    uint8_t info1_bits[INFO_MAX_BITS];  /* INFO1 we sent last */
+    int     info1_n;
+    uint8_t peer1_bits[INFO_MAX_BITS];  /* INFO1 received (c/d at the answer side, a at the call side) */
+    int     peer1_n, peer1_frames;
+    int     uinfo;             /* answer role, V.90: UINFO to request */
 } phase2;
 
 /* info0: our INFO0 capabilities (ack bit is managed internally). For role CALL with v90, d0 gives

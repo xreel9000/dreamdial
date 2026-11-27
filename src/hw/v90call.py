@@ -19,7 +19,8 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "src"))
-from sim.native import P2_RANGED, Session, items, menu, lib  # noqa: E402,F401
+from sim.native import (P2_RANGED, PROBE_FREQ, SYM_RATES, Session, info1av_unpack,  # noqa: E402,F401
+                        info1c_unpack, items, menu, lib)
 lib.sv_sess_v8dbg.argtypes = [C.c_void_p, C.POINTER(C.c_long), C.POINTER(C.c_uint8)]
 
 ap = argparse.ArgumentParser()
@@ -50,6 +51,39 @@ BLOCK = 80
 V8_STATES = {0: "silence", 1: "ANSam, waiting for CM", 2: "sending JM", 3: "final gap", 4: "done", 5: "failed"}
 V90_SERVER = menu(modn=items(1, 2), has_pcm=1, pcm_digital=1, has_access=1, acc_digital=1)
 T0 = time.time()
+
+
+P2_STATUS = {0: "running", 1: "RANGED (probing)", 2: "FAILED", 3: "DONE"}
+P2_STATES = ["INFO0", "Tone B", "Tone B reversal", "wait 2nd Tone A reversal", "wait Tone A",
+             "Tone A", "wait Tone B reversal", "Tone A tail", "done",
+             "receiving L1/L2", "Tone B, wait Tone A + reversal", "Tone B reversal 2", "sending L1/L2",
+             "sending INFO1d", "wait INFO1a",
+             "sending L1/L2", "Tone A + reversal", "wait Tone B reversal", "receiving L1/L2",
+             "Tone A, wait INFO1d", "sending INFO1a"]
+
+
+def log_phase2_result(sess):
+    p = sess.p2_info()
+    pr = sess.probe()
+    if pr["ok"]:
+        log(f"  L1/L2 from the caller: {pr['nframes']} frames, level {pr['level_dbfs']:.1f} dBFS, "
+            f"offset {pr['freq_off']:+.3f} Hz, clock {pr['ppm']:+.1f} ppm")
+        log("  gain dB: " + " ".join(f"{f}:{g:+.1f}" for f, g in zip(PROBE_FREQ, pr["gain_db"])))
+        log("  SNR dB:  " + " ".join(f"{f}:{v:.0f}" for f, v in zip(PROBE_FREQ, pr["snr_db"])))
+        log("  upstream projection: " + ", ".join(
+            f"{s}: {max(pr['rate'][i]) * 2400} ({max(pr['snr_eq'][i]):.1f} dB)" for i, s in enumerate(SYM_RATES)))
+    else:
+        log(f"  no usable L1/L2 measurement ({pr['nframes']} frames)")
+    if p["info1_tries"]:
+        d = info1c_unpack(sess.p2_bits(1))
+        log(f"  INFO1d sent ({p['info1_tries']}x): rates " +
+            ", ".join(f"{s}:{r[2] * 2400}{'H' if r[0] else ''}/pre{r[1]}" for s, r in zip(SYM_RATES, d["rates"])) +
+            f", freq offset {d['freq_offset']}")
+    if p["peer1_frames"]:
+        a = info1av_unpack(sess.p2_bits(2))
+        log(f"  INFO1a received: mode {a['mode']} ({'V.90' if a['mode'] == 6 else 'V.34'}), "
+            f"upstream symbol rate {SYM_RATES[a['sr_a2c']] if a['sr_a2c'] < 6 else a['sr_a2c']}, "
+            f"UINFO {a['uinfo']}, MD length {a['md_len']}, freq offset {a['freq_offset']}")
 
 
 def log(msg):
@@ -350,14 +384,16 @@ def main():
             log(f"{ARGS.secs:.0f} s call limit reached"); break
         if sess:
             i = sess.info()
-            key = (i["stage"], i["v90"], i["status"], i["role"])
+            p2s = sess.p2_info()["state"] if i["stage"] == 1 else -1
+            key = (i["stage"], i["v90"], i["status"], i["role"], p2s)
             if key != last:
                 stage = {0: "V.8", 1: "phase 2", 2: "V.8 failed / no common mode"}[i["stage"]]
                 extra = ""
                 if i["stage"] >= 1:
                     extra = (f" | {'V.90 (PCM)' if i['v90'] else 'V.34'} negotiated, role "
                              f"{'call/digital' if i['role'] == 0 else 'answer'}, p2 status "
-                             f"{ {0: 'running', 1: 'RANGED', 2: 'FAILED'}[i['status']] }, rtd {i['rtd']} samples")
+                             f"{P2_STATUS[i['status']]}, rtd {i['rtd']} samples, "
+                             f"state: {P2_STATES[p2s] if 0 <= p2s < len(P2_STATES) else p2s}")
                 log(f"SoftV90: {stage}{extra}")
                 last = key
             d = v8dbg(sess)
@@ -366,8 +402,10 @@ def main():
                 dk = dkey
                 log(f"  V.8 rx: {V8_STATES.get(d['state'], d['state'])}, V.21 carrier {'ON' if d['carrier'] else 'off'}, "
                     f"sequences {d['frames']}, identical {d['identical']}, last [{d['last']}]")
-            if done_at is None and (i["stage"] == 2 or i["status"] != 0):
+            if done_at is None and (i["stage"] == 2 or i["status"] in (2, 3)):
                 done_at = n
+                if i["stage"] == 1:
+                    log_phase2_result(sess)
             if done_at is not None and n - done_at > 3 * FS:
                 break
 

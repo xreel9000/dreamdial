@@ -139,6 +139,29 @@ int info1a_pack(const info1a_t *v, uint8_t *b)
     return frame_end(b, 50);
 }
 
+int info1av_pack(const info1av_t *v, uint8_t *b)
+{
+    frame_begin(b);
+    put(b, 12, 6, 0);
+    put(b, 18, 7, v->md_len);
+    put(b, 25, 7, v->uinfo);
+    put(b, 32, 2, 0);
+    put(b, 34, 3, v->sr_a2c);
+    put(b, 37, 3, INFO1A_V90_CODE);
+    put(b, 40, 10, v->freq_offset & 0x3FF);
+    return frame_end(b, 50);
+}
+
+void info1av_unpack(info1av_t *v, const uint8_t *b)
+{
+    v->md_len = get(b, 18, 7);
+    v->uinfo = get(b, 25, 7);
+    v->sr_a2c = get(b, 34, 3);
+    v->freq_offset = sext(get(b, 40, 10), 10);
+}
+
+int info1a_mode(const uint8_t *b) { return get(b, 37, 3); }
+
 void info1a_unpack(info1a_t *v, const uint8_t *b)
 {
     v->min_pwr_red = get(b, 12, 3);

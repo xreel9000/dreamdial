@@ -11,7 +11,43 @@
 #define LVL_M7DB 0.4467
 
 enum { ST_INFO, ST_TONE_C, ST_C_REV, ST_C_WAIT2, ST_C_WAITA,
-       ST_TONE_A, ST_A_WAITB, ST_A_REV2, ST_DONE };
+       ST_TONE_A, ST_A_WAITB, ST_A_REV2, ST_DONE,
+       /* after ranging, call / digital side (V.90 9.2.1.1.5-8) */
+       ST_C_PROBE, ST_C_TONEB2, ST_C_REV3, ST_C_L1L2, ST_C_INFO1, ST_C_WAIT1A,
+       /* after ranging, answer / analogue side (V.90 9.2.2.1.5-9) */
+       ST_A_L1L2, ST_A_TONEA2, ST_A_WAITREVB, ST_A_PROBE, ST_A_WAIT1, ST_A_INFO1A };
+
+/* ---- tone presence, 160-sample sliding DFT. 1200 / 1800 / 2400 Hz are the comb slots that
+ * L1/L2 leave out, and 160 samples hold whole comb periods, so L1/L2 (ours echoed or the peer's)
+ * does not leak into it. ---- */
+static void sd_init(p2_sd *d, double f)
+{
+    memset(d, 0, sizeof *d);
+    d->w = SV_TWO_PI * f / 8000.0;
+    d->since = -1;
+    d->on_from = d->on_to = -1000000;
+}
+static void sd_push(p2_sd *d, double x)
+{
+    double ph = d->w * (double)(d->n % 8000);   /* the tones here have whole cycles per second */
+    double cr = x * cos(ph), ci = -x * sin(ph);
+    d->sr += cr - d->cr[d->pos];
+    d->si += ci - d->ci[d->pos];
+    d->cr[d->pos] = cr;
+    d->ci[d->pos] = ci;
+    if (++d->pos == P2_SD_N) {                  /* refresh the running sums (no drift) */
+        d->pos = 0;
+        d->sr = d->si = 0.0;
+        for (int i = 0; i < P2_SD_N; i++) { d->sr += d->cr[i]; d->si += d->ci[i]; }
+    }
+    double amp = 2.0 * hypot(d->sr, d->si) / P2_SD_N;
+    if (amp > P2_SD_AMP) {
+        if (d->since < 0) d->since = d->on_from = d->n;
+        d->on_to = d->n;
+    } else d->since = -1;
+    d->n++;
+}
+static int sd_held(const p2_sd *d, long now) { return d->since >= 0 && now - d->since >= P2_SD_HOLD; }
 
 static void repack(phase2 *p)
 {
@@ -32,6 +68,10 @@ static void repack(phase2 *p)
 static int info_src(void *ctx)
 {
     phase2 *p = ctx;
+    if (p->info1_mode) {                       /* INFO1: one frame, sent as built */
+        if (p->itx_pos >= p->info1_n) return -1;
+        return p->info1_bits[p->itx_pos++];
+    }
     if (p->itx_pos == 0) {
         /* frame boundary: stop unless still repeating (the first frame of a burst always goes) */
         if (p->burst_frames > 0 && !p->repeat_info) return -1;
@@ -60,6 +100,82 @@ static void start_info(phase2 *p, int repeat)
     p->t_state = p->n;
 }
 
+/* one INFO1 frame (no repetition); the caller sets the state */
+static void start_info1(phase2 *p)
+{
+    int st = p->state;
+    start_info(p, 0);
+    p->info1_mode = 1;
+    p->state = st;
+    p->t_state = p->n;
+}
+
+static void probe_rx_begin(phase2 *p)
+{
+    probe_rx_init(&p->prx, 1e4);
+    p->probe_rx_from = p->n;
+}
+
+static void probe_tx_begin(phase2 *p)
+{
+    p->ptx.pos = 0;
+    p->ptx_on = 1;
+    p->l1_from = p->n;
+}
+
+/* receive side of L1/L2 is complete enough to answer */
+static int probe_rx_done(const phase2 *p)
+{
+    long t = p->n - p->probe_rx_from;
+    return p->prx.state == PR_END || p->prx.n2 >= P2_L2_FRAMES ||
+           (p->prx.state == PR_IDLE && t > P2_PROBE_TMO) || t > 2 * P2_PROBE_TMO;
+}
+
+static int best_rate(const info_rate_t *r, int lo, int hi)
+{
+    int best = lo;
+    for (int i = lo; i <= hi; i++)
+        if (r[i].max_rate >= r[best].max_rate && r[i].max_rate > 0) best = i;
+    return best;
+}
+
+/* call / digital: INFO1d (V.90) or INFO1c (V.34) from our L1/L2 measurement */
+static void build_info1c(phase2 *p)
+{
+    info1c_t v;
+    info0_t peer;
+    memset(&v, 0, sizeof v);
+    info0_unpack(&peer, p->peer_bits);
+    probe_fill_info1(&p->probe, &peer, &v);
+    p->info1_n = info1c_pack(&v, p->info1_bits);
+}
+
+/* answer / analogue: INFO1a from the received INFO1c/d (and our own measurement for V.34) */
+static void build_info1a(phase2 *p)
+{
+    info1c_t d;
+    info1c_unpack(&d, p->peer1_bits);
+    int fo = (int)lround(p->probe.freq_off / 0.02);
+    if (!p->probe.ok || fo < -511 || fo > 511) fo = -512;
+    if (p->v90) {
+        info1av_t a = { 0, p->uinfo, best_rate(d.r, 3, 5), fo };  /* upstream 3000/3200/3429 */
+        p->info1_n = info1av_pack(&a, p->info1_bits);
+    } else {
+        info1c_t mine;
+        info0_t peer;
+        memset(&mine, 0, sizeof mine);
+        info0_unpack(&peer, p->peer_bits);
+        probe_fill_info1(&p->probe, &peer, &mine);
+        info1a_t a;
+        memset(&a, 0, sizeof a);
+        a.sr_a2c = best_rate(d.r, 0, 5);
+        a.sr_c2a = best_rate(mine.r, 0, 5);
+        a.r = mine.r[a.sr_c2a];
+        a.freq_offset = fo;
+        p->info1_n = info1a_pack(&a, p->info1_bits);
+    }
+}
+
 static void tone_on(phase2 *p)
 {
     tone_tx_set(&p->tone, 1);
@@ -82,6 +198,10 @@ void phase2_init(phase2 *p, int role, int v90, const info0_t *info0, const info0
     p->prev_rv = -1;
     p->pend_rv = -1;
     p->unst_start = p->unst_end = p->unst_prev_end = -1000000;
+    p->uinfo = P2_UINFO_DEFAULT;
+    sd_init(&p->sd, role == P2_CALL ? 2400.0 : 1200.0);
+    probe_rx_init(&p->prx, 1e4);
+    probe_tx_init(&p->ptx, amp);
     if (role == P2_CALL && v90) {
         info0d_t d;
         memset(&d, 0, sizeof d);
@@ -112,8 +232,10 @@ void phase2_run(phase2 *p, const double *rx, double *tx, int n)
     for (int i = 0; i < n; i++) {
         info_rx_push(&p->irx, rx[i]);
         tone_rx_push(&p->trx, rx[i]);
+        sd_push(&p->sd, rx[i]);
+        if (p->state == ST_C_PROBE || p->state == ST_A_PROBE) probe_rx_push(&p->prx, rx[i]);
         long now = p->n;
-        int need_repeat = 0;
+        int need_repeat = 0, new_info1 = 0;
 
         /* ---- receive events ---- */
         if (p->irx.frames != p->seen_frames) {
@@ -127,6 +249,11 @@ void phase2_run(phase2 *p, const double *rx, double *tx, int n)
                 p->peer_frame_at = now;
                 /* "receives repeated INFO0 sequences" without our ack -> peer missed ours */
                 if (p->peer_frames >= 2 && !p->peer_ack) need_repeat = 1;
+            } else if ((p->role == P2_CALL && L == INFO1A_BITS) || (p->role == P2_ANSWER && L == INFO1C_BITS)) {
+                memcpy(p->peer1_bits, p->irx.frame, (size_t)L);
+                p->peer1_n = L;
+                p->peer1_frames++;
+                new_info1 = 1;
             }
         }
         int  newrev = p->trx.nrev != p->seen_revs;
@@ -163,17 +290,21 @@ void phase2_run(phase2 *p, const double *rx, double *tx, int n)
             pre_quiet = p->present_since < 0 ? 0 : rv - base;
             p->prev_rv = rv;
         }
+        /* the peer's reversal is followed by only 10 ms of tone before L1 or silence */
+        long verify = (p->state == ST_C_WAIT2 || p->state == ST_C_TONEB2 || p->state == ST_A_WAITREVB)
+                      ? P2_VERIFY_L1 : P2_VERIFY;
         /* A candidate reversal stays pending for P2_VERIFY samples and is cancelled by another
          * flip or by the DPSK signature above (an INFO burst starting after plain tone looks like
          * one reversal at first). Real reversals are followed by plain tone or silence.
          * Confirmation at rv + 35 ms still leaves time to place our reply at rv + 40 ms. */
         if (newrev) {
-            if (p->pend_rv >= 0 && rv - p->pend_rv < (p->state == ST_C_WAIT2 ? P2_VERIFY_L1 : P2_VERIFY)) p->pend_rv = -1;
-            else if (pre_quiet >= P2_PRE_REV) { p->pend_rv = rv; p->pend_bad = 0; }
+            if (p->pend_rv >= 0 && rv - p->pend_rv < verify) p->pend_rv = -1;
+            else if (pre_quiet >= (p->state == ST_C_TONEB2 ? P2_PRE_REV_SHORT : P2_PRE_REV)) {
+                p->pend_rv = rv; p->pend_bad = 0;
+            }
         }
         int  confirmed = 0;
         long crv = -1;
-        long verify = p->state == ST_C_WAIT2 ? P2_VERIFY_L1 : P2_VERIFY;
         if (p->pend_rv >= 0 && now >= p->pend_rv + verify) {
             confirmed = 1;
             crv = p->pend_rv;
@@ -190,10 +321,11 @@ void phase2_run(phase2 *p, const double *rx, double *tx, int n)
         int  rev_ok = confirmed && p->peer_frames > 0 && crv > p->peer_frame_at + P2_GUARD_AFTER_INFO &&
                       crv > p->t_state;
 
-        if (now > P2_FAIL_TMO && p->status == P2_RUNNING) {
+        if (now > P2_FAIL_TMO && (p->status == P2_RUNNING || p->status == P2_RANGED)) {
             p->status = P2_FAILED;
             p->state = ST_DONE;
             p->itx_active = 0;
+            p->ptx_on = 0;
             tone_tx_set(&p->tone, 0);
         }
 
@@ -239,7 +371,10 @@ void phase2_run(phase2 *p, const double *rx, double *tx, int n)
                 /* 11.2.1.1.4: RTDEc = (second Tone A reversal) - (our Tone B reversal) - 40 ms */
                 p->rtd = crv - p->my_rev_at - P2_TURN;
                 p->status = P2_RANGED;
-                p->state = ST_DONE;
+                /* 9.2.1.1.4/5: receive L1 and L2 */
+                probe_rx_begin(p);
+                p->state = ST_C_PROBE;
+                p->t_state = now;
             } else if (now - p->first_rev_rx > P2_REV_TMO) {
                 /* 11.2.2.1.3: silence, wait for Tone A, then Tone B again */
                 p->recoveries++;
@@ -284,9 +419,150 @@ void phase2_run(phase2 *p, const double *rx, double *tx, int n)
             break;
         case ST_A_REV2:
             if (now >= p->stop_at) {
-                p->status = P2_RANGED; /* next: L1/L2 (11.2.1.2.5) */
+                /* 9.2.2.1.5: L1 then L2 right after the 10 ms of Tone A */
+                p->status = P2_RANGED;
+                probe_tx_begin(p);
+                p->state = ST_A_L1L2;
+                p->t_state = now;
+            }
+            break;
+
+        /* ---------------- call / digital modem after ranging ---------------- */
+        case ST_C_PROBE:
+            if (probe_rx_done(p)) {
+                probe_analyse(&p->prx, PROBE_GAP_DB, &p->probe);
+                /* 9.2.1.1.5: Tone B, then wait for Tone A and its reversal */
+                tone_tx_set(&p->tone, 1);
+                p->tone_on_at = now;
+                p->rev_tx_at = p->stop_at = -1;
+                p->state = ST_C_TONEB2;
+                p->t_state = now;
+            }
+            break;
+        case ST_C_TONEB2:
+            /* Tone A present for >= 10 ms before its reversal (sliding DFT, blind to L1/L2) */
+            if (confirmed && crv > p->t_state && p->sd.on_from > p->t_state &&
+                p->sd.on_from <= crv - 80 && p->sd.on_to >= crv - 80) {
+                /* 9.2.1.1.6 */
+                p->rev_tx_at = crv + P2_TURN;
+                p->stop_at = p->rev_tx_at + P2_TAIL;
+                p->state = ST_C_REV3;
+                p->t_state = now;
+            } else if (now - p->t_state > 7200 + p->rtd) {
+                /* 9.2.1.2.4: no reversal within 900 ms + RTD: wait 40 ms, reverse anyway */
+                p->recoveries++;
+                p->rev_tx_at = now + P2_TURN;
+                p->stop_at = p->rev_tx_at + P2_TAIL;
+                p->state = ST_C_REV3;
+                p->t_state = now;
+            }
+            break;
+        case ST_C_REV3:
+            if (now >= p->stop_at) {
+                probe_tx_begin(p);
+                p->state = ST_C_L1L2;
+                p->t_state = now;
+            }
+            break;
+        case ST_C_L1L2:
+            if (now >= p->l1_from + PROBE_L1_SAMPLES && sd_held(&p->sd, now)) {
+                /* 9.2.1.1.7: Tone A while our L2 runs -> INFO1d */
+                p->ptx_on = 0;
+                build_info1c(p);
+                p->info1_tries = 1;
+                start_info1(p);
+                p->state = ST_C_INFO1;
+            } else if (now - (p->l1_from + PROBE_L1_SAMPLES) > 5200 + p->rtd) {
+                /* 9.2.1.2.5 would retrain; not implemented */
+                p->status = P2_FAILED;
+                p->ptx_on = 0;
                 p->state = ST_DONE;
             }
+            break;
+        case ST_C_INFO1:
+            break;   /* left from the transmit section when the frame is out */
+        case ST_C_WAIT1A:
+            if (new_info1) {
+                p->status = P2_DONE;   /* 9.2.1.1.8: phase 3 next (bits 37:39 = 6) */
+                p->state = ST_DONE;
+            } else if (now - p->t_state > 5600 + p->rtd) {
+                /* 9.2.1.2.6 (simplified): send INFO1d again */
+                p->recoveries++;
+                if (++p->info1_tries > P2_INFO1_TRIES) {
+                    p->status = P2_FAILED;
+                    p->state = ST_DONE;
+                } else {
+                    start_info1(p);
+                    p->state = ST_C_INFO1;
+                }
+            }
+            break;
+
+        /* ---------------- answer / analogue modem after ranging ---------------- */
+        case ST_A_L1L2: {
+            long l2_t = now - (p->l1_from + PROBE_L1_SAMPLES);
+            if (l2_t >= 0 && sd_held(&p->sd, now)) {
+                /* 9.2.2.1.6: Tone B heard: Tone A 50 ms, reversal, 10 ms, silence */
+                p->ptx_on = 0;
+                tone_tx_set(&p->tone, 1);
+                p->tone_on_at = now;
+                p->rev_tx_at = now + P2_TONEA_PRE;
+                p->stop_at = p->rev_tx_at + P2_TAIL;
+                p->state = ST_A_TONEA2;
+                p->t_state = now;
+            } else if (l2_t > 4400 + p->rtd + 4800) {
+                /* 9.2.2.2.3: no Tone B: back to 9.2.2.1.3 */
+                p->recoveries++;
+                p->ptx_on = 0;
+                p->rtd = -1;
+                tone_on(p);
+            } else if (l2_t > 4400 + p->rtd) {
+                p->ptx_on = 0;     /* L2 lasts at most 550 ms + RTD */
+            }
+            break;
+        }
+        case ST_A_TONEA2:
+            if (now >= p->stop_at) {
+                p->state = ST_A_WAITREVB;
+                p->t_state = now;
+            }
+            break;
+        case ST_A_WAITREVB:
+            if (confirmed && crv > p->my_rev_at) {
+                /* 9.2.2.1.7/8: receive L1 and L2 */
+                probe_rx_begin(p);
+                p->state = ST_A_PROBE;
+                p->t_state = now;
+            } else if (now - p->t_state > P2_REV_TMO) {
+                p->recoveries++;
+                tone_on(p);
+            }
+            break;
+        case ST_A_PROBE:
+            if (probe_rx_done(p)) {
+                probe_analyse(&p->prx, PROBE_GAP_DB, &p->probe);
+                /* 9.2.2.1.8: Tone A, wait for INFO1d */
+                tone_tx_set(&p->tone, 1);
+                p->tone_on_at = now;
+                p->rev_tx_at = p->stop_at = -1;
+                p->state = ST_A_WAIT1;
+                p->t_state = now;
+            }
+            break;
+        case ST_A_WAIT1:
+            if (new_info1) {
+                /* 9.2.2.1.9 */
+                build_info1a(p);
+                p->info1_tries = 1;
+                start_info1(p);
+                p->state = ST_A_INFO1A;
+            } else if (now - p->t_state > 16000 + 2 * (p->rtd > 0 ? p->rtd : 0)) {
+                p->status = P2_FAILED;
+                tone_tx_set(&p->tone, 0);
+                p->state = ST_DONE;
+            }
+            break;
+        case ST_A_INFO1A:
             break;
         default:
             break;
@@ -298,7 +574,10 @@ void phase2_run(phase2 *p, const double *rx, double *tx, int n)
             y = info_tx_sample(&p->itx);
             if (info_tx_done(&p->itx)) {
                 p->itx_active = 0;
+                p->info1_mode = 0;
                 if (p->state == ST_INFO) tone_on(p);
+                else if (p->state == ST_C_INFO1) { p->state = ST_C_WAIT1A; p->t_state = now; }
+                else if (p->state == ST_A_INFO1A) { p->status = P2_DONE; p->state = ST_DONE; }
             }
         } else if (p->tone.on) {
             if (p->rev_tx_at == now) {
@@ -311,7 +590,9 @@ void phase2_run(phase2 *p, const double *rx, double *tx, int n)
             }
             y = tone_tx_sample(&p->tone);
         }
-        if (p->state == ST_DONE) tone_tx_set(&p->tone, 0);
+        if (!p->itx_active && !p->tone.on && p->ptx_on)
+            y = probe_tx_sample(&p->ptx, now - p->l1_from < PROBE_L1_SAMPLES);
+        if (p->state == ST_DONE) { tone_tx_set(&p->tone, 0); p->ptx_on = 0; }
         tx[i] = y;
         p->n++;
     }

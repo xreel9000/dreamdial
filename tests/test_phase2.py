@@ -1,11 +1,14 @@
-"""Phase 2 (first part): INFO0 exchange + Tone A/B ranging, V.34 11.2 / V.90 9.2."""
+"""Phase 2: INFO0 exchange, Tone A/B ranging, line probing and INFO1, V.34 11.2 / V.90 9.2."""
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 from sim.channel import ChannelConfig
 from sim.harness import run_duplex
-from sim.native import (P2_ANSWER, P2_CALL, P2_RANGED, Phase2, Session, ToneRx, info0_pack,
-                        info0_unpack, info0d_pack, info0d_unpack, info_check, items, menu)
+from sim.native import (P2_ANSWER, P2_CALL, P2_DONE, Phase2, Session, ToneRx, info0_pack, info0_unpack,
+                        info0d_pack, info0d_unpack, info1a_unpack, info1av_unpack, info1c_unpack,
+                        info_check, items, menu)
 
 PRESETS = {"ideal": ChannelConfig.ideal, "pi_direct": ChannelConfig.pi_direct,
            "pstn_good": ChannelConfig.pstn_good, "pstn_poor": ChannelConfig.pstn_poor}
@@ -58,7 +61,7 @@ def test_ranging(name, v90, delay):
     c, a = Phase2(P2_CALL, v90=v90), Phase2(P2_ANSWER, v90=v90)
     run_duplex(c, a, cfg_with(name, delay), 8000 * 4)
     ci, ai = c.info(), a.info()
-    assert ci["status"] == P2_RANGED and ai["status"] == P2_RANGED
+    assert ci["ranged"] and ai["ranged"]
     assert ci["recoveries"] == 0 and ai["recoveries"] == 0
     assert ci["sent_frames"] == 1 and ai["sent_frames"] == 1
     # band-pass filters add a little group delay; 1 ms = 8 samples is plenty
@@ -73,7 +76,7 @@ def test_ranging(name, v90, delay):
 def test_ranging_noise_seeds_poor_line(seed):
     c, a = Phase2(P2_CALL, v90=True), Phase2(P2_ANSWER, v90=True)
     run_duplex(c, a, cfg_with("pstn_poor", 300, seed), 8000 * 4)
-    assert c.info()["status"] == P2_RANGED and a.info()["status"] == P2_RANGED
+    assert c.info()["ranged"] and a.info()["ranged"]
     assert abs(c.info()["rtd"] - true_rtd(300)) <= 8
 
 
@@ -90,8 +93,9 @@ def test_turnaround_is_40ms_at_the_line(delay):
     one_way = BLOCK + delay
     a_revs = [r - 1 + st for r in ra.reversals]
     b_revs = [r - 1 + st for r in rb.reversals]
-    assert len(a_revs) == 2 and len(b_revs) == 1, (a_revs, b_revs)
-    a1, a2 = a_revs
+    # later entries come from L1/L2, which follows ranging now: keep the ranging reversals
+    assert len(a_revs) >= 2 and len(b_revs) >= 1, (a_revs, b_revs)
+    a1, a2 = a_revs[:2]
     b1 = b_revs[0]
     assert abs((b1 - (a1 + one_way)) - 320) <= 8   # call: Tone B reversal 40 +- 1 ms after A arrives
     assert abs((a2 - (b1 + one_way)) - 320) <= 8   # answer: second Tone A reversal 40 +- 1 ms after B
@@ -129,7 +133,7 @@ def test_recovery_answer_misses_info0c(v90):
     a = Deaf(Phase2(P2_ANSWER, v90=v90), 0, 1400)  # hears nothing for the first INFO0c
     run_duplex(c, a, cfg_with("pstn_good", 100), 8000 * 5)
     ci, ai = c.info(), a.info()
-    assert ci["status"] == P2_RANGED and ai["status"] == P2_RANGED
+    assert ci["ranged"] and ai["ranged"]
     assert ai["sent_frames"] >= 2 and ci["sent_frames"] >= 2  # both repeated INFO0
     assert ai["recoveries"] >= 1
     assert abs(ci["rtd"] - true_rtd(100)) <= 8 and abs(ai["rtd"] - true_rtd(100)) <= 8
@@ -142,7 +146,7 @@ def test_recovery_call_misses_info0a(v90):
     a = Phase2(P2_ANSWER, v90=v90)
     run_duplex(c, a, cfg_with("pstn_good", 100), 8000 * 5)
     ci, ai = c.info(), a.info()
-    assert ci["status"] == P2_RANGED and ai["status"] == P2_RANGED
+    assert ci["ranged"] and ai["ranged"]
     assert ci["sent_frames"] >= 2 and ai["sent_frames"] >= 2
     assert ci["recoveries"] >= 1
     assert abs(ci["rtd"] - true_rtd(100)) <= 8 and abs(ai["rtd"] - true_rtd(100)) <= 8
@@ -155,7 +159,7 @@ def test_lost_tone_b_reversal_times_out_and_retries():
     a = Deaf(Phase2(P2_ANSWER), 1600, 4000)
     run_duplex(c, a, cfg_with("pstn_good"), 8000 * 8)
     ci, ai = c.info(), a.info()
-    assert ci["status"] == P2_RANGED and ai["status"] == P2_RANGED
+    assert ci["ranged"] and ai["ranged"]
     assert ai["recoveries"] >= 1
     assert abs(ci["rtd"] - true_rtd(0)) <= 8 and abs(ai["rtd"] - true_rtd(0)) <= 8
 
@@ -164,7 +168,7 @@ def test_alone_never_ranges():
     from sim.harness import Silence
     c = Phase2(P2_CALL, v90=True)
     run_duplex(c, Silence(), cfg_with("pstn_poor"), 8000 * 4)
-    assert c.info()["status"] != P2_RANGED and c.info()["peer_frames"] == 0
+    assert not c.info()["ranged"] and c.info()["peer_frames"] == 0
 
 
 # ------------------------------------------------------------------ V.8 -> phase 2 session
@@ -181,7 +185,7 @@ def test_session_v90(name):
     assert s["stage"] == 1 and c["stage"] == 1
     assert s["v90"] == 1 and c["v90"] == 1
     assert s["role"] == P2_CALL and c["role"] == P2_ANSWER  # server = digital modem = call role
-    assert s["status"] == P2_RANGED and c["status"] == P2_RANGED
+    assert s["ranged"] and c["ranged"]
     assert abs(s["rtd"] - true_rtd(160)) <= 8 and abs(c["rtd"] - true_rtd(160)) <= 8
     # 75 +- 5 ms of silence between the end of JM and the start of INFO0d (V.8 7.4 / V.34 11.1)
     x = np.abs(res.a_tx)
@@ -197,40 +201,95 @@ def test_session_v34_fallback():
     s, c = srv.info(), cli.info()
     assert s["v90"] == 0 and c["v90"] == 0
     assert s["role"] == P2_ANSWER and c["role"] == P2_CALL  # plain V.34: V.8 roles carry over
-    assert s["status"] == P2_RANGED and c["status"] == P2_RANGED
+    assert s["ranged"] and c["ranged"]
     assert abs(s["rtd"] - true_rtd(80)) <= 8
 
 
 # ------------------------------------------------------------------ real-modem behaviour
-class L1After:
-    """Answer side that, like a real V.90 analogue modem (Dreamcast, 2026-11-27), starts L1
-    (150 Hz-spaced tones, V.34 10.1.3.6) right after its 10 ms of Tone A following the second
-    reversal, instead of going silent."""
-    def __init__(self, inner):
-        self.inner, self.n, self.l1_from = inner, 0, None
-        k = np.arange(1, 26)
-        self.f = 150.0 * k
-        self.ph = np.pi * (k * k) / 25                    # spread phases to limit the peak
-
-    def process(self, rx):
-        y = self.inner.process(rx)
-        if self.l1_from is None and self.inner.info()["status"] == P2_RANGED:
-            self.l1_from = self.n + len(rx)
-        if self.l1_from is not None:
-            t = (self.n + np.arange(len(rx)) - self.l1_from) / 8000.0
-            l1 = 300.0 * np.cos(2 * np.pi * self.f[:, None] * t + self.ph[:, None]).sum(0)
-            y = y + np.where(t >= 0, l1, 0.0)
-        self.n += len(rx)
-        return y
-
-    def info(self):
-        return self.inner.info()
-
-
 @pytest.mark.parametrize("delay", [0, 200, 600])
 def test_call_side_ranges_when_answer_starts_l1(delay):
-    c, a = Phase2(P2_CALL, v90=True), L1After(Phase2(P2_ANSWER, v90=True))
+    """A real V.90 analogue modem (Dreamcast, 2026-11-27) starts L1 right after its 10 ms of Tone A
+    following the second reversal; our answer side now does the same."""
+    c, a = Phase2(P2_CALL, v90=True), Phase2(P2_ANSWER, v90=True)
     run_duplex(c, a, cfg_with("pstn_good", delay), 8000 * 4)
     ci = c.info()
-    assert ci["status"] == P2_RANGED and ci["recoveries"] == 0
+    assert ci["ranged"] and ci["recoveries"] == 0
     assert abs(ci["rtd"] - true_rtd(delay)) <= 8, ci["rtd"]
+
+
+# ------------------------------------------------------------------ probing + INFO1 (V.90 9.2.x.1.5-9)
+@pytest.mark.parametrize("name", list(PRESETS))
+@pytest.mark.parametrize("delay", [0, 400])
+def test_full_phase2_v90(name, delay):
+    c, a = Phase2(P2_CALL, v90=True), Phase2(P2_ANSWER, v90=True)
+    run_duplex(c, a, cfg_with(name, delay), 8000 * 6)
+    ci, ai = c.info(), a.info()
+    assert ci["status"] == P2_DONE and ai["status"] == P2_DONE, (ci, ai)
+    assert ci["recoveries"] == 0 and ai["recoveries"] == 0
+    assert ci["probe_ok"] and ci["probe_frames"] == 16       # 320 ms of L2, within the 500 ms limit
+    assert ai["probe_ok"] and ai["probe_frames"] == 16
+    # INFO1d as sent equals INFO1d as received, and the analogue side's INFO1a as received
+    assert np.array_equal(c.bits(1), a.bits(2)) and info_check(c.bits(1))
+    assert np.array_equal(a.bits(1), c.bits(2)) and info_check(c.bits(2))
+    i1a = info1av_unpack(c.bits(2))
+    assert i1a["mode"] == 6 and i1a["uinfo"] == 100 and 3 <= i1a["sr_a2c"] <= 5
+    i1d = info1c_unpack(c.bits(1))
+    assert all(r[2] > 0 for r in i1d["rates"])
+    assert abs(i1d["freq_offset"]) <= 2
+
+
+def test_full_phase2_rates_follow_the_line():
+    rates = {}
+    for name in ("ideal", "pstn_good", "pstn_poor"):
+        c, a = Phase2(P2_CALL, v90=True), Phase2(P2_ANSWER, v90=True)
+        run_duplex(c, a, cfg_with(name), 8000 * 6)
+        rates[name] = info1c_unpack(c.bits(1))["rates"][5][2]       # 3429 baud, projected
+    assert rates["ideal"] == 14 and rates["ideal"] >= rates["pstn_good"] > rates["pstn_poor"] > 0
+
+
+def test_full_phase2_v34():
+    c, a = Phase2(P2_CALL), Phase2(P2_ANSWER)
+    run_duplex(c, a, cfg_with("pstn_good", 100), 8000 * 6)
+    assert c.info()["status"] == P2_DONE and a.info()["status"] == P2_DONE
+    i1a = info1a_unpack(c.bits(2))                                   # V.34 layout, Table 16
+    assert 0 <= i1a["sr_a2c"] <= 5 and 0 <= i1a["sr_c2a"] <= 5 and i1a["rate"][2] > 0
+
+
+@pytest.mark.parametrize("delay", [0, 400])
+def test_second_tone_handshake_turnaround(delay):
+    """9.2.1.1.6: Tone B reversal 40 +- 1 ms after the Tone A reversal that follows probing.
+    my_rev_at ends up holding the latest reversal of each side."""
+    c, a = Phase2(P2_CALL, v90=True), Phase2(P2_ANSWER, v90=True)
+    run_duplex(c, a, cfg_with("ideal", delay), 8000 * 6)
+    one_way = BLOCK + delay
+    assert abs(c.info()["my_rev_at"] - (a.info()["my_rev_at"] + one_way) - 320) <= 8
+
+
+def test_session_v90_completes_phase2():
+    s, c = Session(True, V90_SERVER), Session(False, V90_CLIENT)
+    run_duplex(s, c, cfg_with("pstn_good", 100), 8000 * 10)
+    assert s.info()["status"] == P2_DONE and c.info()["status"] == P2_DONE
+    assert info1av_unpack(s.p2_bits(2))["mode"] == 6
+    assert s.probe()["ok"]
+
+
+REC6 = Path(__file__).resolve().parents[1] / "recordings/6-dreamcast-v90-negotiated-phase2"
+
+
+@pytest.mark.skipif(not REC6.exists(), reason="recording not present")
+def test_dreamcast_recording_gets_tone_b_in_time():
+    """Replay the real call: after ranging, SoftV90 must measure the Dreamcast's L1/L2 and start
+    Tone B before the Dreamcast's L2 ends (18.74 s; it gave up there because we never answered)."""
+    from sim import wavio
+    tx = np.asarray(wavio.read(str(REC6 / "softv90-tx.wav")), float)
+    rx = np.asarray(wavio.read(str(REC6 / "line-rx.wav")), float)
+    start = np.nonzero(np.abs(tx[12 * 8000:]) > 0)[0][0] + 12 * 8000 - 1600   # ANSam - 200 ms
+    s = Session(True, V90_SERVER)
+    out = np.concatenate([s.process(rx[i:i + 80]) for i in range(start, int(18.8 * 8000), 80)])
+    p = s.p2_info()
+    assert abs(p["rtd"] - 588) <= 8
+    pr = s.probe()
+    assert pr["ok"] and pr["nframes"] == 16 and abs(pr["freq_off"]) < 0.05
+    m = int(17.95 * 8000) - start
+    tone_b = (start + m + np.nonzero(np.abs(out[m:]) > 0)[0][0]) / 8000
+    assert 18.3 < tone_b < 18.6, tone_b

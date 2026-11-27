@@ -147,6 +147,17 @@ void sv_info1a_unpack(const uint8_t *bits, int *p)
     p[0] = v.min_pwr_red; p[1] = v.add_pwr_red; p[2] = v.md_len; p[3] = v.freq_offset;
     p[4] = v.r.hi_carrier; p[5] = v.r.preemph; p[6] = v.r.max_rate; p[7] = v.sr_a2c; p[8] = v.sr_c2a;
 }
+/* V.90 INFO1a (Table 10): p = [md_len, uinfo, sr_a2c, freq_offset (, mode on unpack)] */
+int sv_info1av_pack(const int *p, uint8_t *bits)
+{
+    info1av_t v = { p[0], p[1], p[2], p[3] };
+    return info1av_pack(&v, bits);
+}
+void sv_info1av_unpack(const uint8_t *bits, int *p)
+{
+    info1av_t v; info1av_unpack(&v, bits);
+    p[0] = v.md_len; p[1] = v.uinfo; p[2] = v.sr_a2c; p[3] = v.freq_offset; p[4] = info1a_mode(bits);
+}
 int sv_info_check(const uint8_t *bits, int n) { return info_check(bits, n); }
 
 typedef struct { info_tx tx; const uint8_t *bits; int n, pos, repeat; } sv_info_tx;
@@ -234,15 +245,30 @@ void *sv_p2_new(int role, int v90, const int *info0p, const int *d0p, double amp
     return p;
 }
 void sv_p2_run(void *h, const double *rx, double *tx, int n) { phase2_run(h, rx, tx, n); }
-/* out: [status, rtd, sent_frames, peer_frames, recoveries, my_rev_at, state] ; returns peer frame length */
+/* out: [status, rtd, sent_frames, peer_frames, recoveries, my_rev_at, state, peer1_frames,
+ *       info1_tries, probe ok, probe frames] ; returns peer frame length */
 int sv_p2_info(void *h, long *out, uint8_t *peer_bits)
 {
     phase2 *p = h;
     out[0] = p->status; out[1] = p->rtd; out[2] = p->sent_frames; out[3] = p->peer_frames;
     out[4] = p->recoveries; out[5] = p->my_rev_at; out[6] = p->state;
+    out[7] = p->peer1_frames; out[8] = p->info1_tries; out[9] = p->probe.ok; out[10] = p->probe.nframes;
     memcpy(peer_bits, p->peer_bits, INFO_MAX_BITS);
     return p->peer_n;
 }
+
+/* which: 0 = peer INFO0, 1 = INFO1 we sent, 2 = INFO1 received. Returns the frame length. */
+int sv_p2_bits(void *h, int which, uint8_t *bits)
+{
+    phase2 *p = h;
+    const uint8_t *src = which == 0 ? p->peer_bits : which == 1 ? p->info1_bits : p->peer1_bits;
+    int n = which == 0 ? p->peer_n : which == 1 ? p->info1_n : p->peer1_n;
+    memcpy(bits, src, INFO_MAX_BITS);
+    return n;
+}
+/* the phase 2 object's L1/L2 receiver (for sv_probe_analyse / sv_probe_rx_state) */
+void *sv_p2_probe_rx(void *h) { return &((phase2 *)h)->prx; }
+void sv_p2_set_uinfo(void *h, int u) { ((phase2 *)h)->uinfo = u; }
 
 /* ---- Session: V.8 then phase 2, sample-exact hand-off (75 ms gap comes from V.8) ----
  * server = V.8 answerer. Phase 2 role: V.90 negotiated -> server is the digital modem (call role,
@@ -292,6 +318,8 @@ void sv_sess_info(void *h, long *out)
     out[0] = s->stage; out[1] = s->p2.role; out[2] = s->p2.v90; out[3] = s->p2.status;
     out[4] = s->p2.rtd; out[5] = s->p2_start; out[6] = s->p2.recoveries;
 }
+
+void *sv_sess_p2(void *h) { return &((sv_sess *)h)->p2; }
 
 /* V.8 answerer debug view of a session: [state, status, frames seen, identical, last_n, sel_pcm,
  * sel_item, v21 carrier] + up to 16 octets of the last received sequence. */

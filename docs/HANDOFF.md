@@ -126,14 +126,32 @@ exist. DreamPi source cloned to `reference/dreampi/` (not yet read).
 - Python: `native.ProbeTx`, `ProbeRx` (state/analyse/info1). Tests: `tests/test_probe.py` (18; 151 total).
 - Heuristics to revisit with real phase 3 results: the 8 dB gap, pre-emphasis criterion, carrier tie-break.
 
+## Phase 2 completed: probing + INFO1 in phase2.c (2026-11-27, simulation + replay)
+- phase2.c continues after ranging in both roles. Status: RUNNING -> RANGED (probing) -> DONE / FAILED.
+  Digital/call: receive L1/L2 (16 L2 frames = 320 ms) -> Tone B -> Tone A + reversal -> Tone B reversal
+  at 40 ms + 10 ms -> our L1 (160 ms) + L2 -> on Tone A send INFO1d (probe_fill_info1) -> receive INFO1a.
+  Analogue/answer (simulation peer): L1/L2 after ranging -> on Tone B: Tone A 50 ms, reversal, 10 ms ->
+  wait Tone B reversal -> receive L1/L2 -> Tone A -> on INFO1d send INFO1a (V.90 Table 10: best of
+  3000/3200/3429 from INFO1d, UINFO 100; V.34 layout when not V.90).
+- Tone presence during probing uses a 160-sample sliding DFT at 1200/2400 Hz (comb slots left empty by
+  L1/L2, so it is blind to them). A reversal inside that window dips the bin: detection keeps the last
+  presence run (on_from/on_to) instead of requiring the tone "now".
+- Timeouts: 900 ms + RTD for the Tone A reversal (then reverse anyway), 650 ms + RTD for Tone A during
+  our L2 (then FAILED, no retrain yet), INFO1d resent up to 3x, analogue L2 <= 550 ms + RTD.
+- info.c: info1av_pack/unpack (V.90 INFO1a, Table 10) and info1a_mode (bits 37:39).
+- API: sv_p2_info has 11 fields, sv_p2_bits (peer INFO0 / our INFO1 / peer INFO1), sv_p2_probe_rx,
+  sv_sess_p2; Python Phase2/Session .bits/.p2_bits/.probe, info()["ranged"].
+- Results: 80/80 runs DONE with no recoveries (4 presets x 10 seeds x 2 delays). Replay of
+  recordings/6: ranging RTD 588, 16 L2 frames measured, Tone B starts at 18.41 s, before the
+  Dreamcast's L2 ended (18.74 s), which is where it gave up in the real call.
+- v90call.py: stops 3 s after DONE/FAILED (was: after RANGED), logs each phase 2 state, the probe
+  measurement, INFO1d sent and INFO1a received.
+
 ## Next steps
-1. Wire probing into phase2.c (digital modem, V.90 9.2.1.1.5-8): after RANGED keep a probe_rx running,
-   once L1 + enough L2 (<= 500 ms) is in, send Tone B; detect Tone A + its reversal, reverse Tone B at
-   40 ms, 10 ms tail, send our L1 (160 ms) + L2 (ProbeTx exists), wait for Tone A, send INFO1d built by
-   probe_fill_info1, then receive INFO1a. Needs a V.90 INFO1a unpack (Table 10: MD length, UINFO,
-   upstream symbol rate 3..5, code 6, freq offset) - the current info1a_unpack is the V.34 layout.
-   Recording 6 shows the Dreamcast sending a 2400 Hz burst at 18.75 s and re-starting Tone A at 21.05 s
-   because we never sent Tone B. Also check why phase 2 needed recoveries=1 in the last live run.
+1. Live test: `sudo python3 src/hw/v90call.py`. Watch for: Dreamcast reacting to Tone B (Tone A 50 ms +
+   reversal), our Tone B reversal timing, Dreamcast INFO1a (mode 6, UINFO, upstream rate). Unknowns:
+   the Dreamcast's L2 length limit vs our 320 ms, Apple USB latency inside the 40 ms turnarounds.
+   Also check why phase 2 needed recoveries=1 in the last live run.
 2. Phase 3/4 DSP: QAM modulator at fractional symbol rates, adaptive equalizer, echo canceller.
 3. Data mode / PPP.
 4. Hardware (optional, any time): USB sound card + 600:600 transformer as a passive tap to record a

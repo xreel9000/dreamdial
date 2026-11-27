@@ -49,6 +49,19 @@ typedef struct {
     int freq_offset;   /* 40-49 */
 } info1a_t;
 
+/* V.90 INFO1a when V.90 is selected (Table 10/V.90): same 70-bit frame, bits 37:39 = 6. */
+typedef struct {
+    int md_len;        /* 18-24 */
+    int uinfo;         /* 25-31: Ucode for the 2-point train, > 66 */
+    int sr_a2c;        /* 34-36: upstream symbol rate 3..5 (3000, 3200, 3429) */
+    int freq_offset;   /* 40-49 */
+} info1av_t;
+#define INFO1A_V90_CODE 6
+int  info1av_pack(const info1av_t *v, uint8_t *bits);
+void info1av_unpack(info1av_t *v, const uint8_t *bits);
+/* bits 37:39 of any INFO1a: 6 = V.90 layout (Table 10), 0..5 = V.34 layout */
+int  info1a_mode(const uint8_t *bits);
+
 int  info0_pack(const info0_t *v, uint8_t *bits);
 int  info0d_pack(const info0d_t *v, uint8_t *bits);
 void info0d_unpack(info0d_t *v, const uint8_t *bits);

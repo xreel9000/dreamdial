@@ -79,6 +79,14 @@ def _load():
     lib.sv_sess_new.argtypes = [C.c_int, ip, ip, ip, C.c_double, C.c_long]
     lib.sv_sess_run.argtypes = [C.c_void_p, dp, dp, C.c_int]
     lib.sv_sess_info.argtypes = [C.c_void_p, lp]
+    lib.sv_p2_bits.argtypes = [C.c_void_p, C.c_int, bp]
+    lib.sv_p2_probe_rx.restype = C.c_void_p
+    lib.sv_p2_probe_rx.argtypes = [C.c_void_p]
+    lib.sv_p2_set_uinfo.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_sess_p2.restype = C.c_void_p
+    lib.sv_sess_p2.argtypes = [C.c_void_p]
+    lib.sv_info1av_pack.argtypes = [ip, bp]
+    lib.sv_info1av_unpack.argtypes = [bp, ip]
     lib.sv_probe_tx_new.restype = C.c_void_p
     lib.sv_probe_tx_new.argtypes = [C.c_double]
     lib.sv_probe_tx_run.argtypes = [C.c_void_p, dp, C.c_int, bp]
@@ -464,7 +472,7 @@ def info0d_unpack(bits):
 
 
 P2_CALL, P2_ANSWER = 0, 1
-P2_RUNNING, P2_RANGED, P2_FAILED = 0, 1, 2
+P2_RUNNING, P2_RANGED, P2_FAILED, P2_DONE = 0, 1, 2, 3
 DEFAULT_INFO0 = dict(sr2743=1, sr2800=1, sr3429=1, lo3000=1, hi3000=1, lo3200=1, hi3200=1,
                      allow3429=1, pwr_reduce_ok=1, max_sr_diff=5, c1664=1)
 DEFAULT_INFO0D = dict(tx_pwr=3, max_pwr=12)
@@ -482,6 +490,48 @@ def _d0_params(d0):
     return (C.c_int * 5)(*[int(v[k]) for k in INFO0D_EXTRA])
 
 
+P2_STATUS = {0: "running", 1: "ranged", 2: "FAILED", 3: "DONE"}
+
+
+def _p2_info(h):
+    out = (C.c_long * 11)()
+    bits = _bits_buf(109)
+    n = lib.sv_p2_info(h, out, bits)
+    keys = ["status", "rtd", "sent_frames", "peer_frames", "recoveries", "my_rev_at", "state",
+            "peer1_frames", "info1_tries", "probe_ok", "probe_frames"]
+    d = dict(zip(keys, list(out)))
+    d["peer_bits"] = np.frombuffer(bits, dtype=np.uint8)[:n].copy()
+    d["ranged"] = d["rtd"] >= 0 and d["status"] in (P2_RANGED, P2_DONE)
+    return d
+
+
+def _p2_bits(h, which):
+    """which: 0 = peer INFO0, 1 = INFO1 we sent, 2 = INFO1 received."""
+    bits = _bits_buf(109)
+    n = lib.sv_p2_bits(h, which, bits)
+    return np.frombuffer(bits, dtype=np.uint8)[:n].copy()
+
+
+INFO1AV_FIELDS = ["md_len", "uinfo", "sr_a2c", "freq_offset"]
+
+
+def info1av_pack(**kw):
+    v = dict.fromkeys(INFO1AV_FIELDS, 0)
+    v.update(kw)
+    buf = _bits_buf(70)
+    lib.sv_info1av_pack((C.c_int * 4)(*[v[k] for k in INFO1AV_FIELDS]), buf)
+    return np.frombuffer(buf, dtype=np.uint8).copy()
+
+
+def info1av_unpack(bits):
+    """V.90 INFO1a (Table 10); 'mode' = bits 37:39 (6 = V.90)."""
+    p = (C.c_int * 5)()
+    lib.sv_info1av_unpack(np.ascontiguousarray(bits, dtype=np.uint8).ctypes.data_as(C.POINTER(C.c_uint8)), p)
+    d = dict(zip(INFO1AV_FIELDS, list(p)[:4]))
+    d["mode"] = p[4]
+    return d
+
+
 class Phase2:
     """Phase 2 INFO0 exchange + Tone A/B ranging. role P2_CALL also covers the V.90 digital modem."""
     def __init__(self, role, v90=False, info0=None, d0=None, amp=4000.0, start=0):
@@ -497,13 +547,17 @@ class Phase2:
         return out
 
     def info(self):
-        out = (C.c_long * 7)()
-        bits = _bits_buf(109)
-        n = lib.sv_p2_info(self.h, out, bits)
-        keys = ["status", "rtd", "sent_frames", "peer_frames", "recoveries", "my_rev_at", "state"]
-        d = dict(zip(keys, list(out)))
-        d["peer_bits"] = np.frombuffer(bits, dtype=np.uint8)[:n].copy()
-        return d
+        return _p2_info(self.h)
+
+    def bits(self, which):
+        return _p2_bits(self.h, which)
+
+    def probe(self):
+        """Our analysis of the peer's L1/L2 (ProbeRx.analyse() dict)."""
+        return ProbeRx.view(lib.sv_p2_probe_rx(self.h)).analyse()
+
+    def set_uinfo(self, u):
+        lib.sv_p2_set_uinfo(self.h, u)
 
     def __del__(self):
         lib.sv_free(self.h)
@@ -523,7 +577,19 @@ class Session:
     def info(self):
         out = (C.c_long * 7)()
         lib.sv_sess_info(self.h, out)
-        return dict(zip(["stage", "role", "v90", "status", "rtd", "p2_start", "recoveries"], list(out)))
+        d = dict(zip(["stage", "role", "v90", "status", "rtd", "p2_start", "recoveries"], list(out)))
+        d["ranged"] = d["stage"] == 1 and d["rtd"] >= 0 and d["status"] in (P2_RANGED, P2_DONE)
+        return d
+
+    def p2_info(self):
+        """Detailed phase 2 view (same keys as Phase2.info()); valid once stage >= 1."""
+        return _p2_info(lib.sv_sess_p2(self.h))
+
+    def p2_bits(self, which):
+        return _p2_bits(lib.sv_sess_p2(self.h), which)
+
+    def probe(self):
+        return ProbeRx.view(lib.sv_p2_probe_rx(lib.sv_sess_p2(self.h))).analyse()
 
     def __del__(self):
         lib.sv_free(self.h)
@@ -551,6 +617,13 @@ class ProbeTx:
 class ProbeRx:
     def __init__(self, min_pow=1e4):
         self.h = lib.sv_probe_rx_new(min_pow)
+
+    @classmethod
+    def view(cls, handle):
+        """Wrap a probe_rx owned by another object (not freed here)."""
+        r = cls.__new__(cls)
+        r.h = handle
+        return r
 
     def process(self, rx):
         rx = np.ascontiguousarray(rx, dtype=np.float64)
