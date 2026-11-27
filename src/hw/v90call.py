@@ -28,6 +28,9 @@ ap.add_argument("--caller", choices=("dreamcast", "lenovo"), default="dreamcast"
 ap.add_argument("--tty", default="/dev/ttyACM0", help="Lenovo serial port (--caller lenovo)")
 ap.add_argument("--secs", type=float, default=60.0, help="max seconds of call after answering starts")
 ap.add_argument("--data-secs", type=float, default=20.0, help="seconds to stay on line once data mode is reached")
+ap.add_argument("--max-pwr", type=float, default=-6.5,
+                help="max digital-modem transmit power declared in INFO0d, dBm0 (-0.5 .. -16); the analogue "
+                     "modem keeps its constellations' average power under the matching V.90 Table 15 limit")
 ap.add_argument("--down-max", type=int, default=0,
                 help="cap the downstream rate offered in Jd, bit/s (e.g. 40000; 0 = all up to 56000)")
 ap.add_argument("--cidx-rev", action="store_true",
@@ -431,7 +434,9 @@ def main():
         rx = np.frombuffer(raw, "<i2").astype(np.float64)
         if sess is None and caller.ready(n):
             log("SoftV90 answering (V.8 server, offering V.90 digital)")
-            sess, answer_n = Session(True, V90_SERVER), n
+            mp = max(0, min(31, round((-0.5 - ARGS.max_pwr) / 0.5)))
+            sess, answer_n = Session(True, V90_SERVER, d0=dict(tx_pwr=3, max_pwr=mp)), n
+            log(f"INFO0d: max transmit power {-0.5 - 0.5 * mp:.1f} dBm0 (field {mp})")
             sess.set_up_max(ARGS.up_max)
             sess.set_cidx_rev(ARGS.cidx_rev)
             sess.set_down_max(ARGS.down_max)
