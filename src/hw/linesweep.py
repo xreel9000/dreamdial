@@ -67,6 +67,13 @@ SETTINGS = {
     **{f"v22-g{g.replace('.', '')}-cap54long{r}": ["--reg26", "0xC2", "--gain", g, "--data-secs", "75",
                                                    "--down-max", "54667"]
        for g in ("2.65", "2.75") for r in ("a", "b")},
+    # round 11 (22.5 V): staircase.py found that the distortion at the Lenovo tracks the INTERSAMPLE peak of
+    # what we send (band-limited reconstruction > 1.0 FS overloads the Apple DAC / line side, ~12 ms recovery),
+    # not the sample peak. Gain 2.5 overshoots in the coarse set (top 118: up to 1.58 FS); the quiet-level
+    # noise margin is ~50x, so quieter costs ~nothing. Does the Lenovo pick a finer set when we stop overloading?
+    **{f"v22-g{g.replace('.', '')}-cap54long{r}": ["--reg26", "0xC2", "--gain", g, "--data-secs", "75",
+                                                   "--down-max", "54667"]
+       for g in ("2.0", "2.25") for r in ("a", "b")},
 }
 DEFAULT_RUN_OLD = ["g25-cap50b", "g25-cap52", "g25-cap53", "g25-cap54", "g225-cap52", "g275-cap52"]
 

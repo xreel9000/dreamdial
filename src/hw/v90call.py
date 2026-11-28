@@ -52,8 +52,9 @@ ap.add_argument("--dt-dbm0", type=float, default=-13.0,
 ap.add_argument("--reg26", default="0xC2",
                 help="DAA reg 26 (DC termination) before off-hook; ILIM (0x02) stops the series-inducer oscillation, "
                      "DCV = 3.5 V (0xC0) adds headroom; '' = leave")
-ap.add_argument("--gain", type=float, default=2.5,
-                help="scale SoftV90 output before the line (2.5: Lenovo 50 667 error-free; 3.0 overdrives)")
+ap.add_argument("--gain", type=float, default=2.0,
+                help="scale SoftV90 output before the line (2.0: no intersample overshoot past full scale on the "
+                     "52k set, coarse-set calls error-free; 2.5 overloads on top Ucodes, see staircase.py)")
 ap.add_argument("--am-arg", action="append", default=[],
                 help="extra applemodem argument, repeatable (e.g. --am-arg=--reg-write --am-arg=26=0x00)")
 ap.add_argument("--lenovo-at", action="append", default=[],
