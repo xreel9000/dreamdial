@@ -94,6 +94,12 @@ typedef struct {
     double  data_mu;                      /* NLMS step in data mode (0 = keep eq.mu) */
     double  d_ph, d_fr;                   /* data-mode carrier loop: phase (rad), frequency (rad/symbol) */
     double  pll_a, pll_b;                 /* loop gains (set by the owner with the hook) */
+    /* data-mode symbol timing: the peer's clock differs by a few ppm (Dreamcast ~6.6), i.e. ~2 symbols
+     * per 100 s. The NLMS alone lets the taps lag behind until the upstream collapses (~110 s live), so
+     * when the tap energy centroid has moved 0.6 T/2 tap from where data mode started, the window
+     * (st) and the taps are both shifted one T/2 sample (output unchanged). */
+    double  tc0;                          /* centroid (T/2 taps) at the first data-mode symbol, < 0 = unset */
+    long    t_shifts;                     /* window shifts so far (+ later, - earlier) */
     /* optional log of data-mode equaliser outputs (diagnostics / offline decoding) */
     cplx   *ylog;
     long    ylog_n, ylog_cap, ylog_m0;

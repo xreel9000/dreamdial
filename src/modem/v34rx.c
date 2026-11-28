@@ -94,17 +94,19 @@ static void shell_tables(shell_t *s, int M)
 }
 static int64_t G4(const shell_t *s, int p) { return (p < 0 || p >= s->n4) ? 0 : s->g4[p]; }
 
-int v34_shell_map(int64_t R0, int M, int *ring)
+/* shell mapping with prepared tables (v34rx_init's energy estimate calls this 2048 times: rebuilding
+ * the tables per call cost ~9 ms at the start of B1, enough to underrun the live audio stream) */
+static int shell_map_t(const shell_t *sp, int64_t R0, int *ring)
 {
-    if (M < 1 || M > 18) return 0;
-    shell_t s; shell_tables(&s, M);
-    if (R0 < 0 || R0 >= s.z8[s.n8]) return 0;
+    const shell_t *s = sp;
+    int M = s->M;
+    if (R0 < 0 || R0 >= s->z8[s->n8]) return 0;
     int A = 0;
-    while (A + 1 < s.n8 && s.z8[A + 1] <= R0) A++;
-    int64_t R1 = R0 - s.z8[A];
+    while (A + 1 < s->n8 && s->z8[A + 1] <= R0) A++;
+    int64_t R1 = R0 - s->z8[A];
     int B = 0;
-    while (R1 - G4(&s, B) * G4(&s, A - B) >= 0) { R1 -= G4(&s, B) * G4(&s, A - B); B++; }
-    int64_t R2 = R1 % G4(&s, B), R3 = R1 / G4(&s, B);
+    while (R1 - G4(s, B) * G4(s, A - B) >= 0) { R1 -= G4(s, B) * G4(s, A - B); B++; }
+    int64_t R2 = R1 % G4(s, B), R3 = R1 / G4(s, B);
     int C = 0; int64_t R4 = R2;
     while (R4 - g2f(M, C) * g2f(M, B - C) >= 0) { R4 -= g2f(M, C) * g2f(M, B - C); C++; }
     int D = 0; int64_t R5 = R3;
@@ -117,6 +119,13 @@ int v34_shell_map(int64_t R0, int M, int *ring)
         else { ring[2 * k + 1] = M - 1 - (int)v[k]; ring[2 * k] = sums[k] - ring[2 * k + 1]; }
     }
     return 1;
+}
+
+int v34_shell_map(int64_t R0, int M, int *ring)
+{
+    if (M < 1 || M > 18) return 0;
+    shell_t s; shell_tables(&s, M);
+    return shell_map_t(&s, R0, ring);
 }
 
 static int64_t shell_unmap_t(const shell_t *s, const int *m)
@@ -194,7 +203,7 @@ int v34rx_init(v34rx *v, int rate, int Sidx)
         for (int t = 0; t < T; t++) {
             int64_t R0 = (int64_t)(((double)t + 0.5) * (double)((int64_t)1 << v->K) / T);
             int ring[8];
-            v34_shell_map(R0, v->M, ring);
+            shell_map_t(&v->sh, R0, ring);
             for (int k = 0; k < 8; k++) acc += er[ring[k]];
         }
         v->e_avg = acc / (8.0 * T);
@@ -371,6 +380,8 @@ static void viterbi(v34rx *v, cplx z0, cplx z1)
 int v34rx_sym(v34rx *v, cplx y, cplx *ref)
 {
     cplx z = y * v->g;
+    v->zlog[v->n & (V34RX_ZLOG - 1)][0] = (float)creal(z);
+    v->zlog[v->n & (V34RX_ZLOG - 1)][1] = (float)cimag(z);
     int x = 1, yy = 1;
     slice_any(v, z, &x, &yy);
     cplx d = x + I * yy;

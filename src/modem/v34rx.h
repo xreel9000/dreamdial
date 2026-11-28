@@ -30,6 +30,7 @@
 #define V34RX_TB 24              /* Viterbi traceback depth, 4D symbols */
 #define V34RX_OUT 65536          /* output bit ring (power of two) */
 #define V34RX_CH 4096            /* async character ring (power of two) */
+#define V34RX_ZLOG 8192          /* diagnostic ring of received points, grid units (power of two) */
 
 #define V34_SH_MAX (8 * 17 + 2)
 typedef struct { int M; int64_t g4[V34_SH_MAX], g8[V34_SH_MAX], z8[V34_SH_MAX + 1]; int n4, n8; } v34_shell;
@@ -64,6 +65,7 @@ typedef struct {
     uint8_t ch[V34RX_CH];
     long    nch;
     long    ch_framing;          /* characters without a stop bit (deleted stop bits, V.14) */
+    float   zlog[V34RX_ZLOG][2]; /* newest received points (grid units), index n & mask */
 } v34rx;
 
 /* rate in bit/s (2400 .. 33 600), Sidx 0..5 (2400 2743 2800 3000 3200 3429). Returns 0 if invalid. */

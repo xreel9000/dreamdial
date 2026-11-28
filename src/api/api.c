@@ -677,12 +677,12 @@ long sv_p3rx_ylog(void *h, double *reim, long max, long *out)
 
 /* ---- upstream V.34 data receiver (p4d) ----
  * out: [on, rate, snr dB, 2D symbols, bits, chars, framing (deleted stop bits), bad frames, b, K, M, L,
- *       starts, gain] (14) */
+ *       starts, gain, timing shifts] (15) */
 void sv_p4d_up_info(void *h, double *out)
 {
     p4d *d = h; v34rx *v = &d->up;
-    double o[14] = { d->up_on, d->up_rate, d->up_on ? v34rx_snr(v) : 0, v->n, v->nout, v->nch, v->ch_framing,
-                     v->nerr_frames, v->b, v->K, v->M, v->L, d->up_starts, v->g };
+    double o[15] = { d->up_on, d->up_rate, d->up_on ? v34rx_snr(v) : 0, v->n, v->nout, v->nch, v->ch_framing,
+                     v->nerr_frames, v->b, v->K, v->M, v->L, d->up_starts, v->g, d->rx->t_shifts };
     memcpy(out, o, sizeof o);
 }
 int sv_p4d_read(void *h, uint8_t *buf, int max) { return p4d_read(h, buf, max); }
@@ -694,6 +694,19 @@ long sv_p4d_up_bits(void *h, uint8_t *out, long max, long *base)
     if (n > V34RX_OUT) n = V34RX_OUT;
     for (long i = 0; i < n; i++) out[i] = v->out[(v->nout - n + i) & (V34RX_OUT - 1)];
     *base = v->nout - n;
+    return n;
+}
+/* newest received upstream points (grid units, re/im pairs): returns count, *base = symbol index of the first */
+long sv_p4d_up_syms(void *h, double *reim, long max, long *base)
+{
+    v34rx *v = &((p4d *)h)->up;
+    long n = v->n < max ? v->n : max;
+    if (n > V34RX_ZLOG) n = V34RX_ZLOG;
+    for (long i = 0; i < n; i++) {
+        long k = (v->n - n + i) & (V34RX_ZLOG - 1);
+        reim[2 * i] = v->zlog[k][0]; reim[2 * i + 1] = v->zlog[k][1];
+    }
+    *base = v->n - n;
     return n;
 }
 /* standalone receiver for tests: feed 2D points in grid units divided by g */

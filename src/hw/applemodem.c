@@ -76,12 +76,19 @@ static double g_rms_acc; static uint64_t g_rms_n; static int g_peak;
 /* ---- playback ---- */
 enum { SRC_SILENCE, SRC_DIALTONE, SRC_SINE, SRC_FILE, SRC_PIPE };
 /* --pipe: recorded samples go to stdout, samples to play come from stdin
- * (both raw 16-bit LE mono). Underruns play silence. */
+ * (both raw 16-bit LE mono). Underruns play silence, and as many late samples are dropped once data
+ * arrives again: sample k from stdin always goes out in the same time slot, so the round trip and the
+ * echo delay never shift (a V.90 link is sample-synchronous; a 4-6 ms slip at the start of data mode
+ * left the echo canceller misaligned and the upstream undecodable for the rest of the call). */
 static int g_pipe;
 #define PIPE_RING (1 << 16)
 static int16_t g_pring[PIPE_RING]; static unsigned g_pr_w, g_pr_r;
 static uint8_t g_pin_odd[1]; static int g_pin_has_odd;
-static uint64_t g_pipe_underruns;
+static uint64_t g_pipe_underruns, g_pipe_debt, g_pipe_dropped, g_pipe_ur_shown;
+static long g_pipe_clean;                 /* samples played since the last underrun */
+static int g_pipe_armed;                  /* timeline keeping active: after 1 s of clean playback */
+#define PIPE_ARM_AFTER 8000
+#define PIPE_DEBT_MAX 4000                /* a debt this large means no steady stream: give up, re-arm later */
 static void pipe_fill(void)
 {
     uint8_t buf[4096];
@@ -197,7 +204,13 @@ static int16_t next_sample(void)
         v = sin(g_phase1); g_phase1 += 2*M_PI*g_sine_hz/g_rate;
         break;
     case SRC_PIPE:
-        if (g_pr_r == g_pr_w) { g_pipe_underruns++; return 0; }
+        while (g_pipe_debt && g_pr_r != g_pr_w) { g_pr_r++; g_pipe_debt--; g_pipe_dropped++; }
+        if (g_pr_r == g_pr_w) {
+            g_pipe_underruns++; g_pipe_clean = 0;
+            if (g_pipe_armed && ++g_pipe_debt > PIPE_DEBT_MAX) { g_pipe_debt = 0; g_pipe_armed = 0; }
+            return 0;
+        }
+        if (!g_pipe_debt && ++g_pipe_clean >= PIPE_ARM_AFTER) g_pipe_armed = 1;
         return g_pring[g_pr_r++ & (PIPE_RING - 1)];
     case SRC_FILE: {
         int16_t s = g_play_buf[g_play_pos++];
@@ -696,6 +709,12 @@ int main(int argc, char **argv)
             if (g_rate_fb_up || g_rate_fb_down)
                 fprintf(stderr, "         rate feedback: %lu x fewer, %lu x more\n", g_rate_fb_down, g_rate_fb_up);
             g_rate_fb_up = g_rate_fb_down = 0;
+            if (g_pipe && g_pipe_underruns != g_pipe_ur_shown) {
+                fprintf(stderr, "pipe: playback underrun %llu samples (total %llu); %llu late samples dropped to keep the timeline\n",
+                        (unsigned long long)(g_pipe_underruns - g_pipe_ur_shown), (unsigned long long)g_pipe_underruns,
+                        (unsigned long long)g_pipe_dropped);
+                g_pipe_ur_shown = g_pipe_underruns;
+            }
             if (hook == HOOK_OFF && lc_poll <= 0) daa_line_status("         ");
             g_rms_acc = 0; g_rms_n = 0; g_peak = 0; last = t;
         }
@@ -721,7 +740,8 @@ stop:
         libusb_set_interface_alt_setting(g_h, IF_REC, 0);
         libusb_set_interface_alt_setting(g_h, IF_PLAY, 0);
     }
-    if (g_pipe) fprintf(stderr, "pipe: %llu playback underrun samples\n", (unsigned long long)g_pipe_underruns);
+    if (g_pipe) fprintf(stderr, "pipe: %llu playback underrun samples, %llu late samples dropped\n",
+                        (unsigned long long)g_pipe_underruns, (unsigned long long)g_pipe_dropped);
     if (g_wav) {
         wav_header(g_wav, g_rate, g_rec_bytes); fclose(g_wav);
         fprintf(stderr, "wrote %s: %u samples (%.2f s)\n", out, g_rec_bytes / 2,

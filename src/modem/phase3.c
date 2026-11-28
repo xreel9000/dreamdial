@@ -96,6 +96,7 @@ void p3rx_init(p3rx *r, double S, double fc, double min_pow)
     qam_fe_init(&r->fe, S, fc);
     qam_eq_init(&r->eq, P3_EQ_TAPS, 0.25);
     r->s_at = r->rev_at = r->st = r->trn0 = r->ja_at = -1;
+    r->tc0 = -1.0;
     r->mse = 1.0;
     v34_scr_init(&r->dscr, 1);
 }
@@ -198,6 +199,30 @@ static void find_trn(p3rx *r)
     r->m = 288;
 }
 
+static double eq_centroid(const qam_eq *e)
+{
+    double s = 0, sk = 0;
+    for (int i = 0; i < e->n; i++) { double v = creal(e->w[i] * conj(e->w[i])); s += v; sk += v * i; }
+    return s > 0 ? sk / s : 0.0;
+}
+
+/* keep the equaliser centred on the peer's drifting symbol clock (see p3rx.tc0) */
+static void track_timing(p3rx *r)
+{
+    double c = eq_centroid(&r->eq);
+    if (r->tc0 < 0) { r->tc0 = c; return; }
+    int n = r->eq.n;
+    if (c > r->tc0 + 0.6) {               /* energy moved to older inputs: window one T/2 earlier */
+        for (int i = 0; i < n - 1; i++) r->eq.w[i] = r->eq.w[i + 1];
+        r->eq.w[n - 1] = 0;
+        r->st--; r->t_shifts--;
+    } else if (c < r->tc0 - 0.6) {        /* energy moved to newer inputs: window one T/2 later */
+        for (int i = n - 1; i > 0; i--) r->eq.w[i] = r->eq.w[i - 1];
+        r->eq.w[0] = 0;
+        r->st++; r->t_shifts++;
+    }
+}
+
 static void symbol(p3rx *r)
 {
     cplx x[P3_EQ_TAPS];
@@ -225,6 +250,7 @@ static void symbol(p3rx *r)
             r->eq.mu = mu;
             r->mse += 0.01 * (creal(e * conj(e)) - r->mse);
         }
+        if (r->tc0 < 0 || (m & 127) == 0) track_timing(r);
         r->m++;
         return;
     }

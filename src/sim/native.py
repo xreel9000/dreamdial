@@ -1048,7 +1048,7 @@ class P4D:
 
     def up_info(self):
         """Upstream V.34 data receiver: rate, decision SNR, counters, mapping parameters."""
-        d = np.zeros(14)
+        d = np.zeros(15)
         lib.sv_p4d_up_info(self.h, _ptr(d))
         return dict(zip(UP_KEYS, [float(v) if k in ("snr", "gain") else int(v) for k, v in zip(UP_KEYS, d)]))
 
@@ -1064,12 +1064,20 @@ class P4D:
         n = lib.sv_p4d_up_bits(self.h, b, max_bits, C.byref(base))
         return np.frombuffer(bytes(b[:n]), np.uint8), base.value
 
+    def up_syms(self, max_syms=8192):
+        """Newest received upstream points (complex, grid units) and the symbol index of the first."""
+        d = np.zeros(2 * max_syms); base = C.c_long()
+        lib.sv_p4d_up_syms.argtypes = [C.c_void_p, C.POINTER(C.c_double), C.c_long, C.POINTER(C.c_long)]
+        lib.sv_p4d_up_syms.restype = C.c_long
+        n = lib.sv_p4d_up_syms(self.h, _ptr(d), max_syms, C.byref(base))
+        return d[0:2 * n:2] + 1j * d[1:2 * n:2], base.value
+
     def set_up_mu(self, mu):
         lib.sv_p4d_set_up_mu(self.h, float(mu))
 
 
 UP_KEYS = ["on", "rate", "snr", "symbols", "bits", "chars", "framing", "bad_frames", "b", "K", "M", "L",
-           "starts", "gain"]
+           "starts", "gain", "t_shifts"]
 
 
 class V34Rx:
