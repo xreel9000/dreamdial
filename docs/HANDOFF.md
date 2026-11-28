@@ -269,7 +269,24 @@ exist. DreamPi source cloned to `reference/dreampi/` (not yet read).
 - Downstream noise is the limit above ~40k (Apple modem transmit noise; the Dreamcast measures DIL while
   silent, then transmits in data mode). Levers: --gain, quieter inducer supply, constant-current inducer.
 
+## LIVE 2026-11-27 night: Lenovo as the caller, data end to end (recordings/11-13)
+- INFO receiver fix: the Lenovo's INFO1a ends after two of the four trailing fill ones; frames are now
+  accepted on leading fill + sync + CRC (recording 11).
+- Lenovo (Conexant, V.92-capable, RTD ~1370, echo delay ~880, clock +30 ppm, MD 0): full start-up worked,
+  CONNECT 44000 (recording 12, AT+ES=0 = direct mode delivered no data), then 45 333 in buffered mode with
+  text arriving in bursts of errors and a failed renegotiation (it never detected our Rd: Rd at Ucode
+  117/118 = 0.46 FS on the Apple output; distortion suspected), then with --down-max 40000:
+  CONNECT 40000 and 95.5 % of the text lines intact at full line rate (recording 13).
+- Conclusions: downstream encoding verified byte-exact with a second modem (mixed constellations, K up to
+  29); above ~40k both modems see random symbol errors on dense constellations = analogue noise of this
+  setup (Apple modem transmit path / inducer), not a protocol bug. `--cidx-rev` is not needed.
+- New: async 8N1 data source in data mode (Session.write), Lenovo byte test in v90call (plain mode AT
+  setup, numbered test lines, ok / damaged / missing reports, +++ / ATH0, -lenovo-rx.bin / -tx.bin).
+
 ## Next steps
+0. Open bugs from the Lenovo: renegotiation (it never detects our Rd; try Rd at a lower level / check the
+   Apple's transmit distortion at 0.46 FS), error rate growing during a call, ~150 ms of data lost before
+   the analogue modem's CONNECT (hold data until a short delay after B1d).
 1. Upstream data decoder (V.34 data mode as the analogue modem sends it, V.90 clause 6 / V.34 9-10:
    superframes, 16-state trellis (MP asked for it), no precoding, minimum shaping, Θ = 0), then V.14 async
    / V.42 detection and PPP into dreampi-linux. The Dreamcast already reaches CONNECT and sends PPP.
