@@ -48,6 +48,25 @@ SETTINGS = {
     # round 6: Lenovo country (AT+GCI) -> its PCM power cap (US B5 holds constellations under -6 dBm0)
     **{f"gci-{c}": ["--reg26", "0xC2", "--gain", "2.5", "--data-secs", "30", "--lenovo-at", f"AT+GCI={c}"]
        for c in ("B5", "20", "00", "04", "B4", "09", "3D")},
+    # round 7: inducer booster voltage (set by hand between groups; name = volts). Uncapped lets the
+    # Lenovo pick from its own noise estimate; cap52 checks whether it accepts anything above 50 667.
+    **{f"v{v}-{k}{r}": ["--reg26", "0xC2", "--gain", "2.5", "--data-secs", "30"]
+       + (["--down-max", "52000"] if k == "cap52" else [])
+       for v in ("20", "21", "22", "24", "cc") for k in ("g25", "cap52") for r in ("a", "b")},
+    # (v"cc" = 7805 constant-current feed instead of the resistor)
+    # long cap52 calls: the up-renegotiation to 52 000 lands ~25 s in, so 30 s windows end right after it
+    **{f"v{v}-cap52long{r}": ["--reg26", "0xC2", "--gain", "2.5", "--data-secs", "75", "--down-max", "52000"]
+       for v in ("21", "22", "24") for r in ("a", "b")},
+    # round 8 (22.5 V, lc 4 state): repeats of the 52 000 result, and the next rate steps (53 333, 54 667)
+    **{f"v{v}-{k}long{r}": ["--reg26", "0xC2", "--gain", "2.5", "--data-secs", "75", "--down-max", c]
+       for v in ("22", "24") for k, c in (("cap53", "53333"), ("cap54", "54667"), ("uncapped", "56000"))
+       for r in ("a", "b")},
+    # round 10 (22.5 V): a little louder, so the fixed noise is relatively lower. The Lenovo's 52 000 set
+    # is min distance 256 (Table 1 x4) up to Ucode 115; 53 333 needs ~57 points (d ~192 and top 118).
+    # Gain 2.75 keeps Ucode 118 at 0.96 FS (3.0 clipped it: 1.05 FS, why gain 3.0 was worse before).
+    **{f"v22-g{g.replace('.', '')}-cap54long{r}": ["--reg26", "0xC2", "--gain", g, "--data-secs", "75",
+                                                   "--down-max", "54667"]
+       for g in ("2.65", "2.75") for r in ("a", "b")},
 }
 DEFAULT_RUN_OLD = ["g25-cap50b", "g25-cap52", "g25-cap53", "g25-cap54", "g225-cap52", "g275-cap52"]
 
@@ -104,7 +123,7 @@ def summarize(name, log):
         top=first(r"CP' drn \d+ = \d+ bit/s.*?pts \d+\.\.(\d+)", log),
         pwr=first(r"CP' drn \d+ = \d+ bit/s.*?avg power ([-+\d.]+) dBm0", log),
         gci=first(r"'AT\+GCI\?' -> .*?\+GCI: (\w+)", log.split("AT+MS?")[-1]),
-        lc=first(r"loop current (\d+)", log.split("SoftV90 answering")[-1]),
+        lc=first(r"loop current (\d+)", re.split(r"SoftV90 answering", log)[-1]),
     )
 
 
