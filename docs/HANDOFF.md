@@ -283,10 +283,28 @@ exist. DreamPi source cloned to `reference/dreampi/` (not yet read).
 - New: async 8N1 data source in data mode (Session.write), Lenovo byte test in v90call (plain mode AT
   setup, numbered test lines, ok / damaged / missing reports, +++ / ATH0, -lenovo-rx.bin / -tx.bin).
 
+## LIVE 2026-11-27, last calls: what limits the rate (Lenovo byte tests)
+- 41 333 bit/s: 34 % of test lines intact at gain 1.0 -> 95.5 % at gain 1.25 (5 damaged in 30 s). Errors
+  were spread evenly over all constellation points (offline correlation of damaged lines with every
+  Ucode / interval: no pattern), so it is additive noise added AFTER our digital output, not a mapping bug
+  and not high-level distortion. `--gain` default is now 1.25.
+- Loop current (inducer 17 -> 20 V, 12 -> ~19 mA) made no visible difference at 44k. The Apple's loop
+  current reading varies 3..6 between calls; a DSL filter in front of the Apple drops it (coil DC
+  resistance). DSL filter at 44k: inconclusive (both runs renegotiated after ~1 s).
+- The Lenovo always picks 44-45k (its DIL estimate does not track our gain) and then renegotiates within
+  1-3 s; our renegotiation never completes with it: it keeps sending SCR, i.e. it does not detect our Rd.
+  Hypothesis: Rd uses the loudest code per interval (Ucode 117/118, ~0.57 FS at gain 1.25, near where the
+  Apple clips). Experiment ready: `--rd-ucode 95` (Rd/Rt at the UINFO level). The Dreamcast's renegotiation
+  (Rd at Ucode 103) works.
+- 56k itself is out of reach on any analogue path (FCC cap 53.3k, real lines 44-50k); realistic aim here is
+  the mid/high 40s.
+
 ## Next steps
-0. Open bugs from the Lenovo: renegotiation (it never detects our Rd; try Rd at a lower level / check the
-   Apple's transmit distortion at 0.46 FS), error rate growing during a call, ~150 ms of data lost before
-   the analogue modem's CONNECT (hold data until a short delay after B1d).
+0. FIRST: `sudo python3 src/hw/v90call.py --caller lenovo --max-pwr -0.5 --rd-ucode 95 --data-secs 30`
+   (no cap). Success = after RATE RENEGOTIATION a new CP' with a lower rate and DATA again, mostly ok
+   lines. If it works, consider making a quieter Rd the default (non-standard but harmless), then use the
+   rate the modem settles at for the DSL-filter and battery A/B tests. Other Lenovo items: error rate
+   growing during a call, one ~43-line dropout at 41k, ~150 ms of data lost before its CONNECT.
 1. Upstream data decoder (V.34 data mode as the analogue modem sends it, V.90 clause 6 / V.34 9-10:
    superframes, 16-state trellis (MP asked for it), no precoding, minimum shaping, Θ = 0), then V.14 async
    / V.42 detection and PPP into dreampi-linux. The Dreamcast already reaches CONNECT and sends PPP.
