@@ -84,6 +84,21 @@ typedef struct {
     int   (*ext_parse)(void *ctx, const uint8_t *bits, int avail, long at);
     void   *ext_ctx;
     long    ones_run;                     /* current run of decoded ones (E = 20 ones) */
+    long    ones20_m;                     /* symbol whose 2nd bit completed the latest run of 20 ones */
+    int     ones20_odd;                   /* 1 if that run ended on the 1st bit of the symbol */
+    /* Data mode (set by the owner once E has been seen): every equaliser output goes to data_hook
+     * instead of the 4-point slicer. The hook returns 1 and fills *ref with its decision to let the
+     * equaliser adapt on it (decision directed), 0 to leave the taps alone. x = equaliser input. */
+    int   (*data_hook)(void *ctx, long m, cplx y, cplx *ref);
+    void   *data_ctx;
+    double  data_mu;                      /* NLMS step in data mode (0 = keep eq.mu) */
+    double  d_ph, d_fr;                   /* data-mode carrier loop: phase (rad), frequency (rad/symbol) */
+    double  pll_a, pll_b;                 /* loop gains (set by the owner with the hook) */
+    /* optional log of data-mode equaliser outputs (diagnostics / offline decoding) */
+    cplx   *ylog;
+    long    ylog_n, ylog_cap, ylog_m0;
+    cplx   *xlog;                         /* optional: T/2 equaliser input samples, from xlog_h0 on */
+    long    xlog_n, xlog_cap, xlog_h0;
 } p3rx;
 void p3rx_init(p3rx *r, double S, double fc, double min_pow);
 void p3rx_push(p3rx *r, double x);

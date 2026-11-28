@@ -299,15 +299,53 @@ exist. DreamPi source cloned to `reference/dreampi/` (not yet read).
 - 56k itself is out of reach on any analogue path (FCC cap 53.3k, real lines 44-50k); realistic aim here is
   the mid/high 40s.
 
+## Upstream V.34 data decoder (done 2026-11-28, replay of recordings 10 / 13 / 14)
+- `src/modem/v34rx.c/h`: the analogue modem's data mode as our MP configures it (V.90 6.5-6.7 = V.34
+  clauses 7-9 with trellis 16-state, MP type 0 = no precoding, Θ = 0, minimum shaping, no aux channel).
+  Parameters from the rate (Table 7 / 8 / 10 formulas: N, b, SWP, K, M, q, L), equaliser output scaled to
+  the Figure 5 grid by sqrt(average constellation energy) (same power as the 4-point training), tentative
+  slicer for decision-directed equaliser adaptation, 4D Viterbi (traceback 24), demapper (rotation class
+  = low 2 bits of the Figure 9 subset label, so Z / I1 / U0 / Q / ring fall out of the points), shell
+  demapper, parser (low frames: S_K = 0 dropped; b <= 12 grouping), GPA descrambler, V.14 async
+  characters (a missing stop bit = deleted stop bit, next start).
+- Found / verified on the real Dreamcast signal: the 16-state encoder of Figure 10 is
+  Y0 = s4, s1' = Y0, s2' = s1^Y2^Y0, s3' = s2^Y2, s4' = s3^Y1 (equivalently Y0(m) = Y1(m-1) ^ Y2(m-2) ^
+  Y2(m-3) ^ Y0(m-3) ^ Y0(m-4), solved over GF(2) from hard decisions); Y1 = rightmost bit of Table 13.
+  Bit inversions V0 at m = k * 2P use Table 12 position (k + period - 2) mod period: half frames 0-1 are
+  B1, the superframe starts after B1 (9.4.2.5). Mapping frame i = 0 is the first symbol after E
+  (p3rx records where the 20th one of E fell: `ones20_m`).
+- p3rx data mode: once E is seen, p4d starts the receiver (`up_start`, rate = highest rate in CP mask &
+  MP mask <= MP drn) and sets `data_hook`; every equaliser output goes there, the decision comes back,
+  NLMS adapts on it (`data_mu` 0.3: 0.1 let the SNR decay 37 -> 28 dB over 30 s on recording 14), with a
+  2nd-order DD carrier loop (gains 0.02 / 0.0002; measured offset ~0 Hz on the Dreamcast, harmless).
+- Echo canceller fix: EC_MAX_DELAY 1024 -> 2048. The USB round trip varies per call (575 on recording 10,
+  1374 on recording 13); with 1024 the Lenovo calls trained on a false peak, ERLE 0, phase 4 SNR 18.5 dB.
+  Now 33 dB.
+- Results (replay, `Session.process_ref` feeds the recorded tx to the EC because the code changed since
+  the calls): recording 10 (Dreamcast, 28 800 bit/s upstream): 1 s of V.42 ODP (DC1 even / odd parity),
+  a second detection pattern, then PPP: LCP Configure-Request (ACCM 0, PFC, ACFC, magic 0x00003A86),
+  retransmitted with id + 1; 29 / 29 frames good FCS, 0 bad mapping frames, SNR 33 dB. Recording 14:
+  29 / 29 good, SNR 33-39 dB. Recording 13 (Lenovo): B1 and ~0.3 s of idle decode, then the data stops
+  landing on the grid (not rotation, not the non-linear encoder: tested offline); its data-mode SNR is
+  only ~30 dB at 28 800 (marginal). Open: try a lower upstream rate for the Lenovo (`--up-max`).
+- v90call: `UpstreamMonitor` logs receiver start (rate, b, K, M, L), SNR / bad frames / ODP / PPP frame
+  counts every ~1 s, the first 12 PPP frames decoded, and writes `<out>-upstream.bin`.
+- Tests: tests/test_v34rx.py (28): Figure 5 / 9 tables, shell map vs a Python reference, Table 8 / 10
+  parameters, an independent Python V.34 encoder decoded noiselessly at 9 rate / symbol-rate pairs (high +
+  low frames, b <= 12), trellis gain at 31.5 dB (2 % hard symbol errors -> BER < 1e-4), inversions
+  required, and the recording 10 replay (LCP frames with good FCS).
+
 ## Next steps
 0. FIRST: `sudo python3 src/hw/v90call.py --caller lenovo --max-pwr -0.5 --rd-ucode 95 --data-secs 30`
    (no cap). Success = after RATE RENEGOTIATION a new CP' with a lower rate and DATA again, mostly ok
    lines. If it works, consider making a quieter Rd the default (non-standard but harmless), then use the
    rate the modem settles at for the DSL-filter and battery A/B tests. Other Lenovo items: error rate
    growing during a call, one ~43-line dropout at 41k, ~150 ms of data lost before its CONNECT.
-1. Upstream data decoder (V.34 data mode as the analogue modem sends it, V.90 clause 6 / V.34 9-10:
-   superframes, 16-state trellis (MP asked for it), no precoding, minimum shaping, Θ = 0), then V.14 async
-   / V.42 detection and PPP into dreampi-linux. The Dreamcast already reaches CONNECT and sends PPP.
+1. Upstream data decoder: DONE (replay). NEXT: live call with the Dreamcast (`sudo python3
+   src/hw/v90call.py --data-secs 30`, expect "upstream PPP frame: LCP Conf-Req"), then PPP into
+   dreampi-linux: async HDLC framing both ways (downstream via Session.write), hand frames to pppd over a
+   pty. The Dreamcast tries V.42 ODP for ~1 s and falls back to async on its own; answering with ADP /
+   LAPM is optional. Lenovo upstream: see the decoder section (try `--up-max 10`).
 2. Raise the clean downstream rate: `--gain 1.4`, quieter inducer supply; step --down-max up.
 3. Respond to retrains (Tone A in phases 3/4 -> 9.5.1.2) so a missed Sd costs seconds, not the call.
    Treat CP cleardown (drn 0) as a normal hang-up in the log, not a failure.

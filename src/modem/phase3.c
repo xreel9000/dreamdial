@@ -122,6 +122,7 @@ static void push_bit(p3rx *r, int b)
     }
     r->bits[r->nbits++] = (uint8_t)b;
     r->ones_run = b ? r->ones_run + 1 : 0;
+    if (r->ones_run == 20) { r->ones20_m = r->m; r->ones20_odd = ((r->bits_base + r->nbits - 1) & 1) == 0; }
     long a = r->bits_base + r->nbits - 1;
     /* sync: 17 ones then the 0 start bit */
     if (b == 0 && r->nbits >= 18) {
@@ -204,6 +205,29 @@ static void symbol(p3rx *r)
     cplx y = qam_eq_out(&r->eq, x);
     r->yr[r->yri++ & 63] = y;
     long m = r->m;
+    if (r->ylog && r->ylog_n < r->ylog_cap) {
+        if (r->ylog_n == 0) r->ylog_m0 = m;
+        r->ylog[r->ylog_n++] = y;
+    }
+    if (r->hold && r->data_hook) {
+        /* data mode: second-order decision-directed carrier loop after the equaliser (the NLMS alone
+         * lags behind a frequency offset), then NLMS on the error rotated back */
+        cplx rot = cexp(-I * r->d_ph);
+        cplx yr = y * rot, d;
+        if (r->data_hook(r->data_ctx, m, yr, &d)) {
+            double pe = cimag(yr * conj(d)) / (creal(d * conj(d)) + 1e-12);   /* phase error, rad */
+            r->d_fr += r->pll_b * pe;
+            r->d_ph += r->pll_a * pe + r->d_fr;
+            cplx e = (d - yr) * conj(rot);
+            double mu = r->eq.mu;
+            if (r->data_mu > 0) r->eq.mu = r->data_mu;
+            qam_eq_update(&r->eq, x, e);
+            r->eq.mu = mu;
+            r->mse += 0.01 * (creal(e * conj(e)) - r->mse);
+        }
+        r->m++;
+        return;
+    }
     if (m >= r->trn0) {
         int z;
         if (m < r->trn0 + P3_TRN_KNOWN) {
@@ -241,6 +265,7 @@ static void t2_sample(p3rx *r, cplx y)
     cplx old_s = j >= SHORT_W ? ring_at(r, j - SHORT_W) : 0.0;
     r->ring[j % P3_RING] = y;
     r->nh++;
+    if (r->xlog && r->xlog_n < r->xlog_cap) { if (r->xlog_n == 0) r->xlog_h0 = j; r->xlog[r->xlog_n++] = y; }
     r->acc_long += y - old_l;
     r->acc_short += y - old_s;
     r->pow_long += creal(y * conj(y)) - creal(old_l * conj(old_l));

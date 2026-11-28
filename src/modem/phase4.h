@@ -24,6 +24,7 @@
 #ifndef SV_PHASE4_H
 #define SV_PHASE4_H
 #include "modem/phase3.h"
+#include "modem/v34rx.h"
 
 /* ---------- CP (Table 14/V.90) ---------- */
 #define CP_MAX_CONST 6
@@ -142,9 +143,21 @@ typedef struct {
     int     ch_bits, ch_pos;         /* character being sent: 10-bit frame, next bit index (10 = none) */
     long    bytes_sent;
     int     err;                     /* FAILED: 1 bad CPt, 2 timeout, 3 bad CP, 4 cleardown, 5 reneg timeout */
+    /* upstream data receiver (V.34 data mode after E) */
+    v34rx   up;
+    int     up_on, up_rate;          /* receiver running; upstream rate in bit/s */
+    long    up_m0;                   /* p3rx symbol index of the first B1 symbol */
+    long    up_read;                 /* async characters consumed by p4d_read */
+    long    up_starts;               /* times the receiver was (re)started */
+    double  up_mu;                   /* equaliser NLMS step in data mode (0 = default) */
+    double  up_pll_a, up_pll_b;      /* data-mode carrier loop gains (< 0 = default) */
 } p4d;
 void p4d_init(p4d *d, p3rx *rx, int uinfo, double scale, long rtd, int up_max);
 void p4d_run(p4d *d, const double *rx, double *tx, int n);
+/* upstream rate after CP / MP: the highest rate enabled in both masks up to the MP maximum (9.4.2.4) */
+int  p4d_up_rate(const p4d *d);
+/* read async characters decoded from the upstream data; returns the number copied */
+int  p4d_read(p4d *d, uint8_t *buf, int max);
 /* queue bytes for data mode; returns the number accepted */
 int  p4d_write(p4d *d, const uint8_t *buf, int n);
 

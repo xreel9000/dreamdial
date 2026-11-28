@@ -17,9 +17,9 @@
 
 #define EC_TAPS 128
 #define EC_PRE 32                 /* taps before the correlation peak */
-#define EC_MAX_DELAY 1024
+#define EC_MAX_DELAY 2048          /* the USB round trip of the Apple modem varies per call: 575 .. 1374 seen */
 #define EC_XC_LEN 2000            /* training samples used for the delay estimate */
-#define EC_HIST 2048              /* power of two, > EC_MAX_DELAY + EC_TAPS */
+#define EC_HIST 4096              /* power of two, > EC_MAX_DELAY + EC_TAPS */
 #define EC_SOLVE_EVERY 4000
 
 typedef struct {

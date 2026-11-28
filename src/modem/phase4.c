@@ -310,6 +310,7 @@ void p4d_init(p4d *d, p3rx *rx, int uinfo, double scale, long rtd, int up_max)
 {
     memset(d, 0, sizeof *d);
     d->rx = rx;
+    d->up_pll_a = d->up_pll_b = -1;
     d->uinfo = uinfo;
     d->scale = scale;
     d->rtd = rtd > 0 ? rtd : 0;
@@ -488,6 +489,50 @@ static void begin_reneg(p4d *d)
     enter(d, P4D_RD);
 }
 
+int p4d_up_rate(const p4d *d)
+{
+    int both = d->cp.rates & d->mp.rates;
+    for (int k = 12; k >= 0; k--)
+        if ((both >> k & 1) && (k + 2) <= d->mp.drn) return 2400 * (k + 2);
+    return 0;
+}
+
+static int up_hook(void *ctx, long m, cplx y, cplx *ref)
+{
+    p4d *d = ctx;
+    if (!d->up_on || m < d->up_m0) return 0;
+    return v34rx_sym(&d->up, y, ref);
+}
+
+static void up_start(p4d *d)
+{
+    p3rx *r = d->rx;
+    int sidx = -1;
+    for (int i = 0; i < 6; i++) if (fabs(v34_sym_rate[i] - r->S) < 1.0) sidx = i;
+    d->up_rate = p4d_up_rate(d);
+    d->up_on = sidx >= 0 && d->up_rate > 0 && v34rx_init(&d->up, d->up_rate, sidx);
+    d->up_m0 = r->ones20_m + 1;                /* B1 starts with the symbol after E */
+    d->up_read = 0;
+    d->up_starts++;
+    r->data_hook = up_hook;
+    r->data_ctx = d;
+    r->data_mu = d->up_mu > 0 ? d->up_mu : 0.3;
+    r->d_ph = r->d_fr = 0;
+    r->pll_a = d->up_pll_a >= 0 ? d->up_pll_a : 0.02;
+    r->pll_b = d->up_pll_b >= 0 ? d->up_pll_b : 0.0002;
+}
+
+int p4d_read(p4d *d, uint8_t *buf, int max)
+{
+    if (!d->up_on) return 0;
+    long avail = d->up.nch - d->up_read;
+    if (avail > V34RX_CH) { d->up_read = d->up.nch - V34RX_CH; avail = V34RX_CH; }   /* overrun */
+    int n = avail < max ? (int)avail : max;
+    for (int i = 0; i < n; i++) buf[i] = d->up.ch[(d->up_read + i) & (V34RX_CH - 1)];
+    d->up_read += n;
+    return n;
+}
+
 void p4d_run(p4d *d, const double *rx, double *tx, int n)
 {
     static const int r_pat[6] = { 1, 1, 1, 0, 0, 0 };
@@ -495,7 +540,8 @@ void p4d_run(p4d *d, const double *rx, double *tx, int n)
         p3rx_push(d->rx, rx[i]);
         if (d->cpp_at && !d->e_at && d->rx->ones_run >= 20) {
             d->e_at = d->n;
-            d->rx->hold = 1;      /* B1 / data follow in V.34 data-mode modulation: keep the equaliser */
+            d->rx->hold = 1;      /* B1 / data follow in V.34 data-mode modulation: the 4-point slicer stops */
+            up_start(d);          /* ... and the V.34 data receiver takes over the equaliser */
         }
         if (d->state == P4D_DATA && d->rx->n_rev > d->rev_base) {
             /* 9.6.1.2.1-2: the analogue modem's S -> S-bar: rate renegotiation */

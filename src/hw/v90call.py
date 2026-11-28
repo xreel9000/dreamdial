@@ -187,6 +187,80 @@ def log(msg):
     print(f"[{time.time() - T0:6.2f}s] {msg}", flush=True)
 
 
+def ppp_fcs_ok(f):
+    v = 0xFFFF
+    for c in f:
+        v ^= c
+        for _ in range(8):
+            v = (v >> 1) ^ 0x8408 if v & 1 else v >> 1
+    return v == 0xF0B8
+
+
+PPP_PROTO = {0xC021: "LCP", 0xC023: "PAP", 0xC223: "CHAP", 0x8021: "IPCP", 0x0021: "IP", 0x80FD: "CCP"}
+LCP_CODE = {1: "Conf-Req", 2: "Conf-Ack", 3: "Conf-Nak", 4: "Conf-Rej", 5: "Term-Req", 6: "Term-Ack",
+            9: "Echo-Req", 10: "Echo-Reply"}
+
+
+class UpstreamMonitor:
+    """Upstream V.34 data from the analogue modem: decoder state, V.42 ODP detection, async PPP frames
+    (HDLC-like framing, FCS-16). Saves every decoded character to <out>-upstream.bin."""
+    def __init__(self):
+        self.chars = bytearray()
+        self.frame, self.esc, self.in_frame = bytearray(), False, False
+        self.good = self.bad = self.odp = 0
+        self.last_key, self.logged_frames, self.starts = None, 0, 0
+
+    def feed(self, sess):
+        p4 = sess.p4()
+        new = p4.read()
+        self.chars += new
+        for c in new:
+            if c in (0x11, 0x91):
+                self.odp += 1
+            if c == 0x7E:
+                if self.in_frame and len(self.frame) >= 4:
+                    self._frame(bytes(self.frame))
+                self.frame, self.esc, self.in_frame = bytearray(), False, True
+            elif self.in_frame:
+                if c == 0x7D:
+                    self.esc = True
+                    continue
+                self.frame.append(c ^ 0x20 if self.esc else c)
+                self.esc = False
+                if len(self.frame) > 2000:
+                    self.in_frame = False
+
+    def _frame(self, f):
+        if not ppp_fcs_ok(f):
+            self.bad += 1
+            return
+        self.good += 1
+        if self.logged_frames < 12:
+            self.logged_frames += 1
+            body = f[2:-2] if f[:2] == b"\xff\x03" else f[:-2]
+            proto = int.from_bytes(body[:2], "big") if len(body) >= 2 else 0
+            what = PPP_PROTO.get(proto, f"proto 0x{proto:04x}")
+            if proto in (0xC021, 0x8021) and len(body) >= 4:
+                what += f" {LCP_CODE.get(body[2], body[2])} id {body[3]}"
+            log(f"  upstream PPP frame: {what}: {f[:-2].hex(' ')}")
+
+    def report(self, sess):
+        u = sess.p4().up_info()
+        if not u["on"]:
+            return
+        if u["starts"] != self.starts:
+            self.starts = u["starts"]
+            log(f"SoftV90: upstream data receiver started: {u['rate']} bit/s (b {u['b']}, K {u['K']}, "
+                f"M {u['M']}, {u['L']} points), 16-state trellis")
+        log(f"  upstream: SNR {u['snr']:.1f} dB, {u['bits']} bits, bad frames {u['bad_frames']}, "
+            f"{len(self.chars)} chars, V.42 ODP chars {self.odp}, PPP frames ok {self.good} / bad {self.bad}")
+
+    def save(self):
+        with open(f"{ARGS.out}-upstream.bin", "wb") as f:
+            f.write(bytes(self.chars))
+        log(f"wrote {ARGS.out}-upstream.bin ({len(self.chars)} upstream characters)")
+
+
 def v8dbg(sess):
     out = (C.c_long * 8)(); oct_ = (C.c_uint8 * 16)()
     n = lib.sv_sess_v8dbg(sess.h, out, oct_)
@@ -554,6 +628,7 @@ def main():
 
     sess, rx_all, tx_all, last, n, answer_n, done_at, dk = None, [], [], None, 0, None, None, None
     p2_logged, p3key, p4key, linger = False, None, None, 3.0
+    upmon = UpstreamMonitor()
     limit = (ARGS.wait if not lenovo else 0) + ARGS.secs
     while n < limit * FS:
         raw = am.read()
@@ -613,13 +688,17 @@ def main():
                 p4key = log_phase4(sess, p4key)
             p3_end = i["stage"] == 3 and sess.p3().info()["state"] == 9      # phase 3 FAILED
             p4i = sess.p4().info() if i["stage"] == 4 else None
+            if p4i:
+                upmon.feed(sess)
+                if (n // BLOCK) % 100 == 0 or sess.p4().up_info()["starts"] != upmon.starts:
+                    upmon.report(sess)
             if lenovo and p4i and p4i["state"] == 6:
                 lenovo.feed(sess)
                 if (n // BLOCK) % 250 == 0:
                     log("  " + lenovo.report())
             if done_at is None and p4i and p4i["state"] == 6:
                 done_at, linger = n, ARGS.data_secs
-                log(f"SoftV90: DATA MODE reached; staying on line {linger:.0f} s (no data decoder yet)")
+                log(f"SoftV90: DATA MODE reached; staying on line {linger:.0f} s, decoding the upstream")
             if done_at is None and (i["stage"] == 2 or (i["stage"] == 1 and i["status"] in (2, 3)) or p3_end
                                     or (p4i and p4i["state"] == 7)):
                 done_at, linger = n, 3.0
@@ -640,6 +719,9 @@ def main():
         log(f"could not write {ARGS.out}-both.wav: {e}")
     if sess:
         log(f"final SoftV90 state: {sess.info()} | V.8: {v8dbg(sess)}")
+        if sess.info()["stage"] == 4:
+            upmon.report(sess)
+        upmon.save()
     caller.finish()
     am.close()
     log(f"wrote {ARGS.out}-rx.wav, {ARGS.out}-tx.wav, {ARGS.out}-both.wav (stereo), {ARGS.out}-applemodem.log")

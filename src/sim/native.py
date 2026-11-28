@@ -157,6 +157,28 @@ def _load():
     lib.sv_probe_rx_state.argtypes = [C.c_void_p, lp]
     lib.sv_probe_analyse.argtypes = [C.c_void_p, C.c_double, dp, ip]
     lib.sv_probe_info1.argtypes = [C.c_void_p, C.c_double, ip, bp]
+    # upstream V.34 data receiver
+    lib.sv_p4d_up_info.argtypes = [C.c_void_p, dp]
+    lib.sv_p4d_read.argtypes = [C.c_void_p, bp, C.c_int]
+    lib.sv_p4d_up_bits.argtypes = [C.c_void_p, bp, C.c_long, lp]
+    lib.sv_p4d_up_bits.restype = C.c_long
+    lib.sv_p4d_set_up_mu.argtypes = [C.c_void_p, C.c_double]
+    lib.sv_p4d_set_up_pll.argtypes = [C.c_void_p, C.c_double, C.c_double]
+    lib.sv_v34rx_new.restype = C.c_void_p
+    lib.sv_v34rx_new.argtypes = [C.c_int, C.c_int]
+    lib.sv_v34rx_run.argtypes = [C.c_void_p, dp, C.c_int, dp]
+    lib.sv_v34rx_bits.argtypes = [C.c_void_p, bp, C.c_long]
+    lib.sv_v34rx_bits.restype = C.c_long
+    lib.sv_v34rx_params.argtypes = [C.c_void_p, lp]
+    lib.sv_v34_shell_map.argtypes = [C.c_longlong, C.c_int, ip]
+    lib.sv_v34_shell_unmap.argtypes = [ip, C.c_int]
+    lib.sv_v34_shell_unmap.restype = C.c_longlong
+    lib.sv_v34_quarter_label.argtypes = [C.c_int, C.c_int]
+    lib.sv_v34_subset.argtypes = [C.c_int, C.c_int]
+    lib.sv_sess_run_ref.argtypes = [C.c_void_p, dp, dp, dp, C.c_int]
+    lib.sv_p3rx_ylog_enable.argtypes = [C.c_void_p, C.c_long]
+    lib.sv_p3rx_ylog.argtypes = [C.c_void_p, dp, C.c_long, lp]
+    lib.sv_p3rx_ylog.restype = C.c_long
     return lib
 
 
@@ -696,6 +718,13 @@ class Session:
     def use_ec(self, on):
         lib.sv_sess_use_ec(self.h, int(on))
 
+    def process_ref(self, rx, ref):
+        """Replay: like process(), with the recorded transmit signal as the echo canceller reference."""
+        rx = np.ascontiguousarray(rx, dtype=np.float64); ref = np.ascontiguousarray(ref, dtype=np.float64)
+        out = np.zeros(len(rx))
+        lib.sv_sess_run_ref(self.h, _ptr(rx), _ptr(out), _ptr(ref), len(rx))
+        return out
+
     def set_up_max(self, drn):
         """Max upstream rate offered in MP, in units of 2400 bit/s (default 12 = 28 800)."""
         lib.sv_sess_set_up_max(self.h, int(drn))
@@ -1016,6 +1045,80 @@ class P4D:
         o = (C.c_int * 10)()
         lib.sv_p4d_enc(self.h, o)
         return dict(K=o[0], S=o[1], Sr=o[2], ld=o[3], M=list(o)[4:])
+
+    def up_info(self):
+        """Upstream V.34 data receiver: rate, decision SNR, counters, mapping parameters."""
+        d = np.zeros(14)
+        lib.sv_p4d_up_info(self.h, _ptr(d))
+        return dict(zip(UP_KEYS, [float(v) if k in ("snr", "gain") else int(v) for k, v in zip(UP_KEYS, d)]))
+
+    def read(self, max_bytes=65536):
+        """Async (V.14) characters decoded from the upstream data since the last read."""
+        b = (C.c_uint8 * max_bytes)()
+        n = lib.sv_p4d_read(self.h, b, max_bytes)
+        return bytes(b[:n])
+
+    def up_bits(self, max_bits=65536):
+        """Newest decoded (descrambled) upstream bits and the absolute index of the first one."""
+        b = (C.c_uint8 * max_bits)(); base = C.c_long()
+        n = lib.sv_p4d_up_bits(self.h, b, max_bits, C.byref(base))
+        return np.frombuffer(bytes(b[:n]), np.uint8), base.value
+
+    def set_up_mu(self, mu):
+        lib.sv_p4d_set_up_mu(self.h, float(mu))
+
+
+UP_KEYS = ["on", "rate", "snr", "symbols", "bits", "chars", "framing", "bad_frames", "b", "K", "M", "L",
+           "starts", "gain"]
+
+
+class V34Rx:
+    """Standalone V.34 data receiver (16-state trellis, no precoding): feed 2D equaliser outputs."""
+    def __init__(self, rate, sidx=4):
+        self.h = lib.sv_v34rx_new(int(rate), int(sidx))
+        if not self.h:
+            raise ValueError("unsupported rate / symbol rate")
+
+    def params(self):
+        o = (C.c_long * 13)()
+        lib.sv_v34rx_params(self.h, o)
+        p = dict(zip(["R", "J", "P", "N", "b", "r", "K", "M", "q", "L", "swp", "g", "e_avg"], list(o)))
+        p["g"] /= 1000.0; p["e_avg"] /= 1000.0
+        return p
+
+    def run(self, y):
+        """y: complex symbols in equaliser units (grid / g). Returns the tentative decisions."""
+        y = np.asarray(y, complex)
+        ri = np.ascontiguousarray(np.stack([y.real, y.imag], 1).ravel())
+        ref = np.zeros_like(ri)
+        lib.sv_v34rx_run(self.h, _ptr(ri), len(y), _ptr(ref))
+        return ref[0::2] + 1j * ref[1::2]
+
+    def bits(self, max_bits=1 << 16):
+        b = (C.c_uint8 * max_bits)()
+        n = lib.sv_v34rx_bits(self.h, b, max_bits)
+        return np.frombuffer(bytes(b[:n]), np.uint8)
+
+    def __del__(self):
+        if getattr(self, "h", None):
+            lib.sv_free(self.h)
+
+
+def v34_shell_map(R0, M):
+    r = (C.c_int * 8)()
+    return list(r) if lib.sv_v34_shell_map(int(R0), int(M), r) else None
+
+
+def v34_shell_unmap(ring, M):
+    return lib.sv_v34_shell_unmap((C.c_int * 8)(*ring), int(M))
+
+
+def v34_quarter_label(x, y):
+    return lib.sv_v34_quarter_label(int(x), int(y))
+
+
+def v34_subset(x, y):
+    return lib.sv_v34_subset(int(x), int(y))
 
 
 class P34D:

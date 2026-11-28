@@ -286,6 +286,7 @@ typedef struct {
     p4d p4; long p4_start; int up_max, cidx_rev, rd_ucode;
     uint32_t jd_rates;          /* downstream rates enabled in Jd (0 = all) */
     echo_c ec; int use_ec;
+    const double *ec_ref;   /* replay: recorded tx used as the echo reference (NULL = own output) */
 } sv_sess;
 
 /* echo canceller training window: we send Jd and the analogue modem is silent until its S */
@@ -354,8 +355,18 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
         } else {
             tx[i] = 0.0;
         }
-        ec_tx(&s->ec, tx[i]);
+        ec_tx(&s->ec, s->ec_ref ? s->ec_ref[i] : tx[i]);
     }
+}
+/* Replay of a recorded call: like sv_sess_run, but the echo canceller's reference is the recorded
+ * transmit signal ref[] (what really went to the line), not our own output (which may differ by a
+ * few samples when the code changed since the recording). */
+void sv_sess_run_ref(void *h, const double *rx, double *tx, const double *ref, int n)
+{
+    sv_sess *s = h;
+    s->ec_ref = ref;
+    sv_sess_run(h, rx, tx, n);
+    s->ec_ref = NULL;
 }
 /* out: [stage, p2 role, p2 v90, p2 status, rtd, p2_start, recoveries] */
 void sv_sess_info(void *h, long *out)
@@ -645,3 +656,91 @@ int sv_sess_write(void *h, const uint8_t *buf, int n) { sv_sess *s = h; return s
 void sv_sess_txq(void *h, long *out) { p4d *d = &((sv_sess *)h)->p4; out[0] = d->txq_head - d->txq_tail; out[1] = d->bytes_sent; }
 int sv_p34_write(void *h, const uint8_t *buf, int n) { sv_p34 *x = h; return x->stage == 1 ? p4d_write(&x->p4, buf, n) : 0; }
 void sv_sess_set_rd_ucode(void *h, int u) { ((sv_sess *)h)->rd_ucode = u; }
+
+/* ---- data-mode symbol log of a p3rx (offline decoding / diagnostics) ---- */
+void sv_p3rx_ylog_enable(void *h, long cap)
+{
+    p3rx *r = h;
+    free(r->ylog);
+    r->ylog = cap > 0 ? calloc((size_t)cap, sizeof(cplx)) : NULL;
+    r->ylog_cap = cap; r->ylog_n = 0;
+}
+/* copies up to max logged symbols as re/im pairs; out2: [n logged, m0, ones20_m, ones20_odd] */
+long sv_p3rx_ylog(void *h, double *reim, long max, long *out)
+{
+    p3rx *r = h;
+    long n = r->ylog_n < max ? r->ylog_n : max;
+    for (long i = 0; i < n; i++) { reim[2 * i] = creal(r->ylog[i]); reim[2 * i + 1] = cimag(r->ylog[i]); }
+    out[0] = r->ylog_n; out[1] = r->ylog_m0; out[2] = r->ones20_m; out[3] = r->ones20_odd;
+    return n;
+}
+
+/* ---- upstream V.34 data receiver (p4d) ----
+ * out: [on, rate, snr dB, 2D symbols, bits, chars, framing (deleted stop bits), bad frames, b, K, M, L,
+ *       starts, gain] (14) */
+void sv_p4d_up_info(void *h, double *out)
+{
+    p4d *d = h; v34rx *v = &d->up;
+    double o[14] = { d->up_on, d->up_rate, d->up_on ? v34rx_snr(v) : 0, v->n, v->nout, v->nch, v->ch_framing,
+                     v->nerr_frames, v->b, v->K, v->M, v->L, d->up_starts, v->g };
+    memcpy(out, o, sizeof o);
+}
+int sv_p4d_read(void *h, uint8_t *buf, int max) { return p4d_read(h, buf, max); }
+/* newest decoded upstream bits: returns count, *base = absolute index of out[0] */
+long sv_p4d_up_bits(void *h, uint8_t *out, long max, long *base)
+{
+    v34rx *v = &((p4d *)h)->up;
+    long n = v->nout < max ? v->nout : max;
+    if (n > V34RX_OUT) n = V34RX_OUT;
+    for (long i = 0; i < n; i++) out[i] = v->out[(v->nout - n + i) & (V34RX_OUT - 1)];
+    *base = v->nout - n;
+    return n;
+}
+/* standalone receiver for tests: feed 2D points in grid units divided by g */
+void *sv_v34rx_new(int rate, int sidx) { v34rx *v = calloc(1, sizeof *v); if (!v34rx_init(v, rate, sidx)) { free(v); return NULL; } return v; }
+void sv_v34rx_run(void *h, const double *reim, int n, double *ref)
+{
+    for (int i = 0; i < n; i++) {
+        cplx r, y = reim[2 * i] + I * reim[2 * i + 1];
+        v34rx_sym(h, y, &r);
+        if (ref) { ref[2 * i] = creal(r); ref[2 * i + 1] = cimag(r); }
+    }
+}
+long sv_v34rx_bits(void *h, uint8_t *out, long max) { v34rx *v = h; long n = v->nout < max ? v->nout : max; for (long i = 0; i < n; i++) out[i] = v->out[i & (V34RX_OUT - 1)]; return n; }
+/* params: [R, J, P, N, b, r, K, M, q, L, swp, g x1000, e_avg x1000] */
+void sv_v34rx_params(void *h, long *o)
+{
+    v34rx *v = h;
+    long p[13] = { v->R, v->J, v->P, v->N, v->b, v->r, v->K, v->M, v->q, v->L, v->swp, (long)(v->g * 1000), (long)(v->e_avg * 1000) };
+    memcpy(o, p, sizeof p);
+}
+int sv_v34_shell_map(long long R0, int M, int *ring) { return v34_shell_map(R0, M, ring); }
+long long sv_v34_shell_unmap(const int *ring, int M) { return v34_shell_unmap(ring, M); }
+int sv_v34_quarter_label(int x, int y) { return v34_quarter_label(x, y); }
+int sv_v34_subset(int x, int y) { return v34_subset(x, y); }
+/* equaliser energy centroid of a p3rx in T/2 taps (0 = newest input), and total tap energy */
+void sv_p3rx_eq_centroid(void *h, double *out)
+{
+    p3rx *r = h; double s = 0, sk = 0;
+    for (int i = 0; i < r->eq.n; i++) { double e = creal(r->eq.w[i] * conj(r->eq.w[i])); s += e; sk += e * i; }
+    out[0] = s > 0 ? sk / s : 0; out[1] = s;
+}
+void sv_p4d_set_up_mu(void *h, double mu) { ((p4d *)h)->up_mu = mu; }
+void sv_p4d_set_up_pll(void *h, double a, double b) { ((p4d *)h)->up_pll_a = a; ((p4d *)h)->up_pll_b = b; }
+/* data-mode carrier loop state of a p3rx: [phase rad, frequency rad/symbol] */
+void sv_p3rx_pll(void *h, double *out) { p3rx *r = h; out[0] = r->d_ph; out[1] = r->d_fr; }
+void sv_p3rx_xlog_enable(void *h, long cap)
+{
+    p3rx *r = h; free(r->xlog);
+    r->xlog = cap > 0 ? calloc((size_t)cap, sizeof(cplx)) : NULL; r->xlog_cap = cap; r->xlog_n = 0;
+}
+/* out: [n, h0 (T/2 index of xlog[0]), st (T/2 index of symbol 0)] */
+long sv_p3rx_xlog(void *h, double *reim, long max, long *out)
+{
+    p3rx *r = h; long n = r->xlog_n < max ? r->xlog_n : max;
+    for (long i = 0; i < n; i++) { reim[2 * i] = creal(r->xlog[i]); reim[2 * i + 1] = cimag(r->xlog[i]); }
+    out[0] = r->xlog_n; out[1] = r->xlog_h0; out[2] = r->st;
+    return n;
+}
+/* sum of the equaliser taps (re, im) */
+void sv_p3rx_eq_sum(void *h, double *out) { p3rx *r = h; cplx s = 0; for (int i = 0; i < r->eq.n; i++) s += r->eq.w[i]; out[0] = creal(s); out[1] = cimag(s); }
