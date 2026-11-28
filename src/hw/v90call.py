@@ -13,7 +13,7 @@ SoftV90 currently stops after phase 2 ranging, so the call cannot reach data mod
 how far a real modem gets with our code. Run as root:  sudo python3 src/hw/v90call.py
 Build first as your user: make && make applemodem
 """
-import argparse, ctypes as C, os, re, select, signal, subprocess, sys, termios, threading, time, tty, wave
+import argparse, ctypes as C, math, os, re, select, signal, subprocess, sys, termios, threading, time, tty, wave
 
 import numpy as np
 
@@ -56,6 +56,8 @@ ap.add_argument("--gain", type=float, default=2.5,
                 help="scale SoftV90 output before the line (2.5: Lenovo 50 667 error-free; 3.0 overdrives)")
 ap.add_argument("--am-arg", action="append", default=[],
                 help="extra applemodem argument, repeatable (e.g. --am-arg=--reg-write --am-arg=26=0x00)")
+ap.add_argument("--lenovo-at", action="append", default=[],
+                help="lenovo: extra AT command sent after the init string, repeatable (e.g. --lenovo-at AT+GCI=B5)")
 ap.add_argument("--out", default="/tmp/v90call", help="prefix for -rx.wav / -tx.wav / -applemodem.log")
 ap.add_argument("--selftest", action="store_true", help="test the DTMF detector on synthetic audio and exit")
 ARGS = ap.parse_args()
@@ -120,12 +122,39 @@ def log_phase3(sess, last):
     return key
 
 
+def mulaw_table1(u):
+    """V.90 Table 1 linear value of mu-law Ucode u (0 .. 32124)."""
+    s, q = u >> 4, u & 15
+    return 4 * (((2 * q + 33) << s) - 33)
+
+
+def cp_power_dbm0(c):
+    """Average power of a CP's constellation set per V.90 8.5.2 (modulus-encoder weights), expressed as
+    the dBm0 value it corresponds to on the Table 15 scale (-0.5 dBm0 = 15124^2, -6 dBm0 = 8028^2)."""
+    ms = [c["consts"][k] for k in c["cidx"]]
+    if not all(ms):
+        return None
+    K = c["drn"] + (20 if c["is_cp"] else 8) - (6 - c["sr"])
+    R, A, tot = [(1 << K) - 1], 1, 0
+    for u in ms: R.append(R[-1] // len(u))
+    for i, u in enumerate(ms):
+        Ki = R[i] % len(u)
+        for j, code in enumerate(u):          # labels in increasing magnitude
+            n = A * (R[i + 1] + 1) if j < Ki else ((1 << K) - A * (R[i] - R[i + 1]) if j == Ki else A * R[i + 1])
+            tot += mulaw_table1(code) ** 2 * n
+        A *= len(u)
+    return -0.5 + 10 * math.log10(tot / (6 << K) / 15124 ** 2)
+
+
 def fmt_cp(c):
     rate = (c["drn"] + (20 if c["is_cp"] else 8)) * 8000 / 6
     shp = f"Sr {c['sr']} ld {c['ld']} a1 {c['a1'] / 64:+.3f} a2 {c['a2'] / 64:+.3f} b1 {c['b1'] / 64:+.3f} b2 {c['b2'] / 64:+.3f}"
     consts = "; ".join(f"#{k}: {len(u)} pts {u[0]}..{u[-1]}" for k, u in enumerate(c["consts"]) if u)
+    pwr = cp_power_dbm0(c)
+    pts = "".join(f"\n      #{k} Ucodes: {u}" for k, u in enumerate(c["consts"]) if u and c["is_cp"])
     return (f"{'CP' if c['is_cp'] else 'CPt'}{chr(39) if c['ack'] else ''} drn {c['drn']} = {rate:.0f} bit/s, {shp}, "
-            f"intervals {c['cidx']}, {consts}, upstream mask {c['rates']:#06x}, {'A' if c['alaw'] else 'mu'}-law")
+            f"intervals {c['cidx']}, {consts}, upstream mask {c['rates']:#06x}, {'A' if c['alaw'] else 'mu'}-law"
+            + (f", avg power {pwr:+.2f} dBm0 (V.90 8.5.2)" if pwr is not None else "") + pts)
 
 
 def log_phase4(sess, last):
@@ -373,9 +402,13 @@ class LenovoCaller(Caller):
         # plain data path: buffered mode without V.42 error correction (\N0; +ES=1 = buffered only,
         # NOT +ES=0, which is V.250 "direct mode" and delivered nothing over USB), no compression,
         # long carrier wait (our start-up takes ~17 s), report the DCE rate on CONNECT
+        m = re.search(r"\+GCI:\s*([0-9A-F]{2})", self.p.cmd("AT+GCI?"))
+        self.gci0 = m.group(1) if m else None          # restored in finish() if --lenovo-at changes it
+        for c in ARGS.lenovo_at:                       # first: AT+GCI=.. resets settings such as ATW2
+            self.p.cmd(c)
         for c in ("AT\\N0", "AT%C0", "AT+ES=1,0,1", "AT+DS=0", "ATS7=120", "ATW2", "AT+ES?"):
             self.p.cmd(c)
-        self.p.cmd("AT+MS?")
+        self.p.cmd("AT+MS?"); self.p.cmd("AT+GCI?")
         self.sent_lines = 0
 
     def start(self):
@@ -410,6 +443,8 @@ class LenovoCaller(Caller):
         log(self.report())
         log(f"wrote {ARGS.out}-lenovo-rx.bin (received) and -lenovo-tx.bin (sent)")
         self.p.cmd("ATH0")
+        if self.gci0 and any(c.upper().startswith("AT+GCI=") for c in ARGS.lenovo_at):
+            self.p.cmd(f"AT+GCI={self.gci0}")
         # the Lenovo's own view of the call (Conexant; Microsoft Unimodem AT#UD last-call report)
         ud = self.p.cmd("AT#UD", timeout=5.0)
         for line in decode_ud(ud): log("  lenovo diag: " + line)

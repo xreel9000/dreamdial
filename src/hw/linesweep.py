@@ -38,8 +38,20 @@ SETTINGS = {
     "g25-cap50":   ["--reg26", "0xC2", "--gain", "2.5", "--data-secs", "30", "--down-max", "50667"],
     "g3-cap48":    ["--reg26", "0xC2", "--gain", "3.0", "--data-secs", "30", "--down-max", "48000"],
     "g3-cap50":    ["--reg26", "0xC2", "--gain", "3.0", "--data-secs", "30", "--down-max", "50667"],
+    # round 5 (power bank): past 50 667, and gain either side of 2.5 at 52 000
+    "g25-cap50b":  ["--reg26", "0xC2", "--gain", "2.5", "--data-secs", "30", "--down-max", "50667"],
+    "g25-cap52":   ["--reg26", "0xC2", "--gain", "2.5", "--data-secs", "30", "--down-max", "52000"],
+    "g25-cap53":   ["--reg26", "0xC2", "--gain", "2.5", "--data-secs", "30", "--down-max", "53333"],
+    "g25-cap54":   ["--reg26", "0xC2", "--gain", "2.5", "--data-secs", "30", "--down-max", "54667"],
+    "g225-cap52":  ["--reg26", "0xC2", "--gain", "2.25", "--data-secs", "30", "--down-max", "52000"],
+    "g275-cap52":  ["--reg26", "0xC2", "--gain", "2.75", "--data-secs", "30", "--down-max", "52000"],
+    # round 6: Lenovo country (AT+GCI) -> its PCM power cap (US B5 holds constellations under -6 dBm0)
+    **{f"gci-{c}": ["--reg26", "0xC2", "--gain", "2.5", "--data-secs", "30", "--lenovo-at", f"AT+GCI={c}"]
+       for c in ("B5", "20", "00", "04", "B4", "09", "3D")},
 }
-DEFAULT_RUN = ["g25", "g25-cap50", "g25-cap49"]
+DEFAULT_RUN_OLD = ["g25-cap50b", "g25-cap52", "g25-cap53", "g25-cap54", "g225-cap52", "g275-cap52"]
+
+DEFAULT_RUN = ["gci-B5", "gci-20", "gci-00", "gci-04", "gci-B4", "gci-09", "gci-3D"]
 
 ap = argparse.ArgumentParser()
 ap.add_argument("only", nargs="*", help=f"settings to run (default: {' '.join(DEFAULT_RUN)}): {', '.join(SETTINGS)}")
@@ -90,6 +102,8 @@ def summarize(name, log):
         bad=garbage(f"{OUT}/{name}-lenovo-rx.bin"),
         clean_kB=clean_kb(f"{OUT}/{name}-lenovo-rx.bin"),
         top=first(r"CP' drn \d+ = \d+ bit/s.*?pts \d+\.\.(\d+)", log),
+        pwr=first(r"CP' drn \d+ = \d+ bit/s.*?avg power ([-+\d.]+) dBm0", log),
+        gci=first(r"'AT\+GCI\?' -> .*?\+GCI: (\w+)", log.split("AT+MS?")[-1]),
         lc=first(r"loop current (\d+)", log.split("SoftV90 answering")[-1]),
     )
 
@@ -109,7 +123,7 @@ def main():
         open(f"{OUT}/{name}.log", "w").write(p.stdout)
         rows.append(summarize(name, p.stdout))
         print("    " + "  ".join(f"{k}={v}" for k, v in rows[-1].items() if k != "name"), flush=True)
-    cols = ["name", "connect", "rates", "reneg_req", "reneg_ok", "rx_dbm", "noise", "lq", "eqm", "bad", "clean_kB", "top", "lc"]
+    cols = ["name", "connect", "rates", "reneg_req", "reneg_ok", "rx_dbm", "noise", "lq", "eqm", "bad", "clean_kB", "top", "pwr", "gci", "lc"]
     print("\n" + "  ".join(f"{c:>12s}" for c in cols))
     for r in rows:
         print("  ".join(f"{r[c]:>12s}" for c in cols))
