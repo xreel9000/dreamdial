@@ -49,9 +49,11 @@ ap.add_argument("--blind-after", type=float, default=15.0,
 ap.add_argument("--no-dial-tone", action="store_true", help="dreamcast: send silence instead (blind-dial setting)")
 ap.add_argument("--dt-dbm0", type=float, default=-13.0,
                 help="dial tone level per tone, assuming G.711 full scale (default -13, as DreamPi)")
-ap.add_argument("--reg26", default="0x02",
-                help="DAA reg 26 (DC termination) before off-hook; 0x02 = ILIM, stops the series-inducer oscillation; '' = leave")
-ap.add_argument("--gain", type=float, default=1.25, help="scale SoftV90 output before the line")
+ap.add_argument("--reg26", default="0xC2",
+                help="DAA reg 26 (DC termination) before off-hook; ILIM (0x02) stops the series-inducer oscillation, "
+                     "DCV = 3.5 V (0xC0) adds headroom; '' = leave")
+ap.add_argument("--gain", type=float, default=2.5,
+                help="scale SoftV90 output before the line (2.5: Lenovo 50 667 error-free; 3.0 overdrives)")
 ap.add_argument("--am-arg", action="append", default=[],
                 help="extra applemodem argument, repeatable (e.g. --am-arg=--reg-write --am-arg=26=0x00)")
 ap.add_argument("--out", default="/tmp/v90call", help="prefix for -rx.wav / -tx.wav / -applemodem.log")
@@ -408,6 +410,38 @@ class LenovoCaller(Caller):
         log(self.report())
         log(f"wrote {ARGS.out}-lenovo-rx.bin (received) and -lenovo-tx.bin (sent)")
         self.p.cmd("ATH0")
+        # the Lenovo's own view of the call (Conexant; Microsoft Unimodem AT#UD last-call report)
+        ud = self.p.cmd("AT#UD", timeout=5.0)
+        for line in decode_ud(ud): log("  lenovo diag: " + line)
+        for c in ("AT&V1", "AT#UG"): self.p.cmd(c, timeout=5.0)
+
+
+# AT#UD keys (Conexant AT command manual 102184B, table 3-5); values are hex
+UD_KEYS = {"1": "call setup result", "2": "multimedia mode", "4": "V.8 CM", "5": "V.8 JM",
+           "10": "rx signal power -dBm", "11": "tx signal power -dBm", "12": "noise level -dBm",
+           "17": "round trip delay ms", "18": "V.34 INFO bits",
+           "20": "tx modulation", "21": "rx modulation", "22": "tx symbol rate", "23": "rx symbol rate",
+           "24": "tx carrier Hz", "25": "rx carrier Hz", "26": "initial tx bit/s", "27": "initial rx bit/s",
+           "30": "carrier losses", "31": "rate renegotiations", "32": "retrains requested",
+           "33": "retrains granted", "34": "final tx bit/s", "35": "final rx bit/s",
+           "40": "error control", "41": "EC frame size", "42": "EC timeouts", "43": "EC NAKs",
+           "44": "compression", "52": "chars from DTE", "53": "chars to DTE",
+           "54": "tx chars lost", "55": "rx chars lost", "60": "termination cause"}
+UD_MOD = {"A": "V.32", "B": "V.32bis", "C": "V.34", "E": "V.90/V.92", "1": "V.21", "3": "V.22bis"}
+
+
+def decode_ud(txt):
+    """'DIAG <2A4D3263 0=10 1=0 ...>' -> readable 'name = value' lines (unknown keys kept raw)."""
+    out = []
+    for m in re.finditer(r"\b([0-9A-Fa-f]{1,2})=(\"[^\"]*\"|[0-9A-Fa-f]+)", txt):
+        k, v = m.group(1).upper(), m.group(2)
+        name = UD_KEYS.get(k, f"key {k}")
+        if v.startswith('"'): val = v
+        elif k in ("20", "21"): val = UD_MOD.get(v.upper(), v)
+        elif k in ("4", "5", "18", "1", "2", "40", "44", "60"): val = v
+        else: val = str(int(v, 16))
+        out.append(f"{name} = {val}")
+    return out
 
 
 class DreamcastCaller(Caller):

@@ -593,8 +593,10 @@ int main(int argc, char **argv)
         if (r11 < 0 || r13 < 0)
             fprintf(stderr, "daa: revision read failed (11=%d 13=%d)\n", r11, r13);
         else
-            fprintf(stderr, "daa: reg 11 = 0x%02x (system rev %d, line-side rev %d), reg 13 = 0x%02x\n",
-                    r11, r11 >> 4, r11 & 0xf, r13);
+            /* reg 11: LSID[7:4] line-side device (1 = Si3018, 3 = Si3019, 5 = Si3010), REVA[3:0] system-side rev */
+            fprintf(stderr, "daa: reg 11 = 0x%02x (line side %s, system-side rev %d), reg 13 = 0x%02x\n",
+                    r11, (r11 >> 4) == 1 ? "Si3018" : (r11 >> 4) == 3 ? "Si3019" : (r11 >> 4) == 5 ? "Si3010" : "?",
+                    r11 & 0xf, r13);
     }
     if (dump) daa_dump();
     for (int i = 0; i < nreads; i++) {
