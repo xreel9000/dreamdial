@@ -199,17 +199,22 @@ static void find_trn(p3rx *r)
     r->m = 288;
 }
 
-static double eq_centroid(const qam_eq *e)
+/* group delay of the equaliser at the band centre (DC of the baseband signal), in T/2 taps:
+ * -d arg W(w)/dw at w = 0 with W(w) = sum w_i e^{-j w i}.  The |w|^2 centroid is NOT usable here:
+ * NLMS noise in the outer taps pulls it the opposite way to the main tap (rec 17: centroid fell
+ * while the main tap walked 21 -> 30 and the shifts pushed it off the edge). */
+static double eq_delay(const qam_eq *e)
 {
-    double s = 0, sk = 0;
-    for (int i = 0; i < e->n; i++) { double v = creal(e->w[i] * conj(e->w[i])); s += v; sk += v * i; }
-    return s > 0 ? sk / s : 0.0;
+    cplx w0 = 0.0, wi = 0.0;
+    for (int i = 0; i < e->n; i++) { w0 += e->w[i]; wi += i * e->w[i]; }
+    double p = creal(w0 * conj(w0));
+    return p > 0 ? creal(wi * conj(w0)) / p : 0.0;
 }
 
 /* keep the equaliser centred on the peer's drifting symbol clock (see p3rx.tc0) */
 static void track_timing(p3rx *r)
 {
-    double c = eq_centroid(&r->eq);
+    double c = eq_delay(&r->eq);
     if (r->tc0 < 0) { r->tc0 = c; return; }
     int n = r->eq.n;
     if (c > r->tc0 + 0.6) {               /* energy moved to older inputs: window one T/2 earlier */
@@ -248,6 +253,10 @@ static void symbol(p3rx *r)
             if (r->data_mu > 0) r->eq.mu = r->data_mu;
             qam_eq_update(&r->eq, x, e);
             r->eq.mu = mu;
+            /* leakage: a T/2 equaliser's response outside the signal band is unconstrained, so
+             * without it those taps random-walk up (rec 17: outer taps 30-68 % of the main tap after
+             * 60 s, SNR 39 -> 28 dB and the carrier loop lost lock at ~145 s) */
+            if (r->data_leak > 0) for (int i = 0; i < r->eq.n; i++) r->eq.w[i] *= 1.0 - r->data_leak;
             r->mse += 0.01 * (creal(e * conj(e)) - r->mse);
         }
         if (r->tc0 < 0 || (m & 127) == 0) track_timing(r);

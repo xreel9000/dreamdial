@@ -311,6 +311,7 @@ void p4d_init(p4d *d, p3rx *rx, int uinfo, double scale, long rtd, int up_max)
     memset(d, 0, sizeof *d);
     d->rx = rx;
     d->up_pll_a = d->up_pll_b = -1;
+    d->up_leak = -1;
     d->uinfo = uinfo;
     d->scale = scale;
     d->rtd = rtd > 0 ? rtd : 0;
@@ -517,6 +518,7 @@ static void up_start(p4d *d)
     r->data_hook = up_hook;
     r->data_ctx = d;
     r->data_mu = d->up_mu > 0 ? d->up_mu : 0.3;
+    r->data_leak = d->up_leak >= 0 ? d->up_leak : 3e-5;
     r->d_ph = r->d_fr = 0;
     r->pll_a = d->up_pll_a >= 0 ? d->up_pll_a : 0.02;
     r->pll_b = d->up_pll_b >= 0 ? d->up_pll_b : 0.0002;

@@ -1,0 +1,61 @@
+"""Replay a recording and trace the upstream (V.34) receiver in data mode.
+
+Prints SNR, timing shifts, equaliser group delay / centroid / peak tap and the carrier loop state
+every STEP seconds, then PPP frame counts (good/bad FCS) of the decoded upstream.
+
+    python3 src/hw/upreplay.py recordings/17-dreamcast-ppp-carrier-loop-150s [STEP] 
+    MU=0.3 LEAK=3e-5 python3 src/hw/upreplay.py ...   # override data-mode NLMS step / tap leakage
+"""
+import os, sys
+from pathlib import Path
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent)); sys.path.insert(0, str(HERE))
+import ctypes as C
+import numpy as np
+import line as L
+from line import LineEngine, ReplayLine, LineConfig
+import pppbridge as PB
+from sim.native import lib
+
+L.log = PB.log = lambda m: None
+rec = sys.argv[1] if len(sys.argv) > 1 else "recordings/17-dreamcast-ppp-carrier-loop-150s"
+step = float(sys.argv[2]) if len(sys.argv) > 2 else 5
+MU, LEAK = os.environ.get("MU"), os.environ.get("LEAK")
+lib.sv_p3rx_pll.argtypes = [C.c_void_p, C.POINTER(C.c_double)]
+lib.sv_p3rx_eq_taps.argtypes = [C.c_void_p, C.POINTER(C.c_double), C.c_int]
+lib.sv_p4d_set_up_leak.argtypes = [C.c_void_p, C.c_double]
+
+eng = LineEngine(ReplayLine(rec), LineConfig(), record=False)
+S = int(8000 * step)
+rows = []
+
+
+def on_block(e):
+    if not e.link:
+        return
+    if not e.link.data:
+        try:
+            p4 = e.link.sess.p4()
+            if MU: lib.sv_p4d_set_up_mu(p4.h, float(MU))
+            if LEAK: lib.sv_p4d_set_up_leak(p4.h, float(LEAK))
+        except Exception:
+            pass
+        return
+    if e.n % S:
+        return
+    p4 = e.link.sess.p4(); u = p4.up_info()
+    pll = (C.c_double * 2)(); lib.sv_p3rx_pll(p4.rx.h, pll)
+    buf = (C.c_double * 200)(); n = lib.sv_p3rx_eq_taps(p4.rx.h, buf, 100)
+    w = np.array(buf[:2 * n:2]) + 1j * np.array(buf[1:2 * n:2]); i = np.arange(n)
+    W0 = w.sum(); gd = np.real(np.sum(i * w) * np.conj(W0)) / abs(W0) ** 2
+    cen = np.sum(i * abs(w) ** 2) / np.sum(abs(w) ** 2)
+    rows.append(f"{e.n / 8000:6.1f}s SNR {u['snr']:5.1f} sh {u['t_shifts']:+3d} gd {gd:6.2f} cen {cen:5.2f} "
+                f"pk {np.argmax(abs(w)):2d} ph {pll[0]:+8.2f} fr {pll[1] * 1e6:8.1f} urad/sym")
+
+
+sn = PB.HdlcSniffer("up", 0)
+eng.on_upstream = lambda e, data: sn.feed(data)
+eng.on_block = on_block
+eng.run()
+print("\n".join(rows))
+print(sn.summary())

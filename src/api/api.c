@@ -738,7 +738,15 @@ void sv_p3rx_eq_centroid(void *h, double *out)
     for (int i = 0; i < r->eq.n; i++) { double e = creal(r->eq.w[i] * conj(r->eq.w[i])); s += e; sk += e * i; }
     out[0] = s > 0 ? sk / s : 0; out[1] = s;
 }
+/* equaliser taps of a p3rx as re,im pairs; returns the tap count */
+int sv_p3rx_eq_taps(void *h, double *reim, int max)
+{
+    p3rx *r = h; int n = r->eq.n < max ? r->eq.n : max;
+    for (int i = 0; i < n; i++) { reim[2 * i] = creal(r->eq.w[i]); reim[2 * i + 1] = cimag(r->eq.w[i]); }
+    return r->eq.n;
+}
 void sv_p4d_set_up_mu(void *h, double mu) { ((p4d *)h)->up_mu = mu; }
+void sv_p4d_set_up_leak(void *h, double leak) { ((p4d *)h)->up_leak = leak; }
 void sv_p4d_set_up_pll(void *h, double a, double b) { ((p4d *)h)->up_pll_a = a; ((p4d *)h)->up_pll_b = b; }
 /* data-mode carrier loop state of a p3rx: [phase rad, frequency rad/symbol] */
 void sv_p3rx_pll(void *h, double *out) { p3rx *r = h; out[0] = r->d_ph; out[1] = r->d_fr; }

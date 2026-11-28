@@ -150,6 +150,7 @@ typedef struct {
     long    up_read;                 /* async characters consumed by p4d_read */
     long    up_starts;               /* times the receiver was (re)started */
     double  up_mu;                   /* equaliser NLMS step in data mode (0 = default) */
+    double  up_leak;                 /* equaliser tap leakage in data mode (< 0 = default) */
     double  up_pll_a, up_pll_b;      /* data-mode carrier loop gains (< 0 = default) */
 } p4d;
 void p4d_init(p4d *d, p3rx *rx, int uinfo, double scale, long rtd, int up_max);
