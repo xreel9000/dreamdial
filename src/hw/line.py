@@ -150,13 +150,19 @@ class AppleModem:
         os.set_blocking(self.p.stdout.fileno(), True)
         self.lc, self.lc_seq = None, 0                    # latest loop current, poll counter
         self.logf = open(out + "-applemodem.log", "w")
+        self.t_start, self.refill = time.time(), False    # see the cushion note below
         threading.Thread(target=self._stderr, daemon=True).start()
         self.p.stdin.write(bytes(2 * self.CUSHION))     # playback cushion against Python stalls
+        # applemodem's start-up stall (~140 samples at 1.4 s, every call) eats the cushion before the
+        # timeline keeping arms, and then every later hiccup drops downstream samples (2026-11-28
+        # 31 200 call: 25-sample losses every second for 5 s, every ~69 s). Refill it once after that.
 
     def _stderr(self):
         for raw in self.p.stderr:
             line = raw.decode(errors="replace")
             self.logf.write(line); self.logf.flush()
+            if "underrun" in line and time.time() - self.t_start < 5.0:
+                self.refill = True
             m = re.match(r"lc (\d+) fdt (\d)", line)
             if m:
                 self.lc, self.lc_seq = int(m.group(1)), self.lc_seq + 1
@@ -173,6 +179,10 @@ class AppleModem:
 
     def write(self, tx):
         try:
+            if self.refill:
+                self.refill = False
+                self.p.stdin.write(bytes(2 * self.CUSHION))
+                log(f"playback cushion refilled ({self.CUSHION} samples) after the start-up underrun")
             self.p.stdin.write(np.clip(np.round(tx), -32767, 32767).astype("<i2").tobytes())
         except BrokenPipeError:                          # applemodem gone: read() returns None next
             pass

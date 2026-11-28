@@ -5,6 +5,7 @@ every STEP seconds, then PPP frame counts (good/bad FCS) of the decoded upstream
 
     python3 src/hw/upreplay.py recordings/17-dreamcast-ppp-carrier-loop-150s [STEP] 
     MU=0.3 LEAK=3e-5 python3 src/hw/upreplay.py ...   # override data-mode NLMS step / tap leakage
+    UPMAX=13 [UP3429=1] python3 src/hw/upreplay.py ... # must match the call's --up-max / --up3429
 """
 import os, sys
 from pathlib import Path
@@ -25,7 +26,8 @@ lib.sv_p3rx_pll.argtypes = [C.c_void_p, C.POINTER(C.c_double)]
 lib.sv_p3rx_eq_taps.argtypes = [C.c_void_p, C.POINTER(C.c_double), C.c_int]
 lib.sv_p4d_set_up_leak.argtypes = [C.c_void_p, C.c_double]
 
-eng = LineEngine(ReplayLine(rec), LineConfig(), record=False)
+eng = LineEngine(ReplayLine(rec), LineConfig(up_max=int(os.environ.get("UPMAX", 12)),
+                                             up3429=bool(int(os.environ.get("UP3429", 0)))), record=False)
 S = int(8000 * step)
 rows = []
 
