@@ -99,6 +99,25 @@ int cp_parse(const uint8_t *bits, int avail, cp_t *c)
 }
 
 /* ================= MP ================= */
+/* V.34 maximum data rate per symbol rate (units of 2400 bit/s): 2400 2743 2800 3000 3200 3429 baud.
+ * The client picks the symbol rate itself (the Dreamcast keeps 3200 even when INFO1d says 3429 can carry
+ * 33 600), so the upstream rate offered in MP and the one decoded must respect it: offering 33 600 at
+ * 3200 baud made v34rx_init refuse and the upstream stayed silent for the whole call (2026-11-28). */
+static const int up_sym_max[6] = { 9, 11, 11, 12, 13, 14 };
+static int up_rate_cap(const p4d *d)
+{
+    int cap = d->up_max;
+    for (int i = 0; i < 6; i++)
+        if (d->rx && fabs(v34_sym_rate[i] - d->rx->S) < 1.0 && up_sym_max[i] < cap) cap = up_sym_max[i];
+    return cap;
+}
+static void mp_clamp(p4d *d)
+{
+    int cap = up_rate_cap(d);
+    if (d->mp.drn > cap) d->mp.drn = cap;
+    d->mp.rates &= (1 << (cap - 1)) - 1;
+}
+
 int mp_pack(const mp_t *m, uint8_t *bits, int D)
 {
     int crc_at = m->type ? 170 : 68;
@@ -365,7 +384,9 @@ static int next_bit(p4d *d)
             if (d->mp.ack) d->mpp_sent++; else d->mp_sent++;
             if (!d->mp.ack && got_cp) {             /* 9.4.1.3: after CP, MP' */
                 d->mp.ack = 1;
-                d->mp_len = mp_pack(&d->mp, d->mp_bits, pcm_enc_D(&d->enc));
+                mp_clamp(d);
+                mp_clamp(d);
+        d->mp_len = mp_pack(&d->mp, d->mp_bits, pcm_enc_D(&d->enc));
             } else if (d->mp.ack && d->mpp_sent >= 1) {
                 if (got_cp && d->cp.silence && !d->cp_clear) {
                     if (d->cps_ack) {                /* 9.6.1.2.5: CPs' -> Ed, then silence */
@@ -431,6 +452,7 @@ static void gen_frame(p4d *d)
     if (counted && --d->frames_left == 0) {
         if (tag == P4D_TRN2D) {
             d->src_kind = SRC_MP;
+            mp_clamp(d);
             d->mp_len = mp_pack(&d->mp, d->mp_bits, D);
             d->mp_pos = 0;
         } else if (tag == P4D_ED) {
@@ -492,9 +514,9 @@ static void begin_reneg(p4d *d)
 
 int p4d_up_rate(const p4d *d)
 {
-    int both = d->cp.rates & d->mp.rates;
+    int both = d->cp.rates & d->mp.rates, cap = up_rate_cap(d);
     for (int k = 12; k >= 0; k--)
-        if ((both >> k & 1) && (k + 2) <= d->mp.drn) return 2400 * (k + 2);
+        if ((both >> k & 1) && (k + 2) <= d->mp.drn && (k + 2) <= cap) return 2400 * (k + 2);
     return 0;
 }
 
