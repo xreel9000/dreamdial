@@ -135,7 +135,7 @@ class PtyBridge:
     def on_block(self, eng):
         if self.data_n is not None and (eng.n - self.data_n) % (5 * FS) == 0 and eng.n > self.data_n:
             u = eng.link.sess.p4().up_info()
-            log(f"upstream: SNR {u['snr']:.1f} dB, shell errors {u['bad_frames']}, {u['chars']} chars "
+            log(f"upstream {u['rate']} bit/s: SNR {u['snr']:.1f} dB, shell errors {u['bad_frames']}, {u['chars']} chars "
                 f"(no stop bit {u['framing']}), PPP frames ok {self.up.good} / bad {self.up.bad}; "
                 f"downstream {eng.link.down_bytes} B")
         if self.proc is None:
@@ -204,6 +204,10 @@ def main():
     ap.add_argument("--gain", type=float, default=2.0)
     ap.add_argument("--max-pwr", type=float, default=-6.5)
     ap.add_argument("--down-max", type=int, default=0)
+    ap.add_argument("--up-max", type=int, default=12,
+                    help="max upstream rate offered, units of 2400 bit/s (12 = 28 800, 13 = 31 200, 14 = 33 600)")
+    ap.add_argument("--up3429", action="store_true",
+                    help="let the Dreamcast choose 3429 baud upstream (33 600 needs it)")
     ap.add_argument("--no-dial-tone", action="store_true")
     ap.add_argument("--am-arg", action="append", default=[])
     ap.add_argument("--out", default="/tmp/pppbridge", help="prefix for recordings and logs")
@@ -218,7 +222,7 @@ def main():
         if not a.dns:
             a.dns = list(DL.DEFAULT_DNS)
 
-    cfg = LineConfig(gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, wait=a.wait,
+    cfg = LineConfig(gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
                      dial_tone=not a.no_dial_tone, am_args=a.am_arg, out=a.out)
     peer = shlex.split(a.peer_cmd) if a.peer_cmd else pppd_argv(a)
     if peer[0] == "pppd" and os.geteuid() != 0:

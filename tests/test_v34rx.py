@@ -192,7 +192,7 @@ def test_parameters_match_tables_8_and_10(rate, sidx, b, K, M, L, swp):
 
 # ------------------------------------------------------------------ end to end
 @pytest.mark.parametrize("rate,sidx", [(28800, 4), (24000, 4), (14400, 4), (9600, 4), (4800, 4),
-                                       (33600, 5), (31200, 5), (21600, 3), (26400, 3)])
+                                       (33600, 5), (31200, 5), (31200, 4), (21600, 3), (26400, 3)])
 def test_decodes_reference_encoder_noiseless(rate, sidx):
     rx, p, data, pts = encode(rate, sidx, 160)
     rx.run(pts / p["g"])
