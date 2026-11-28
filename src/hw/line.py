@@ -143,8 +143,9 @@ class AppleModem:
             cmd += ["--lc-poll", "0.2"]
         if reg26:
             cmd += ["--reg-write", f"26={reg26}"]
+        # own session: Ctrl+C in the terminal reaches only us; close() hangs up the modem in order
         self.p = subprocess.Popen(cmd + list(extra), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, bufsize=0)
+                                  stderr=subprocess.PIPE, bufsize=0, start_new_session=True)
         os.set_blocking(self.p.stdout.fileno(), True)
         self.lc, self.lc_seq = None, 0                    # latest loop current, poll counter
         self.logf = open(out + "-applemodem.log", "w")
@@ -170,7 +171,10 @@ class AppleModem:
         return raw
 
     def write(self, tx):
-        self.p.stdin.write(np.clip(np.round(tx), -32767, 32767).astype("<i2").tobytes())
+        try:
+            self.p.stdin.write(np.clip(np.round(tx), -32767, 32767).astype("<i2").tobytes())
+        except BrokenPipeError:                          # applemodem gone: read() returns None next
+            pass
 
     def close(self):
         self.p.send_signal(signal.SIGINT)                 # goes on-hook and exits
