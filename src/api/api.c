@@ -283,7 +283,7 @@ typedef struct {
     long n, p2_start, p3_start;
     p3d p3;
     double p3_S, p3_fc; int p3_uinfo;
-    p4d p4; long p4_start; int up_max, cidx_rev;
+    p4d p4; long p4_start; int up_max, cidx_rev, rd_ucode;
     uint32_t jd_rates;          /* downstream rates enabled in Jd (0 = all) */
     echo_c ec; int use_ec;
 } sv_sess;
@@ -345,6 +345,7 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
                 /* phase 4 starts on the next symbol: frame alignment from Sd is kept */
                 p4d_init(&s->p4, &s->p3.rx, s->p3_uinfo, s->p3.scale, s->p2.rtd, s->up_max);
                 s->p4.cidx_rev = s->cidx_rev;
+                s->p4.rd_ucode = s->rd_ucode;
                 s->stage = 4; s->p4_start = s->n + 1;
             }
         } else if (s->stage == 4) {
@@ -643,3 +644,4 @@ void sv_sess_set_down_max(void *h, int max_bps)
 int sv_sess_write(void *h, const uint8_t *buf, int n) { sv_sess *s = h; return s->stage == 4 ? p4d_write(&s->p4, buf, n) : 0; }
 void sv_sess_txq(void *h, long *out) { p4d *d = &((sv_sess *)h)->p4; out[0] = d->txq_head - d->txq_tail; out[1] = d->bytes_sent; }
 int sv_p34_write(void *h, const uint8_t *buf, int n) { sv_p34 *x = h; return x->stage == 1 ? p4d_write(&x->p4, buf, n) : 0; }
+void sv_sess_set_rd_ucode(void *h, int u) { ((sv_sess *)h)->rd_ucode = u; }

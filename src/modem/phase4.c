@@ -477,7 +477,7 @@ static int pattern_state(int st) { return st == P4D_RI || st == P4D_RIBAR || st 
 static void begin_reneg(p4d *d)
 {
     /* 9.6.1.2.2: Rd 384T + Rd-bar 24T with the largest PCM code of each data-mode interval */
-    for (int i = 0; i < 6; i++) d->pat_u[i] = d->enc.C[i][0];
+    for (int i = 0; i < 6; i++) d->pat_u[i] = d->rd_ucode > 0 ? d->rd_ucode : d->enc.C[i][0];
     d->renegs++;
     d->reneg_pending = 0;
     d->cp_base = d->cp_ok;
@@ -519,7 +519,7 @@ void p4d_run(p4d *d, const double *rx, double *tx, int n)
                     g_cidx_rev = d->cidx_rev;
                     const uint8_t *m[6];
                     masks_of(&d->cpt, m);
-                    for (int j = 0; j < 6; j++) { int u = 127; while (u > 0 && !m[j][u]) u--; d->pat_u[j] = u; }
+                    for (int j = 0; j < 6; j++) { int u = 127; while (u > 0 && !m[j][u]) u--; d->pat_u[j] = d->rd_ucode > 0 ? d->rd_ucode : u; }
                     enter(d, P4D_RT);
                 }
                 break;

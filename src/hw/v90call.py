@@ -33,6 +33,8 @@ ap.add_argument("--max-pwr", type=float, default=-6.5,
                      "modem keeps its constellations' average power under the matching V.90 Table 15 limit")
 ap.add_argument("--down-max", type=int, default=0,
                 help="cap the downstream rate offered in Jd, bit/s (e.g. 40000; 0 = all up to 56000)")
+ap.add_argument("--rd-ucode", type=int, default=0,
+                help="experiment: Ucode for Rd/Rt during rate renegotiation (0 = largest code, per V.90 8.6.4)")
 ap.add_argument("--cidx-rev", action="store_true",
                 help="experiment: apply the CP per-interval constellation indices in reverse interval order")
 ap.add_argument("--up-max", type=int, default=12,
@@ -49,7 +51,7 @@ ap.add_argument("--dt-dbm0", type=float, default=-13.0,
                 help="dial tone level per tone, assuming G.711 full scale (default -13, as DreamPi)")
 ap.add_argument("--reg26", default="0x02",
                 help="DAA reg 26 (DC termination) before off-hook; 0x02 = ILIM, stops the series-inducer oscillation; '' = leave")
-ap.add_argument("--gain", type=float, default=1.0, help="scale SoftV90 output before the line")
+ap.add_argument("--gain", type=float, default=1.25, help="scale SoftV90 output before the line")
 ap.add_argument("--am-arg", action="append", default=[],
                 help="extra applemodem argument, repeatable (e.g. --am-arg=--reg-write --am-arg=26=0x00)")
 ap.add_argument("--out", default="/tmp/v90call", help="prefix for -rx.wav / -tx.wav / -applemodem.log")
@@ -496,6 +498,8 @@ def main():
             sess.set_up_max(ARGS.up_max)
             sess.set_cidx_rev(ARGS.cidx_rev)
             sess.set_down_max(ARGS.down_max)
+            sess.set_rd_ucode(ARGS.rd_ucode)
+            if ARGS.rd_ucode: log(f"EXPERIMENT: Rd/Rt sent with Ucode {ARGS.rd_ucode}")
             if ARGS.down_max: log(f"downstream capped at {ARGS.down_max} bit/s (Jd rate mask)")
             if ARGS.cidx_rev: log("EXPERIMENT: CP constellation indices applied in reverse interval order")
         tx = sess.process(rx) * ARGS.gain if sess else caller.tx(rx, n)

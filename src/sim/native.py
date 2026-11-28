@@ -142,6 +142,7 @@ def _load():
     lib.sv_p34_set_ec.argtypes = [C.c_void_p, C.c_int]
     lib.sv_sess_set_cidx_rev.argtypes = [C.c_void_p, C.c_int]
     lib.sv_sess_set_down_max.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_sess_set_rd_ucode.argtypes = [C.c_void_p, C.c_int]
     lib.sv_sess_write.argtypes = [C.c_void_p, bp, C.c_int]
     lib.sv_sess_txq.argtypes = [C.c_void_p, lp]
     lib.sv_p34_write.argtypes = [C.c_void_p, bp, C.c_int]
@@ -679,6 +680,10 @@ class Session:
     def txq(self):
         o = (C.c_long * 2)(); lib.sv_sess_txq(self.h, o)
         return dict(queued=o[0], sent=o[1])
+
+    def set_rd_ucode(self, u):
+        """Experiment: Ucode for Rd / Rt in renegotiation (0 = the spec's largest code per interval)."""
+        lib.sv_sess_set_rd_ucode(self.h, int(u))
 
     def set_down_max(self, bps):
         """Cap the downstream rates enabled in Jd (bit/s, 0 = all up to 56 000)."""
