@@ -214,9 +214,9 @@ static double eq_delay(const qam_eq *e)
 /* keep the equaliser centred on the peer's drifting symbol clock (see p3rx.tc0) */
 static void track_timing(p3rx *r)
 {
+    int n = r->eq.n;
     double c = eq_delay(&r->eq);
     if (r->tc0 < 0) { r->tc0 = c; return; }
-    int n = r->eq.n;
     if (c > r->tc0 + 0.6) {               /* energy moved to older inputs: window one T/2 earlier */
         for (int i = 0; i < n - 1; i++) r->eq.w[i] = r->eq.w[i + 1];
         r->eq.w[n - 1] = 0;
@@ -650,4 +650,21 @@ void p3d_run(p3d *d, const double *rx, double *tx, int n)
         }
         tx[i] = y;
     }
+}
+
+/* diagnostic: relative change of the last symbol's equaliser output under a window+tap shift
+ * (dir +1 = later window / taps up, -1 = earlier); should be ~0 apart from the dropped edge tap */
+double p3rx_shift_check(const p3rx *r, int dir)
+{
+    cplx x[P3_EQ_TAPS], w2[QAM_EQ_MAX];
+    long m = r->m - 1;
+    int n = r->eq.n;
+    vec(r, r->st, m, x);
+    cplx y1 = qam_eq_out(&r->eq, x);
+    for (int i = 0; i < n; i++) w2[i] = 0;
+    if (dir > 0) for (int i = 1; i < n; i++) w2[i] = r->eq.w[i - 1];
+    else         for (int i = 0; i < n - 1; i++) w2[i] = r->eq.w[i + 1];
+    vec(r, r->st + dir, m, x);
+    cplx y2 = 0; for (int i = 0; i < n; i++) y2 += w2[i] * x[i];
+    return cabs(y2 - y1) / (cabs(y1) + 1e-12);
 }

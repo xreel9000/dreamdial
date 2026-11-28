@@ -739,6 +739,8 @@ void sv_p3rx_eq_centroid(void *h, double *out)
     out[0] = s > 0 ? sk / s : 0; out[1] = s;
 }
 /* equaliser taps of a p3rx as re,im pairs; returns the tap count */
+double p3rx_shift_check(const p3rx *r, int dir);
+double sv_p3rx_shift_check(void *h, int dir) { return p3rx_shift_check(h, dir); }
 int sv_p3rx_eq_taps(void *h, double *reim, int max)
 {
     p3rx *r = h; int n = r->eq.n < max ? r->eq.n : max;

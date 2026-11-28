@@ -33,7 +33,7 @@ int dil_parse(const uint8_t *bits, int avail, dil_t *d);
 /* ---------- digital-modem receiver ---------- */
 enum { P3RX_SEARCH = 0, P3RX_S, P3RX_SBAR, P3RX_PP, P3RX_TRN, P3RX_JA, P3RX_DONE };
 
-#define P3_EQ_HALF 20                     /* taps each side, T/2 spaced */
+#define P3_EQ_HALF 28                     /* taps each side, T/2 spaced (20 was too short: rec 21 shift dips) */
 #define P3_EQ_TAPS (2 * P3_EQ_HALF + 1)
 #define P3_RING 4096                      /* T/2 samples kept */
 #define P3_TRN_KNOWN 512                  /* TRN symbols used as a known reference */
