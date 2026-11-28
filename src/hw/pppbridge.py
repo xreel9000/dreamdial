@@ -189,6 +189,9 @@ def main():
     ap.add_argument("--local-ip", default="192.168.1.98")
     ap.add_argument("--dc-ip", default="192.168.1.99")
     ap.add_argument("--dns", action="append", default=[], help="ms-dns for the Dreamcast (repeatable)")
+    ap.add_argument("--nat", action="store_true",
+                    help="live: share this PC's internet with the Dreamcast (temporary NAT rules from "
+                         "dreampi-linux, removed on exit); default DNS = DreamPi's servers")
     ap.add_argument("--pppd-opt", action="append", default=[], help="extra pppd option (repeatable)")
     ap.add_argument("--no-debug", dest="debug", action="store_false", help="no pppd debug log")
     ap.add_argument("--max-queue", type=int, default=512,
@@ -206,6 +209,14 @@ def main():
     ap.add_argument("--out", default="/tmp/pppbridge", help="prefix for recordings and logs")
     ap.add_argument("--no-record", dest="record", action="store_false")
     a = ap.parse_args()
+    hostnet = None
+    if a.nat:
+        import logging
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dreampi-linux"))
+        import dreampi_linux as DL
+        logging.basicConfig(level=logging.INFO, format="[nat] %(message)s")
+        if not a.dns:
+            a.dns = list(DL.DEFAULT_DNS)
 
     cfg = LineConfig(gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, wait=a.wait,
                      dial_tone=not a.no_dial_tone, am_args=a.am_arg, out=a.out)
@@ -232,9 +243,16 @@ def main():
     signal.signal(signal.SIGHUP, lambda *_: eng.stop("terminal closed"))
     why = "error"
     try:
+        if a.nat and not a.replay:
+            hostnet = DL.HostNet(a.dc_ip)
+            hostnet.setup()
+            log(f"NAT up for {a.dc_ip}, DNS {' '.join(a.dns)}")
         why = eng.run()
     finally:
         br.close()
+        if hostnet:
+            hostnet.teardown()
+            log("NAT rules removed")
         if eng.record:
             eng.save()                    # first: the call recording must survive whatever follows
     log(f"call ended: {why}")
