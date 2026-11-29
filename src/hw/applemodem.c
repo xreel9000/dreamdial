@@ -245,6 +245,7 @@ static int16_t next_sample(void)
 static int g_inflight;
 static void (*g_rec_hook)(const int16_t *s, unsigned n);   /* librtline: captured samples */
 static int g_ev_thread;   /* librtline: a thread runs the libusb events; others only wait for flags */
+static _Thread_local int g_on_ev;   /* librtline: this IS the event thread (it pumps events itself) */
 
 static void cb_rec(struct libusb_transfer *t)
 {
@@ -384,7 +385,7 @@ static int g_notify_running;
 
 static void pump(double secs)
 {
-    if (g_ev_thread) { usleep((useconds_t)(secs * 1e6)); return; }
+    if (g_ev_thread && !g_on_ev) { usleep((useconds_t)(secs * 1e6)); return; }
     for (double t0 = now_s(); now_s() - t0 < secs;) {
         struct timeval tv = { 0, 5000 };
         libusb_handle_events_timeout_completed(NULL, &tv, NULL);
@@ -400,7 +401,7 @@ static int daa_cmd(uint8_t a, uint8_t b, uint8_t c, const char *what)
 /* Wait for "response available" (a1 02), then fetch 2 bytes. */
 static int daa_response(uint8_t out[2])
 {
-    if (g_ev_thread) {
+    if (g_ev_thread && !g_on_ev) {
         for (double t0 = now_s(); !g_resp_ready && now_s() - t0 < 0.5;) usleep(500);
         if (!g_resp_ready) fprintf(stderr, "daa: no a1 02 notification, reading anyway\n");
     } else if (g_notify_running) {

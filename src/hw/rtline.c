@@ -5,7 +5,10 @@
  *   USB thread   libusb events only: captured samples -> rx ring, playback ring -> iso OUT transfers
  *   DSP thread   (after rt_attach) every captured chunk (~1 ms): sv_sess_run, gain, playback ring;
  *                upstream bytes -> pppd's pty, pty -> downstream queue; status snapshot every 10 ms
- *   LC thread    loop current (DAA register 12) every lc_poll_ms
+ *                + loop current (DAA register 12) every lc_poll_ms, read between event passes. Not a
+ *                thread of its own: DAA reads from a second thread during streaming froze the modem's
+ *                firmware 75 s into a Dreamcast call (2026-11-29); the old applemodem loop, which read
+ *                them on its event thread, never hung.
  *
  * Before rt_attach (dial tone, DTMF) Python reads the rx ring (rt_read) and fills the playback ring
  * (rt_write) itself, as it did through applemodem --pipe. After rt_attach Python only drains copies
@@ -60,9 +63,9 @@ static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_cv_rx = PTHREAD_COND_INITIALIZER;   /* new captured samples */
 static pthread_cond_t g_cv_rec = PTHREAD_COND_INITIALIZER;  /* new recording copies */
 
-static pthread_t g_usb_th, g_dsp_th, g_lc_th;
+static pthread_t g_usb_th, g_dsp_th;
 static struct libusb_transfer *g_tr[NXFER_MAX], *g_tp[NXFER_MAX], *g_tn;
-static int g_usb_on, g_dsp_on, g_lc_on, g_open;
+static int g_usb_on, g_dsp_on, g_open;
 static volatile int g_dsp_quit, g_lc_quit;
 static int g_lc_ms;
 static volatile int g_lc_val = -1; static volatile long g_lc_seq;
@@ -104,24 +107,25 @@ static void rec_hook(const int16_t *s, unsigned n)
     pthread_mutex_lock(&g_mu); pthread_cond_broadcast(&g_cv_rx); pthread_mutex_unlock(&g_mu);
 }
 
+static void lc_poll_once(void)
+{
+    int v = daa_read(12);
+    if (v >= 0) { g_lc_val = v & 0x1f; __atomic_add_fetch(&g_lc_seq, 1, __ATOMIC_RELEASE); fprintf(stderr, "lc %d fdt %d\n", v & 0x1f, (v >> 6) & 1); }
+}
+
 static void *usb_main(void *a)
 {
     (void)a;
     set_prio(60);
+    g_on_ev = 1;                             /* daa_read pumps events while it waits */
+    double next_lc = now_s() + g_lc_ms / 1000.0;
     while (g_inflight > 0) {
-        struct timeval tv = { 0, 20000 };
+        struct timeval tv = { 0, 10000 };
         libusb_handle_events_timeout_completed(NULL, &tv, NULL);
-    }
-    return NULL;
-}
-
-static void *lc_main(void *a)
-{
-    (void)a;
-    while (!g_lc_quit) {
-        int v = daa_read(12);
-        if (v >= 0) { g_lc_val = v & 0x1f; __atomic_add_fetch(&g_lc_seq, 1, __ATOMIC_RELEASE); fprintf(stderr, "lc %d fdt %d\n", v & 0x1f, (v >> 6) & 1); }
-        for (int t = 0; t < g_lc_ms && !g_lc_quit; t += 10) usleep(10000);
+        if (g_lc_ms > 0 && !g_lc_quit && !g_stop && now_s() >= next_lc) {
+            lc_poll_once();
+            next_lc = now_s() + g_lc_ms / 1000.0;
+        }
     }
     return NULL;
 }
@@ -299,9 +303,8 @@ int rt_open(const char *logpath, int reg26, int lc_ms, int npkt, int nxfer, int 
         if (libusb_submit_transfer(t) == 0) g_inflight++;
     }
     g_ev_thread = 1;
+    g_lc_ms = lc_ms < 0 ? 0 : lc_ms; g_lc_quit = 0;
     if (pthread_create(&g_usb_th, NULL, usb_main, NULL) == 0) g_usb_on = 1;
-    g_lc_ms = lc_ms;
-    if (lc_ms > 0 && pthread_create(&g_lc_th, NULL, lc_main, NULL) == 0) g_lc_on = 1;
     g_open = 1;
     fprintf(stderr, "rtline: streaming, %d x %d ms transfers, target %u samples\n", g_nxfer, g_npkt, g_pipe_target);
     return 0;
@@ -454,7 +457,7 @@ void rt_close(void)
 {
     if (!g_open) return;
     rt_detach();
-    if (g_lc_on) { g_lc_quit = 1; pthread_join(g_lc_th, NULL); g_lc_on = 0; }
+    g_lc_quit = 1;
     g_stop = 1;                                   /* callbacks stop resubmitting */
     for (int i = 0; i < g_nxfer; i++) {
         if (g_tr[i]) libusb_cancel_transfer(g_tr[i]);
