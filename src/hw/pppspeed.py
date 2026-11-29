@@ -5,11 +5,13 @@ inside the Lenovo's network namespace). Talks to speedtest.py on the SoftV90 sid
   ping   small (56 B) and large (1000 B) echo round trip
   down   GET /text (compressible), /rand (random letters), /bin (random bytes)
   up     POST the same three kinds of data
+  loaded 56 B ping while a /bin download runs, then while a bin upload runs (what a game feels
+         while anything else is moving: queueing delay)
 
 Rates are application bytes / wall time from request to last byte, kB = 1000 B. Each transfer also
 pays one round trip for the request, which is small next to a 64 KB transfer at 3-6 kB/s.
 """
-import argparse, http.client, json, os, random, re, string, subprocess, time
+import argparse, http.client, json, os, random, re, string, subprocess, threading, time
 
 ALNUM = string.ascii_letters + string.digits
 LOREM = ("<p>The quick brown fox jumps over the lazy dog. Dial-up was the sound of the nineties, "
@@ -26,7 +28,7 @@ def body(kind, n):
 
 
 def ping(host, size, count):
-    out = subprocess.run(["ping", "-n", "-c", str(count), "-i", "0.5", "-W", "5", "-s", str(size), host],
+    out = subprocess.run(["ping", "-n", "-c", str(count), "-i", "0.5", "-W", "10", "-s", str(size), host],
                          capture_output=True, text=True).stdout
     m = re.search(r"= ([\d.]+)/([\d.]+)/([\d.]+)/", out)
     loss = re.search(r"([\d.]+)% packet loss", out)
@@ -57,6 +59,26 @@ def post(host, port, kind, n):
     return dict(dir="up", what=kind, bytes=n, secs=d, kBps=n / d / 1000)
 
 
+def loaded_ping(host, port, direction, kb, count):
+    """Ping while a transfer runs in a thread; pings start 2 s in, once the queues have filled."""
+    out = {}
+
+    def xfer():
+        try:
+            out["x"] = get(host, port, "/bin") if direction == "down" else post(host, port, "bin", kb * 1024)
+        except Exception as e:
+            out["err"] = str(e)
+    t = threading.Thread(target=xfer, daemon=True)
+    t.start()
+    time.sleep(2.0)
+    p = ping(host, 56, count)
+    t.join(timeout=180)
+    p["dir"] = direction
+    p["xfer"] = out.get("x")
+    p["busy"] = t.is_alive() is False and out.get("x") is not None and out["x"]["secs"] > 2.0 + 0.5 * count
+    return p
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--server", default="192.168.1.98")
@@ -65,7 +87,7 @@ def main():
     ap.add_argument("--pings", type=int, default=10)
     ap.add_argument("--json", help="also write the results here")
     a = ap.parse_args()
-    res = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "ping": [], "xfer": []}
+    res = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "ping": [], "xfer": [], "loaded": []}
 
     def say(s): print(f"[pppspeed] {s}", flush=True)
 
@@ -87,6 +109,11 @@ def main():
             say(f"POST {kind} failed: {e}"); continue
         res["xfer"].append(x)
         say(f"up   {x['what']:4s}: {x['bytes']} B in {x['secs']:5.1f} s = {x['kBps']:.2f} kB/s")
+    for direction in ("down", "up"):
+        p = loaded_ping(a.server, a.port, direction, a.kb, a.pings)
+        res["loaded"].append(p)
+        say(f"ping 56 B during {direction}load: avg {p['avg']} ms (min {p['min']}, max {p['max']}), "
+            f"loss {p['loss']:.0f} %" + ("" if p["busy"] else " (transfer ended before the pings did)"))
     if a.json:
         with open(a.json, "w") as f:
             json.dump(res, f, indent=1)

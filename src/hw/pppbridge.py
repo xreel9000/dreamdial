@@ -18,7 +18,7 @@ In a replay the Dreamcast cannot hear pppd (the recording is fixed), so expect p
 Dreamcast's LCP Configure-Requests and answer them (Conf-Req + Conf-Ack queued downstream), and LCP to
 never come up. pppd is not given a default route or NAT here; dreampi-linux does that.
 """
-import argparse, os, shlex, signal, socket, subprocess, sys, termios, threading, time, tty
+import argparse, array, fcntl, os, shlex, signal, socket, subprocess, sys, termios, threading, time, tty
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from line import (FS, AppleLine, LenovoLine, LenovoModem, LineConfig, LineEngine, ReplayLine,  # noqa: E402
@@ -115,6 +115,20 @@ class PtyBridge:
         self.max_queue, self.start_timeout = max_queue, start_timeout
         self.proc, self.pending, self.data_n = None, b"", None
         self.up, self.down = HdlcSniffer("upstream (Dreamcast -> pppd)"), HdlcSniffer("downstream (pppd -> Dreamcast)")
+        self.bl = dict(pty_max=0, q_max=0, pty_sum=0, q_sum=0, n=0)   # downstream backlog, per 5 s window
+        self.bl_all = dict(pty_max=0, q_max=0)
+
+    def _backlog(self, eng):
+        """Downstream bytes waiting: in the pty (written by pppd, not yet taken) and in SoftV90's queue."""
+        b = array.array("i", [0])
+        try:
+            fcntl.ioctl(self.master, termios.FIONREAD, b, True)
+        except OSError:
+            return
+        q = eng.link.queued() if eng.link else 0
+        d = self.bl
+        d["pty_max"] = max(d["pty_max"], b[0]); d["q_max"] = max(d["q_max"], q)
+        d["pty_sum"] += b[0]; d["q_sum"] += q; d["n"] += 1
 
     # The peer is started once the Dreamcast is talking PPP (first good upstream frame), or after
     # start_timeout s of data mode, as DreamPi waits after CONNECT. (The first live calls failed for a
@@ -154,7 +168,16 @@ class PtyBridge:
                                                       + (f", V.42bis {'down' if v['comp_tx'] else ''}{'+' if v['comp_tx'] and v['comp_rx'] else ''}{'up' if v['comp_rx'] else ''} N2 {v['n2']} N7 {v['n7']}" if v['comp_tx'] or v['comp_rx'] else ", no compression"),
                                               "async": " - no V.42 from the client, plain async",
                                               "down": f" - released: {v['released']}"}.get(v["phase"], ""))
+        if self.proc is not None:
+            self._backlog(eng)
         if self.data_n is not None and (eng.n - self.data_n) % (5 * FS) == 0 and eng.n > self.data_n:
+            d = self.bl
+            if d["n"]:
+                log(f"downstream backlog: pty avg {d['pty_sum'] / d['n']:.0f} / max {d['pty_max']} B, "
+                    f"SoftV90 queue avg {d['q_sum'] / d['n']:.0f} / max {d['q_max']} B")
+                self.bl_all["pty_max"] = max(self.bl_all["pty_max"], d["pty_max"])
+                self.bl_all["q_max"] = max(self.bl_all["q_max"], d["q_max"])
+                self.bl = dict(pty_max=0, q_max=0, pty_sum=0, q_sum=0, n=0)
             u = eng.link.sess.p4().up_info()
             log(f"upstream {u['rate']} bit/s: SNR {u['snr']:.1f} dB, shell errors {u['bad_frames']}, {u['chars']} chars "
                 f"(no stop bit {u['framing']}), PPP frames ok {self.up.good} / bad {self.up.bad}; "
@@ -189,6 +212,9 @@ class PtyBridge:
             self.pending = self.pending[n:]
 
     def close(self):
+        if self.proc is not None:
+            log(f"downstream backlog over the call: pty max {self.bl_all['pty_max']} B, "
+                f"SoftV90 queue max {self.bl_all['q_max']} B")
         if self.proc and self.proc.poll() is None:
             self.proc.send_signal(signal.SIGHUP)          # pppd: modem hangup -> exits
             try: self.proc.wait(timeout=3)
@@ -314,8 +340,8 @@ def main():
                          "(0 = at once, as the first live call did)")
     ap.add_argument("--secs", type=float, default=600.0, help="max call length after answering")
     ap.add_argument("--wait", type=float, default=180.0, help="live: max seconds to wait for the Dreamcast")
-    ap.add_argument("--gain", type=float, default=None, help="default 2.0 (Dreamcast), 2.5 (Lenovo)")
-    ap.add_argument("--max-pwr", type=float, default=-6.5)
+    ap.add_argument("--gain", type=float, default=None, help="default 1.4 (Dreamcast), 2.5 (Lenovo)")
+    ap.add_argument("--max-pwr", type=float, default=None, help="INFO0d max power, dBm0: default -4.5 (Dreamcast), -6.5 (Lenovo)")
     ap.add_argument("--down-max", type=int, default=0)
     ap.add_argument("--up-max", type=int, default=14,
                     help="manual upstream ceiling, units of 2400 bit/s (default 14 = 33 600: the line probe "
@@ -358,8 +384,13 @@ def main():
         log(f"recording + logs: {os.path.dirname(os.path.abspath(a.out))}/")
     if a.caller == "lenovo" and a.gain is None:
         a.gain = 2.5                                   # the Lenovo's best (52 000) setting, see linesweep
+    # Dreamcast: less analog gain + a higher digital power cap gave the cleanest signal at the DC's 48k
+    # ceiling (sweep 2026-11-29: same rate at 2.0/-6.5 but a cleaner signal at 1.4/-4.5; the Apple
+    # modem's analog path adds error at gain 2.0).
     if a.gain is None:
-        a.gain = 2.0
+        a.gain = 1.4
+    if a.max_pwr is None:
+        a.max_pwr = -6.5 if a.caller == "lenovo" else -4.5
     hostnet = None
     if a.nat:
         import logging
