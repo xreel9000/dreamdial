@@ -27,9 +27,40 @@ V90_SERVER = menu(modn=items(1, 2), has_pcm=1, pcm_digital=1, has_access=1, acc_
 T0 = time.time()
 
 
-def log(msg):
+LIVE_LOG = os.environ.get("SOFTV90_LIVE_LOG", "/tmp/softv90-live/live.log")   # read by liveview.py; '' = off
+_live = None
+
+
+def _live_write(line):
+    """Mirror log lines to LIVE_LOG for the browser live view (src/hw/liveview.py).
+    The first call of each process starts a new file, so the viewer sees one call at a time."""
+    global _live, LIVE_LOG
+    if not LIVE_LOG:
+        return
     try:
-        print(f"[{time.time() - T0:6.2f}s] {msg}", flush=True)
+        if _live is None:
+            d = os.path.dirname(LIVE_LOG)
+            if not os.path.isdir(d):
+                os.makedirs(d, exist_ok=True)
+                os.chmod(d, 0o777)            # not sticky: root (pppbridge) and user runs can replace each other's file
+            tmp = f"{LIVE_LOG}.{os.getpid()}"
+            _live = open(tmp, "w", buffering=1)
+            try:
+                os.chmod(tmp, 0o666)          # sudo runs and user runs share the file
+            except OSError:
+                pass
+            os.replace(tmp, LIVE_LOG)         # new inode: a viewer finishes the old call first
+            _live.write(f"=== start {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(sys.argv)}\n")
+        _live.write(line + "\n")
+    except OSError:
+        LIVE_LOG = ""                         # give up for this run; the console log is unaffected
+
+
+def log(msg):
+    line = f"[{time.time() - T0:6.2f}s] {msg}"
+    _live_write(line)
+    try:
+        print(line, flush=True)
     except OSError:                       # terminal closed mid-call: keep running, keep the recording
         pass
 

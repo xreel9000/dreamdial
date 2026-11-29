@@ -92,5 +92,5 @@ def main():
         import array; a = array.array("h", bytes(raw)); print("first words:", list(a[200:210]))
 
 if __name__ == "__main__":
-    if os.geteuid() != 0: sys.exit("run with sudo")
+    import hwaccess; hwaccess.require(ARGS.tty)
     main()

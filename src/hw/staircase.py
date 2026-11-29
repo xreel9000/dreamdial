@@ -354,7 +354,7 @@ def main():
     if ARGS.analyse:
         for l in ARGS.labels: analyse(l)
         return
-    if os.geteuid() != 0: sys.exit("run with sudo")
+    import hwaccess; hwaccess.require(ARGS.tty)
     for l in ARGS.labels:
         record(l); analyse(l)
 

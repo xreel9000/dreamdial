@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>SoftV90 live</title>
+<style>
+.viz-root{
+  color-scheme:dark;
+  --page:#0b0b0b; --surface-1:#191919; --text-primary:#efefef; --text-secondary:#9c9c9c;
+  --grid:#303030; --axis:#474747; --ring:rgba(255,255,255,0.10);
+  --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23;
+  --good:#0aac23; --warning:#fbb315; --serious:#f18a59; --critical:#dc3c3d; --idle:#474747;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:#0b0b0b}
+body{color:#efefef;font:14px/1.45 system-ui,"Noto Sans",sans-serif}
+.wrap{max-width:1400px;margin:0 auto;padding:18px 22px 30px}
+header{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+h1{margin:0;font-size:20px;font-weight:600}
+.pill{display:inline-flex;align-items:center;gap:7px;padding:4px 12px;border-radius:999px;font-weight:600;font-size:13px;background:var(--surface-1);border:1px solid var(--ring)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--idle)}
+.sub{color:var(--text-secondary);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:200px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(165px,1fr));gap:12px;margin:16px 0}
+.tile{background:var(--surface-1);border:1px solid var(--ring);border-radius:12px;padding:10px 14px}
+.tile .k{color:var(--text-secondary);font-size:12px}
+.tile .v{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.25}
+.tile .n{color:var(--text-secondary);font-size:12px;font-variant-numeric:tabular-nums;min-height:17px}
+.st{display:inline-flex;align-items:center;gap:5px}
+.st i{font-style:normal;font-size:12px}
+.card{background:var(--surface-1);border:1px solid var(--ring);border-radius:12px;padding:12px 14px 10px;margin-bottom:14px;position:relative}
+.card h2{margin:0 0 2px;font-size:14px;font-weight:600}
+.card .cap{color:var(--text-secondary);font-size:12px;margin-bottom:6px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media (max-width:900px){.grid2{grid-template-columns:1fr}}
+canvas{display:block;width:100%}
+#timeline{height:46px}
+.chart{height:220px}
+.tip{position:absolute;pointer-events:none;background:#0b0b0b;border:1px solid var(--ring);border-radius:8px;padding:6px 9px;font-size:12px;font-variant-numeric:tabular-nums;display:none;white-space:nowrap;z-index:5}
+.tip b{font-weight:600}
+#log{height:260px;overflow:auto;font:12px/1.5 ui-monospace,"JetBrains Mono",monospace;color:var(--text-secondary);white-space:pre;background:var(--surface-1);border:1px solid var(--ring);border-radius:12px;padding:8px 12px}
+#log .hi{color:var(--text-primary)}
+#log .bad{color:var(--serious)}
+.row{display:flex;justify-content:space-between;align-items:baseline}
+.row label{color:var(--text-secondary);font-size:12px}
+</style></head>
+<body class="viz-root">
+<div class="wrap">
+<header>
+  <h1>SoftV90 live</h1>
+  <span class="pill"><span class="dot" id="dot"></span><span id="stage">waiting for a call</span></span>
+  <span class="pill" id="clock">0.0 s</span>
+  <span class="sub" id="cmd">start v90call.py or pppbridge.py; this page follows /tmp/softv90-live/live.log</span>
+</header>
+
+<div class="tiles" id="tiles"></div>
+
+<div class="card">
+  <h2>Call stages</h2>
+  <canvas id="timeline"></canvas>
+  <div id="legend" style="display:flex;gap:16px;flex-wrap:wrap;color:var(--text-secondary);font-size:12px;margin-top:4px"></div>
+  <div class="tip" id="tip-timeline"></div>
+</div>
+
+<div class="grid2">
+  <div class="card">
+    <h2>Upstream SNR</h2>
+    <div class="cap">dB, what SoftV90 hears from the caller (phase 4 + data mode)</div>
+    <canvas class="chart" id="c-snr"></canvas><div class="tip" id="tip-c-snr"></div>
+  </div>
+  <div class="card">
+    <h2 id="h-down">Downstream test lines</h2>
+    <div class="cap" id="cap-down">damaged lines per report (Lenovo calls)</div>
+    <canvas class="chart" id="c-down"></canvas><div class="tip" id="tip-c-down"></div>
+  </div>
+</div>
+<div class="grid2">
+  <div class="card">
+    <h2>Line probe (phase 2)</h2>
+    <div class="cap" id="cap-probe">SNR per probe tone, dB</div>
+    <canvas class="chart" id="c-probe"></canvas><div class="tip" id="tip-c-probe"></div>
+  </div>
+  <div class="card">
+    <h2>Upstream bad frames</h2>
+    <div class="cap">cumulative count in data mode</div>
+    <canvas class="chart" id="c-bad"></canvas><div class="tip" id="tip-c-bad"></div>
+  </div>
+</div>
+
+<div class="row"><h2 style="font-size:14px;margin:4px 0 6px">Log</h2><label><input type="checkbox" id="follow" checked> follow</label></div>
+<div id="log"></div>
+</div>
+
+<script>
+const css = n => getComputedStyle(document.body).getPropertyValue(n).trim();
+const STAGES = [  // order, label, colour slot
+  ["line", "Off-hook / dial", "--s1"], ["v8", "V.8", "--s2"], ["p2", "Phase 2 probe", "--s3"],
+  ["p3", "Phase 3 train", "--s4"], ["p4", "Phase 4", "--s5"], ["data", "Data", "--s6"], ["end", "Ended", "--idle"]];
+const SIDX = Object.fromEntries(STAGES.map((s, i) => [s[0], i]));
+
+let S;
+function reset(cmd) {
+  S = { cmd: cmd || "", t: 0, stage: null, sub: "", segs: [], snr: [], down: [], bad: [], probe: [], probeGain: [],
+        projection: "", upRate: null, upBaud: null, downRate: null, connect: null, upSnr: null, upFrames: 0,
+        upChars: 0, pppOk: null, pppBad: null, dl: null, underrun: 0, underrunCall: null, loop: null, reneg: 0, lastWall: Date.now() };
+  document.getElementById("log").textContent = "";
+}
+reset();
+document.getElementById("legend").innerHTML = STAGES.map(s =>
+  `<span style="display:inline-flex;align-items:center;gap:6px"><span style="width:10px;height:10px;border-radius:3px;background:var(${s[2]})"></span>${s[1]}</span>`).join("");
+
+function setStage(key, t) {
+  if (S.stage === key) return;
+  if (S.stage !== null && SIDX[key] < SIDX[S.stage] && key !== "end") return; // no going backwards
+  if (S.segs.length) S.segs[S.segs.length - 1].t1 = t;
+  S.segs.push({ key, t0: t, t1: null });
+  S.stage = key;
+}
+
+const num = s => parseFloat(s);
+function parse(line) {
+  if (line.startsWith("=== start")) { reset(line.slice(10)); return; }
+  const m = /^\[\s*([\d.]+)s\] (.*)$/.exec(line);
+  addLog(line);
+  if (!m) return;
+  const t = num(m[1]), msg = m[2]; let r;
+  S.t = Math.max(S.t, t); S.lastWall = Date.now();
+
+  if (/hook: off-hook/.test(msg) || /dialing/i.test(msg)) setStage("line", t);
+  if (/SoftV90 answering|SoftV90: V\.8/.test(msg)) setStage("v8", t);
+  if ((r = /^SoftV90: phase (\d)/.exec(msg))) {
+    const p = r[1]; if (p === "2") setStage("p2", t); if (p === "3") setStage("p3", t); if (p === "4") setStage("p4", t);
+    const st = /state: (.*)$/.exec(msg) || /\| tx (\S+), /.exec(msg); if (st) S.sub = st[1];
+  }
+  if (/phase 2 done -> phase 3/.test(msg)) setStage("p3", t);
+  if (/phase 3 done -> phase 4/.test(msg)) setStage("p4", t);
+  if (/DATA MODE reached|upstream data receiver started/.test(msg)) { setStage("data", t); S.sub = ""; }
+  if (/hook: on-hook|final SoftV90 state/.test(msg) && S.stage) { setStage("end", t); S.sub = ""; if (S.underrunCall == null) S.underrunCall = S.underrun; }
+
+  if ((r = /^SoftV90: phase 4 .*rx SNR (-?[\d.]+) dB/.exec(msg))) S.snr.push([t, num(r[1])]);
+  if ((r = /upstream: SNR (-?[\d.]+) dB, (\d+) bits, bad frames (\d+), (\d+) chars.*?PPP frames ok (\d+) \/ bad (\d+)/.exec(msg))) {
+    S.upSnr = num(r[1]); S.snr.push([t, S.upSnr]); S.upFrames = +r[3]; S.upChars = +r[4];
+    S.pppOk = +r[5]; S.pppBad = +r[6]; S.bad.push([t, S.upFrames]);
+  }
+  if ((r = /upstream data receiver started: (\d+) bit\/s/.exec(msg))) S.upRate = +r[1];
+  if ((r = /INFO1a received: .*upstream symbol rate (\d+)/.exec(msg))) S.upBaud = +r[1];
+  if ((r = /^\s*CP'? drn \d+ = (\d+) bit\/s/.exec(msg))) S.downRate = +r[1];
+  if ((r = /CONNECT (\d+)/.exec(msg))) S.connect = +r[1];
+  if (/renegotiat|retrain/i.test(msg) && !/lenovo diag|AT&V1/.test(msg)) S.reneg++;
+  if ((r = /Lenovo received (\d+) bytes; test lines sent (\d+): ok (\d+), damaged (\d+), missing (\d+)/.exec(msg))) {
+    const d = { t, bytes: +r[1], sent: +r[2], ok: +r[3], dmg: +r[4], miss: +r[5] };
+    const prev = S.dl; d.dmgDelta = prev ? Math.max(0, d.dmg - prev.dmg) : d.dmg;
+    d.okDelta = prev ? Math.max(0, d.ok - prev.ok) : d.ok; S.dl = d; S.down.push(d);
+  }
+  if ((r = /playback underrun \d+ samples \(total (\d+)\)/.exec(msg))) S.underrun = +r[1];
+  if ((r = /(\d+) playback underrun samples/.exec(msg))) S.underrun = +r[1];
+  if ((r = /loop current (\d+)/.exec(msg))) S.loop = +r[1];
+  if ((r = /^\s*SNR dB:\s+(.*)$/.exec(msg))) S.probe = [...r[1].matchAll(/(\d+):(-?[\d.]+)/g)].map(x => [+x[1], +x[2]]);
+  if ((r = /^\s*upstream projection: (.*)$/.exec(msg))) S.projection = r[1];
+  dirty = true;
+}
+
+// ---------- log pane ----------
+const logEl = document.getElementById("log"); let logLines = 0;
+function addLog(line) {
+  if (/lenovo diag:/.test(line)) return;
+  const div = document.createElement("div");
+  div.textContent = line;
+  if (/underrun|bad frames [1-9]\d* .*bad [1-9]|damaged [1-9]|ERROR|FAIL|retrain|renegotiat/i.test(line)) div.className = "bad";
+  else if (/phase \d done|DATA MODE|CONNECT|answering|started|hook:/.test(line)) div.className = "hi";
+  logEl.appendChild(div);
+  if (++logLines > 1500) { logEl.firstChild.remove(); logLines--; }
+}
+
+// ---------- tiles ----------
+const fmt = n => n == null ? "–" : n.toLocaleString("en-US").replace(/,/g, " ");
+function status(level, text) {
+  const ic = { good: "✓", warning: "!", serious: "▲", critical: "✕" }[level];
+  return `<span class="st" style="color:${css("--" + level)}"><i>${ic}</i>${text}</span>`;
+}
+function tiles() {
+  const T = [];
+  const down = S.connect || S.downRate;
+  T.push(["Downstream", down ? fmt(down) : "–", S.connect ? "CONNECT (caller)" : S.downRate ? "offered in CP" : ""]);
+  T.push(["Upstream", S.upRate ? fmt(S.upRate) : "–", S.upBaud ? `${S.upBaud} baud` : ""]);
+  const snrL = S.upSnr == null ? "" : S.upSnr >= 28 ? status("good", "clean") : S.upSnr >= 22 ? status("warning", "marginal") : status("critical", "poor");
+  T.push(["Upstream SNR", S.upSnr == null ? "–" : S.upSnr.toFixed(1) + " dB", snrL]);
+  if (S.dl) {
+    const pct = S.dl.ok + S.dl.dmg ? 100 * S.dl.dmg / (S.dl.ok + S.dl.dmg) : 0;
+    T.push(["Test lines OK", fmt(S.dl.ok), `${fmt(S.dl.bytes)} bytes received`]);
+    T.push(["Damaged lines", fmt(S.dl.dmg), S.dl.dmg === 0 ? status("good", "none") : pct < 1 ? status("good", pct.toFixed(2) + " %") : status("serious", pct.toFixed(1) + " %")]);
+  }
+  T.push(["Upstream bad frames", fmt(S.upFrames), S.upChars ? `${fmt(S.upChars)} chars decoded` : ""]);
+  if (S.pppOk != null && (S.pppOk || /pppbridge/.test(S.cmd))) T.push(["PPP frames", `${fmt(S.pppOk)} / ${fmt(S.pppBad)}`, "good / bad FCS"]);
+  if (S.underrunCall == null) T.push(["Playback underrun", fmt(S.underrun), "samples"]);
+  else T.push(["Playback underrun", fmt(S.underrunCall), `samples during the call · ${fmt(S.underrun - S.underrunCall)} at teardown`]);
+  T.push(["Loop current", S.loop == null ? "–" : S.loop, "DAA reg 12"]);
+  if (S.reneg) T.push(["Retrain / reneg", S.reneg, status("warning", "events in log")]);
+  document.getElementById("tiles").innerHTML = T.map(([k, v, n]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="n">${n}</div></div>`).join("");
+  const st = S.stage ? STAGES[SIDX[S.stage]] : null;
+  document.getElementById("stage").textContent = st ? st[1] + (S.sub ? " · " + S.sub : "") : "waiting for a call";
+  document.getElementById("dot").style.background = st ? css(st[2]) : css("--idle");
+  document.getElementById("clock").textContent = S.t.toFixed(1) + " s";
+  if (S.cmd) document.getElementById("cmd").textContent = S.cmd;
+  document.getElementById("cap-probe").textContent = "SNR per probe tone, dB" + (S.projection ? " · projection " + S.projection : "");
+}
+
+// ---------- canvas helpers ----------
+function setup(c) {
+  const dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  g.font = "11px system-ui, sans-serif"; return [g, w, h];
+}
+function niceTicks(lo, hi, n = 5) {
+  const span = hi - lo || 1, step0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map(x => x * mag).find(x => x >= step0);
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(6)); return out;
+}
+const PAD = { l: 40, r: 12, t: 8, b: 22 };
+function axes(g, w, h, x0, x1, y0, y1, xfmt) {
+  const X = v => PAD.l + (v - x0) / (x1 - x0 || 1) * (w - PAD.l - PAD.r);
+  const Y = v => h - PAD.b - (v - y0) / (y1 - y0 || 1) * (h - PAD.t - PAD.b);
+  g.lineWidth = 1; g.fillStyle = css("--text-secondary");
+  g.textAlign = "right"; g.textBaseline = "middle";
+  for (const v of niceTicks(y0, y1, 4)) { g.strokeStyle = css("--grid"); g.beginPath(); g.moveTo(PAD.l, Math.round(Y(v)) + .5); g.lineTo(w - PAD.r, Math.round(Y(v)) + .5); g.stroke(); g.fillText(v, PAD.l - 6, Y(v)); }
+  g.strokeStyle = css("--axis"); g.beginPath(); g.moveTo(PAD.l, h - PAD.b + .5); g.lineTo(w - PAD.r, h - PAD.b + .5); g.stroke();
+  g.textAlign = "center"; g.textBaseline = "top";
+  for (const v of niceTicks(x0, x1, 6)) g.fillText(xfmt(v), X(v), h - PAD.b + 5);
+  return [X, Y];
+}
+function stageLines(g, X, h, x0, x1) {   // faint markers where a stage starts
+  g.strokeStyle = css("--grid"); g.setLineDash([3, 3]);
+  for (const s of S.segs) if (s.t0 > x0 && s.t0 < x1) { g.beginPath(); g.moveTo(Math.round(X(s.t0)) + .5, PAD.t); g.lineTo(Math.round(X(s.t0)) + .5, h - PAD.b); g.stroke(); }
+  g.setLineDash([]);
+}
+function empty(g, w, h, text) { g.fillStyle = css("--text-secondary"); g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, w / 2, h / 2); }
+
+const charts = {};   // id -> {X, pts, fmt}  for hover
+function lineChart(id, pts, o) {
+  const c = document.getElementById(id), [g, w, h] = setup(c);
+  if (!pts.length) { empty(g, w, h, o.empty); charts[id] = null; return; }
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x0 = o.x0 ?? Math.min(...xs), x1 = Math.max(o.x1 ?? 0, ...xs, x0 + 1);
+  let y0 = o.y0 ?? Math.min(...ys), y1 = o.y1 ?? Math.max(...ys); if (y1 - y0 < 2) { if (o.y0 == null) y0 -= 1; y1 = y0 + Math.max(2, y1 - y0 + 1); }
+  const [X, Y] = axes(g, w, h, x0, x1, y0, y1, o.xfmt);
+  if (o.stages) stageLines(g, X, h, x0, x1);
+  g.strokeStyle = css(o.color); g.lineWidth = 2; g.lineJoin = "round"; g.beginPath();
+  pts.forEach((p, i) => i ? g.lineTo(X(p[0]), Y(p[1])) : g.moveTo(X(p[0]), Y(p[1]))); g.stroke();
+  const last = pts[pts.length - 1];  // end marker with a surface ring
+  g.fillStyle = css("--surface-1"); g.beginPath(); g.arc(X(last[0]), Y(last[1]), 6, 0, 7); g.fill();
+  g.fillStyle = css(o.color); g.beginPath(); g.arc(X(last[0]), Y(last[1]), 4, 0, 7); g.fill();
+  charts[id] = { X, Y, pts, o, kind: "line" };
+}
+function barChart(id, rows, o) {
+  const c = document.getElementById(id), [g, w, h] = setup(c);
+  if (!rows.length) { empty(g, w, h, o.empty); charts[id] = null; return; }
+  const x0 = Math.min(...rows.map(r => r.t)) - 2.5, x1 = Math.max(...rows.map(r => r.t)) + 0.5;
+  const y1 = Math.max(o.minY, ...rows.map(r => r.v));
+  const [X, Y] = axes(g, w, h, x0, x1, 0, y1, o.xfmt);
+  const bw = Math.max(3, Math.min(26, (w - PAD.l - PAD.r) / rows.length - 2));
+  for (const r of rows) {
+    if (!r.v) continue;
+    const x = X(r.t) - bw / 2, y = Y(r.v), y0 = Y(0), rad = Math.min(4, bw / 2, y0 - y);
+    g.fillStyle = css(o.color); g.beginPath();
+    g.moveTo(x, y0); g.lineTo(x, y + rad); g.quadraticCurveTo(x, y, x + rad, y); g.lineTo(x + bw - rad, y);
+    g.quadraticCurveTo(x + bw, y, x + bw, y + rad); g.lineTo(x + bw, y0); g.closePath(); g.fill();
+  }
+  if (rows.every(r => !r.v)) empty(g, w, h - PAD.b, o.zero);
+  charts[id] = { X, Y, pts: rows.map(r => [r.t, r.v, r]), o, kind: "bar" };
+}
+function timeline() {
+  const c = document.getElementById("timeline"), [g, w, h] = setup(c);
+  if (!S.segs.length) { empty(g, w, h, "no call yet"); return; }
+  const tEnd = Math.max(S.t, S.segs[S.segs.length - 1].t0 + 0.1), t0 = S.segs[0].t0;
+  const X = v => (v - t0) / (tEnd - t0 || 1) * (w - 2);
+  S.segs.forEach((s, i) => {
+    const a = X(s.t0) + (i ? 1 : 0), b = X(s.t1 ?? tEnd) - 1, st = STAGES[SIDX[s.key]];
+    if (b - a < 1) return;
+    g.fillStyle = css(st[2]); g.beginPath(); g.roundRect(a, 4, b - a, 26, 4); g.fill();
+    const label = st[1], tw = g.measureText(label).width;
+    g.fillStyle = st[2] === "--s4" ? "#0b0b0b" : "#ffffff"; g.textBaseline = "middle"; g.textAlign = "left";
+    if (tw + 10 < b - a) g.fillText(label, a + 6, 17);
+  });
+  g.fillStyle = css("--text-secondary"); g.textBaseline = "top";
+  g.textAlign = "left"; g.fillText(t0.toFixed(1) + " s", 0, 33);
+  g.textAlign = "right"; g.fillText(tEnd.toFixed(1) + " s", w, 33);
+  charts.timeline = { X, t0, tEnd };
+}
+
+// ---------- hover ----------
+function hover(id, ev) {
+  const ch = charts[id], tip = document.getElementById("tip-" + id), c = document.getElementById(id);
+  if (!ch) { tip.style.display = "none"; return; }
+  const rect = c.getBoundingClientRect(), mx = ev.clientX - rect.left;
+  let html;
+  if (id === "timeline") {
+    const t = ch.t0 + mx / (rect.width - 2) * (ch.tEnd - ch.t0);
+    const s = S.segs.find(s => t >= s.t0 && t < (s.t1 ?? ch.tEnd)); if (!s) { tip.style.display = "none"; return; }
+    html = `<b>${STAGES[SIDX[s.key]][1]}</b><br>${s.t0.toFixed(2)} s → ${s.t1 == null ? "now" : s.t1.toFixed(2) + " s"} (${((s.t1 ?? ch.tEnd) - s.t0).toFixed(1)} s)`;
+  } else {
+    let best = null, bd = 1e9; for (const p of ch.pts) { const d = Math.abs(ch.X(p[0]) - mx); if (d < bd) { bd = d; best = p; } }
+    if (!best || bd > 40) { tip.style.display = "none"; draw(); return; }
+    html = ch.o.tip(best);
+    draw();   // redraw then crosshair
+    const [g, w, h] = [c.getContext("2d"), c.clientWidth, c.clientHeight];
+    g.strokeStyle = css("--text-secondary"); g.lineWidth = 1; g.beginPath(); g.moveTo(Math.round(ch.X(best[0])) + .5, PAD.t); g.lineTo(Math.round(ch.X(best[0])) + .5, h - PAD.b); g.stroke();
+    if (ch.kind === "line") { g.fillStyle = css("--surface-1"); g.beginPath(); g.arc(ch.X(best[0]), ch.Y(best[1]), 6, 0, 7); g.fill(); g.fillStyle = css(ch.o.color); g.beginPath(); g.arc(ch.X(best[0]), ch.Y(best[1]), 4, 0, 7); g.fill(); }
+  }
+  tip.innerHTML = html; tip.style.display = "block";
+  const card = c.parentElement.getBoundingClientRect();
+  let left = ev.clientX - card.left + 14; if (left + tip.offsetWidth > card.width - 4) left = ev.clientX - card.left - tip.offsetWidth - 14;
+  tip.style.left = left + "px"; tip.style.top = (ev.clientY - card.top + 12) + "px";
+}
+for (const id of ["timeline", "c-snr", "c-down", "c-probe", "c-bad"]) {
+  const c = document.getElementById(id);
+  c.addEventListener("mousemove", e => hover(id, e));
+  c.addEventListener("mouseleave", () => { document.getElementById("tip-" + id).style.display = "none"; draw(); });
+}
+
+// ---------- draw ----------
+const tfmt = v => v + " s";
+function draw() {
+  timeline();
+  const tStart = S.segs.length ? S.segs[0].t0 : 0;
+  lineChart("c-snr", S.snr, { color: "--s1", empty: "appears in phase 4", stages: true, xfmt: tfmt,
+    tip: p => `<b>${p[1].toFixed(1)} dB</b><br>${p[0].toFixed(2)} s` });
+  if (S.down.length) {
+    barChart("c-down", S.down.map(d => ({ t: d.t, v: d.dmgDelta, d })), { color: "--s2", minY: 4, xfmt: tfmt,
+      empty: "", zero: "no damaged lines ✓",
+      tip: p => `<b>${p[2].d.dmgDelta} damaged</b>, ${p[2].d.okDelta} ok<br>${p[0].toFixed(2)} s · total ${fmt(p[2].d.ok)} ok / ${fmt(p[2].d.dmg)} damaged` });
+  } else {
+    barChart("c-down", [], { empty: "Lenovo calls only (Dreamcast: see PPP frames)", xfmt: tfmt });
+  }
+  lineChart("c-probe", S.probe, { color: "--s3", empty: "appears after phase 2", xfmt: v => v + " Hz", y0: 0,
+    tip: p => `<b>${p[1]} dB</b> at ${p[0]} Hz` });
+  lineChart("c-bad", S.bad, { color: "--s2", empty: "appears in data mode", xfmt: tfmt, y0: 0, stages: true,
+    tip: p => `<b>${p[1]} bad frames</b><br>${p[0].toFixed(2)} s` });
+  tiles();
+}
+
+let dirty = true;
+function frame() { if (dirty) { dirty = false; draw(); } if (document.getElementById("follow").checked) logEl.scrollTop = logEl.scrollHeight; requestAnimationFrame(frame); }
+requestAnimationFrame(frame);
+addEventListener("resize", () => dirty = true);
+
+if (location.hash === "#sync") {          // one-shot load (screenshots, saved logs): no live follow
+  const x = new XMLHttpRequest(); x.open("GET", "/dump", false); x.send();
+  x.responseText.split("\n").forEach(l => l && parse(l)); draw();
+} else {
+  const es = new EventSource("/events");
+  es.addEventListener("reset", () => { reset(); dirty = true; });
+  es.addEventListener("line", e => parse(e.data));
+}
+</script>
+</body></html>

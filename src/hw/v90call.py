@@ -536,5 +536,5 @@ def main():
 if __name__ == "__main__":
     if ARGS.selftest:
         sys.exit(0 if selftest() else 1)
-    if os.geteuid() != 0: sys.exit("run with sudo (USB" + (" + serial port)" if ARGS.caller == "lenovo" else ")"))
+    import hwaccess; hwaccess.require(ARGS.tty if ARGS.caller == "lenovo" else None)
     main()

@@ -230,8 +230,7 @@ def main():
     if peer[0] == "pppd" and os.geteuid() != 0:
         sys.exit("pppd needs root (/dev/ppp): run with sudo, or use --peer-cmd for a dry run")
     if not a.replay:
-        if os.geteuid() != 0:
-            sys.exit("the live line needs root (USB): run with sudo")
+        import hwaccess; hwaccess.require(what="the live line")
         if not dtmf_selftest():
             sys.exit("DTMF self-test failed")
 

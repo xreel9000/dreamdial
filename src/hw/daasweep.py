@@ -187,5 +187,5 @@ def main():
 
 
 if __name__ == "__main__":
-    if os.geteuid() != 0: sys.exit("run with sudo")
+    import hwaccess; hwaccess.require(getattr(ARGS, "tty", None))
     main()
