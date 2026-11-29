@@ -117,6 +117,8 @@ typedef struct {
     long    rtd;
     mp_t    mp;
     int     up_max;                  /* our max upstream drn (rate / 2400) */
+    double  up_snr_db;               /* p3rx SNR when the current MP sequence started */
+    int     up_snr_cap;              /* drn that SNR supports (p4d_snr_rate), 0 = not measured */
     cp_t    cpt, cp;                 /* first CPt, latest CP */
     int     cpt_ok, cp_ok;           /* cp_ok counts CP / CP' received */
     pcm_enc enc;
@@ -157,6 +159,7 @@ void p4d_init(p4d *d, p3rx *rx, int uinfo, double scale, long rtd, int up_max);
 void p4d_run(p4d *d, const double *rx, double *tx, int n);
 /* upstream rate after CP / MP: the highest rate enabled in both masks up to the MP maximum (9.4.2.4) */
 int  p4d_up_rate(const p4d *d);
+int  p4d_snr_rate(double snr_db, double sym_rate);   /* upstream drn a receive SNR supports */
 /* read async characters decoded from the upstream data; returns the number copied */
 int  p4d_read(p4d *d, uint8_t *buf, int max);
 /* queue bytes for data mode; returns the number accepted */

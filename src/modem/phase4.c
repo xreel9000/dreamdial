@@ -104,18 +104,44 @@ int cp_parse(const uint8_t *bits, int avail, cp_t *c)
  * 33 600), so the upstream rate offered in MP and the one decoded must respect it: offering 33 600 at
  * 3200 baud made v34rx_init refuse and the upstream stayed silent for the whole call (2026-11-28). */
 static const int up_sym_max[6] = { 9, 11, 11, 12, 13, 14 };
+
+/* Upstream rate from the measured receive SNR. The L1/L2 probe (INFO1d) only sees stationary line noise
+ * and reads ~60 dB on our line; what limits the data mode is the SNR of our trained receiver (echo
+ * residual, equaliser), which p3rx measures on the analogue modem's phase 4 signal before the first MP.
+ * Needed SNR ~ 3 dB per bit / symbol: v34rx with the 16-state code is error-free (static channel,
+ * 600 kbit) from 3.0 * bits/symbol + 4.5 dB (31 200 @ 3200 baud: 33 dB, 26 400: 28-29 dB); plus 2.5 dB
+ * for the live decision-directed equaliser and the phase 4 -> data drop (measured 0-2 dB). Lenovo,
+ * 2026-11-28: 31.4-32.2 dB, offered 31 200, data SNR 29.7 dB -> decisions collapsed within 0.15 s; the
+ * Dreamcast measures 38-44 dB and decodes 31 200 cleanly at 38.5 dB. */
+#define UP_SNR_DB_PER_BIT 3.0
+#define UP_SNR_OFFSET_DB  7.0
+int p4d_snr_rate(double snr_db, double sym_rate)
+{
+    if (!(snr_db > 0) || sym_rate < 2000) return 14;          /* no measurement: no cap */
+    int k = (int)floor((snr_db - UP_SNR_OFFSET_DB) / UP_SNR_DB_PER_BIT * sym_rate / 2400.0);
+    return k < 2 ? 2 : k > 14 ? 14 : k;
+}
+
 static int up_rate_cap(const p4d *d)
 {
     int cap = d->up_max;
     for (int i = 0; i < 6; i++)
         if (d->rx && fabs(v34_sym_rate[i] - d->rx->S) < 1.0 && up_sym_max[i] < cap) cap = up_sym_max[i];
+    if (d->up_snr_cap >= 2 && d->up_snr_cap < cap) cap = d->up_snr_cap;
     return cap;
+}
+/* measured at every MP repetition until CP arrives; MP' repeats the last value */
+static void mp_measure(p4d *d)
+{
+    if (!d->rx) return;
+    d->up_snr_db = p3rx_snr(d->rx);
+    d->up_snr_cap = p4d_snr_rate(d->up_snr_db, d->rx->S);
 }
 static void mp_clamp(p4d *d)
 {
     int cap = up_rate_cap(d);
-    if (d->mp.drn > cap) d->mp.drn = cap;
-    d->mp.rates &= (1 << (cap - 1)) - 1;
+    d->mp.drn = cap;
+    d->mp.rates = (1 << (cap - 1)) - 1;     /* 4800 .. cap * 2400 */
 }
 
 int mp_pack(const mp_t *m, uint8_t *bits, int D)
@@ -385,8 +411,14 @@ static int next_bit(p4d *d)
             if (!d->mp.ack && got_cp) {             /* 9.4.1.3: after CP, MP' */
                 d->mp.ack = 1;
                 mp_clamp(d);
+                d->mp_len = mp_pack(&d->mp, d->mp_bits, pcm_enc_D(&d->enc));
+            } else if (!d->mp.ack) {
+                /* still waiting for CP: the receiver is still converging on the client's phase 4 signal
+                 * (Lenovo live: 26.7 dB at the first MP, 30 dB by CP 1.7 s later), so re-measure every
+                 * repetition; MP' then freezes the last value */
+                mp_measure(d);
                 mp_clamp(d);
-        d->mp_len = mp_pack(&d->mp, d->mp_bits, pcm_enc_D(&d->enc));
+                d->mp_len = mp_pack(&d->mp, d->mp_bits, pcm_enc_D(&d->enc));
             } else if (d->mp.ack && d->mpp_sent >= 1) {
                 if (got_cp && d->cp.silence && !d->cp_clear) {
                     if (d->cps_ack) {                /* 9.6.1.2.5: CPs' -> Ed, then silence */
@@ -452,6 +484,7 @@ static void gen_frame(p4d *d)
     if (counted && --d->frames_left == 0) {
         if (tag == P4D_TRN2D) {
             d->src_kind = SRC_MP;
+            mp_measure(d);
             mp_clamp(d);
             d->mp_len = mp_pack(&d->mp, d->mp_bits, D);
             d->mp_pos = 0;
@@ -488,6 +521,8 @@ static void enc_start(p4d *d, int reneg, int trn_len, int ack)
         enter(d, P4D_TRN2D);
     } else {
         d->src_kind = SRC_MP; d->frames_left = 0;
+        if (!ack) mp_measure(d);
+        mp_clamp(d);
         d->mp_len = mp_pack(&d->mp, d->mp_bits, pcm_enc_D(&d->enc));
         d->mp_pos = 0;
         enter(d, P4D_MP);

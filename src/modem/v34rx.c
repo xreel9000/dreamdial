@@ -209,12 +209,15 @@ int v34rx_init(v34rx *v, int rate, int Sidx)
         v->e_avg = acc / (8.0 * T);
     }
     v->g = sqrt(v->e_avg);         /* training points have unit magnitude, same average power */
-    v->mse = v->e_avg * 1e-3;
+    v->mse = v->mse_v = v->e_avg * 1e-3;
     v34_scr_init(&v->dscr, 1);     /* GPA (V.90 6.5) */
     return 1;
 }
 
-double v34rx_snr(const v34rx *v) { return 10.0 * log10(v->e_avg / (v->mse + 1e-30)); }
+/* SNR against the Viterbi decisions: the tentative slicer's error saturates at a uniform residual
+ * (e_avg / 0.67, ~30 dB at 31 200) even when the points carry no grid at all; the decided points come
+ * from subsets 4x sparser, so a dead link reads ~21 dB and a clean one ~38 dB. */
+double v34rx_snr(const v34rx *v) { return 10.0 * log10(v->e_avg / ((v->dec_m ? v->mse_v : v->mse) + 1e-30)); }
 
 /* nearest valid constellation point (any subset) */
 static void slice_any(const v34rx *v, cplx z, int *px, int *py)
@@ -318,6 +321,11 @@ static void demap_frame(v34rx *v, long i)
 static void demap_4d(v34rx *v, const int16_t *p)
 {
     long md = v->dec_m++;
+    for (int h = 0; h < 2; h++) {
+        const float *z = v->zlog[(2 * md + h) & (V34RX_ZLOG - 1)];
+        double ex = z[0] - p[2 * h], ey = z[1] - p[2 * h + 1];
+        v->mse_v += 0.005 * (ex * ex + ey * ey - v->mse_v);
+    }
     int j = (int)(md & 3);
     v->fp[2 * j][0] = p[0]; v->fp[2 * j][1] = p[1];
     v->fp[2 * j + 1][0] = p[2]; v->fp[2 * j + 1][1] = p[3];

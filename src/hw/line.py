@@ -342,7 +342,8 @@ class SoftV90Link:
                 rate = (c["drn"] + (20 if c["is_cp"] else 8)) * 8000 / 6 if c else 0
                 up = self.sess.p4().up_info()
                 log(f"SoftV90: DATA MODE, downstream {rate:.0f} bit/s"
-                    + (f", upstream {up['rate']} bit/s" if up.get("on") else ""))
+                    + (f", upstream {up['rate']} bit/s" if up.get("on") else "")
+                    + f" (receive SNR at MP {up['mp_snr']:.1f} dB -> up to {up['snr_cap'] * 2400} bit/s)")
 
     def _end(self, why):
         if not self.ended:

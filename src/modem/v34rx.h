@@ -47,6 +47,7 @@ typedef struct {
     long    n;                   /* 2D symbols received since B1 start */
     cplx    z0;                  /* first point of the current 4D symbol (grid units) */
     double  mse;                 /* tentative decision error (grid units^2, smoothed) */
+    double  mse_v;               /* error against the Viterbi decisions (grid units^2, smoothed) */
     /* Viterbi */
     double  pm[16];
     long    m;                   /* 4D symbols processed */
@@ -72,7 +73,7 @@ typedef struct {
 int  v34rx_init(v34rx *v, int rate, int Sidx);
 /* one 2D equaliser output (p3rx units); returns 1 with *ref = tentative decision in the same units */
 int  v34rx_sym(v34rx *v, cplx y, cplx *ref);
-double v34rx_snr(const v34rx *v);         /* decision SNR (dB) from the tentative slicer */
+double v34rx_snr(const v34rx *v);         /* SNR (dB) against the Viterbi decisions */
 
 /* table helpers, exposed for tests */
 int  v34_quarter_label(int x, int y);     /* label of a quarter-superconstellation point, -1 if none */

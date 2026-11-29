@@ -1,6 +1,7 @@
 """V.34 primary-channel data receiver (upstream of V.90): tables, parameters, and an end-to-end check
 against an independent Python V.34 encoder (clause 9: parser, shell mapper, differential encoder,
 mapper, 16-state trellis with superframe bit inversions, no precoding)."""
+import ctypes
 from pathlib import Path
 
 import numpy as np
@@ -295,3 +296,18 @@ def test_real_dreamcast_upstream_ppp():
         assert f[8:14] == b"\x02\x06\x00\x00\x00\x00" and f[14:18] == b"\x07\x02\x08\x02"
     ids = [f[5] for f in good]
     assert all((b - a) & 0xFF == 1 for a, b in zip(ids, ids[1:]))     # retransmissions count up
+
+
+@pytest.mark.parametrize("snr, sym, drn", [
+    (32.25, 3200.0, 11),   # Lenovo 2026-11-28: 31 200 offered at this SNR collapsed; 26 400 instead
+    (31.4, 3200.0, 10),
+    (37.0, 3200.0, 13),
+    (38.5, 3200.0, 14),    # Dreamcast: 31 200 decodes cleanly (p4d caps 14 -> 13 at 3200 baud)
+    (44.0, 3200.0, 14),    # (p4d still caps by the symbol rate: 13 at 3200 baud)
+    (36.5, 3429.0, 14),
+    (0.0, 3200.0, 14),     # no measurement: no cap
+])
+def test_upstream_rate_from_receive_snr(snr, sym, drn):
+    lib = N.lib
+    lib.sv_p4d_snr_rate.argtypes = [ctypes.c_double, ctypes.c_double]
+    assert lib.sv_p4d_snr_rate(ctypes.c_double(snr), ctypes.c_double(sym)) == drn

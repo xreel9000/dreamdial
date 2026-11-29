@@ -335,6 +335,19 @@ exist. DreamPi source cloned to `reference/dreampi/` (not yet read).
   low frames, b <= 12), trellis gain at 31.5 dB (2 % hard symbol errors -> BER < 1e-4), inversions
   required, and the recording 10 replay (LCP frames with good FCS).
 
+## Lenovo upstream "garbage" = rate too high for the SNR (2026-11-28, /tmp/lv1 live call)
+- Not a decoder bug. Replay dump of the received points: Dreamcast (rec 20, 31 200) = clean grid, hard-decision
+  SNR 38.5 dB, 16-state parity holds; Lenovo (31 200) = grid visible only for the first ~400 symbols at ~30 dB, then a
+  Gaussian blob (decision-directed equaliser collapses within ~0.15 s). v34rx with an ideal static channel needs
+  33 dB for 31 200 @ 3200 baud (28 800: 32, 26 400: 28; 3429: 33 600 33). The old "SNR 30" in the logs was the
+  tentative slicer's saturation value (uniform residual), so it read 30 on pure garbage.
+- Predictor: p3rx SNR in phase 4 just before data (Dreamcast 38-39 -> data 38-39; Lenovo 31.4 -> 29.7;
+  rec 15 30.1 -> 30.8). The phase 3 end value is useless (measured during DIL).
+- Fix: `p4d_snr_rate` caps the MP offer at floor((SNR - 7) / 3 * S / 2400) x 2400 bit/s, SNR measured when
+  each MP sequence starts (MP' repeats it). Lenovo replay: 32.3 dB -> 26 400. Dreamcast: still 31 200.
+  v34rx_snr now measures against the Viterbi decisions (dead link ~21-25 dB, clean ~38). up_info has
+  mp_snr / snr_cap; v90call / line.py log them. NEEDS a live Lenovo call to confirm 26 400 decodes.
+
 ## Next steps
 0. FIRST: `sudo python3 src/hw/v90call.py --caller lenovo --max-pwr -0.5 --rd-ucode 95 --data-secs 30`
    (no cap). Success = after RATE RENEGOTIATION a new CP' with a lower rate and DATA again, mostly ok

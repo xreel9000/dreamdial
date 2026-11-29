@@ -681,12 +681,13 @@ long sv_p3rx_ylog(void *h, double *reim, long max, long *out)
 
 /* ---- upstream V.34 data receiver (p4d) ----
  * out: [on, rate, snr dB, 2D symbols, bits, chars, framing (deleted stop bits), bad frames, b, K, M, L,
- *       starts, gain, timing shifts] (15) */
+ *       starts, gain, timing shifts, receive SNR at MP, drn that SNR supports] (17) */
 void sv_p4d_up_info(void *h, double *out)
 {
     p4d *d = h; v34rx *v = &d->up;
-    double o[15] = { d->up_on, d->up_rate, d->up_on ? v34rx_snr(v) : 0, v->n, v->nout, v->nch, v->ch_framing,
-                     v->nerr_frames, v->b, v->K, v->M, v->L, d->up_starts, v->g, d->rx->t_shifts };
+    double o[17] = { d->up_on, d->up_rate, d->up_on ? v34rx_snr(v) : 0, v->n, v->nout, v->nch, v->ch_framing,
+                     v->nerr_frames, v->b, v->K, v->M, v->L, d->up_starts, v->g, d->rx->t_shifts,
+                     d->up_snr_db, d->up_snr_cap };
     memcpy(out, o, sizeof o);
 }
 int sv_p4d_read(void *h, uint8_t *buf, int max) { return p4d_read(h, buf, max); }
@@ -771,3 +772,5 @@ long sv_p3rx_xlog(void *h, double *reim, long max, long *out)
 }
 /* sum of the equaliser taps (re, im) */
 void sv_p3rx_eq_sum(void *h, double *out) { p3rx *r = h; cplx s = 0; for (int i = 0; i < r->eq.n; i++) s += r->eq.w[i]; out[0] = creal(s); out[1] = cimag(s); }
+/* upstream drn (rate / 2400) a receive SNR supports at a symbol rate (phase 4 MP offer) */
+int sv_p4d_snr_rate(double snr_db, double sym_rate) { return p4d_snr_rate(snr_db, sym_rate); }

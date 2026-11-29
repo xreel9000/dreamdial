@@ -248,7 +248,8 @@ class UpstreamMonitor:
         if u["starts"] != self.starts:
             self.starts = u["starts"]
             log(f"SoftV90: upstream data receiver started: {u['rate']} bit/s (b {u['b']}, K {u['K']}, "
-                f"M {u['M']}, {u['L']} points), 16-state trellis")
+                f"M {u['M']}, {u['L']} points), 16-state trellis; receive SNR at MP {u['mp_snr']:.1f} dB "
+                f"supports {u['snr_cap'] * 2400} bit/s")
         log(f"  upstream: SNR {u['snr']:.1f} dB, {u['bits']} bits, bad frames {u['bad_frames']}, "
             f"{len(self.chars)} chars, V.42 ODP chars {self.odp}, PPP frames ok {self.good} / bad {self.bad}")
 
