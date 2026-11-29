@@ -62,6 +62,11 @@ typedef struct {
     long    m;                            /* next symbol to equalise */
     double  pp_snr, mse;                  /* LS SNR on PP (dB), running MSE (linear) */
     double  pp_pow;                       /* mean T/2 input power during PP (adaptation freeze ref) */
+    /* PP alignment in steps (one LS solve every P3_ALIGN_GAP T/2 samples, see align_step) */
+    int     al_k;                         /* next candidate (0 = not started) */
+    long    al_st0, al_bst, al_next, al_c;
+    double  al_best;
+    qam_eq  al_beq;
     int     frozen;                       /* 1 while the input is too weak to adapt on (peer silent) */
     double  mse_all;                      /* decision MSE updated even while frozen (diagnostics) */
     cplx    yr[64];                       /* recent equaliser outputs (phase re-acquisition) */

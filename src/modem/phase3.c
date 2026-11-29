@@ -173,30 +173,38 @@ static double pp_try(const p3rx *r, long st, qam_eq *e)
 
 /* PP alignment: the offset within st0 +- 12 (T/2) where the LS-trained equaliser fits PP best. The SNR
  * is smooth in the offset (fractionally spaced equaliser), so: every 3rd offset, then the neighbours of
- * the best. 11 LS solves instead of 25: the exhaustive search took ~15 ms in one 10 ms block at the
- * start of phase 3, more than a 10 ms playback cushion survives. */
-static void align_pp(p3rx *r, long st0)
+ * the best (11 LS solves instead of 25). The exhaustive search took ~15 ms at the start of phase 3, the
+ * 11 solves in one go 6.6 ms: the only DSP stall of a call longer than ~1 ms, and the playback cushion
+ * has to cover it. So the solves are spread out, one every P3_ALIGN_GAP T/2 samples (~28 ms in all;
+ * PP + TRN last far longer and the ring keeps P3_RING T/2 samples); same candidates, same result. */
+#define P3_ALIGN_GAP 16
+static void align_start(p3rx *r, long st0)
 {
-    double best = -1e9, snr;
-    qam_eq beq = r->eq, e;
-    long bst = st0;
-    for (long st = st0 - 12; st <= st0 + 12; st += 3)
-        if ((snr = pp_try(r, st, &e)) > best) { best = snr; beq = e; bst = st; }
-    long c = bst;
-    for (long st = c - 1; st <= c + 1; st += 2)
-        if (st >= st0 - 12 && st <= st0 + 12 && (snr = pp_try(r, st, &e)) > best) { best = snr; beq = e; bst = st; }
-#ifdef ALIGN_PP_CHECK
-    double xb = -1e9; long xst = st0;
-    for (long st = st0 - 12; st <= st0 + 12; st++) if ((snr = pp_try(r, st, &e)) > xb) { xb = snr; xst = st; }
-    fprintf(stderr, "align_pp: coarse/fine st %+ld (%.2f dB) exhaustive st %+ld (%.2f dB)%s\n",
-            bst - st0, best, xst - st0, xb, bst == xst ? "" : "  DIFFERENT");
-#endif
-    r->st = bst;
-    r->eq = beq;
-    r->pp_snr = best;
+    r->al_st0 = st0; r->al_k = 0;
+    r->al_best = -1e9; r->al_bst = st0; r->al_beq = r->eq;
+}
+
+/* one LS solve; returns 1 when the alignment is done (r->st, r->eq, r->pp_snr set) */
+static int align_step(p3rx *r)
+{
+    int k = r->al_k++;
+    if (k < 11) {
+        if (k == 9) r->al_c = r->al_bst;                /* best of the coarse pass */
+        long st = k < 9 ? r->al_st0 - 12 + 3 * k : r->al_c + (k == 9 ? -1 : 1);
+        qam_eq e;
+        double snr;
+        if (st >= r->al_st0 - 12 && st <= r->al_st0 + 12 && (snr = pp_try(r, st, &e)) > r->al_best) {
+            r->al_best = snr; r->al_beq = e; r->al_bst = st;
+        }
+        return 0;
+    }
+    r->st = r->al_bst;
+    r->eq = r->al_beq;
+    r->pp_snr = r->al_best;
     double pw = 0;
     for (int m = 0; m < 2 * 288; m++) { cplx v = ring_at(r, r->st + m); pw += creal(v * conj(v)); }
     r->pp_pow = pw / (2 * 288);
+    return 1;
 }
 
 static void find_trn(p3rx *r)
@@ -387,9 +395,13 @@ static void t2_sample(p3rx *r, cplx y)
         break;
     case P3RX_SBAR: {
         long st0 = r->rev_at + 32;              /* S-bar lasts 16T */
-        if (j >= st0 + 12 + 2 * 288 + P3_EQ_HALF) {
-            align_pp(r, st0);
-            r->state = P3RX_PP;
+        if (r->al_k == 0) {
+            if (j >= st0 + 12 + 2 * 288 + P3_EQ_HALF) { align_start(r, st0); r->al_next = j; }
+            else break;
+        }
+        if (j >= r->al_next) {
+            if (align_step(r)) r->state = P3RX_PP;
+            else r->al_next = j + P3_ALIGN_GAP;
         }
         break;
     }
