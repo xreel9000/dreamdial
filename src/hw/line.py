@@ -39,8 +39,8 @@ class LineConfig:
     gain: float = 2.0            # SoftV90 output scale before the line (see staircase.py: 2.0 = no overshoot)
     max_pwr: float = -6.5        # INFO0d max transmit power, dBm0
     down_max: int = 0            # Jd downstream cap, bit/s (0 = up to 56 000)
-    up_max: int = 12             # MP upstream cap, units of 2400 bit/s (13 = 31 200, 14 = 33 600)
-    up3429: bool = False         # INFO0d: allow the client to pick 3429 baud upstream (needed for 33 600)
+    up_max: int = 14             # manual upstream ceiling, x 2400 bit/s; per call the line probe decides
+    up3429: bool = True          # INFO0d: let the client pick 3429 baud upstream (needed for 33 600)
     reg26: str = "0xC2"          # DAA DC termination before off-hook ('' = leave)
     wait: float = 180.0          # max seconds to wait for the Dreamcast to pick up and dial
     dial_tone: bool = True

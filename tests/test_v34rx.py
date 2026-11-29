@@ -235,7 +235,7 @@ REC = Path(__file__).resolve().parents[1] / "recordings"
 V90_MENU = dict(modn=(1, 2), has_pcm=1, pcm_digital=1, has_access=1, acc_digital=1)
 
 
-def replay_upstream(name, down_max=0, max_pwr=0):
+def replay_upstream(name, down_max=0, max_pwr=0, up_max=12):
     """Replay a recorded call through the Session (echo canceller fed with the recorded transmit
     signal) and return the async characters decoded from the analogue modem's upstream data."""
     rx = wavio.read(REC / name / "line-rx.wav")
@@ -249,6 +249,7 @@ def replay_upstream(name, down_max=0, max_pwr=0):
     s = N.Session(True, N.menu(modn=N.items(*V90_MENU["modn"]), has_pcm=1, pcm_digital=1, has_access=1,
                                acc_digital=1), d0=dict(tx_pwr=3, max_pwr=max_pwr))
     s.set_down_max(down_max)
+    s.set_up_max(up_max)                  # recordings 10-19 were made with the old fixed 28 800 offer
     chars = b""
     for i in range(first - 1601, len(rx) - 80, 80):
         s.process_ref(rx[i:i + 80], tx[i:i + 80])

@@ -283,7 +283,7 @@ typedef struct {
     long n, p2_start, p3_start;
     p3d p3;
     double p3_S, p3_fc; int p3_uinfo;
-    p4d p4; long p4_start; int up_max, cidx_rev, rd_ucode;
+    p4d p4; long p4_start; int up_max, up_meas, cidx_rev, rd_ucode;
     uint32_t jd_rates;          /* downstream rates enabled in Jd (0 = all) */
     echo_c ec; int use_ec;
     const double *ec_ref;   /* replay: recorded tx used as the echo reference (NULL = own output) */
@@ -305,6 +305,7 @@ static int start_phase3(sv_sess *s)
     s->p3_S = probe_sym_rate[sr];
     s->p3_fc = probe_carrier[sr][d.r[sr].hi_carrier ? PROBE_HI : PROBE_LO];
     s->p3_uinfo = a.uinfo;
+    s->up_meas = d.r[sr].max_rate;     /* our L1/L2 measurement for the chosen symbol rate (x 2400) */
     p3d_init(&s->p3, s->p3_S, s->p3_fc, a.uinfo, p->rtd, s->amp);
     if (s->jd_rates) { s->p3.jd.rates = s->jd_rates; jd_pack(&s->p3.jd, s->p3.jd_bits); }
     return 1;
@@ -317,7 +318,7 @@ void *sv_sess_new(int server, const int *menu, const int *info0p, const int *d0p
     if (server) v8_answer_init(&s->a, &m, 6000.0, 4000.0);
     else v8_call_init(&s->c, &m, te, 4000.0);
     s->p2_start = -1;
-    s->up_max = 12;
+    s->up_max = 14;                     /* manual ceiling only; the probe measurement caps it per call */
     ec_init(&s->ec); s->use_ec = 1;
     return s;
 }
@@ -344,7 +345,10 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
             p3d_run(&s->p3, &rc, tx + i, 1);
             if (s->p3.state == P3D_DONE) {
                 /* phase 4 starts on the next symbol: frame alignment from Sd is kept */
-                p4d_init(&s->p4, &s->p3.rx, s->p3_uinfo, s->p3.scale, s->p2.rtd, s->up_max);
+                /* upstream offer = what we measured the line can carry at the client's symbol rate,
+                 * not a fixed number (a better client/line gets more; p4d also caps by symbol rate) */
+                int upm = s->up_meas >= 2 && s->up_meas < s->up_max ? s->up_meas : s->up_max;
+                p4d_init(&s->p4, &s->p3.rx, s->p3_uinfo, s->p3.scale, s->p2.rtd, upm);
                 s->p4.cidx_rev = s->cidx_rev;
                 s->p4.rd_ucode = s->rd_ucode;
                 s->stage = 4; s->p4_start = s->n + 1;

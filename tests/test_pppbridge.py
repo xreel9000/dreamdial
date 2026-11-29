@@ -22,7 +22,7 @@ def test_bridge_replay_recording_10(tmp_path):
     got = tmp_path / "peer-rx.bin"
     peer = [sys.executable, str(ROOT / "tests" / "fake_ppp_peer.py"), "{tty}", str(got)]
     br = SlowStart(peer, max_queue=512)
-    cfg = LineConfig(down_max=40000)
+    cfg = LineConfig(down_max=40000, up_max=12, up3429=False)   # as recording 10 was made
     eng = LineEngine(ReplayLine(str(ROOT / "recordings" / "10-dreamcast-clean-connect-36k")), cfg,
                      on_data_mode=br.on_data_mode, on_upstream=br.on_upstream, on_block=br.on_block,
                      record=False)

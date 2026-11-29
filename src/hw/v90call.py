@@ -37,8 +37,9 @@ ap.add_argument("--rd-ucode", type=int, default=0,
                 help="experiment: Ucode for Rd/Rt during rate renegotiation (0 = largest code, per V.90 8.6.4)")
 ap.add_argument("--cidx-rev", action="store_true",
                 help="experiment: apply the CP per-interval constellation indices in reverse interval order")
-ap.add_argument("--up-max", type=int, default=12,
-                help="max upstream rate offered in MP, in units of 2400 bit/s (12 = 28 800)")
+ap.add_argument("--up-max", type=int, default=14,
+                help="manual upstream ceiling in MP, units of 2400 bit/s (the line probe caps it per call; "
+                     "replays of recordings 10-19 need 12)")
 ap.add_argument("--wait", type=float, default=180.0, help="dreamcast: max seconds to wait for off-hook + dialing")
 ap.add_argument("--answer-at", type=float, default=2.0, help="lenovo: seconds after dialing to start answering")
 ap.add_argument("--answer-delay", type=float, default=0.5,

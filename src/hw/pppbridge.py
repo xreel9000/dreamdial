@@ -204,10 +204,12 @@ def main():
     ap.add_argument("--gain", type=float, default=2.0)
     ap.add_argument("--max-pwr", type=float, default=-6.5)
     ap.add_argument("--down-max", type=int, default=0)
-    ap.add_argument("--up-max", type=int, default=12,
-                    help="max upstream rate offered, units of 2400 bit/s (12 = 28 800, 13 = 31 200, 14 = 33 600)")
-    ap.add_argument("--up3429", action="store_true",
-                    help="let the Dreamcast choose 3429 baud upstream (33 600 needs it)")
+    ap.add_argument("--up-max", type=int, default=14,
+                    help="manual upstream ceiling, units of 2400 bit/s (default 14 = 33 600: the line probe "
+                         "and the client's symbol rate decide per call)")
+    ap.add_argument("--up3429", dest="up3429", action="store_true", default=True, help=argparse.SUPPRESS)
+    ap.add_argument("--no-up3429", dest="up3429", action="store_false",
+                    help="do not let the client choose 3429 baud upstream")
     ap.add_argument("--no-dial-tone", action="store_true")
     ap.add_argument("--am-arg", action="append", default=[])
     ap.add_argument("--out", default="/tmp/pppbridge", help="prefix for recordings and logs")
