@@ -33,7 +33,8 @@ ARGS = ap.parse_args()
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TOOL = os.path.join(ROOT, "build", "applemodem")
-OUT = "/tmp/staircase"
+from captures import tool_dir  # noqa: E402
+OUT = tool_dir("staircase")
 FS, DLE = 8000, 0x10
 P, R, SKIP = 1000, 24, 2            # period (samples, 8 Hz bins), periods per step, periods skipped per step
 NP = R - SKIP - 1                   # periods analysed (the last one is dropped too: next step leaks into it)

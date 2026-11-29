@@ -1,0 +1,487 @@
+/*
+ * librtline: the live call loop in C. The Apple USB Modem (applemodem.c, compiled in) and a SoftV90
+ * session run in one process with no pipe and no Python in the audio or data path:
+ *
+ *   USB thread   libusb events only: captured samples -> rx ring, playback ring -> iso OUT transfers
+ *   DSP thread   (after rt_attach) every captured chunk (~1 ms): sv_sess_run, gain, playback ring;
+ *                upstream bytes -> pppd's pty, pty -> downstream queue; status snapshot every 10 ms
+ *   LC thread    loop current (DAA register 12) every lc_poll_ms
+ *
+ * Before rt_attach (dial tone, DTMF) Python reads the rx ring (rt_read) and fills the playback ring
+ * (rt_write) itself, as it did through applemodem --pipe. After rt_attach Python only drains copies
+ * (rt_rec: rx/tx for the recording, rt_up / rt_down: the PPP bytes for its sniffers) and reads the
+ * snapshot (rt_snap); the session itself belongs to the DSP thread until rt_detach.
+ *
+ * Why: the Python loop worked in 10 ms blocks behind a 10 ms cushion and two 4 ms transfers each way
+ * (local audio loop 43 ms). Here the chunk is one 1 ms iso packet and the cushion only has to cover
+ * the DSP thread's worst chunk, not Python / pipe / GC stalls.
+ *
+ * Build: make rtline   (build/librtline.so, links build/libsoftv90.so through $ORIGIN)
+ */
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <errno.h>
+#include <pthread.h>
+#include <sched.h>
+#include <sys/time.h>
+
+static FILE *g_amlog;          /* applemodem's messages go to the call's -applemodem.log */
+#undef stderr
+#define stderr (g_amlog ? g_amlog : stderr)
+#define AM_NO_MAIN
+#include "applemodem.c"
+
+/* libsoftv90 (src/api/api.c) */
+void sv_sess_run(void *h, const double *rx, double *tx, int n);
+void sv_sess_info(void *h, long *out);
+void *sv_sess_p3(void *h);
+void sv_p3d_info(void *h, long *out, double *d);
+void *sv_sess_p4(void *h);
+void sv_p4d_info(void *h, long *out);
+int sv_p4d_cp(void *h, int which, int *p, uint8_t *masks);
+void sv_p4d_up_info(void *h, double *out);
+void sv_sess_v42_info(void *h, long *out);
+void sv_sess_txq(void *h, long *out);
+int sv_p4d_read(void *h, uint8_t *buf, int max);
+int sv_sess_write(void *h, const uint8_t *buf, int n);
+
+#define LD(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
+#define ST(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELEASE)
+
+/* ---- rings: single writer, single reader, free-running unsigned indices ---- */
+#define RX_RING (1 << 16)                    /* captured samples (8 s) */
+static int16_t g_rx[RX_RING]; static unsigned g_rx_w, g_rx_r; static unsigned long g_rx_over;
+#define REC_RING (1 << 20)                   /* recording copies, attached mode (131 s) */
+static int16_t g_rec_rx[REC_RING], g_rec_tx[REC_RING]; static unsigned g_rec_w, g_rec_r;
+#define BY_RING (1 << 20)                    /* PPP byte copies for Python's sniffers */
+static uint8_t g_up[BY_RING], g_dn[BY_RING]; static unsigned g_up_w, g_up_r, g_dn_w, g_dn_r;
+
+static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_cv_rx = PTHREAD_COND_INITIALIZER;   /* new captured samples */
+static pthread_cond_t g_cv_rec = PTHREAD_COND_INITIALIZER;  /* new recording copies */
+
+static pthread_t g_usb_th, g_dsp_th, g_lc_th;
+static struct libusb_transfer *g_tr[NXFER_MAX], *g_tp[NXFER_MAX], *g_tn;
+static int g_usb_on, g_dsp_on, g_lc_on, g_open;
+static volatile int g_dsp_quit, g_lc_quit;
+static int g_lc_ms;
+static volatile int g_lc_val = -1; static volatile long g_lc_seq;
+
+/* attached session */
+static void *g_sess; static double g_gain = 1.0;
+static int g_pty = -1, g_max_queue = 512;
+static uint8_t g_pend[4096]; static int g_pend_len, g_pend_off;
+static unsigned long g_pty_drop;
+static long g_trim_out;                      /* DSP output samples still to drop (level -> target) */
+
+/* stats */
+static double g_dsp_max_ms, g_dsp_sum_ms; static unsigned long g_dsp_chunks, g_dsp_over1, g_dsp_over4;
+static unsigned g_level_min = ~0u, g_level_max;
+
+/* ---- status snapshot (seqlock: the DSP thread never waits) ---- */
+typedef struct {
+    long info[7], p3[9]; double p3d[1];
+    long p4[19]; int cp_ok, cp[21]; uint8_t masks[12 * 128];
+    double up[17]; long v42[32], txq[2], n;
+} snap_t;
+static snap_t g_snap; static unsigned g_snap_seq; static long g_n, g_snap_n;
+
+static void set_prio(int prio)
+{
+    struct sched_param sp = { .sched_priority = prio };
+    if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp))
+        fprintf(stderr, "rtline: no SCHED_FIFO %d (%s), normal priority\n", prio, strerror(errno));
+}
+
+static void rec_hook(const int16_t *s, unsigned n)
+{
+    unsigned w = g_rx_w, r = LD(g_rx_r);
+    for (unsigned k = 0; k < n; k++) {
+        if (w - r >= RX_RING) { g_rx_over++; break; }
+        g_rx[w++ & (RX_RING - 1)] = s[k];
+    }
+    ST(g_rx_w, w);
+    pthread_mutex_lock(&g_mu); pthread_cond_broadcast(&g_cv_rx); pthread_mutex_unlock(&g_mu);
+}
+
+static void *usb_main(void *a)
+{
+    (void)a;
+    set_prio(60);
+    while (g_inflight > 0) {
+        struct timeval tv = { 0, 20000 };
+        libusb_handle_events_timeout_completed(NULL, &tv, NULL);
+    }
+    return NULL;
+}
+
+static void *lc_main(void *a)
+{
+    (void)a;
+    while (!g_lc_quit) {
+        int v = daa_read(12);
+        if (v >= 0) { g_lc_val = v & 0x1f; __atomic_add_fetch(&g_lc_seq, 1, __ATOMIC_RELEASE); fprintf(stderr, "lc %d fdt %d\n", v & 0x1f, (v >> 6) & 1); }
+        for (int t = 0; t < g_lc_ms && !g_lc_quit; t += 10) usleep(10000);
+    }
+    return NULL;
+}
+
+static void take_snapshot(void)
+{
+    snap_t *s = &g_snap;
+    ST(g_snap_seq, g_snap_seq + 1);                      /* odd: writing */
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    sv_sess_info(g_sess, s->info);
+    if (s->info[0] >= 3) sv_p3d_info(sv_sess_p3(g_sess), s->p3, s->p3d);
+    if (s->info[0] == 4) {
+        void *p4 = sv_sess_p4(g_sess);
+        sv_p4d_info(p4, s->p4);
+        s->cp_ok = sv_p4d_cp(p4, 1, s->cp, s->masks);
+        sv_p4d_up_info(p4, s->up);
+        sv_sess_v42_info(g_sess, s->v42);
+        sv_sess_txq(g_sess, s->txq);
+    } else {
+        s->cp_ok = 0; s->v42[0] = -1; s->txq[0] = s->txq[1] = 0;
+    }
+    s->n = g_n;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    ST(g_snap_seq, g_snap_seq + 1);
+}
+
+static void by_put(uint8_t *ring, unsigned *w, unsigned r, const uint8_t *b, int n)
+{
+    unsigned ww = *w;
+    for (int i = 0; i < n && ww - r < BY_RING; i++) ring[ww++ & (BY_RING - 1)] = b[i];
+    ST(*w, ww);
+}
+
+static void data_io(void)
+{
+    long info[7];
+    sv_sess_info(g_sess, info);
+    if (info[0] != 4) return;
+    void *p4 = sv_sess_p4(g_sess);
+    uint8_t b[2048];
+    int k;
+    while ((k = sv_p4d_read(p4, b, sizeof b)) > 0) {
+        by_put(g_up, &g_up_w, LD(g_up_r), b, k);
+        int fd = LD(g_pty);
+        if (fd >= 0) {
+            ssize_t w = write(fd, b, (size_t)k);
+            if (w < k) g_pty_drop += (unsigned long)(k - (w > 0 ? w : 0));
+        }
+    }
+    int fd = LD(g_pty);
+    if (fd < 0) return;
+    if (g_pend_len == 0) {
+        long q[2]; sv_sess_txq(g_sess, q);
+        long room = g_max_queue - q[0];
+        if (room <= 0) return;
+        ssize_t r = read(fd, g_pend, room < (long)sizeof g_pend ? (size_t)room : sizeof g_pend);
+        if (r <= 0) return;
+        g_pend_len = (int)r; g_pend_off = 0;
+    }
+    int w = sv_sess_write(g_sess, g_pend + g_pend_off, g_pend_len - g_pend_off);
+    if (w > 0) { by_put(g_dn, &g_dn_w, LD(g_dn_r), g_pend + g_pend_off, w); g_pend_off += w; }
+    if (g_pend_off >= g_pend_len) g_pend_len = g_pend_off = 0;
+}
+
+static void *dsp_main(void *a)
+{
+    (void)a;
+    set_prio(50);
+    enum { CH = 256 };
+    double rx[CH], tx[CH]; int16_t q[CH], r16[CH];
+    while (!g_dsp_quit) {
+        unsigned w = LD(g_rx_w), r = g_rx_r;
+        if (w == r) {
+            pthread_mutex_lock(&g_mu);
+            while (!g_dsp_quit && LD(g_rx_w) == g_rx_r) {
+                struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+                ts.tv_nsec += 50000000; if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
+                pthread_cond_timedwait(&g_cv_rx, &g_mu, &ts);
+            }
+            pthread_mutex_unlock(&g_mu);
+            continue;
+        }
+        int n = (int)(w - r); if (n > CH) n = CH;
+        for (int i = 0; i < n; i++) { r16[i] = g_rx[(r + i) & (RX_RING - 1)]; rx[i] = r16[i]; }
+        ST(g_rx_r, r + n);
+        double t0 = now_s();
+        sv_sess_run(g_sess, rx, tx, n);
+        for (int i = 0; i < n; i++) {
+            double v = tx[i] * g_gain;
+            q[i] = (int16_t)(v > 32767 ? 32767 : v < -32767 ? -32767 : lrint(v));
+        }
+        /* playback ring: one sample out per sample in, so the level (= our added latency) stays put */
+        unsigned pw = g_pr_w, pr = PR_R();
+        unsigned level = pw - pr;
+        if (g_pipe_armed) {
+            if (level < g_level_min) g_level_min = level;
+            if (level > g_level_max) g_level_max = level;
+        }
+        for (int i = 0; i < n; i++) {
+            if (g_trim_out > 0) { g_trim_out--; continue; }
+            if (pw - pr >= PIPE_RING) break;
+            g_pring[pw++ & (PIPE_RING - 1)] = q[i];
+        }
+        PR_SET_W(pw);
+        /* recording copies */
+        unsigned rw = g_rec_w, rr = LD(g_rec_r);
+        for (int i = 0; i < n && rw - rr < REC_RING; i++, rw++) {
+            g_rec_rx[rw & (REC_RING - 1)] = r16[i]; g_rec_tx[rw & (REC_RING - 1)] = q[i];
+        }
+        ST(g_rec_w, rw);
+        g_n += n;
+        data_io();
+        double ms = (now_s() - t0) * 1e3;
+        g_dsp_chunks++; g_dsp_sum_ms += ms;
+        if (ms > g_dsp_max_ms) g_dsp_max_ms = ms;
+        if (ms > 1.0) g_dsp_over1++;
+        if (ms > 4.0) g_dsp_over4++;
+        if (g_n - g_snap_n >= 80) { take_snapshot(); g_snap_n = g_n; }
+        pthread_mutex_lock(&g_mu); pthread_cond_broadcast(&g_cv_rec); pthread_mutex_unlock(&g_mu);
+    }
+    return NULL;
+}
+
+/* ================= API ================= */
+
+/* Open the modem, write DAA registers, go off-hook, start streaming and the USB / LC threads.
+ * reg26 < 0: leave register 26. lc_ms 0: no loop-current polling. target: playback samples queued
+ * ahead before the timeline locks. Returns 0 on success. */
+int rt_open(const char *logpath, int reg26, int lc_ms, int npkt, int nxfer, int target)
+{
+    if (g_open) return -1;
+    g_amlog = logpath && *logpath ? fopen(logpath, "w") : NULL;
+    if (g_amlog) setvbuf(g_amlog, NULL, _IOLBF, 0);
+    g_npkt = npkt < 1 ? 1 : npkt > 32 ? 32 : npkt;
+    g_nxfer = nxfer < 2 ? 2 : nxfer > NXFER_MAX ? NXFER_MAX : nxfer;
+    g_pipe_target = (unsigned)(target < 0 ? 0 : target);
+    g_pipe_slack = 80;                       /* pass mode: Python writes 10 ms blocks */
+    g_src = SRC_PIPE; g_pipe = 0; g_stop = 0; g_inflight = 0;
+    g_rec_hook = rec_hook;
+    int r = libusb_init(NULL);
+    if (r) { die_usb("libusb_init", r); return -2; }
+    g_h = libusb_open_device_with_vid_pid(NULL, VID, PID);
+    if (!g_h) { fprintf(stderr, "Apple USB Modem %04x:%04x not found or no permission\n", VID, PID); libusb_exit(NULL); return -3; }
+    libusb_set_auto_detach_kernel_driver(g_h, 1);
+    int want[] = { IF_CTRL, IF_VENDOR, IF_AC, IF_REC, IF_PLAY };
+    for (unsigned i = 0; i < sizeof want / sizeof *want; i++)
+        if ((r = libusb_claim_interface(g_h, want[i]))) {
+            fprintf(stderr, "claim if %d: %s\n", want[i], libusb_error_name(r));
+            for (unsigned j = 0; j < i; j++) libusb_release_interface(g_h, want[j]);
+            libusb_close(g_h); libusb_exit(NULL); return -4;
+        }
+    static uint8_t nbuf[64];
+    g_tn = libusb_alloc_transfer(0);
+    libusb_fill_interrupt_transfer(g_tn, g_h, EP_NOTIFY, nbuf, sizeof nbuf, cb_notify, NULL, 0);
+    if ((r = libusb_submit_transfer(g_tn)) == 0) { g_inflight++; g_notify_running = 1; }
+    int r11 = daa_read(11), r13 = daa_read(13);
+    fprintf(stderr, "daa: reg 11 = 0x%02x, reg 13 = 0x%02x\n", r11 & 0xff, r13 & 0xff);
+    if (reg26 >= 0) daa_write(26, (uint8_t)reg26);
+    if ((r = libusb_set_interface_alt_setting(g_h, IF_REC, 1)) || (r = libusb_set_interface_alt_setting(g_h, IF_PLAY, 1))) {
+        die_usb("alt setting", r); return -5;
+    }
+    set_rate(EP_REC, g_rate); set_rate(EP_PLAY, g_rate);
+    set_hook(HOOK_OFF);
+    pump(0.3); daa_line_status("daa: after off-hook: ");
+    for (int i = 0; i < g_nxfer; i++) {
+        struct libusb_transfer *t = g_tr[i] = libusb_alloc_transfer(g_npkt);
+        libusb_fill_iso_transfer(t, g_h, EP_REC, malloc(g_npkt * MAXPKT), g_npkt * MAXPKT, g_npkt, cb_rec, NULL, 1000);
+        libusb_set_iso_packet_lengths(t, MAXPKT);
+        if (libusb_submit_transfer(t) == 0) g_inflight++;
+    }
+    for (int i = 0; i < g_nxfer; i++) {
+        struct libusb_transfer *t = g_tp[i] = libusb_alloc_transfer(g_npkt);
+        libusb_fill_iso_transfer(t, g_h, EP_PLAY, malloc(g_npkt * MAXPKT), g_npkt * MAXPKT, g_npkt, cb_play, NULL, 1000);
+        fill_play(t);
+        if (libusb_submit_transfer(t) == 0) g_inflight++;
+    }
+    g_ev_thread = 1;
+    if (pthread_create(&g_usb_th, NULL, usb_main, NULL) == 0) g_usb_on = 1;
+    g_lc_ms = lc_ms;
+    if (lc_ms > 0 && pthread_create(&g_lc_th, NULL, lc_main, NULL) == 0) g_lc_on = 1;
+    g_open = 1;
+    fprintf(stderr, "rtline: streaming, %d x %d ms transfers, target %u samples\n", g_nxfer, g_npkt, g_pipe_target);
+    return 0;
+}
+
+/* before rt_attach: captured samples (blocks up to timeout_ms for n); returns n, 0 on timeout, -1 if
+ * the USB side stopped */
+int rt_read(int16_t *buf, int n, int timeout_ms)
+{
+    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+    long ns = ts.tv_nsec + (long)timeout_ms * 1000000L; ts.tv_sec += ns / 1000000000L; ts.tv_nsec = ns % 1000000000L;
+    pthread_mutex_lock(&g_mu);
+    while (LD(g_rx_w) - g_rx_r < (unsigned)n && g_inflight > 0)
+        if (pthread_cond_timedwait(&g_cv_rx, &g_mu, &ts) == ETIMEDOUT) break;
+    pthread_mutex_unlock(&g_mu);
+    unsigned r = g_rx_r;
+    if (LD(g_rx_w) - r < (unsigned)n) return g_inflight > 0 ? 0 : -1;
+    for (int i = 0; i < n; i++) buf[i] = g_rx[(r + i) & (RX_RING - 1)];
+    ST(g_rx_r, r + n);
+    return n;
+}
+
+/* before rt_attach: samples to play */
+int rt_write(const int16_t *buf, int n)
+{
+    unsigned w = g_pr_w, r = PR_R(); int k = 0;
+    for (; k < n && w - r < PIPE_RING; k++) g_pring[w++ & (PIPE_RING - 1)] = buf[k];
+    PR_SET_W(w);
+    return k;
+}
+
+/* hand the session to the DSP thread from the next captured sample on */
+int rt_attach(void *sess, double gain)
+{
+    if (g_dsp_on || !g_open) return -1;
+    g_sess = sess; g_gain = gain;
+    g_rec_w = g_rec_r = 0; g_n = g_snap_n = 0;
+    g_snap_seq = 0;
+    /* The playback latency is what is queued now plus the captured samples Python has not read yet
+     * (up to a 10 ms block): the DSP thread runs those at once and its output for them lands on top.
+     * (First live run: ring 16 + backlog 79 -> locked at 95 samples instead of 32.) Drop that much of
+     * the session's first output (silence before ANSam) so the latency starts at the target, and from
+     * now on trim any excess before arming with only a few samples of slack. */
+    unsigned level = g_pr_w - PR_R(), backlog = LD(g_rx_w) - g_rx_r;
+    g_trim_out = level + backlog > g_pipe_target ? (long)(level + backlog - g_pipe_target) : 0;
+    g_pipe_slack = 8 * (unsigned)g_npkt + 8;
+    g_pipe_armed = 0; g_pipe_clean = 0; g_pipe_debt = 0;   /* re-arm on the session's own stream */
+    g_level_min = ~0u; g_level_max = 0;
+    g_dsp_max_ms = g_dsp_sum_ms = 0; g_dsp_chunks = g_dsp_over1 = g_dsp_over4 = 0;
+    g_dsp_quit = 0;
+    take_snapshot();
+    if (pthread_create(&g_dsp_th, NULL, dsp_main, NULL)) return -2;
+    g_dsp_on = 1;
+    fprintf(stderr, "rtline: session attached (gain %.2f, ring %u + capture backlog %u, trimming %ld)\n", gain, level, backlog, g_trim_out);
+    return 0;
+}
+
+/* stop the DSP thread; the session is the caller's again */
+void rt_detach(void)
+{
+    if (!g_dsp_on) return;
+    g_dsp_quit = 1;
+    pthread_mutex_lock(&g_mu); pthread_cond_broadcast(&g_cv_rx); pthread_mutex_unlock(&g_mu);
+    pthread_join(g_dsp_th, NULL);
+    g_dsp_on = 0;
+    ST(g_pty, -1);
+    fprintf(stderr, "rtline: session detached after %ld samples\n", g_n);
+}
+
+/* attached: n samples of the recording (rx captured, tx played); blocks up to timeout_ms;
+ * returns n, 0 on timeout, -1 when the DSP thread / USB side stopped */
+int rt_rec(int16_t *rx, int16_t *tx, int n, int timeout_ms)
+{
+    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+    long ns = ts.tv_nsec + (long)timeout_ms * 1000000L; ts.tv_sec += ns / 1000000000L; ts.tv_nsec = ns % 1000000000L;
+    pthread_mutex_lock(&g_mu);
+    while (LD(g_rec_w) - g_rec_r < (unsigned)n && g_dsp_on && g_inflight > 0)
+        if (pthread_cond_timedwait(&g_cv_rec, &g_mu, &ts) == ETIMEDOUT) break;
+    pthread_mutex_unlock(&g_mu);
+    unsigned r = g_rec_r;
+    if (LD(g_rec_w) - r < (unsigned)n) return (g_dsp_on && g_inflight > 0) ? 0 : -1;
+    for (int i = 0; i < n; i++) { rx[i] = g_rec_rx[(r + i) & (REC_RING - 1)]; tx[i] = g_rec_tx[(r + i) & (REC_RING - 1)]; }
+    ST(g_rec_r, r + n);
+    return n;
+}
+
+static int by_get(uint8_t *ring, unsigned w_, unsigned *r, uint8_t *buf, int max)
+{
+    unsigned w = w_, rr = *r; int k = 0;
+    while (rr != w && k < max) buf[k++] = ring[rr++ & (BY_RING - 1)];
+    ST(*r, rr);
+    return k;
+}
+int rt_up(uint8_t *buf, int max) { return by_get(g_up, LD(g_up_w), &g_up_r, buf, max); }
+int rt_down(uint8_t *buf, int max) { return by_get(g_dn, LD(g_dn_w), &g_dn_r, buf, max); }
+
+/* the DSP thread exchanges data with this (non-blocking) pty from now on; fd < 0 = stop */
+void rt_set_pty(int fd, int max_queue)
+{
+    g_max_queue = max_queue;
+    if (fd >= 0) fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    ST(g_pty, fd);
+}
+
+/* latest status snapshot (any pointer may be NULL); returns cp_ok, or -1 if none yet */
+int rt_snap(long *info, long *p3, double *p3d, long *p4, int *cp, uint8_t *masks, double *up, long *v42, long *txq, long *n)
+{
+    static snap_t s;
+    for (int tries = 0; tries < 1000; tries++) {
+        unsigned a = LD(g_snap_seq);
+        if (a & 1) { sched_yield(); continue; }
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        memcpy(&s, &g_snap, sizeof s);
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        if (LD(g_snap_seq) == a) {
+            if (a == 0) return -1;
+            if (info) memcpy(info, s.info, sizeof s.info);
+            if (p3) memcpy(p3, s.p3, sizeof s.p3);
+            if (p3d) memcpy(p3d, s.p3d, sizeof s.p3d);
+            if (p4) memcpy(p4, s.p4, sizeof s.p4);
+            if (cp) memcpy(cp, s.cp, sizeof s.cp);
+            if (masks) memcpy(masks, s.masks, sizeof s.masks);
+            if (up) memcpy(up, s.up, sizeof s.up);
+            if (v42) memcpy(v42, s.v42, sizeof s.v42);
+            if (txq) memcpy(txq, s.txq, sizeof s.txq);
+            if (n) *n = s.n;
+            return s.cp_ok;
+        }
+    }
+    return -1;
+}
+
+void rt_lc(int *lc, long *seq) { *seq = __atomic_load_n(&g_lc_seq, __ATOMIC_ACQUIRE); *lc = g_lc_val; }
+
+/* [underrun samples, late samples dropped, trimmed, held, armed, ring level now, level min / max
+ *  while armed, DSP chunks, DSP worst ms x1000, DSP mean us, chunks > 1 ms, chunks > 4 ms,
+ *  rx overflow, pty bytes dropped, USB alive] */
+void rt_stats(long *o)
+{
+    o[0] = (long)g_pipe_underruns; o[1] = (long)g_pipe_dropped; o[2] = (long)g_pipe_trimmed; o[3] = (long)g_pipe_held;
+    o[4] = g_pipe_armed; o[5] = (long)(g_pr_w - PR_R());
+    o[6] = g_level_min == ~0u ? -1 : (long)g_level_min; o[7] = (long)g_level_max;
+    o[8] = (long)g_dsp_chunks; o[9] = (long)(g_dsp_max_ms * 1000); o[10] = g_dsp_chunks ? (long)(g_dsp_sum_ms * 1000 / g_dsp_chunks) : 0;
+    o[11] = (long)g_dsp_over1; o[12] = (long)g_dsp_over4; o[13] = (long)g_rx_over; o[14] = (long)g_pty_drop;
+    o[15] = g_inflight > 0 && !g_stop;
+}
+
+/* stop everything, go on-hook, release the modem */
+void rt_close(void)
+{
+    if (!g_open) return;
+    rt_detach();
+    if (g_lc_on) { g_lc_quit = 1; pthread_join(g_lc_th, NULL); g_lc_on = 0; }
+    g_stop = 1;                                   /* callbacks stop resubmitting */
+    for (int i = 0; i < g_nxfer; i++) {
+        if (g_tr[i]) libusb_cancel_transfer(g_tr[i]);
+        if (g_tp[i]) libusb_cancel_transfer(g_tp[i]);
+    }
+    if (g_tn) libusb_cancel_transfer(g_tn);
+    if (g_usb_on) {
+        for (double t1 = now_s(); g_inflight > 0 && now_s() - t1 < 2.0;) usleep(10000);
+        pthread_join(g_usb_th, NULL); g_usb_on = 0;
+    }
+    g_ev_thread = 0; g_notify_running = 0;
+    if (g_inflight == 0) {
+        for (int i = 0; i < g_nxfer; i++) {
+            if (g_tr[i]) { free(g_tr[i]->buffer); libusb_free_transfer(g_tr[i]); g_tr[i] = NULL; }
+            if (g_tp[i]) { free(g_tp[i]->buffer); libusb_free_transfer(g_tp[i]); g_tp[i] = NULL; }
+        }
+        if (g_tn) { libusb_free_transfer(g_tn); g_tn = NULL; }
+    }
+    set_hook(HOOK_ON);
+    libusb_set_interface_alt_setting(g_h, IF_REC, 0);
+    libusb_set_interface_alt_setting(g_h, IF_PLAY, 0);
+    fprintf(stderr, "pipe: %llu playback underrun samples, %llu late samples dropped\n",
+            (unsigned long long)g_pipe_underruns, (unsigned long long)g_pipe_dropped);
+    int want[] = { IF_CTRL, IF_VENDOR, IF_AC, IF_REC, IF_PLAY };
+    for (int i = 4; i >= 0; i--) libusb_release_interface(g_h, want[i]);
+    libusb_close(g_h); g_h = NULL;
+    libusb_exit(NULL);
+    if (g_amlog) { fclose(g_amlog); g_amlog = NULL; }
+    g_open = 0;
+}

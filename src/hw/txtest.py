@@ -17,7 +17,9 @@ ARGS = ap.parse_args()
 TTY = ARGS.tty
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TOOL = os.path.join(ROOT, "build", "applemodem")
-SIG, OUT = "/tmp/am-tx-signal.wav", "/tmp/lenovo-rx.wav"
+from captures import tool_dir  # noqa: E402
+_D = tool_dir("txtest")
+SIG, OUT = f"{_D}/am-tx-signal.wav", f"{_D}/lenovo-rx.wav"
 FS, DLE, ETX = 8000, 0x10, 0x03
 
 def make_signal():
@@ -65,7 +67,7 @@ def main():
     if b"CONNECT" not in p.cmd("AT+VRX", wait=b"CONNECT"):
         p.cmd("ATH0"); sys.exit("no CONNECT after AT+VRX")
 
-    am = subprocess.Popen([TOOL, "-t", str(dur + 1), "-p", SIG, "-o", "/tmp/am-tx-echo.wav"],
+    am = subprocess.Popen([TOOL, "-t", str(dur + 1), "-p", SIG, "-o", f"{_D}/am-tx-echo.wav"],
                           stderr=subprocess.PIPE, text=True)
     raw, esc, events = bytearray(), False, []
     end = time.time() + dur + 2.5

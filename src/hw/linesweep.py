@@ -4,7 +4,7 @@
 Runs v90call.py --caller lenovo once per setting and prints one table: the rate the Lenovo chose,
 its own line report (AT#UD / AT&V1: received level, noise estimate, line quality, EQM), the
 renegotiations, and the share of damaged bytes in the first data the Lenovo received.
-Logs and recordings go to /tmp/linesweep/<name>-*.  Run:  sudo python3 src/hw/linesweep.py
+Logs and recordings go to captures/<date>/<time>-linesweep/<name>-* (or $LINESWEEP_OUT).  Run:  sudo python3 src/hw/linesweep.py
 Register meanings (Si3056/18/19 data sheet rev 1.03, same register map as the Si3054):
   reg 26  DCV[7:6] TIP/RING voltage 3.1/3.2/3.35/3.5 V ("raising it improves signal headroom"),
           MINI[5:4] min loop current 10/12/14/16 mA, ILIM[1] current limit (our oscillation fix)
@@ -16,7 +16,7 @@ import argparse, os, re, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 V90CALL = os.path.join(ROOT, "src", "hw", "v90call.py")
-OUT = os.environ.get("LINESWEEP_OUT", "/tmp/linesweep")
+OUT = os.environ.get("LINESWEEP_OUT") or None    # default: a new folder captures/<date>/<time>-linesweep
 COMMON = ["--caller", "lenovo", "--max-pwr", "-0.5", "--gain", "1.5", "--data-secs", "15"]
 
 SETTINGS = {
@@ -141,6 +141,10 @@ def summarize(name, log):
 
 
 def main():
+    global OUT
+    if OUT is None:
+        from captures import run_dir
+        OUT = run_dir("linesweep")
     os.makedirs(OUT, exist_ok=True)
     names = ARGS.only or DEFAULT_RUN
     rows = []

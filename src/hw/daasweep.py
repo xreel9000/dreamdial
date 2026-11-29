@@ -17,8 +17,11 @@ ap.add_argument("--settle", type=float, default=1.0, help="seconds after each wr
 ap.add_argument("--measure", type=float, default=2.0, help="seconds measured per setting")
 ap.add_argument("--wait", type=float, default=300.0, help="max seconds overall")
 ap.add_argument("--groups", default="26,16,30", help="register groups to sweep, in order")
-ap.add_argument("--out", default="/tmp/daasweep")
+ap.add_argument("--out", default=None, help="default: a new folder captures/<date>/<time>-daasweep/call")
 ARGS = ap.parse_args()
+if ARGS.out is None:
+    from captures import run_prefix
+    ARGS.out = run_prefix("daasweep")
 
 FS, BLOCK, FIFO = 8000, 80, "/tmp/am-ctl"
 T0 = time.time()

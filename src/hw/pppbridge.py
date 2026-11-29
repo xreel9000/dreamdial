@@ -22,7 +22,8 @@ import argparse, os, shlex, signal, socket, subprocess, sys, termios, threading,
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from line import (FS, AppleLine, LenovoLine, LenovoModem, LineConfig, LineEngine, ReplayLine,  # noqa: E402
-                  dtmf_selftest, log)
+                  dtmf_selftest, log, start_call_log)
+from captures import run_prefix  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NETNS = "softv90-client"
@@ -118,22 +119,26 @@ class PtyBridge:
     # The peer is started once the Dreamcast is talking PPP (first good upstream frame), or after
     # start_timeout s of data mode, as DreamPi waits after CONNECT. (The first live calls failed for a
     # different reason: Python stalls underran the playback and shifted the echo; see applemodem --pipe.)
-    def _start(self, why):
+    def _start(self, why, eng):
         log(f"{why}; starting peer on {self.path}: {' '.join(self.peer_argv)}")
         self.proc = subprocess.Popen(self.peer_argv)
+        if eng.rt:                                         # live: the C DSP thread moves the bytes
+            eng.rt_set_pty(self.master, self.max_queue)
 
     # --- LineEngine callbacks
     def on_data_mode(self, eng):
         self.data_n = eng.n
         if self.start_timeout <= 0:
-            self._start("data mode")
+            self._start("data mode", eng)
 
     def on_upstream(self, eng, data):
         self.up.feed(data)
         if self.proc is None:
             if self.up.good:
-                self._start("first PPP frame from the Dreamcast")
+                self._start("first PPP frame from the Dreamcast", eng)
             return                                         # it repeats its Conf-Req; pppd catches the next
+        if eng.rt:
+            return                                         # already written to the pty by the DSP thread
         try:
             os.write(self.master, data)
         except BlockingIOError:
@@ -164,10 +169,13 @@ class PtyBridge:
                        f"up {v['bytes_in'] / max(1, v['coded_in']):.2f})" if v['comp_tx'] or v['comp_rx'] else ""))
         if self.proc is None:
             if self.data_n is not None and eng.n - self.data_n >= self.start_timeout * FS:
-                self._start(f"no PPP frame from the Dreamcast after {self.start_timeout:.0f} s")
+                self._start(f"no PPP frame from the Dreamcast after {self.start_timeout:.0f} s", eng)
             return
         if self.proc.poll() is not None:
             eng.stop(f"peer exited ({self.proc.returncode})")
+            return
+        if eng.rt:
+            self.down.feed(eng.rt_down)                    # what the DSP thread took from the pty
             return
         if len(self.pending) < 4096:
             try:
@@ -273,7 +281,7 @@ def ensure_speedtest(port=8000):
 
 
 def pppd_argv(a):
-    argv = ["pppd", "{tty}", "115200", "nodetach", "local", "logfd", "2",
+    argv = ["pppd", "{tty}", "115200", "nodetach", "local", "logfd", "2", "logfile", f"{a.out}-pppd.log",
             f"{a.local_ip}:{a.dc_ip}", "noproxyarp", "nodefaultroute", "noccp", "nopersist", "maxfail", "1",
             "lcp-echo-interval", "0", "noipv6"]
     for d in a.dns:
@@ -295,6 +303,8 @@ def main():
     ap.add_argument("--nat", action="store_true",
                     help="live: share this PC's internet with the Dreamcast (temporary NAT rules from "
                          "dreampi-linux, removed on exit); default DNS = DreamPi's servers")
+    ap.add_argument("--no-rt", dest="rt", action="store_false",
+                    help="live: old call loop (applemodem --pipe + Python 10 ms blocks) instead of librtline")
     ap.add_argument("--pppd-opt", action="append", default=[], help="extra pppd option (repeatable)")
     ap.add_argument("--no-debug", dest="debug", action="store_false", help="no pppd debug log")
     ap.add_argument("--max-queue", type=int, default=512,
@@ -315,7 +325,8 @@ def main():
                     help="do not let the client choose 3429 baud upstream")
     ap.add_argument("--no-dial-tone", action="store_true")
     ap.add_argument("--am-arg", action="append", default=[])
-    ap.add_argument("--out", default="/tmp/pppbridge", help="prefix for recordings and logs")
+    ap.add_argument("--out", default=None,
+                    help="prefix for recordings and logs (default: a new folder captures/<date>/<time>-pppbridge-<caller>/call)")
     ap.add_argument("--no-record", dest="record", action="store_false")
     ap.add_argument("--v42", action="store_true", help="V.42 error correction (falls back to async without an ODP)")
     ap.add_argument("--v42bis", action="store_true", help="V.42 + V.42bis compression (implies --v42)")
@@ -334,6 +345,12 @@ def main():
                     help="lenovo: run pppspeed.py once the link is up, then end the call")
     a = ap.parse_args()
     lenovo_mode = a.caller == "lenovo" and not a.replay
+    if a.out is None:
+        a.out = "/tmp/pppbridge-replay" if a.replay else \
+            run_prefix("pppbridge", ("lenovo" if lenovo_mode else "dreamcast") + ("" if a.rt else "-oldloop"))
+    if not a.replay:
+        start_call_log(a.out + ".log")
+        log(f"recording + logs: {os.path.dirname(os.path.abspath(a.out))}/")
     if a.caller == "lenovo" and a.gain is None:
         a.gain = 2.5                                   # the Lenovo's best (52 000) setting, see linesweep
     if a.gain is None:
@@ -348,7 +365,7 @@ def main():
             a.dns = list(DL.DEFAULT_DNS)
 
     cfg = LineConfig(trn1d=a.trn1d, trn2d=a.trn2d, v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
-                     dial_tone=not a.no_dial_tone, am_args=a.am_arg, out=a.out)
+                     dial_tone=not a.no_dial_tone, am_args=a.am_arg, out=a.out, rt=a.rt)
     peer = shlex.split(a.peer_cmd) if a.peer_cmd else pppd_argv(a)
     if peer[0] == "pppd" and os.geteuid() != 0:
         sys.exit("pppd needs root (/dev/ppp): run with sudo, or use --peer-cmd for a dry run")

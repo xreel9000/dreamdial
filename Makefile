@@ -19,10 +19,16 @@ build/applemodem: src/hw/applemodem.c
 	@mkdir -p build
 	$(CC) -O2 -g -Wall -Wextra -std=c11 $(shell pkg-config --cflags libusb-1.0) -o $@ $< $(shell pkg-config --libs libusb-1.0) -lm
 
+# Live call loop in C (USB + SoftV90 + pppd pty threads), loaded by src/hw/rtline.py; not part of `all`.
+rtline: build/librtline.so
+build/librtline.so: src/hw/rtline.c src/hw/applemodem.c build/libsoftv90.so
+	$(CC) -O2 -g -Wall -Wextra -std=c11 -fPIC -shared -Wno-unused-function -Wno-unused-variable $(shell pkg-config --cflags libusb-1.0) -o $@ $< \
+	  $(shell pkg-config --libs libusb-1.0) -Lbuild -lsoftv90 -Wl,-rpath,'$$ORIGIN' -lpthread -lm
+
 clean:
 	rm -rf build
 
 test: all
 	python3 -m pytest -q
 
-.PHONY: all clean test applemodem
+.PHONY: all clean test applemodem rtline

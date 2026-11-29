@@ -70,12 +70,18 @@ ap.add_argument("--am-arg", action="append", default=[],
                 help="extra applemodem argument, repeatable (e.g. --am-arg=--reg-write --am-arg=26=0x00)")
 ap.add_argument("--lenovo-at", action="append", default=[],
                 help="lenovo: extra AT command sent after the init string, repeatable (e.g. --lenovo-at AT+GCI=B5)")
-ap.add_argument("--out", default="/tmp/v90call", help="prefix for -rx.wav / -tx.wav / -applemodem.log")
+ap.add_argument("--out", default=None, help="prefix for -rx.wav / -tx.wav / -applemodem.log "
+                "(default: a new folder captures/<date>/<time>-v90call/call)")
 ap.add_argument("--selftest", action="store_true", help="test the DTMF detector on synthetic audio and exit")
 ARGS = ap.parse_args()
+from captures import run_prefix  # noqa: E402
+if ARGS.out is None:                   # (linesweep passes its own --out inside its run folder)
+    ARGS.out = run_prefix("v90call")
 
 from line import (BLOCK, FS, AppleModem, DreamcastAnswer, LineConfig, Port, decode_ud, log,  # noqa: E402
                   dtmf_selftest as selftest)                                  # (src/hw/line.py)
+from line import start_call_log  # noqa: E402
+start_call_log(ARGS.out + ".log")
 V8_STATES = {0: "silence", 1: "ANSam, waiting for CM", 2: "sending JM", 3: "final gap", 4: "done", 5: "failed"}
 V90_SERVER = menu(modn=items(1, 2), has_pcm=1, pcm_digital=1, has_access=1, acc_digital=1)
 

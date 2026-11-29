@@ -28,7 +28,9 @@
  *
  * Build: make applemodem      Run: sudo build/applemodem --help
  */
+#ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE
+#endif
 #include <libusb-1.0/libusb.h>
 #include <getopt.h>
 #include <math.h>
@@ -84,6 +86,12 @@ enum { SRC_SILENCE, SRC_DIALTONE, SRC_SINE, SRC_FILE, SRC_PIPE };
 static int g_pipe;
 #define PIPE_RING (1 << 16)
 static int16_t g_pring[PIPE_RING]; static unsigned g_pr_w, g_pr_r;
+/* The ring may be filled by another thread (librtline: the DSP thread): the writer publishes g_pr_w
+ * with a release store after the samples, the reader (USB callbacks) loads it with acquire. */
+#define PR_W() __atomic_load_n(&g_pr_w, __ATOMIC_ACQUIRE)
+#define PR_R() __atomic_load_n(&g_pr_r, __ATOMIC_ACQUIRE)
+#define PR_SET_W(v) __atomic_store_n(&g_pr_w, (v), __ATOMIC_RELEASE)
+#define PR_SET_R(v) __atomic_store_n(&g_pr_r, (v), __ATOMIC_RELEASE)
 static uint8_t g_pin_odd[1]; static int g_pin_has_odd;
 static uint64_t g_pipe_underruns, g_pipe_debt, g_pipe_dropped, g_pipe_ur_shown;
 static long g_pipe_clean;                 /* samples played since the last underrun */
@@ -94,6 +102,7 @@ static int g_pipe_armed;                  /* timeline keeping active: after 1 s 
  * USB transfers in flight): excess is dropped, a shortfall is built up by playing silence. Start-up
  * stalls used to leave their silence in the timeline for the whole call (up to +135 ms round trip). */
 static unsigned g_pipe_target = 320;
+static unsigned g_pipe_slack = 80;      /* before arming, trim only above target + slack (Python writes 10 ms blocks) */
 static int g_pipe_hold;                   /* this transfer: silence, ring not consumed (building up) */
 static uint64_t g_pipe_trimmed, g_pipe_held, g_pipe_tr_shown;
 static void pipe_fill(void)
@@ -105,11 +114,11 @@ static void pipe_fill(void)
         size_t i = 0;
         if (g_pin_has_odd) {
             int16_t v = (int16_t)(g_pin_odd[0] | buf[0] << 8); i = 1; g_pin_has_odd = 0;
-            if (g_pr_w - g_pr_r < PIPE_RING) g_pring[g_pr_w++ & (PIPE_RING - 1)] = v;
+            if (g_pr_w - PR_R() < PIPE_RING) { g_pring[g_pr_w & (PIPE_RING - 1)] = v; PR_SET_W(g_pr_w + 1); }
         }
         for (; i + 1 < (size_t)n; i += 2) {
             int16_t v = (int16_t)(buf[i] | buf[i + 1] << 8);
-            if (g_pr_w - g_pr_r < PIPE_RING) g_pring[g_pr_w++ & (PIPE_RING - 1)] = v;
+            if (g_pr_w - PR_R() < PIPE_RING) { g_pring[g_pr_w & (PIPE_RING - 1)] = v; PR_SET_W(g_pr_w + 1); }
         }
         if (i < (size_t)n) { g_pin_odd[0] = buf[i]; g_pin_has_odd = 1; }
     }
@@ -212,14 +221,15 @@ static int16_t next_sample(void)
         break;
     case SRC_PIPE:
         if (g_pipe_hold) { g_pipe_held++; return 0; }
-        while (g_pipe_debt && g_pr_r != g_pr_w) { g_pr_r++; g_pipe_debt--; g_pipe_dropped++; }
-        if (g_pr_r == g_pr_w) {
+        unsigned w = PR_W();
+        while (g_pipe_debt && g_pr_r != w) { PR_SET_R(g_pr_r + 1); g_pipe_debt--; g_pipe_dropped++; }
+        if (g_pr_r == w) {
             g_pipe_underruns++; g_pipe_clean = 0;
             if (g_pipe_armed && ++g_pipe_debt > PIPE_DEBT_MAX) { g_pipe_debt = 0; g_pipe_armed = 0; }
             return 0;
         }
         if (!g_pipe_debt && ++g_pipe_clean >= PIPE_ARM_AFTER) g_pipe_armed = 1;
-        return g_pring[g_pr_r++ & (PIPE_RING - 1)];
+        { int16_t v = g_pring[g_pr_r & (PIPE_RING - 1)]; PR_SET_R(g_pr_r + 1); return v; }
     case SRC_FILE: {
         int16_t s = g_play_buf[g_play_pos++];
         if (g_play_pos >= g_play_len) g_play_pos = 0;  /* loop */
@@ -233,6 +243,8 @@ static int16_t next_sample(void)
 
 /* ---------------- transfer callbacks ---------------- */
 static int g_inflight;
+static void (*g_rec_hook)(const int16_t *s, unsigned n);   /* librtline: captured samples */
+static int g_ev_thread;   /* librtline: a thread runs the libusb events; others only wait for flags */
 
 static void cb_rec(struct libusb_transfer *t)
 {
@@ -252,6 +264,7 @@ static void cb_rec(struct libusb_transfer *t)
             g_rec_samples += len / 2;
             if (g_wav) { fwrite(s, 1, len, g_wav); g_rec_bytes += len; }
             if (g_pipe && fwrite(s, 1, len, stdout) != len) g_stop = 1;
+            if (g_rec_hook) g_rec_hook(s, len / 2);
         }
     } else if (t->status != LIBUSB_TRANSFER_CANCELLED) {
         fprintf(stderr, "rec transfer status %d\n", t->status);
@@ -266,12 +279,12 @@ static void fill_play(struct libusb_transfer *t)
     int nominal = g_rate / 1000;  /* used before feedback is available */
     int frac_acc = 0;
     size_t off = 0;
-    if (g_pipe) {
-        pipe_fill(); fflush(stdout);
+    if (g_src == SRC_PIPE) {
+        if (g_pipe) { pipe_fill(); fflush(stdout); }
         g_pipe_hold = 0;
-        if (!g_pipe_armed && g_pipe_target > 0 && g_src == SRC_PIPE) {
-            unsigned level = g_pr_w - g_pr_r;
-            if (level > g_pipe_target + 80) { g_pr_r = g_pr_w - g_pipe_target; g_pipe_trimmed += level - g_pipe_target; }
+        if (!g_pipe_armed && g_pipe_target > 0) {
+            unsigned w = PR_W(), level = w - g_pr_r;
+            if (level > g_pipe_target + g_pipe_slack) { PR_SET_R(w - g_pipe_target); g_pipe_trimmed += level - g_pipe_target; }
             else if (level + (unsigned)g_npkt * 8 < g_pipe_target) g_pipe_hold = 1;   /* one transfer short */
         }
     }
@@ -371,6 +384,7 @@ static int g_notify_running;
 
 static void pump(double secs)
 {
+    if (g_ev_thread) { usleep((useconds_t)(secs * 1e6)); return; }
     for (double t0 = now_s(); now_s() - t0 < secs;) {
         struct timeval tv = { 0, 5000 };
         libusb_handle_events_timeout_completed(NULL, &tv, NULL);
@@ -386,7 +400,10 @@ static int daa_cmd(uint8_t a, uint8_t b, uint8_t c, const char *what)
 /* Wait for "response available" (a1 02), then fetch 2 bytes. */
 static int daa_response(uint8_t out[2])
 {
-    if (g_notify_running) {
+    if (g_ev_thread) {
+        for (double t0 = now_s(); !g_resp_ready && now_s() - t0 < 0.5;) usleep(500);
+        if (!g_resp_ready) fprintf(stderr, "daa: no a1 02 notification, reading anyway\n");
+    } else if (g_notify_running) {
         for (double t0 = now_s(); !g_resp_ready && now_s() - t0 < 0.5;) {
             struct timeval tv = { 0, 2000 };
             libusb_handle_events_timeout_completed(NULL, &tv, NULL);
@@ -503,6 +520,7 @@ static void probe(void)
 }
 
 /* ---------------- main ---------------- */
+#ifndef AM_NO_MAIN
 static void usage(const char *p)
 {
     fprintf(stderr,
@@ -789,3 +807,4 @@ out:
     free(g_play_buf);
     return rc;
 }
+#endif /* AM_NO_MAIN */

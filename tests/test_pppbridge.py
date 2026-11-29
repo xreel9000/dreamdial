@@ -13,8 +13,8 @@ from pppbridge import HdlcSniffer, PtyBridge, fcs16_ok  # noqa: E402
 
 class SlowStart(PtyBridge):
     """Wait for the peer to open the tty before data flows (the replay runs ~100x real time)."""
-    def _start(self, why):
-        super()._start(why)
+    def _start(self, why, eng):
+        super()._start(why, eng)
         time.sleep(0.5)
 
 

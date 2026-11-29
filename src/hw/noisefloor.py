@@ -23,7 +23,8 @@ ARGS = ap.parse_args()
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TOOL = os.path.join(ROOT, "build", "applemodem")
-OUT = "/tmp/noisefloor"
+from captures import tool_dir  # noqa: E402
+OUT = tool_dir("noisefloor")
 FS, DLE = 8000, 0x10
 QUIET = 4.0
 TONES = [(1004, 0.3), (2800, 0.3), (2800, 0.5), (2800, 0.7), (2800, 0.9), (400, 0.5)]

@@ -5,6 +5,9 @@ __pycache__/
 # separate upstream clone; re-create with: git clone https://github.com/Kazade/dreampi reference/dreampi && git -C reference/dreampi checkout e50cbbe
 reference/dreampi/
 
+# live runs (src/hw/captures.py): several MB per call; keepers go to recordings/
+captures/
+
 # Personal ITU-T reference copies
 /reference/specs/*.pdf
 /reference/specs/*.txt

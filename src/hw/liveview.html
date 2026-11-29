@@ -99,7 +99,8 @@ let S;
 function reset(cmd) {
   S = { cmd: cmd || "", t: 0, stage: null, sub: "", segs: [], snr: [], down: [], bad: [], probe: [], probeGain: [],
         projection: "", upRate: null, upBaud: null, downRate: null, connect: null, upSnr: null, upFrames: 0,
-        upChars: 0, pppOk: null, pppBad: null, dl: null, underrun: 0, underrunCall: null, loop: null, reneg: 0, lastWall: Date.now() };
+        upChars: 0, pppOk: null, pppBad: null, dl: null, underrun: 0, underrunCall: null, loop: null, reneg: 0,
+        ping: null, v42: null, lastWall: Date.now() };
   document.getElementById("log").textContent = "";
 }
 reset();
@@ -131,7 +132,17 @@ function parse(line) {
   }
   if (/phase 2 done -> phase 3/.test(msg)) setStage("p3", t);
   if (/phase 3 done -> phase 4/.test(msg)) setStage("p4", t);
-  if (/DATA MODE reached|upstream data receiver started/.test(msg)) { setStage("data", t); S.sub = ""; }
+  if (/DATA MODE|upstream data receiver started/.test(msg)) { setStage("data", t); S.sub = ""; }
+  // pppbridge: "SoftV90: DATA MODE, downstream 52000 bit/s, upstream 28800 bit/s (...)"
+  if ((r = /DATA MODE, downstream (\d+) bit\/s(?:, upstream (\d+) bit\/s)?/.exec(msg))) { S.downRate = +r[1]; if (r[2]) S.upRate = +r[2]; }
+  // pppbridge every 5 s: "upstream 28800 bit/s: SNR 39.5 dB, shell errors 0, 11926 chars (...), PPP frames ok 8 / bad 0; ..."
+  if ((r = /^upstream (\d+) bit\/s: SNR (-?[\d.]+) dB, shell errors (\d+), (\d+) chars.*?PPP frames ok (\d+) \/ bad (\d+)/.exec(msg))) {
+    S.upRate = +r[1]; S.upSnr = num(r[2]); S.snr.push([t, S.upSnr]); S.upFrames = +r[3]; S.upChars = +r[4];
+    S.pppOk = +r[5]; S.pppBad = +r[6]; S.bad.push([t, S.upFrames]);
+  }
+  if ((r = /^V\.42 data: .*frames ok (\d+) \/ bad (\d+), I sent \d+ \(\+(\d+) again\)/.exec(msg))) S.v42 = { ok: +r[1], bad: +r[2], retx: +r[3] };
+  if ((r = /\[pppspeed\] ping\s+56 B: avg ([\d.]+) ms/.exec(msg))) S.ping = num(r[1]);
+  if (/^call ended:/.test(msg) && S.stage) { setStage("end", t); S.sub = ""; if (S.underrunCall == null) S.underrunCall = S.underrun; }
   if (/hook: on-hook|final SoftV90 state/.test(msg) && S.stage) { setStage("end", t); S.sub = ""; if (S.underrunCall == null) S.underrunCall = S.underrun; }
 
   if ((r = /^SoftV90: phase 4 .*rx SNR (-?[\d.]+) dB/.exec(msg))) S.snr.push([t, num(r[1])]);
@@ -189,6 +200,8 @@ function tiles() {
   }
   T.push(["Upstream bad frames", fmt(S.upFrames), S.upChars ? `${fmt(S.upChars)} chars decoded` : ""]);
   if (S.pppOk != null && (S.pppOk || /pppbridge/.test(S.cmd))) T.push(["PPP frames", `${fmt(S.pppOk)} / ${fmt(S.pppBad)}`, "good / bad FCS"]);
+  if (S.v42) T.push(["V.42 frames", `${fmt(S.v42.ok)} / ${fmt(S.v42.bad)}`, `good / bad · ${fmt(S.v42.retx)} resent`]);
+  if (S.ping != null) T.push(["Ping", S.ping.toFixed(0) + " ms", "56 B round trip (pppspeed)"]);
   if (S.underrunCall == null) T.push(["Playback underrun", fmt(S.underrun), "samples"]);
   else T.push(["Playback underrun", fmt(S.underrunCall), `samples during the call · ${fmt(S.underrun - S.underrunCall)} at teardown`]);
   T.push(["Loop current", S.loop == null ? "–" : S.loop, "DAA reg 12"]);

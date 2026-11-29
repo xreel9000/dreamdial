@@ -56,9 +56,22 @@ def _live_write(line):
         LIVE_LOG = ""                         # give up for this run; the console log is unaffected
 
 
+_call_log = None
+
+
+def start_call_log(path):
+    """also write every log line to path (the run's console log next to its recording)"""
+    global _call_log
+    _call_log = open(path, "a", buffering=1)
+    _call_log.write(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} {' '.join(sys.argv)}\n")
+
+
 def log(msg):
     line = f"[{time.time() - T0:6.2f}s] {msg}"
     _live_write(line)
+    if _call_log:
+        try: _call_log.write(line + "\n")
+        except OSError: pass
     try:
         print(line, flush=True)
     except OSError:                       # terminal closed mid-call: keep running, keep the recording
@@ -89,6 +102,9 @@ class LineConfig:
     trn1d: int = 0
     trn2d: int = 0               # experiment: TRN2d symbols at start-up (0 = 4080, max 15996)
     am_args: list = field(default_factory=list)
+    # live calls: the call loop in C (build/librtline.so: USB + SoftV90 + pppd pty threads, ~1 ms chunks)
+    # instead of applemodem --pipe + this Python loop (10 ms blocks); see src/hw/rtline.py
+    rt: bool = True
     out: str = "/tmp/line"       # prefix for -rx.wav / -tx.wav / -applemodem.log
 
 
@@ -318,7 +334,9 @@ class SoftV90Link:
     def __init__(self, cfg):
         self.cfg = cfg
         mp = max(0, min(31, round((-0.5 - cfg.max_pwr) / 0.5)))
-        self.sess = Session(True, V90_SERVER, d0=dict(tx_pwr=3, max_pwr=mp, up3429=int(cfg.up3429)))
+        self.rt = None                                   # RtModem while its DSP thread owns the session
+        self._snap = None
+        self._sess = Session(True, V90_SERVER, d0=dict(tx_pwr=3, max_pwr=mp, up3429=int(cfg.up3429)))
         self.sess.set_up_max(cfg.up_max)
         self.sess.set_down_max(cfg.down_max)
         if cfg.trn1d:
@@ -334,14 +352,35 @@ class SoftV90Link:
         log(f"SoftV90 answering: V.90 server, INFO0d max power {-0.5 - 0.5 * mp:.1f} dBm0, gain {cfg.gain}"
             + (f", downstream cap {cfg.down_max}" if cfg.down_max else "") + (", V.42 + V.42bis" if cfg.v42bis else ", V.42 on" if cfg.v42 else ""))
 
+    @property
+    def sess(self):
+        """the session; while the C DSP thread runs it, a read-only snapshot view (rtline.SnapSession)"""
+        if self.rt is not None and self.rt.attached:
+            if self._snap is None:
+                from rtline import SnapSession
+                self._snap = SnapSession()
+            return self._snap
+        return self._sess
+
+    def attach_rt(self, rt):
+        """hand the session to librtline's DSP thread (it applies the gain and talks to the pty)"""
+        self.rt = rt
+        rt.attach(self._sess, self.cfg.gain)
+
     def process(self, rx, ref=None):
-        out = self.sess.process(rx) if ref is None else self.sess.process_ref(rx, ref)
+        out = self._sess.process(rx) if ref is None else self._sess.process_ref(rx, ref)
         self._check()
         return out * self.cfg.gain
+
+    STAGE_NAMES = {0: "V.8", 1: "phase 2 (probing / ranging)", 3: "phase 3 (training)", 4: "phase 4 (rates, then data)"}
 
     def _check(self):
         i = self.sess.info()
         st = i["stage"]
+        if st != getattr(self, "_stage", None):       # for the console and the live view (liveview.html)
+            self._stage = st
+            if st in (1, 3, 4):
+                log(f"SoftV90: phase {2 if st == 1 else st}: {self.STAGE_NAMES[st]}")
         if st == 2:
             self._end("V.8 failed / no common mode")
         elif st == 1 and i["status"] == 2:
@@ -370,6 +409,10 @@ class SoftV90Link:
 
     def read(self):
         """Upstream characters decoded since the last call (bytes; empty before data)."""
+        if self.rt is not None and self.rt.attached:
+            b = self.rt.up()                             # copies of what the DSP thread sent to the pty
+            self.up_bytes += len(b)
+            return b
         if self.sess.info()["stage"] != 4:
             return b""
         b = self.sess.p4().read()
@@ -378,6 +421,8 @@ class SoftV90Link:
 
     def write(self, data):
         """Queue downstream bytes; returns how many were accepted (0 before phase 4)."""
+        if self.rt is not None and self.rt.attached:
+            raise RuntimeError("librtline feeds the downstream from the pty itself (LineEngine.rt_set_pty)")
         n = self.sess.write(data) if data else 0
         self.down_bytes += n
         return n
@@ -387,12 +432,24 @@ class SoftV90Link:
 
 
 # ----------------------------------------------------------------------------- line sources
+def _modem(cfg):
+    """the Apple modem driver for a live line: librtline in-process (default) or applemodem --pipe"""
+    if not cfg.rt:
+        return AppleModem
+    from rtline import RtModem
+
+    def make(secs, **kw):                                # secs: the Python engine enforces the limits
+        return RtModem(secs, log=log, **kw)
+    return make
+
+
 class AppleLine:
     """Live: the Apple modem off-hook, waiting for the Dreamcast."""
     realtime = True
 
     def __init__(self, cfg, secs):
-        self.am = AppleModem(cfg.wait + secs + 5, lc_poll=True, reg26=cfg.reg26, extra=cfg.am_args, out=cfg.out)
+        self.am = _modem(cfg)(cfg.wait + secs + 5, lc_poll=True, reg26=cfg.reg26, extra=cfg.am_args, out=cfg.out)
+        self.rt = self.am if cfg.rt else None
         self.answer = DreamcastAnswer(self.am, cfg)
         self.answer.start()
 
@@ -602,7 +659,8 @@ class LenovoLine:
     realtime = True
 
     def __init__(self, cfg, secs, lenovo, answer_at=2.5):
-        self.am = AppleModem(secs + 5, lc_poll=False, reg26=cfg.reg26, extra=cfg.am_args, out=cfg.out)
+        self.am = _modem(cfg)(secs + 5, lc_poll=False, reg26=cfg.reg26, extra=cfg.am_args, out=cfg.out)
+        self.rt = self.am if cfg.rt else None
         self.answer = _TimedAnswer(answer_at)
         lenovo.dial()
 
@@ -646,6 +704,12 @@ class LineEngine:
         self.link, self.n, self.answer_n = None, 0, None
         self.record, self.rx_all, self.tx_all = record, [], []
         self._stop = None
+        self.rt = None                    # the line's RtModem once the C DSP thread runs the session
+        self.rt_down = b""                # live (rt): downstream bytes the DSP thread took from the pty this block
+
+    def rt_set_pty(self, fd, max_queue):
+        """live (rt): let the DSP thread exchange PPP bytes with this pty from now on"""
+        self.rt.set_pty(fd, max_queue)
 
     def stop(self, why):
         if self._stop is None:
@@ -655,19 +719,38 @@ class LineEngine:
         try:
             return self._run()
         finally:
+            if self.rt:
+                self.rt.detach()          # the session is ours again (end-of-call reports)
             self.line.close()
 
     def _run(self):
         ans, data_seen, end_at = self.line.answer, False, None
+        rt_line, last_report = getattr(self.line, "rt", None), 0
         while True:
-            got = self.line.read()
-            if got is None:
-                return self._stop or "line stream ended"
-            rx, ref = got
-            if self.link is None and ans.ready(self.n):
-                self.link, self.answer_n = SoftV90Link(self.cfg), self.n
-            tx = self.link.process(rx, ref) if self.link else ans.tx(rx, self.n)
-            self.line.write(tx)
+            if self.rt:                   # the DSP thread runs the call: follow its recording copy
+                got = self.rt.rec(BLOCK)
+                if got is None:
+                    return self._stop or "line stream ended"
+                rx, tx = got
+                self.rt_down = self.rt.down()
+                self.link.down_bytes += len(self.rt_down)
+                self.link._check()
+                if self.n - last_report >= FS:
+                    self.rt.report(); last_report = self.n
+            else:
+                got = self.line.read()
+                if got is None:
+                    return self._stop or "line stream ended"
+                rx, ref = got
+                if self.link is None and ans.ready(self.n):
+                    self.link, self.answer_n = SoftV90Link(self.cfg), self.n
+                    if rt_line:
+                        # hand over before processing: the DSP thread takes the session from the next
+                        # captured sample on; this block's tx is the last one Python plays
+                        self.link.attach_rt(rt_line)
+                        self.rt = rt_line
+                tx = ans.tx(rx, self.n) if self.link is None or self.rt else self.link.process(rx, ref)
+                self.line.write(tx)
             if self.record:
                 self.rx_all.append(rx); self.tx_all.append(tx)
             self.n += BLOCK
