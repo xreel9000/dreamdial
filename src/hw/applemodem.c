@@ -52,7 +52,7 @@
 #define EP_REC 0x82
 #define EP_PLAY 0x03
 #define MAXPKT 24          /* wMaxPacketSize of both iso endpoints */
-#define NPKT 8             /* iso packets (1 ms each) per transfer */
+static int g_npkt = 8;     /* iso packets (1 ms each) per transfer: --npkt */
 #define NXFER_MAX 8        /* transfers in flight per direction: --xfers (default 4, 8 ms each) */
 static int g_nxfer = 4;
 
@@ -272,7 +272,7 @@ static void fill_play(struct libusb_transfer *t)
         if (!g_pipe_armed && g_pipe_target > 0 && g_src == SRC_PIPE) {
             unsigned level = g_pr_w - g_pr_r;
             if (level > g_pipe_target + 80) { g_pr_r = g_pr_w - g_pipe_target; g_pipe_trimmed += level - g_pipe_target; }
-            else if (level + 64 < g_pipe_target) g_pipe_hold = 1;
+            else if (level + (unsigned)g_npkt * 8 < g_pipe_target) g_pipe_hold = 1;   /* one transfer short */
         }
     }
     for (int i = 0; i < t->num_iso_packets; i++) {
@@ -526,7 +526,8 @@ static void usage(const char *p)
 "  --dump-at SEC   read DAA registers 1..59 again SEC seconds into the run\n"
 "  --pipe          live audio: line -> stdout, stdin -> line (raw s16le mono)\n"
 "  --pipe-target N playback samples queued ahead before the timeline locks (default 320 = 40 ms)\n"
-"  --xfers N       USB iso transfers in flight per direction, 8 ms each (default 4, 2..8)\n"
+"  --xfers N       USB iso transfers in flight per direction (default 4, 2..8)\n"
+"  --npkt N        1 ms iso packets per transfer (default 8)\n"
 "  --ctl-fifo PATH read commands while running: \"w REG VAL\" / \"r REG\" (one per line)\n"
 "  --lc-poll SEC   while off-hook, print \"lc N fdt F\" (reg 12) to stderr every SEC\n"
 "  --no-stream     do control work only (with --hook/--ctrl), then wait -t SEC\n"
@@ -544,7 +545,7 @@ int main(int argc, char **argv)
         {"dialtone", 0, 0, 'D'}, {"sine", 1, 0, 'S'}, {"hook", 1, 0, 'H'},
         {"ctrl", 1, 0, 'C'}, {"probe", 0, 0, 'P'}, {"no-stream", 0, 0, 'N'},
         {"daa-dump", 0, 0, 'X'}, {"reg-read", 1, 0, 'R'}, {"reg-write", 1, 0, 'W'},
-        {"loopback", 0, 0, 'L'}, {"pipe", 0, 0, 'Q'}, {"dump-at", 1, 0, 'U'}, {"lc-poll", 1, 0, 'K'}, {"ctl-fifo", 1, 0, 'F'}, {"pipe-target", 1, 0, 'T'}, {"xfers", 1, 0, 'Y'}, {"help", 0, 0, 'h'}, {0}
+        {"loopback", 0, 0, 'L'}, {"pipe", 0, 0, 'Q'}, {"dump-at", 1, 0, 'U'}, {"lc-poll", 1, 0, 'K'}, {"ctl-fifo", 1, 0, 'F'}, {"pipe-target", 1, 0, 'T'}, {"xfers", 1, 0, 'Y'}, {"npkt", 1, 0, 'Z'}, {"help", 0, 0, 'h'}, {0}
     };
     int c;
     while ((c = getopt_long(argc, argv, "t:r:o:p:a:vh", lo, NULL)) != -1) {
@@ -576,6 +577,7 @@ int main(int argc, char **argv)
         case 'F': ctl_path = optarg; break;
         case 'Q': g_pipe = 1; g_src = SRC_PIPE; break;
         case 'T': g_pipe_target = (unsigned)atoi(optarg); break;
+        case 'Z': g_npkt = atoi(optarg); if (g_npkt < 1) g_npkt = 1; if (g_npkt > 32) g_npkt = 32; break;
         case 'Y': g_nxfer = atoi(optarg); if (g_nxfer < 2) g_nxfer = 2; if (g_nxfer > NXFER_MAX) g_nxfer = NXFER_MAX; break;
         default: usage(argv[0]); return c == 'h' ? 0 : 2;
         }
@@ -667,17 +669,17 @@ int main(int argc, char **argv)
             wav_header(g_wav, g_rate, 0);
         }
         for (int i = 0; i < g_nxfer; i++) {
-            tr[i] = libusb_alloc_transfer(NPKT);
-            libusb_fill_iso_transfer(tr[i], g_h, EP_REC, malloc(NPKT * MAXPKT),
-                                     NPKT * MAXPKT, NPKT, cb_rec, NULL, 1000);
+            tr[i] = libusb_alloc_transfer(g_npkt);
+            libusb_fill_iso_transfer(tr[i], g_h, EP_REC, malloc(g_npkt * MAXPKT),
+                                     g_npkt * MAXPKT, g_npkt, cb_rec, NULL, 1000);
             libusb_set_iso_packet_lengths(tr[i], MAXPKT);
             if ((r = libusb_submit_transfer(tr[i]))) { die_usb("submit rec", r); g_stop = 1; break; }
             g_inflight++;
         }
         for (int i = 0; i < g_nxfer && !g_stop; i++) {
-            tp[i] = libusb_alloc_transfer(NPKT);
-            libusb_fill_iso_transfer(tp[i], g_h, EP_PLAY, malloc(NPKT * MAXPKT),
-                                     NPKT * MAXPKT, NPKT, cb_play, NULL, 1000);
+            tp[i] = libusb_alloc_transfer(g_npkt);
+            libusb_fill_iso_transfer(tp[i], g_h, EP_PLAY, malloc(g_npkt * MAXPKT),
+                                     g_npkt * MAXPKT, g_npkt, cb_play, NULL, 1000);
             fill_play(tp[i]);
             if ((r = libusb_submit_transfer(tp[i]))) { die_usb("submit play", r); g_stop = 1; break; }
             g_inflight++;

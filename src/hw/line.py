@@ -171,13 +171,16 @@ def dtmf_selftest():
 class AppleModem:
     """build/applemodem --pipe: off-hook on start, 80-sample s16 blocks both ways, on-hook on close."""
     # playback queued ahead of the USB transfers, and transfers in flight (8 ms each). 2026-11-29 Lenovo
-    # runs: 40 ms + 4 -> local loop 101 ms, ping 206 ms; 20 ms + 2 -> 63 ms, ping 172 ms, still 0 underruns
-    # (the timeline is locked, so a stall would cost a glitch / V.42 retransmission, not a slip)
-    CUSHION = 2 * BLOCK
+    # runs: 40 ms + 4 x 8 ms -> local loop 101 ms, ping 206 ms; 20 ms + 2 x 8 ms -> 63 ms, 172 ms;
+    # 10 ms + 2 x 4 ms -> 43 ms, 156 ms (one underrun from the 15 ms PP alignment at the start of phase 3,
+    # now 6.6 ms). The timeline is locked, so a stall costs a glitch / V.42 retransmission, not a slip.
+    CUSHION = BLOCK
     XFERS = 2
+    NPKT = 4
 
     def __init__(self, secs, lc_poll=True, reg26="0xC2", extra=(), out="/tmp/line"):
-        cmd = [os.path.join(ROOT, "build", "applemodem"), "--pipe", "--pipe-target", str(self.CUSHION), "--xfers", str(self.XFERS), "-t", str(secs)]
+        cmd = [os.path.join(ROOT, "build", "applemodem"), "--pipe", "--pipe-target", str(self.CUSHION), "--xfers", str(self.XFERS),
+               "--npkt", str(self.NPKT), "-t", str(secs)]
         if lc_poll:
             cmd += ["--lc-poll", "0.2"]
         if reg26:

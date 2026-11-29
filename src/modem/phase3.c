@@ -1,4 +1,5 @@
 #include "modem/phase3.h"
+#include <stdio.h>
 #include "modem/info.h"
 #include <math.h>
 #include <string.h>
@@ -154,25 +155,43 @@ static void push_bit(p3rx *r, int b)
     r->ncand = k;
 }
 
-static void align_pp(p3rx *r, long st0)
+/* LS-train the equaliser on PP at offset st (T/2 steps); returns the training SNR */
+static double pp_try(const p3rx *r, long st, qam_eq *e)
 {
     static cplx X[288][P3_EQ_TAPS];
     const cplx *Xp[288];
     cplx d[288];
-    double best = -1e9;
-    qam_eq beq = r->eq;
-    for (long st = st0 - 12; st <= st0 + 12; st++) {
-        int K = 0;
-        for (int m = 4; m < 284; m++, K++) {
-            vec(r, st, m, X[K]);
-            Xp[K] = X[K];
-            d[K] = pp_sym(m);
-        }
-        qam_eq e;
-        qam_eq_init(&e, P3_EQ_TAPS, r->eq.mu);
-        double snr = qam_eq_train_ls(&e, Xp, d, K);
-        if (snr > best) { best = snr; beq = e; r->st = st; }
+    int K = 0;
+    for (int m = 4; m < 284; m++, K++) {
+        vec(r, st, m, X[K]);
+        Xp[K] = X[K];
+        d[K] = pp_sym(m);
     }
+    qam_eq_init(e, P3_EQ_TAPS, r->eq.mu);
+    return qam_eq_train_ls(e, Xp, d, K);
+}
+
+/* PP alignment: the offset within st0 +- 12 (T/2) where the LS-trained equaliser fits PP best. The SNR
+ * is smooth in the offset (fractionally spaced equaliser), so: every 3rd offset, then the neighbours of
+ * the best. 11 LS solves instead of 25: the exhaustive search took ~15 ms in one 10 ms block at the
+ * start of phase 3, more than a 10 ms playback cushion survives. */
+static void align_pp(p3rx *r, long st0)
+{
+    double best = -1e9, snr;
+    qam_eq beq = r->eq, e;
+    long bst = st0;
+    for (long st = st0 - 12; st <= st0 + 12; st += 3)
+        if ((snr = pp_try(r, st, &e)) > best) { best = snr; beq = e; bst = st; }
+    long c = bst;
+    for (long st = c - 1; st <= c + 1; st += 2)
+        if (st >= st0 - 12 && st <= st0 + 12 && (snr = pp_try(r, st, &e)) > best) { best = snr; beq = e; bst = st; }
+#ifdef ALIGN_PP_CHECK
+    double xb = -1e9; long xst = st0;
+    for (long st = st0 - 12; st <= st0 + 12; st++) if ((snr = pp_try(r, st, &e)) > xb) { xb = snr; xst = st; }
+    fprintf(stderr, "align_pp: coarse/fine st %+ld (%.2f dB) exhaustive st %+ld (%.2f dB)%s\n",
+            bst - st0, best, xst - st0, xb, bst == xst ? "" : "  DIFFERENT");
+#endif
+    r->st = bst;
     r->eq = beq;
     r->pp_snr = best;
     double pw = 0;
