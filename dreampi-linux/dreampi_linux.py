@@ -430,7 +430,7 @@ class SoftV90Call:
     the DSP code stays separate from DreamPi's networking; DreamPi's NAT, DNS proxy, Dreamcast
     Now, packet fixes and VMU page keep running around it."""
 
-    def __init__(self, local_ip, dc_ip, dns, verbose, use_pap, dial_tone=True):
+    def __init__(self, local_ip, dc_ip, dns, verbose, use_pap, dial_tone=True, listen=None):
         peer = ["pppd", "{tty}", str(SERIAL_SPEED), "nodetach", "local", "logfd", "2", "unit", "77",
                 "%s:%s" % (local_ip, dc_ip), "noproxyarp", "nodefaultroute", "noccp", "nopersist",
                 "maxfail", "1", "lcp-echo-interval", "0", "noipv6"]
@@ -445,6 +445,8 @@ class SoftV90Call:
                      "--peer-cmd", " ".join(shlex_quote(x) for x in peer)]
         if not dial_tone:
             self.argv.append("--no-dial-tone")
+        if listen:
+            self.argv += ["--listen", listen]
         self.proc = None
         self.connected = False
 
@@ -1557,7 +1559,8 @@ def run_softv90(opts, net, local_ip, dc_ip, dcnow, upnp, threads):
         dcnow.go_offline()
 
     while True:
-        call = SoftV90Call(local_ip, dc_ip, dns, opts.verbose, opts.pap, dial_tone=not opts.no_dial_tone)
+        call = SoftV90Call(local_ip, dc_ip, dns, opts.verbose, opts.pap, dial_tone=not opts.no_dial_tone,
+                           listen=opts.listen)
         t0 = time.monotonic()
         code = call.run(connected, disconnected)
         if call.connected:
@@ -1577,6 +1580,9 @@ def main():
                     help="at = voice modem with AT commands; softv90 = Apple USB Modem + our own V.90 "
                          "software modem (up to 48k on the Dreamcast); auto = softv90 if the Apple "
                          "modem is plugged in, else at")
+    ap.add_argument("--listen", metavar="FIFO",
+                    help="softv90: write the call's dial tone + handshake audio (8 kHz mono s16le) to this "
+                         "FIFO, like an old modem speaker (the GUI plays it)")
     ap.add_argument("--device", help="modem device (default: auto-detect ttyACM*/ttyUSB*)")
     ap.add_argument("--no-dial-tone", action="store_true",
                     help="send silence instead of a dial tone (Dreamcast set to blind dial)")

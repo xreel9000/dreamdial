@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from line import (FS, AppleLine, LenovoLine, LenovoModem, LineConfig, LineEngine, ReplayLine,  # noqa: E402
                   dtmf_selftest, log, start_call_log)
 from captures import run_prefix  # noqa: E402
+import numpy as np  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NETNS = "softv90-client"
@@ -227,6 +228,48 @@ class PtyBridge:
             except OSError: pass
 
 
+class HandshakeSpeaker:
+    """Like an old modem's speaker (ATM1): the line - our dial tone, the Dreamcast's DTMF and the
+    whole V.8/V.90 handshake - is written as 8 kHz mono s16le to a FIFO until data mode, then it
+    goes quiet. Whoever reads the FIFO plays it (dreampi_gui.py runs a player as the desktop user).
+    Never blocks the call: no reader -> retry every second; full pipe -> the block is dropped."""
+    def __init__(self, path, mute_after=0.5):
+        self.path, self.fd, self.retry, self.done = path, None, 0, False
+        self.mute_after, self.data_n = mute_after, None
+
+    def feed(self, eng, rx, tx):
+        if self.done:
+            return
+        if eng.link and eng.link.data:
+            if self.data_n is None:
+                self.data_n = eng.n
+            elif eng.n - self.data_n > self.mute_after * FS:
+                self.close(); self.done = True; return
+        if self.fd is None:
+            if eng.n < self.retry:
+                return
+            self.retry = eng.n + FS
+            try:
+                self.fd = os.open(self.path, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError:
+                return
+        # both sides, like a speaker on the line (rx already carries some of our own echo)
+        mix = np.asarray(rx, np.float32) + 0.5 * np.asarray(tx, np.float32)
+        out = np.clip(0.8 * mix, -32767, 32767).astype("<i2").tobytes()
+        try:
+            os.write(self.fd, out)
+        except BlockingIOError:
+            pass
+        except OSError:
+            self.close()
+
+    def close(self):
+        if self.fd is not None:
+            try: os.close(self.fd)
+            except OSError: pass
+            self.fd = None
+
+
 class LenovoClient:
     """The Lenovo as the Dreamcast stand-in: after its CONNECT, a client pppd runs on its tty inside
     network namespace NETNS (else the kernel would route 192.168.1.98 <-> .99 locally, not over the
@@ -354,6 +397,9 @@ def main():
     ap.add_argument("--out", default=None,
                     help="prefix for recordings and logs (default: a new folder captures/<date>/<time>-pppbridge-<caller>/call)")
     ap.add_argument("--no-record", dest="record", action="store_false")
+    ap.add_argument("--listen", metavar="FIFO",
+                    help="write the line audio (dial tone, DTMF, handshake) as 8 kHz mono s16le to "
+                         "this FIFO until data mode, like an old modem speaker")
     ap.add_argument("--no-v42bis", dest="v42bis", action="store_false",
                     help="V.42 without V.42bis compression (default: V.42 + V.42bis, async fallback without an ODP)")
     ap.add_argument("--no-v42", dest="v42", action="store_false", help="plain async only: no V.42, no V.42bis")
@@ -436,6 +482,9 @@ def main():
     eng = LineEngine(line, cfg, a.secs, on_data_mode=br.on_data_mode, on_upstream=br.on_upstream,
                      on_block=on_block, record=a.record and not a.replay)
     eng_ref[0] = eng
+    speaker = HandshakeSpeaker(a.listen) if a.listen else None
+    if speaker:
+        eng.on_audio = speaker.feed
     signal.signal(signal.SIGINT, lambda *_: eng.stop("interrupted"))
     signal.signal(signal.SIGTERM, lambda *_: eng.stop("terminated"))
     signal.signal(signal.SIGHUP, lambda *_: eng.stop("terminal closed"))
@@ -447,6 +496,8 @@ def main():
             log(f"NAT up for {a.dc_ip}, DNS {' '.join(a.dns)}")
         why = eng.run()
     finally:
+        if speaker:
+            speaker.close()
         if client:
             client.close()                # client pppd, Lenovo hang-up + its AT#UD report, namespace
         br.close()

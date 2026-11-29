@@ -381,6 +381,8 @@ class SoftV90Link:
             self._stage = st
             if st in (1, 3, 4):
                 log(f"SoftV90: phase {2 if st == 1 else st}: {self.STAGE_NAMES[st]}")
+            if st == 4:
+                self._log_dil()
         if st == 2:
             self._end("V.8 failed / no common mode")
         elif st == 1 and i["status"] == 2:
@@ -405,6 +407,18 @@ class SoftV90Link:
                     cs = " ".join(f"{len(u)}pt U{u[0]}..{u[-1]}" if u else "0pt" for u in c["consts"])
                     log(f"SoftV90: client CP: drn {c['drn']}, {c['nconst']} constellation(s): {cs}, "
                         f"cidx {c['cidx']}, rates 0x{c['rates']:x}, codec {'A-law' if c['alaw'] else 'u-law'}")
+
+    def _log_dil(self):
+        """The client's Ja / DIL request (what it asked us to send in phase 3). Replays only for now: in a
+        live rt call the session belongs to the DSP thread and the snapshot has no DIL."""
+        rx = getattr(self.sess.p3(), "rx", None)
+        if rx is None:
+            return
+        d = rx.dil()
+        u = d["ucode"]
+        log(f"SoftV90: client DIL request: N={d['n']} LSP={d['lsp']} LTP={d['ltp']} H={d['h']} REF={d['ref']}")
+        log(f"SoftV90: client DIL Ucodes ({len(u)}): {u}")
+        log(f"SoftV90: client DIL SP={d['sp']} TP={d['tp']}")
 
     def _end(self, why):
         if not self.ended:
@@ -710,6 +724,7 @@ class LineEngine:
         self._stop = None
         self.rt = None                    # the line's RtModem once the C DSP thread runs the session
         self.rt_down = b""                # live (rt): downstream bytes the DSP thread took from the pty this block
+        self.on_audio = None              # on_audio(engine, rx, tx) every block (e.g. the handshake speaker)
 
     def rt_set_pty(self, fd, max_queue):
         """live (rt): let the DSP thread exchange PPP bytes with this pty from now on"""
@@ -757,6 +772,8 @@ class LineEngine:
                 self.line.write(tx)
             if self.record:
                 self.rx_all.append(rx); self.tx_all.append(tx)
+            if self.on_audio:
+                self.on_audio(self, rx, tx)
             self.n += BLOCK
             ans.poll(self.n)
             if ans.hung_up():

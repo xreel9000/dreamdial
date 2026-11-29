@@ -39,6 +39,9 @@ BACKEND = os.path.join(HERE, "dreampi_linux.py")
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
                           "dreampi-linux")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "settings.json")
+# SoftV90 handshake audio: the root backend writes it here, we play it as the desktop user
+HANDSHAKE_FIFO = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp",
+                              "dreampi-linux-%d-handshake.fifo" % os.getuid())
 
 DCNOW_SITE = "http://dreamcast.online"   # the configure pages only work over http
 DCNOW_LIST = "https://dreamcast.online/now/"
@@ -61,7 +64,7 @@ DEFAULTS = {
     "dcnow": True, "fixes": True, "redirects": True, "port_forwarding": False,
     "pap": False, "verbose": False, "recorded_tone": False, "theme": "console",
     "discord": False, "discord_app_id": "", "vmu": True,
-    "device": "", "username": "", "email": "", "modem": "auto",
+    "device": "", "username": "", "email": "", "modem": "auto", "handshake_sound": True,
 }
 
 
@@ -301,6 +304,69 @@ class DiscordPresence:
 # Backend process control + state shared with the UI
 # --------------------------------------------------------------------------- #
 
+def audio_player_cmd():
+    """A raw 8 kHz mono s16le player for this desktop, low latency."""
+    if shutil.which("paplay"):
+        return ["paplay", "--raw", "--format=s16le", "--rate=8000", "--channels=1",
+                "--latency-msec=60", "--client-name=DreamPi", "--stream-name=Modem handshake"]
+    if shutil.which("pw-cat"):
+        return ["pw-cat", "--playback", "--format", "s16", "--rate", "8000", "--channels", "1",
+                "--latency", "60ms", "-"]
+    if shutil.which("aplay"):
+        return ["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", "8000", "-c", "1"]
+    return None
+
+
+class HandshakeSpeaker(threading.Thread):
+    """Plays what the backend writes to HANDSHAKE_FIFO: one stream per call (dial tone, DTMF,
+    handshake), ending when the backend closes the FIFO at data mode."""
+    def __init__(self, enabled):
+        super().__init__(daemon=True)
+        self.enabled = enabled            # callable: read the setting at each call
+        self.cmd = audio_player_cmd()
+
+    def ready(self):
+        if self.cmd is None:
+            return False
+        try:
+            if not os.path.exists(HANDSHAKE_FIFO):
+                os.mkfifo(HANDSHAKE_FIFO, 0o600)
+            return True
+        except OSError:
+            return False
+
+    def run(self):
+        while True:
+            try:
+                f = open(HANDSHAKE_FIFO, "rb", buffering=0)     # blocks until a call starts writing
+            except OSError:
+                time.sleep(5); continue
+            player = None
+            with f:
+                while True:
+                    chunk = f.read(1600)
+                    if not chunk:
+                        break                                    # data mode (or the call ended)
+                    if player is None and self.enabled():
+                        try:
+                            player = subprocess.Popen(self.cmd, stdin=subprocess.PIPE,
+                                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        except OSError:
+                            self.cmd = None
+                            break
+                    if player:
+                        try:
+                            player.stdin.write(chunk)
+                        except OSError:
+                            player = None
+            if player:
+                try:
+                    player.stdin.close()
+                    player.wait(5)
+                except (OSError, subprocess.TimeoutExpired):
+                    player.kill()
+
+
 class Controller:
     def __init__(self):
         self.lock = threading.Lock()
@@ -323,6 +389,9 @@ class Controller:
             self.learned = {}
         self.discord = DiscordPresence()
         self.game_cover = ""
+        self.speaker = HandshakeSpeaker(lambda: self.settings.get("handshake_sound"))
+        if self.speaker.ready():
+            self.speaker.start()
         threading.Thread(target=self._dcnow_watch, daemon=True).start()
 
     def me_names(self):
@@ -472,6 +541,8 @@ class Controller:
             args += ["--dial-tone", "recording"]
         if s["modem"] in ("at", "softv90"):
             args += ["--modem", s["modem"]]
+        if s["handshake_sound"] and self.speaker.is_alive():
+            args += ["--listen", HANDSHAKE_FIFO]
         if s["device"]:
             args += ["--device", s["device"]]
         if s["vmu"]:
@@ -1128,6 +1199,7 @@ const TOGGLES=[
   ["port_forwarding","Port forwarding","For peer-to-peer games. Uses UPnP on your router if available."],
   ["pap","Ask for a login (PAP)","Try this if a game fails while logging in."],
   ["recorded_tone","DreamPi's recorded dial tone","Play DreamPi's recording instead of the standard 350 + 440 Hz tone."],
+  ["handshake_sound","Hear the handshake","Play the dial tone and modem handshake through your speakers, like an old modem (Apple USB Modem / SoftV90)."],
   ["discord","Show on Discord","Show what you're playing as your Discord status while connected."],
   ["vmu","VMU saves page","Back up and restore saves from the Dreamcast's web browser at vmu.local while connected."],
   ["verbose","Verbose log","Show every modem command and pppd's debug output here."]
