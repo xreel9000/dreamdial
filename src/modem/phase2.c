@@ -147,6 +147,9 @@ static void build_info1c(phase2 *p)
     memset(&v, 0, sizeof v);
     info0_unpack(&peer, p->peer_bits);
     probe_fill_info1(&p->probe, &peer, &v);
+    for (int i = 0; i < 6; i++)
+        if (p->info1_cap[i] > 0 && v.r[i].max_rate > p->info1_cap[i]) v.r[i].max_rate = p->info1_cap[i];
+    if (p->info1_pwr_red > 0) v.min_pwr_red = p->info1_pwr_red > 7 ? 7 : p->info1_pwr_red;
     p->info1_n = info1c_pack(&v, p->info1_bits);
 }
 

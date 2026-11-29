@@ -37,6 +37,14 @@ ap.add_argument("--rd-ucode", type=int, default=0,
                 help="experiment: Ucode for Rd/Rt during rate renegotiation (0 = largest code, per V.90 8.6.4)")
 ap.add_argument("--cidx-rev", action="store_true",
                 help="experiment: apply the CP per-interval constellation indices in reverse interval order")
+ap.add_argument("--no-up3429", dest="up3429", action="store_false", default=True,
+                help="INFO0d: do not let the client choose 3429 baud upstream (needed for 33 600)")
+ap.add_argument("--info1-pwr-red", type=int, default=0, metavar="DB",
+                help="experiment: INFO1d minimum power reduction for the client's transmitter (0-7 dB); "
+                     "tests whether its own echo limits the downstream")
+ap.add_argument("--info1-cap", action="append", default=[], metavar="SR:DRN",
+                help="experiment: cap the INFO1d projected rate of symbol rate SR (0-5 = 2400 2743 2800 3000 "
+                     "3200 3429) at DRN x 2400, e.g. 4:12 makes 3200 baud look worse than 3429")
 ap.add_argument("--up-max", type=int, default=14,
                 help="manual upstream ceiling in MP, units of 2400 bit/s (the line probe caps it per call; "
                      "replays of recordings 10-19 need 12)")
@@ -444,9 +452,17 @@ def main():
         if sess is None and caller.ready(n):
             log("SoftV90 answering (V.8 server, offering V.90 digital)")
             mp = max(0, min(31, round((-0.5 - ARGS.max_pwr) / 0.5)))
-            sess, answer_n = Session(True, V90_SERVER, d0=dict(tx_pwr=3, max_pwr=mp)), n
+            sess, answer_n = Session(True, V90_SERVER, d0=dict(tx_pwr=3, max_pwr=mp, up3429=int(ARGS.up3429))), n
             log(f"INFO0d: max transmit power {-0.5 - 0.5 * mp:.1f} dBm0 (field {mp})")
             sess.set_up_max(ARGS.up_max)
+            for cap in ARGS.info1_cap:
+                sr, drn = (int(x) for x in cap.split(":"))
+                sess.set_info1_cap(sr, drn)
+                log(f"EXPERIMENT: INFO1d projected rate for symbol rate #{sr} capped at {drn * 2400} bit/s")
+            if not ARGS.up3429: log("INFO0d: 3429 baud upstream NOT allowed")
+            if ARGS.info1_pwr_red:
+                sess.set_info1_pwr_red(ARGS.info1_pwr_red)
+                log(f"EXPERIMENT: INFO1d asks the client to transmit {ARGS.info1_pwr_red} dB quieter")
             sess.set_cidx_rev(ARGS.cidx_rev)
             sess.set_down_max(ARGS.down_max)
             sess.set_rd_ucode(ARGS.rd_ucode)

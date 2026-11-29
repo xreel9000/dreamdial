@@ -284,6 +284,8 @@ typedef struct {
     p3d p3;
     double p3_S, p3_fc; int p3_uinfo;
     p4d p4; long p4_start; int up_max, up_meas, cidx_rev, rd_ucode;
+    int info1_cap[6];                   /* INFO1d projected-rate caps (experiment), copied into p2 */
+    int info1_pwr_red;                  /* INFO1d minimum power reduction for the client (experiment) */
     uint32_t jd_rates;          /* downstream rates enabled in Jd (0 = all) */
     echo_c ec; int use_ec;
     const double *ec_ref;   /* replay: recorded tx used as the echo reference (NULL = own output) */
@@ -338,6 +340,8 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
             else if (st == V8_DONE) {
                 int role = pcm ? (s->server ? P2_CALL : P2_ANSWER) : (s->server ? P2_ANSWER : P2_CALL);
                 phase2_init(&s->p2, role, pcm, &s->i0, &s->d0, s->amp);
+                memcpy(s->p2.info1_cap, s->info1_cap, sizeof s->info1_cap);
+                s->p2.info1_pwr_red = s->info1_pwr_red;
                 s->stage = 1;
                 s->p2_start = s->n + 1;
             }
@@ -523,6 +527,14 @@ int sv_p3rx_bits(void *h, uint8_t *out, int max, long *base)
 void *sv_sess_p4(void *h) { return &((sv_sess *)h)->p4; }
 long sv_sess_p4_start(void *h) { return ((sv_sess *)h)->p4_start; }
 void sv_sess_set_up_max(void *h, int drn) { ((sv_sess *)h)->up_max = drn; }
+/* experiment: ask the client to transmit dB quieter (INFO1d minimum power reduction, 0-7) */
+void sv_sess_set_info1_pwr_red(void *h, int db) { sv_sess *s = h; s->info1_pwr_red = s->p2.info1_pwr_red = db; }
+/* experiment: cap the INFO1d projected rate for symbol rate sidx (0..5) at drn x 2400 (0 = no cap) */
+void sv_sess_set_info1_cap(void *h, int sidx, int drn)
+{
+    sv_sess *s = h;
+    if (sidx >= 0 && sidx < 6) s->info1_cap[sidx] = s->p2.info1_cap[sidx] = drn;   /* phase2_init (after V.8) clears p2 */
+}
 
 /* cp ints: [is_cp, drn, silence, sr, ack, alaw, rates, ld, rms, a1, a2, b1, b2, cidx0..5, codec_diff,
  * nconst] (21); masks: 12 x 128 */

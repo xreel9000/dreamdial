@@ -119,6 +119,8 @@ def _load():
     lib.sv_sess_p4_start.restype = C.c_long
     lib.sv_sess_p4_start.argtypes = [C.c_void_p]
     lib.sv_sess_set_up_max.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_sess_set_info1_cap.argtypes = [C.c_void_p, C.c_int, C.c_int]
+    lib.sv_sess_set_info1_pwr_red.argtypes = [C.c_void_p, C.c_int]
     lib.sv_cp_pack.argtypes = [ip, bp, bp]
     lib.sv_cp_parse.argtypes = [bp, C.c_int, ip, bp]
     lib.sv_mp_pack.argtypes = [ip, bp, C.c_int]
@@ -724,6 +726,14 @@ class Session:
         out = np.zeros(len(rx))
         lib.sv_sess_run_ref(self.h, _ptr(rx), _ptr(out), _ptr(ref), len(rx))
         return out
+
+    def set_info1_cap(self, sidx, drn):
+        """Experiment: cap the INFO1d projected rate of symbol rate sidx (0..5) at drn x 2400."""
+        lib.sv_sess_set_info1_cap(self.h, int(sidx), int(drn))
+
+    def set_info1_pwr_red(self, db):
+        """Experiment: INFO1d minimum power reduction (dB, 0-7) for the client's transmitter."""
+        lib.sv_sess_set_info1_pwr_red(self.h, int(db))
 
     def set_up_max(self, drn):
         """Max upstream rate offered in MP, in units of 2400 bit/s (default 12 = 28 800)."""
