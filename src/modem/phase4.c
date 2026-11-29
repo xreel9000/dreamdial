@@ -356,6 +356,7 @@ void p4d_init(p4d *d, p3rx *rx, int uinfo, double scale, long rtd, int up_max)
     memset(d, 0, sizeof *d);
     d->rx = rx;
     d->up_pll_a = d->up_pll_b = -1;
+    d->up_tkp = d->up_tki = -1;
     d->up_leak = -1;
     d->uinfo = uinfo;
     d->scale = scale;
@@ -579,6 +580,9 @@ static void up_start(p4d *d)
     r->d_ph = r->d_fr = 0;
     r->pll_a = d->up_pll_a >= 0 ? d->up_pll_a : 0.02;
     r->pll_b = d->up_pll_b >= 0 ? d->up_pll_b : 0.0002;
+    r->t_kp = d->up_tkp >= 0 ? d->up_tkp : 0.003;    /* 0.01 oscillated on rec 10 (off-centre, two-peak response) */
+    r->t_ki = d->up_tki >= 0 ? d->up_tki : 2.25e-6;  /* kp^2 / 4: critically damped */
+    r->t_fr = r->t_adj = 0;
 }
 
 int p4d_read(p4d *d, uint8_t *buf, int max)

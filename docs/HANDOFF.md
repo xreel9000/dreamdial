@@ -348,6 +348,19 @@ exist. DreamPi source cloned to `reference/dreampi/` (not yet read).
   v34rx_snr now measures against the Viterbi decisions (dead link ~21-25 dB, clean ~38). up_info has
   mp_snr / snr_cap; v90call / line.py log them. NEEDS a live Lenovo call to confirm 26 400 decodes.
 
+## Fractional timing recovery (2026-11-28)
+- Data mode: `track_timing_frac` (p3rx) runs a 2nd-order loop every 16 symbols on the equaliser group-delay
+  error and moves the front end's resampling phase (`fe.t_next`) instead of jumping whole T/2 taps
+  (kp 0.003, ki kp^2/4; 0.01 oscillated on rec 10). T/2 jumps stay as a fallback at 1.5 taps.
+  `TKP=0` in upreplay.py = old behaviour; `sv_p3rx_timing` = [phase moved, ppm].
+- Phase 3 resamples at the client's clock from the L1/L2 probe (`probe.ppm`, Lenovo +30 ppm): untracked,
+  that drifts ~2 T/2 between TRN and MP and the MP SNR read 30 dB instead of 35.
+- Lenovo live (call 4): MP SNR 34.6 -> 28 800 up, data SNR 38.4-40.1 flat, 0 bad frames, idle marks; the
+  Lenovo renegotiated after 24 s -> 31 200 up / 52 000 down, SNR 40, 0 bad. Call 3 before the fix: T/2 jump
+  every ~5 s (2-3 s dips) and a collapse at 39 s. Dreamcast replays 10-21: no shifts, SNR 39.3-40.5
+  (rec 10: 35.8), PPP frames equal or better. Open: ~60 chars of garbage decoded during a renegotiation
+  (receiver keeps decoding while the line retrains); rate offset 7 dB may be conservative.
+
 ## Next steps
 0. FIRST: `sudo python3 src/hw/v90call.py --caller lenovo --max-pwr -0.5 --rd-ucode 95 --data-secs 30`
    (no cap). Success = after RATE RENEGOTIATION a new CP' with a lower rate and DATA again, mostly ok

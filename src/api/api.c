@@ -307,6 +307,10 @@ static int start_phase3(sv_sess *s)
     s->p3_uinfo = a.uinfo;
     s->up_meas = d.r[sr].max_rate;     /* our L1/L2 measurement for the chosen symbol rate (x 2400) */
     p3d_init(&s->p3, s->p3_S, s->p3_fc, a.uinfo, p->rtd, s->amp);
+    /* the peer's symbol clock as measured on L1/L2 (Lenovo +30 ppm, both calls): resample at its rate
+     * from phase 3 on. Untracked, 30 ppm drifts ~2 T/2 between TRN and MP and the receive SNR that
+     * picks the upstream rate read 30 dB instead of 40; the data-mode loop then trims the rest. */
+    if (p->probe.ppm > -200 && p->probe.ppm < 200) s->p3.rx.fe.step *= 1.0 - p->probe.ppm * 1e-6;
     if (s->jd_rates) { s->p3.jd.rates = s->jd_rates; jd_pack(&s->p3.jd, s->p3.jd_bits); }
     return 1;
 }
@@ -754,6 +758,9 @@ int sv_p3rx_eq_taps(void *h, double *reim, int max)
 }
 void sv_p4d_set_up_mu(void *h, double mu) { ((p4d *)h)->up_mu = mu; }
 void sv_p4d_set_up_leak(void *h, double leak) { ((p4d *)h)->up_leak = leak; }
+void sv_p4d_set_up_timing(void *h, double kp, double ki) { ((p4d *)h)->up_tkp = kp; ((p4d *)h)->up_tki = ki; }
+/* fractional timing state: [total phase moved (T/2), clock correction (ppm of the T/2 rate)] */
+void sv_p3rx_timing(void *h, double *out) { p3rx *r = h; out[0] = r->t_adj; out[1] = -r->t_fr / 16.0 / 2.0 * 1e6; }
 void sv_p4d_set_up_pll(void *h, double a, double b) { ((p4d *)h)->up_pll_a = a; ((p4d *)h)->up_pll_b = b; }
 /* data-mode carrier loop state of a p3rx: [phase rad, frequency rad/symbol] */
 void sv_p3rx_pll(void *h, double *out) { p3rx *r = h; out[0] = r->d_ph; out[1] = r->d_fr; }

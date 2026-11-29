@@ -228,6 +228,20 @@ static void track_timing(p3rx *r)
     }
 }
 
+/* fractional timing: error = group delay drift (T/2 taps); positive = signal energy moved to older
+ * inputs = sample earlier (same direction as st--). Moves fe.t_next by (kp e + integral) T/2. */
+static void track_timing_frac(p3rx *r)
+{
+    double c = eq_delay(&r->eq);
+    if (r->tc0 < 0) { r->tc0 = c; return; }
+    double e = c - r->tc0;
+    if (e > 1.5 || e < -1.5) { track_timing(r); return; }   /* fallback: lost the loop, jump */
+    r->t_fr += r->t_ki * e;
+    double dt = r->t_kp * e + r->t_fr;                     /* T/2 samples, + = sample earlier */
+    r->fe.t_next -= dt * r->fe.step;
+    r->t_adj -= dt;
+}
+
 static void symbol(p3rx *r)
 {
     cplx x[P3_EQ_TAPS];
@@ -259,7 +273,8 @@ static void symbol(p3rx *r)
             if (r->data_leak > 0) for (int i = 0; i < r->eq.n; i++) r->eq.w[i] *= 1.0 - r->data_leak;
             r->mse += 0.01 * (creal(e * conj(e)) - r->mse);
         }
-        if (r->tc0 < 0 || (m & 127) == 0) track_timing(r);
+        if (r->t_kp > 0) { if (r->tc0 < 0 || (m & 15) == 0) track_timing_frac(r); }
+        else if (r->tc0 < 0 || (m & 127) == 0) track_timing(r);
         r->m++;
         return;
     }

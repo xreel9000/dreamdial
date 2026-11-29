@@ -4,6 +4,7 @@ Prints SNR, timing shifts, equaliser group delay / centroid / peak tap and the c
 every STEP seconds, then PPP frame counts (good/bad FCS) of the decoded upstream.
 
     python3 src/hw/upreplay.py recordings/17-dreamcast-ppp-carrier-loop-150s [STEP] 
+    TKP=0 python3 src/hw/upreplay.py ...               # old whole-T/2 shifts (default: fractional timing)
     MU=0.3 LEAK=3e-5 python3 src/hw/upreplay.py ...   # override data-mode NLMS step / tap leakage
     UPMAX=13 [UP3429=1] python3 src/hw/upreplay.py ... # must match the call's --up-max / --up3429
                                                        # (default 12/0 = recordings 10-19; from 22 on: UPMAX=14 UP3429=1)
@@ -23,9 +24,12 @@ L.log = PB.log = lambda m: None
 rec = sys.argv[1] if len(sys.argv) > 1 else "recordings/17-dreamcast-ppp-carrier-loop-150s"
 step = float(sys.argv[2]) if len(sys.argv) > 2 else 5
 MU, LEAK = os.environ.get("MU"), os.environ.get("LEAK")
+TKP, TKI = os.environ.get("TKP"), os.environ.get("TKI")
 lib.sv_p3rx_pll.argtypes = [C.c_void_p, C.POINTER(C.c_double)]
 lib.sv_p3rx_eq_taps.argtypes = [C.c_void_p, C.POINTER(C.c_double), C.c_int]
 lib.sv_p4d_set_up_leak.argtypes = [C.c_void_p, C.c_double]
+lib.sv_p4d_set_up_timing.argtypes = [C.c_void_p, C.c_double, C.c_double]
+lib.sv_p3rx_timing.argtypes = [C.c_void_p, C.POINTER(C.c_double)]
 
 eng = LineEngine(ReplayLine(rec), LineConfig(up_max=int(os.environ.get("UPMAX", 12)),
                                              up3429=bool(int(os.environ.get("UP3429", 0)))), record=False)
@@ -41,6 +45,7 @@ def on_block(e):
             p4 = e.link.sess.p4()
             if MU: lib.sv_p4d_set_up_mu(p4.h, float(MU))
             if LEAK: lib.sv_p4d_set_up_leak(p4.h, float(LEAK))
+            if TKP or TKI: lib.sv_p4d_set_up_timing(p4.h, float(TKP or -1), float(TKI or -1))
         except Exception:
             pass
         return
@@ -52,7 +57,8 @@ def on_block(e):
     w = np.array(buf[:2 * n:2]) + 1j * np.array(buf[1:2 * n:2]); i = np.arange(n)
     W0 = w.sum(); gd = np.real(np.sum(i * w) * np.conj(W0)) / abs(W0) ** 2
     cen = np.sum(i * abs(w) ** 2) / np.sum(abs(w) ** 2)
-    rows.append(f"{e.n / 8000:6.1f}s SNR {u['snr']:5.1f} sh {u['t_shifts']:+3d} gd {gd:6.2f} cen {cen:5.2f} "
+    tm = (C.c_double * 2)(); lib.sv_p3rx_timing(p4.rx.h, tm)
+    rows.append(f"{e.n / 8000:6.1f}s SNR {u['snr']:5.1f} sh {u['t_shifts']:+3d} ta {tm[0]:+6.2f} ppm {tm[1]:+6.1f} gd {gd:6.2f} cen {cen:5.2f} "
                 f"pk {np.argmax(abs(w)):2d} ph {pll[0]:+8.2f} fr {pll[1] * 1e6:8.1f} urad/sym")
 
 

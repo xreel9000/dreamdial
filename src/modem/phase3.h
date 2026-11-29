@@ -101,6 +101,13 @@ typedef struct {
      * started, the window (st) and the taps are both shifted one T/2 sample (output unchanged). */
     double  tc0;                          /* group delay (T/2 taps) at the first data-mode symbol, < 0 = unset */
     long    t_shifts;                     /* window shifts so far (+ later, - earlier) */
+    /* fractional timing (t_kp > 0): instead of waiting for 0.6 tap and jumping, a 2nd-order loop on
+     * the same group-delay error moves the front end's resampling phase (fe.t_next) a little every 16
+     * symbols, so the taps stay put and there are no shift dips. Whole-tap shifts remain as a fallback
+     * at 1.5 taps. Lenovo (+30 ppm): T/2 jumps every ~5 s, each a 2-3 s dip, one of them fatal. */
+    double  t_kp, t_ki;                   /* loop gains per update (0 = whole-tap shifts only) */
+    double  t_fr;                         /* clock correction, T/2 samples per update */
+    double  t_adj;                        /* total resampling phase moved, T/2 samples (+ later) */
     /* optional log of data-mode equaliser outputs (diagnostics / offline decoding) */
     cplx   *ylog;
     long    ylog_n, ylog_cap, ylog_m0;
