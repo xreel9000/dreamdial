@@ -284,7 +284,7 @@ typedef struct {
     long n, p2_start, p3_start;
     p3d p3;
     double p3_S, p3_fc; int p3_uinfo;
-    p4d p4; long p4_start; int up_max, up_meas, cidx_rev, rd_ucode, v42;
+    p4d p4; long p4_start; int up_max, up_meas, cidx_rev, rd_ucode, v42, v42_monitor;
     int info1_cap[6];                   /* INFO1d projected-rate caps (experiment), copied into p2 */
     int info1_pwr_red;                  /* INFO1d minimum power reduction for the client (experiment) */
     uint32_t jd_rates;          /* downstream rates enabled in Jd (0 = all) */
@@ -360,7 +360,7 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
                 p4d_init(&s->p4, &s->p3.rx, s->p3_uinfo, s->p3.scale, s->p2.rtd, upm);
                 s->p4.cidx_rev = s->cidx_rev;
                 s->p4.rd_ucode = s->rd_ucode;
-                if (s->v42) p4d_enable_v42(&s->p4, s->v42 >= 2);
+                if (s->v42) { p4d_enable_v42(&s->p4, s->v42 >= 2); s->p4.lapm.monitor = s->v42_monitor; }
                 s->stage = 4; s->p4_start = s->n + 1;
             }
         } else if (s->stage == 4) {
@@ -679,6 +679,8 @@ int sv_sess_write(void *h, const uint8_t *buf, int n) { sv_sess *s = h; return s
 void sv_sess_txq(void *h, long *out) { p4d *d = &((sv_sess *)h)->p4; out[0] = p4d_queued(d); out[1] = d->ec ? d->lapm.bytes_out : d->bytes_sent; }
 /* V.42 in data mode (set before phase 4): 1 = V.42, 2 = V.42 + V.42bis; info: see v42_info (phase -1 = off) */
 void sv_sess_set_v42(void *h, int on) { ((sv_sess *)h)->v42 = on; }
+/* replays: V.42 takes the client's I frames without checking acknowledgements (see v42.monitor) */
+void sv_sess_set_v42_monitor(void *h, int on) { ((sv_sess *)h)->v42_monitor = on; }
 void sv_sess_v42_info(void *h, long *out) { sv_sess *s = h; if (s->stage == 4 && s->p4.ec) v42_info(&s->p4.lapm, out); else out[0] = -1; }
 
 /* ---- standalone V.42 entity (tests: two of them back to back, or against spandsp) ---- */

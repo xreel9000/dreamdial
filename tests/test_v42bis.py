@@ -186,3 +186,23 @@ def test_no_compression_when_one_side_declines():
     gu, gd = T.link(o, a, 8.0, data, data)
     assert gu == data and gd == data
     assert (a.info()["comp_tx"], o.info()["comp_tx"]) == (0, 0)
+
+
+REC23 = os.path.join(os.path.dirname(__file__), "..", "recordings", "23-dreamcast-v42bis-browsing")
+
+
+@pytest.mark.skipif(not os.path.isdir(REC23), reason="recording 23 not present")
+def test_dreamcast_recording_23_decodes_like_the_live_call():
+    """The first Dreamcast call with V.42 + V.42bis (7 min browsing): replayed in monitor mode, the
+    upstream must decode to exactly what the live call delivered to pppd."""
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src", "hw"))
+    import line as L
+    got = bytearray()
+    eng = L.LineEngine(L.ReplayLine(REC23), L.LineConfig(v42bis=True, v42_monitor=True), 900,
+                       on_upstream=lambda e, d: got.extend(d), record=False)
+    eng.run()
+    v = eng.link.sess.v42_info()
+    assert (v["n401_rx"], v["n2"], v["n7"]) == (256, 1024, 32)
+    assert (v["frames_ok"], v["frames_bad"], v["i_rx"]) == (8157, 0, 3589)
+    assert (len(got), v["coded_in"]) == (170909, 96775)

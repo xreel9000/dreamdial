@@ -148,6 +148,7 @@ def _load():
     lib.sv_sess_write.argtypes = [C.c_void_p, bp, C.c_int]
     lib.sv_sess_txq.argtypes = [C.c_void_p, lp]
     lib.sv_sess_set_v42.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_sess_set_v42_monitor.argtypes = [C.c_void_p, C.c_int]
     lib.sv_p34_set_v42.argtypes = [C.c_void_p, C.c_int]
     lib.sv_p34_v42_inject.argtypes = [C.c_void_p, bp, C.c_int]
     lib.sv_p34_v42_info.argtypes = [C.c_void_p, lp]
@@ -736,6 +737,10 @@ class Session:
     def set_v42(self, on=True, comp=False):
         """V.42 in data mode (detection phase, LAPM, async fallback), comp: also V.42bis; before phase 4."""
         lib.sv_sess_set_v42(self.h, (2 if comp else 1) if on else 0)
+
+    def set_v42_monitor(self, on=True):
+        """Replays: V.42 takes the client's I frames without checking its acknowledgements."""
+        lib.sv_sess_set_v42_monitor(self.h, int(bool(on)))
 
     def v42_info(self):
         """V.42 state (None when off / before phase 4), see V42.info."""

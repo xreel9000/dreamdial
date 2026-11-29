@@ -81,6 +81,7 @@ class LineConfig:
     blind_after: float = 15.0    # answer anyway this long after off-hook without digits (0 = never)
     v42: bool = False            # V.42 error correction in data mode (detection, LAPM, async fallback)
     v42bis: bool = False         # ... and V.42bis compression when the client asks for it
+    v42_monitor: bool = False    # replays: decode the client's I frames without checking acknowledgements
     am_args: list = field(default_factory=list)
     out: str = "/tmp/line"       # prefix for -rx.wav / -tx.wav / -applemodem.log
 
@@ -315,6 +316,8 @@ class SoftV90Link:
         self.sess.set_down_max(cfg.down_max)
         if cfg.v42 or cfg.v42bis:
             self.sess.set_v42(True, comp=cfg.v42bis)
+            if cfg.v42_monitor:
+                self.sess.set_v42_monitor(True)
         self.data, self.ended, self.end_reason = False, False, None
         self.up_bytes = self.down_bytes = 0
         log(f"SoftV90 answering: V.90 server, INFO0d max power {-0.5 - 0.5 * mp:.1f} dBm0, gain {cfg.gain}"

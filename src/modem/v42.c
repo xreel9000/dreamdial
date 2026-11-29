@@ -470,6 +470,7 @@ static void rx_u(v42 *v, const uint8_t *p, int n, int is_cmd)
 static void rx_s(v42 *v, const uint8_t *p, int is_cmd)
 {
     int type = p[1], nr = p[2] >> 1, pf = p[2] & 1;
+    if (v->monitor) return;
     if (!nr_valid(v, nr)) { v->bad_nr++; return; }
     if (is_cmd && pf) set_pend_s(v, appropriate_s(v), 1);
     if (!is_cmd && pf && v->timer_recovery) {               /* answer to our enquiry (8.4.8) */
@@ -514,8 +515,10 @@ static void rx_i(v42 *v, const uint8_t *p, int n, int is_cmd)
     int len = n - 3;
     if (!is_cmd) return;                                    /* I frames are always commands */
     if (len > V42_MAX_N401) return;
-    if (!nr_valid(v, nr)) { v->bad_nr++; return; }
-    ack_to(v, nr);
+    if (!v->monitor) {
+        if (!nr_valid(v, nr)) { v->bad_nr++; return; }
+        ack_to(v, nr);
+    }
     if (v->own_busy) { if (P) set_pend_s(v, S_RNR, 1); return; }
     if (ns != v->vr) {                                      /* N(S) sequence error (8.5.1): REJ */
         v->seq_err++;

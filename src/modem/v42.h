@@ -36,6 +36,8 @@ typedef struct {
 typedef struct {
     /* configuration */
     int     originator;          /* 1 = calling DCE (ODP sender, XID / SABME initiator) */
+    int     monitor;             /* replays: take the peer's I frames without checking its N(R), which
+                                  * acknowledges frames of the live call, not of the replay */
     double  t400, t401;          /* seconds */
     int     n400;
     int     want_n401, want_k;   /* originator: values requested in XID (both directions) */

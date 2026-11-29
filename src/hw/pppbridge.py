@@ -359,6 +359,7 @@ def main():
 
     if a.replay:
         line = ReplayLine(a.replay, pace=not a.fast)
+        cfg.v42_monitor = True                         # the recorded client acknowledges the live call's frames
         if a.down_max == 0 and "10-dreamcast" in a.replay:
             cfg.down_max = 40000                       # recording 10 was made with a 40 000 cap
     br = PtyBridge(peer, a.max_queue, a.start_timeout)
