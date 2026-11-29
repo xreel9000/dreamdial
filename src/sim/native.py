@@ -149,6 +149,7 @@ def _load():
     lib.sv_sess_txq.argtypes = [C.c_void_p, lp]
     lib.sv_sess_set_v42.argtypes = [C.c_void_p, C.c_int]
     lib.sv_sess_set_trn1d.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_sess_set_trn2d.argtypes = [C.c_void_p, C.c_int]
     lib.sv_sess_set_v42_monitor.argtypes = [C.c_void_p, C.c_int]
     lib.sv_p34_set_v42.argtypes = [C.c_void_p, C.c_int]
     lib.sv_p34_v42_inject.argtypes = [C.c_void_p, bp, C.c_int]
@@ -742,6 +743,10 @@ class Session:
     def set_trn1d(self, symbols):
         """Experiment: TRN1d length (2040 .. 32000 symbols at 8000/s)."""
         lib.sv_sess_set_trn1d(self.h, int(symbols))
+
+    def set_trn2d(self, symbols):
+        """Experiment: TRN2d length at start-up (2040 .. 15996 symbols; default 4080)."""
+        lib.sv_sess_set_trn2d(self.h, int(symbols))
 
     def set_v42_monitor(self, on=True):
         """Replays: V.42 takes the client's I frames without checking its acknowledgements."""

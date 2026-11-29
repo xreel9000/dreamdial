@@ -140,6 +140,7 @@ typedef struct {
     double  rephase_deg;
     int     cidx_rev;                /* experiment: CP constellation index fields in reverse interval order */
     int     rd_ucode;                /* experiment: > 0 = send Rd / Rt with this Ucode instead of the largest code */
+    int     trn2d_len;               /* TRN2d symbols at start-up (>= 2040, MP within 2000 ms: <= 15996) */
     /* data mode source: V.14-style async characters (start 0, 8 data bits LSB first, stop 1), idle = ones */
     uint8_t txq[P4D_TXQ];
     long    txq_head, txq_tail;      /* bytes written / consumed */

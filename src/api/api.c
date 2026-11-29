@@ -284,7 +284,7 @@ typedef struct {
     long n, p2_start, p3_start;
     p3d p3;
     double p3_S, p3_fc; int p3_uinfo;
-    p4d p4; long p4_start; int up_max, up_meas, cidx_rev, rd_ucode, v42, v42_monitor, trn1d_len;
+    p4d p4; long p4_start; int up_max, up_meas, cidx_rev, rd_ucode, v42, v42_monitor, trn1d_len, trn2d_len;
     int info1_cap[6];                   /* INFO1d projected-rate caps (experiment), copied into p2 */
     int info1_pwr_red;                  /* INFO1d minimum power reduction for the client (experiment) */
     uint32_t jd_rates;          /* downstream rates enabled in Jd (0 = all) */
@@ -361,6 +361,7 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
                 p4d_init(&s->p4, &s->p3.rx, s->p3_uinfo, s->p3.scale, s->p2.rtd, upm);
                 s->p4.cidx_rev = s->cidx_rev;
                 s->p4.rd_ucode = s->rd_ucode;
+                if (s->trn2d_len >= 2040 && s->trn2d_len <= 15996) s->p4.trn2d_len = s->trn2d_len / 6 * 6;
                 if (s->v42) { p4d_enable_v42(&s->p4, s->v42 >= 2); s->p4.lapm.monitor = s->v42_monitor; }
                 s->stage = 4; s->p4_start = s->n + 1;
             }
@@ -682,6 +683,8 @@ void sv_sess_txq(void *h, long *out) { p4d *d = &((sv_sess *)h)->p4; out[0] = p4
 void sv_sess_set_v42(void *h, int on) { ((sv_sess *)h)->v42 = on; }
 /* experiment: TRN1d length in symbols (2040 .. 32000; 0 = 2040) */
 void sv_sess_set_trn1d(void *h, int len) { ((sv_sess *)h)->trn1d_len = len; }
+/* experiment: TRN2d length at start-up in symbols (2040 .. 15996; 0 = 4080) */
+void sv_sess_set_trn2d(void *h, int len) { ((sv_sess *)h)->trn2d_len = len; }
 /* replays: V.42 takes the client's I frames without checking acknowledgements (see v42.monitor) */
 void sv_sess_set_v42_monitor(void *h, int on) { ((sv_sess *)h)->v42_monitor = on; }
 void sv_sess_v42_info(void *h, long *out) { sv_sess *s = h; if (s->stage == 4 && s->p4.ec) v42_info(&s->p4.lapm, out); else out[0] = -1; }

@@ -364,6 +364,7 @@ void p4d_init(p4d *d, p3rx *rx, int uinfo, double scale, long rtd, int up_max)
     d->up_max = up_max >= 2 && up_max <= 14 ? up_max : 12;
     d->fpos = 6;
     d->ch_pos = 10;
+    d->trn2d_len = P4D_TRN2D_LEN;
     rx->ext_parse = cp_hook;
     rx->ext_ctx = d;
     d->mp.drn = d->up_max;
@@ -632,7 +633,7 @@ void p4d_run(p4d *d, const double *rx, double *tx, int n)
             case P4D_RI:      /* 9.4.1.1-2: Ri (>= 192T) until a CPt is received, then Ri-bar 24T */
                 if (d->k >= P4D_RI_MIN && d->cpt_ok) enter(d, P4D_RIBAR);
                 break;
-            case P4D_RIBAR: if (d->k == 24) enc_start(d, 0, P4D_TRN2D_LEN, 0); break;
+            case P4D_RIBAR: if (d->k == 24) enc_start(d, 0, d->trn2d_len, 0); break;
             case P4D_RD:    if (d->k == 384) enter(d, P4D_RDBAR); break;
             case P4D_RDBAR:
                 if (d->k == 24) { d->rdbar_at = d->n; enc_start(d, 1, P4D_RTRN2D_LEN, 0); }

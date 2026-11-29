@@ -33,6 +33,8 @@ ap.add_argument("--max-pwr", type=float, default=-6.5,
                      "modem keeps its constellations' average power under the matching V.90 Table 15 limit")
 ap.add_argument("--down-max", type=int, default=0,
                 help="cap the downstream rate offered in Jd, bit/s (e.g. 40000; 0 = all up to 56000)")
+ap.add_argument("--trn1d", type=int, default=0, help="experiment: TRN1d symbols (2040 .. 32000; 0 = 2040)")
+ap.add_argument("--trn2d", type=int, default=0, help="TRN2d symbols at start-up (2040 .. 15996; 0 = 4080)")
 ap.add_argument("--rd-ucode", type=int, default=0,
                 help="experiment: Ucode for Rd/Rt during rate renegotiation (0 = largest code, per V.90 8.6.4)")
 ap.add_argument("--cidx-rev", action="store_true",
@@ -392,6 +394,10 @@ def main():
                 log(f"EXPERIMENT: INFO1d asks the client to transmit {ARGS.info1_pwr_red} dB quieter")
             sess.set_cidx_rev(ARGS.cidx_rev)
             sess.set_down_max(ARGS.down_max)
+            if ARGS.trn1d:
+                sess.set_trn1d(ARGS.trn1d)
+            if ARGS.trn2d:
+                sess.set_trn2d(ARGS.trn2d)
             sess.set_rd_ucode(ARGS.rd_ucode)
             if ARGS.rd_ucode: log(f"EXPERIMENT: Rd/Rt sent with Ucode {ARGS.rd_ucode}")
             if ARGS.down_max: log(f"downstream capped at {ARGS.down_max} bit/s (Jd rate mask)")

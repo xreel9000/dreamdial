@@ -12,14 +12,20 @@ Register meanings (Si3056/18/19 data sheet rev 1.03, same register map as the Si
           except NZ, 11 = NZ complex (Si3018). IIRE[4] = IIR filters (default FIR, linear phase)
 (reg 30 ACIM, reg 31 FULL and regs 38-41 exist only with the Si3019; ours is an Si3018.)
 """
-import argparse, os, re, shutil, subprocess, sys, time
+import argparse, os, re, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 V90CALL = os.path.join(ROOT, "src", "hw", "v90call.py")
-OUT = "/tmp/linesweep"
+OUT = os.environ.get("LINESWEEP_OUT", "/tmp/linesweep")
 COMMON = ["--caller", "lenovo", "--max-pwr", "-0.5", "--gain", "1.5", "--data-secs", "15"]
 
 SETTINGS = {
+    # round 11 (2026-11-29): phase 3 / 4 training lengths. TRN1d is free (the client waits ~4.2 s after Ja
+    # anyway); TRN2d lengthens phase 4. t1 = TRN1d seconds, t2 = TRN2d seconds (0.5 = our old default).
+    **{f"t1-{t1}-t2-{t2}-{r}": ["--reg26", "0xC2", "--gain", "2.5", "--max-pwr", "-6.5", "--data-secs", "12",
+                                 "--trn1d", str(int(float(t1) * 8000) // 6 * 6 if t1 != "0.25" else 2040),
+                                 "--trn2d", str(int(float(t2) * 8000) // 6 * 6)]
+       for r in "abc" for t1, t2 in (("0.25", "0.5"), ("2", "0.5"), ("3", "0.5"), ("2", "1"), ("2", "2"))},
     "base":        ["--reg26", "0x02"],
     "dcv35":       ["--reg26", "0xC2"],
     "dcv35-again": ["--reg26", "0xC2"],
@@ -149,6 +155,9 @@ def main():
         open(f"{OUT}/{name}.log", "w").write(p.stdout)
         rows.append(summarize(name, p.stdout))
         print("    " + "  ".join(f"{k}={v}" for k, v in rows[-1].items() if k != "name"), flush=True)
+        if rows[-1].get("lc") == "0" and rows[-1].get("connect") == "-":
+            print("ABORT: loop current 0 and no connection = no line voltage (inducer power bank off?)", flush=True)
+            break
     cols = ["name", "connect", "rates", "reneg_req", "reneg_ok", "rx_dbm", "noise", "lq", "eqm", "bad", "clean_kB", "top", "pwr", "gci", "lc"]
     print("\n" + "  ".join(f"{c:>12s}" for c in cols))
     for r in rows:
