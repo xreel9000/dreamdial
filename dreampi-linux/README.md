@@ -59,7 +59,8 @@ from the Dreamcast as usual. Any phone number works. Press **Ctrl+C** to stop.
 | `--port-forwarding` | forward game ports to the Dreamcast (adds UPnP mappings on the router if it supports UPnP) |
 | `--pap` | ask the Dreamcast for a PAP login like DreamPi does. Try this if a game fails at login |
 | `-v` | verbose (shows modem commands and pppd debug output) |
-| `--device /dev/ttyACM0` | skip auto-detection |
+| `--modem auto\|at\|softv90` | `softv90` = Apple USB Modem + this project's V.90 software modem (see below); `auto` (default) uses it when the Apple modem is plugged in |
+| `--device /dev/ttyACM0` | skip auto-detection (voice modems) |
 | `--no-dcnow` | don't report to Dreamcast Now |
 | `--no-fixes` / `--no-redirects` / `--no-dns-proxy` | turn off individual DreamPi features |
 | `--dial-tone recording` | DreamPi's recorded dial tone instead of the standard one |
@@ -69,6 +70,16 @@ from the Dreamcast as usual. Any phone number works. Press **Ctrl+C** to stop.
 | `--local-ip` / `--dc-ip` | choose the private PPP link addresses |
 | `--no-vmu` | don't serve the VMU saves page to the Dreamcast |
 | `--vmu-dir DIR` | where VMU saves are kept (default `~/.local/share/dreampi-linux/vmu`) |
+
+## SoftV90: the Apple USB Modem as a real V.90 modem
+
+With the Apple USB Modem (05ac:1401) the PC itself is the modem: `../src/hw/pppbridge.py`
+(this repository's SoftV90: V.90 downstream up to 48k on the Dreamcast, V.34 upstream up to
+31.2k, V.42 error correction + V.42bis compression) answers the Dreamcast and hands PPP to pppd.
+Everything else above (NAT, DNS proxy, Dreamcast Now, game fixes, VMU page) works the same.
+In the GUI pick it under Settings → Modem (Auto picks it when the Apple modem is plugged in).
+It needs the built libraries (`make` in the repository root) and numpy. Each call writes its
+log to `captures/<date>/` in the repository.
 
 ## DreamPi features included
 

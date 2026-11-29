@@ -375,6 +375,128 @@ def find_modem():
 
 
 # --------------------------------------------------------------------------- #
+# SoftV90: the Apple USB Modem (a plain line interface) + our own V.90 modem
+# (../src/hw/pppbridge.py: dial tone, DTMF, answer, V.90/V.42/V.42bis, pppd on a pty)
+# --------------------------------------------------------------------------- #
+
+PPPBRIDGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "hw", "pppbridge.py")
+APPLE_MODEM = ("05ac", "1401")
+
+
+def apple_modem_present():
+    base = "/sys/bus/usb/devices"
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return False
+    for name in names:
+        try:
+            with open(os.path.join(base, name, "idVendor")) as f:
+                vid = f.read().strip()
+            with open(os.path.join(base, name, "idProduct")) as f:
+                pid = f.read().strip()
+        except OSError:
+            continue
+        if (vid, pid) == APPLE_MODEM:
+            return True
+    return False
+
+
+def softv90_available():
+    return os.path.exists(PPPBRIDGE) and apple_modem_present()
+
+
+# pppbridge log line -> (GUI state, log level). Everything else goes to the debug log.
+SOFTV90_EVENTS = [
+    ("Start a dial-up on the Dreamcast now", "listening"),
+    ("Dreamcast off-hook", None),
+    ("Hearing digits", None),
+    ("Dialed number:", "answering"),
+    ("SoftV90 answering", None),
+    ("SoftV90: DATA MODE", "connected"),
+    ("client CP:", None),
+    ("V.42: ", None),
+    ("call over", None),
+    ("call ended", None),
+    ("local  IP address", None), ("remote IP address", None), ("Connection terminated", None),
+]
+
+
+SOFTV90_ERR = re.compile(r"\b(error|failed|could not)\b|LIBUSB_ERROR|Traceback|Exception", re.I)
+
+
+class SoftV90Call:
+    """One call through pppbridge.py (it exits when the call ends). Runs as a child process so
+    the DSP code stays separate from DreamPi's networking; DreamPi's NAT, DNS proxy, Dreamcast
+    Now, packet fixes and VMU page keep running around it."""
+
+    def __init__(self, local_ip, dc_ip, dns, verbose, use_pap, dial_tone=True):
+        peer = ["pppd", "{tty}", str(SERIAL_SPEED), "nodetach", "local", "logfd", "2", "unit", "77",
+                "%s:%s" % (local_ip, dc_ip), "noproxyarp", "nodefaultroute", "noccp", "nopersist",
+                "maxfail", "1", "lcp-echo-interval", "0", "noipv6"]
+        for server in dns:
+            peer += ["ms-dns", server]
+        peer += ["auth", "require-pap"] if use_pap else ["noauth"]
+        if verbose:
+            peer += ["debug"]
+        day = str(24 * 3600)
+        self.argv = [sys.executable, "-u", "-I", PPPBRIDGE, "--no-record", "--wait", day, "--secs", day,
+                     "--local-ip", local_ip, "--dc-ip", dc_ip,
+                     "--peer-cmd", " ".join(shlex_quote(x) for x in peer)]
+        if not dial_tone:
+            self.argv.append("--no-dial-tone")
+        self.proc = None
+        self.connected = False
+
+    def run(self, on_connect, on_disconnect):
+        """Blocks until the call (or the wait for one) ends. Returns pppbridge's exit code."""
+        log.debug("softv90: %s", " ".join(self.argv))
+        self.proc = subprocess.Popen(self.argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     text=True, bufsize=1, start_new_session=True)
+        try:
+            for line in self.proc.stdout:
+                line = line.rstrip()
+                msg = re.sub(r"^\[\s*[\d.]+s\]\s*", "", line)
+                hit = next(((key, st) for key, st in SOFTV90_EVENTS if key in msg), None)
+                important = hit or SOFTV90_ERR.search(msg) or not line.startswith("[")
+                log.log(logging.INFO if important else logging.DEBUG, "softv90: %s", msg)
+                if hit and hit[1]:
+                    if hit[1] == "connected" and not self.connected:
+                        self.connected = True
+                        m = re.search(r"downstream (\d+) bit/s, upstream (\d+) bit/s", msg)
+                        if m:
+                            status("speed", "%s / %s bit/s" % (m.group(1), m.group(2)))
+                        on_connect()
+                    elif hit[1] != "connected":
+                        status("state", hit[1])
+        except BaseException:
+            self.stop()                    # Stop/Ctrl+C: end the call cleanly before cleanup
+            raise
+        finally:
+            code = self.proc.wait()
+            if self.connected:
+                on_disconnect()
+        return code
+
+    def stop(self):
+        """Ask pppbridge to end the call cleanly (it hangs up and stops pppd)."""
+        if self.proc and self.proc.poll() is None:
+            try:
+                os.killpg(self.proc.pid, signal.SIGINT)
+                self.proc.wait(8)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    os.killpg(self.proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+
+
+def shlex_quote(s):
+    import shlex
+    return shlex.quote(s)
+
+
+# --------------------------------------------------------------------------- #
 # Host networking (all temporary, undone in cleanup)
 # --------------------------------------------------------------------------- #
 
@@ -1416,8 +1538,45 @@ def start_services(opts, net, local_ip, dc_ip, dcnow, upnp):
     return dns_for_dc, threads
 
 
+def run_softv90(opts, net, local_ip, dc_ip, dcnow, upnp, threads):
+    """The call loop with the Apple USB Modem + SoftV90 (one pppbridge.py run per call)."""
+    log.info("Using the Apple USB Modem with SoftV90 (our V.90 software modem)")
+    status("modem", "Apple USB Modem (SoftV90)")
+    log.info("PPP link: PC %s <-> Dreamcast %s", local_ip, dc_ip)
+    net.setup()
+    dns, more = start_services(opts, net, local_ip, dc_ip, dcnow, upnp)
+    threads.extend(more)
+    log.info("Ready. Press Ctrl+C to stop.")
+
+    def connected():
+        log.info("Dreamcast connected - have fun!")
+        status("state", "connected")
+        dcnow.go_online()
+
+    def disconnected():
+        dcnow.go_offline()
+
+    while True:
+        call = SoftV90Call(local_ip, dc_ip, dns, opts.verbose, opts.pap, dial_tone=not opts.no_dial_tone)
+        t0 = time.monotonic()
+        code = call.run(connected, disconnected)
+        if call.connected:
+            log.info("Call ended, ready for the next one")
+            status("state", "ended")
+        elif code != 0:
+            log.warning("SoftV90 stopped with exit code %d (see the log above)", code)
+            if time.monotonic() - t0 < 10:
+                status("error", "SoftV90 could not start - see the log")
+                raise Stop()
+        time.sleep(1)
+
+
 def main():
     ap = argparse.ArgumentParser(description="DreamPi for a regular Linux PC")
+    ap.add_argument("--modem", choices=("auto", "at", "softv90"), default="auto",
+                    help="at = voice modem with AT commands; softv90 = Apple USB Modem + our own V.90 "
+                         "software modem (up to 48k on the Dreamcast); auto = softv90 if the Apple "
+                         "modem is plugged in, else at")
     ap.add_argument("--device", help="modem device (default: auto-detect ttyACM*/ttyUSB*)")
     ap.add_argument("--no-dial-tone", action="store_true",
                     help="send silence instead of a dial tone (Dreamcast set to blind dial)")
@@ -1492,8 +1651,15 @@ def main():
     modem = None
     pppd = None
 
+    softv90 = opts.modem == "softv90" or (opts.modem == "auto" and not opts.device and softv90_available())
+    if opts.modem == "softv90" and not os.path.exists(PPPBRIDGE):
+        sys.exit("SoftV90 needs the rest of the project: %s is missing" % PPPBRIDGE)
+
     with ModemManagerGuard(), PapSecrets(opts.pap):
         try:
+            if softv90:
+                run_softv90(opts, net, local_ip, dc_ip, dcnow, upnp, threads)
+                raise Stop()
             path = opts.device or find_modem()
             if not path:
                 status("error", "No modem found")

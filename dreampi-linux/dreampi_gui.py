@@ -61,7 +61,7 @@ DEFAULTS = {
     "dcnow": True, "fixes": True, "redirects": True, "port_forwarding": False,
     "pap": False, "verbose": False, "recorded_tone": False, "theme": "console",
     "discord": False, "discord_app_id": "", "vmu": True,
-    "device": "", "username": "", "email": "",
+    "device": "", "username": "", "email": "", "modem": "auto",
 }
 
 
@@ -470,6 +470,8 @@ class Controller:
             args.append("-v")
         if s["recorded_tone"]:
             args += ["--dial-tone", "recording"]
+        if s["modem"] in ("at", "softv90"):
+            args += ["--modem", s["modem"]]
         if s["device"]:
             args += ["--device", s["device"]]
         if s["vmu"]:
@@ -569,6 +571,8 @@ class Controller:
             self.set_state("error", value)
         elif key == "modem":
             self.set_info("modem", value)
+        elif key == "speed":
+            self.set_info("speed", value)
         elif key == "dns":
             self._saw_lookup(value)
         elif key == "dcnow":
@@ -873,7 +877,7 @@ header .sub{color:var(--muted);font-size:11.5px}
 .view{display:none}.view.on{display:flex;flex-direction:column}
 .sgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;overflow:auto;min-height:0;align-items:start}
 label.f{display:block;font-size:12px;color:var(--muted);font-weight:650;margin:9px 0 4px}
-input[type=text],input[type=email],input[type=password]{width:100%;background:#fff;border:1px solid var(--edge);border-radius:10px;padding:9px 11px;font:inherit;color:var(--ink);outline:none}
+input[type=text],input[type=email],input[type=password],select{width:100%;background:#fff;border:1px solid var(--edge);border-radius:10px;padding:9px 11px;font:inherit;color:var(--ink);outline:none}
 input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)}
 .idrow{display:flex;gap:8px}.idrow code{flex:1;min-width:0;background:var(--plastic);border:1px solid var(--edge);border-radius:10px;padding:9px 11px;font:12px ui-monospace,monospace;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row{display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap}
@@ -931,7 +935,7 @@ body[data-theme=classic] .btn.pri{background:#ececec;color:#111;border-color:#8c
 body[data-theme=classic] .screen{border-radius:0;border:1px solid #777;background:#111;box-shadow:none}
 body[data-theme=classic] .p{border-radius:2px}
 body[data-theme=classic] .p .av,body[data-theme=classic] .p .cv{border-radius:2px}
-body[data-theme=classic] input[type=text],body[data-theme=classic] input[type=email],body[data-theme=classic] input[type=password],
+body[data-theme=classic] input[type=text],body[data-theme=classic] input[type=email],body[data-theme=classic] input[type=password],body[data-theme=classic] select,
 body[data-theme=classic] .idrow code{border-radius:2px}
 body[data-theme=classic] .sw span{border-radius:3px}body[data-theme=classic] .sw span::before{border-radius:2px}
 body[data-theme=classic] .sw input:checked+span{background:#3a75c4}
@@ -964,7 +968,7 @@ body[data-theme=midnight] .p{background:#1d212b}
 body[data-theme=midnight] .seg button.on,body[data-theme=midnight] .nav button.on{background:#2a2f3c;color:#fff}
 body[data-theme=midnight] .btn:hover{background:#262b37}
 body[data-theme=midnight] .btn.pri{color:#1a0d00}
-body[data-theme=midnight] input[type=text],body[data-theme=midnight] input[type=email],body[data-theme=midnight] input[type=password]{background:#0d0f14;color:#e6e8ee}
+body[data-theme=midnight] input[type=text],body[data-theme=midnight] input[type=email],body[data-theme=midnight] input[type=password],body[data-theme=midnight] select{background:#0d0f14;color:#e6e8ee}
 body[data-theme=midnight] .screen{background:#090b10;border-color:#1d212b;box-shadow:none}
 body[data-theme=midnight] .sw span{background:#3a4050}
 
@@ -982,7 +986,7 @@ body[data-theme=vmu] .screen .w,body[data-theme=vmu] .screen .e,body[data-theme=
 body[data-theme=vmu] .p{background:#a9c1a5;border-radius:4px}
 body[data-theme=vmu] .p .av,body[data-theme=vmu] .p .cv{filter:grayscale(1) contrast(1.2) sepia(.4) hue-rotate(60deg);border-radius:3px}
 body[data-theme=vmu] .seg button.on,body[data-theme=vmu] .nav button.on{background:#1e2b1f;color:#a9c1a5}
-body[data-theme=vmu] input[type=text],body[data-theme=vmu] input[type=email],body[data-theme=vmu] input[type=password]{background:#b6ccb2;border-radius:4px}
+body[data-theme=vmu] input[type=text],body[data-theme=vmu] input[type=email],body[data-theme=vmu] input[type=password],body[data-theme=vmu] select{background:#b6ccb2;border-radius:4px}
 body[data-theme=vmu] .sw span{background:#7f977c}body[data-theme=vmu] .sw input:checked+span{background:#1e2b1f}
 body[data-theme=vmu] .sw span::before{background:#b6ccb2}
 /* theme picker */
@@ -1015,7 +1019,7 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
       <button class="go" id="go">Start</button>
     </div>
     <div class="info">
-      <span>Playing: <b id="i-game">-</b></span><span>Modem: <b id="i-modem">-</b></span><span>Last lookup: <b id="i-lookup">-</b></span>
+      <span>Playing: <b id="i-game">-</b></span><span>Modem: <b id="i-modem">-</b></span><span>Speed: <b id="i-speed">-</b></span><span>Last lookup: <b id="i-lookup">-</b></span>
       <span>Dreamcast Now: <b id="i-dcnow">-</b></span><span>Game fixes: <b id="i-fixes">-</b></span>
     </div>
   </div>
@@ -1082,7 +1086,13 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
       <label class="f" for="discordid">Discord application ID <span style="font-weight:500">(for "Playing …" on Discord)</span></label>
       <input type="text" id="discordid" placeholder="e.g. 1234567890123456789">
       <div class="hint" id="discordmsg"></div>
-      <label class="f" for="device">Modem device</label>
+      <label class="f" for="modemsel">Modem</label>
+      <select id="modemsel">
+        <option value="auto">Auto (Apple USB Modem with SoftV90 if it is plugged in)</option>
+        <option value="softv90">Apple USB Modem - SoftV90 software modem (up to 48k on the Dreamcast)</option>
+        <option value="at">Voice modem (AT commands, like DreamPi)</option>
+      </select>
+      <label class="f" for="device">Modem device <span style="font-weight:500">(voice modems only)</span></label>
       <input type="text" id="device" placeholder="Auto-detect (e.g. /dev/ttyACM0)">
       <div class="hint">Changes apply the next time you press Start.</div>
     </div>
@@ -1174,10 +1184,11 @@ function renderSettings(){
   $("toggles").innerHTML=TOGGLES.map(([k,t,d])=>`<div class="tg"><div><div>${t}</div><div class="d">${d}</div></div>
     <label class="sw"><input type="checkbox" data-k="${k}" ${s[k]?"checked":""}><span></span></label></div>`).join("");
   document.querySelectorAll("#toggles input").forEach(i=>i.onchange=()=>api("/api/settings",{[i.dataset.k]:i.checked}).then(r=>{S.settings=r.settings; vmuHint()}));
-  $("device").value=s.device||""; $("user").value=s.username||""; $("email").value=s.email||""; $("discordid").value=s.discord_app_id||"";
+  $("modemsel").value=s.modem||"auto"; $("device").value=s.device||""; $("user").value=s.username||""; $("email").value=s.email||""; $("discordid").value=s.discord_app_id||"";
   me=new Set([(s.username||"").toLowerCase(),("unnamed_"+(S.id||"").slice(0,6))]);
 }
 $("device").onchange=()=>api("/api/settings",{device:$("device").value});
+$("modemsel").onchange=()=>api("/api/settings",{modem:$("modemsel").value}).then(r=>S.settings=r.settings);
 $("discordid").onchange=()=>api("/api/settings",{discord_app_id:$("discordid").value.trim()}).then(r=>S.settings=r.settings);
 
 function connect(){
@@ -1187,12 +1198,12 @@ function connect(){
     if(m.type==="snapshot"){
       S=m; $("dcid").textContent=m.id; renderSettings(); renderPlayers();
       $("log").textContent=""; m.log.forEach(addLog);
-      ["game","modem","lookup","dcnow","fixes","discord"].forEach(k=>setInfo(k,m.info[k])); vmuHint();
+      ["game","modem","speed","lookup","dcnow","fixes","discord"].forEach(k=>setInfo(k,m.info[k])); vmuHint();
       setState(m.state,m.detail,m.connected_for,m.running);
     } else if(m.type==="state"){ setState(m.state,m.detail,m.connected_for,m.running); if(m.state==="connected") setTimeout(loadPlayers,20000) }
     else if(m.type==="log") addLog(m.line);
     else if(m.type==="info"){ setInfo(m.key,m.value); if(m.key==="vmu"){S.info=Object.assign(S.info||{},{vmu:m.value}); vmuHint();} if(m.key==="game"||m.key==="discord") S.info=Object.assign(S.info||{},{[m.key]:m.value}); showGame(); }
-    else if(m.type==="info_reset") ["game","modem","lookup","dcnow","fixes"].forEach(k=>setInfo(k,""));
+    else if(m.type==="info_reset") ["game","modem","speed","lookup","dcnow","fixes"].forEach(k=>setInfo(k,""));
     else if(m.type==="need_password") askPassword(m.reason);
     else if(m.type==="vmu") loadVmu();
   };
