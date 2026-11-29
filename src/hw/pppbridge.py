@@ -145,7 +145,8 @@ class PtyBridge:
             if v and v["phase"] != getattr(self, "v42_phase", None):
                 self.v42_phase = v["phase"]
                 log(f"V.42: {v['phase']}" + {"estab": " (ODP seen / flags: LAPM starting)",
-                                              "data": f" - LAPM connected, N401 {v['n401_tx']}/{v['n401_rx']}, k {v['k_tx']}/{v['k_rx']}",
+                                              "data": f" - LAPM connected, N401 {v['n401_tx']}/{v['n401_rx']}, k {v['k_tx']}/{v['k_rx']}"
+                                                      + (f", V.42bis {'down' if v['comp_tx'] else ''}{'+' if v['comp_tx'] and v['comp_rx'] else ''}{'up' if v['comp_rx'] else ''} N2 {v['n2']} N7 {v['n7']}" if v['comp_tx'] or v['comp_rx'] else ", no compression"),
                                               "async": " - no V.42 from the client, plain async",
                                               "down": f" - released: {v['released']}"}.get(v["phase"], ""))
         if self.data_n is not None and (eng.n - self.data_n) % (5 * FS) == 0 and eng.n > self.data_n:
@@ -158,7 +159,9 @@ class PtyBridge:
                 log(f"V.42 {v['phase']}" + (f" ({v['released']})" if v['released'] else "")
                     + f": N401 {v['n401_tx']}/{v['n401_rx']} k {v['k_tx']}/{v['k_rx']}, frames ok {v['frames_ok']} / bad "
                     f"{v['frames_bad']}, I sent {v['i_tx']} (+{v['i_retx']} again) / received {v['i_rx']}, REJ sent "
-                    f"{v['rej_tx']} / received {v['rej_rx']}, T401 {v['t401_exp']}, bytes in {v['bytes_in']} out {v['bytes_out']}")
+                    f"{v['rej_tx']} / received {v['rej_rx']}, T401 {v['t401_exp']}, bytes in {v['bytes_in']} out {v['bytes_out']}"
+                    + (f"; line bytes in {v['coded_in']} out {v['coded_out']} (ratio down {v['bytes_out'] / max(1, v['coded_out']):.2f}, "
+                       f"up {v['bytes_in'] / max(1, v['coded_in']):.2f})" if v['comp_tx'] or v['comp_rx'] else ""))
         if self.proc is None:
             if self.data_n is not None and eng.n - self.data_n >= self.start_timeout * FS:
                 self._start(f"no PPP frame from the Dreamcast after {self.start_timeout:.0f} s")
@@ -207,7 +210,7 @@ class LenovoClient:
 
     def argv(self):
         a = self.a
-        v = ["ip", "netns", "exec", NETNS, "pppd", a.tty, "115200", "nodetach", "local", "crtscts", "noauth",
+        v = ["ip", "netns", "exec", NETNS, "pppd", a.tty, str(a.client_baud), "nodetach", "local", "crtscts", "noauth",
              "noipdefault", "ipcp-accept-local", "ipcp-accept-remote", "nodefaultroute", "noccp", "noipv6",
              "nopersist", "maxfail", "1", "lcp-echo-interval", "0", "lcp-max-terminate", "1", "logfile", f"{a.out}-client-pppd.log"]
         return v + (["debug"] if a.debug else []) + a.client_opt
@@ -315,6 +318,7 @@ def main():
     ap.add_argument("--out", default="/tmp/pppbridge", help="prefix for recordings and logs")
     ap.add_argument("--no-record", dest="record", action="store_false")
     ap.add_argument("--v42", action="store_true", help="V.42 error correction (falls back to async without an ODP)")
+    ap.add_argument("--v42bis", action="store_true", help="V.42 + V.42bis compression (implies --v42)")
     ap.add_argument("--caller", choices=("dreamcast", "lenovo"), default="dreamcast",
                     help="lenovo: the Lenovo USB modem dials in and runs its own pppd (no Dreamcast needed)")
     ap.add_argument("--tty", default="/dev/ttyACM0", help="Lenovo serial port")
@@ -322,6 +326,8 @@ def main():
     ap.add_argument("--lenovo-ec", action="store_true", help="lenovo: ask for V.42 + V.42bis (default: plain)")
     ap.add_argument("--lenovo-at", action="append", default=[], help="lenovo: extra AT command (repeatable)")
     ap.add_argument("--client-opt", action="append", default=[], help="lenovo: extra client pppd option")
+    ap.add_argument("--client-baud", type=int, default=460800,
+                    help="lenovo: DTE rate of the Lenovo's port (115200 capped V.42bis downloads near 9 kB/s)")
     ap.add_argument("--test", action="store_true",
                     help="lenovo: run pppspeed.py once the link is up, then end the call")
     a = ap.parse_args()
@@ -339,7 +345,7 @@ def main():
         if not a.dns:
             a.dns = list(DL.DEFAULT_DNS)
 
-    cfg = LineConfig(v42=a.v42, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
+    cfg = LineConfig(v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
                      dial_tone=not a.no_dial_tone, am_args=a.am_arg, out=a.out)
     peer = shlex.split(a.peer_cmd) if a.peer_cmd else pppd_argv(a)
     if peer[0] == "pppd" and os.geteuid() != 0:

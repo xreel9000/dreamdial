@@ -15,3 +15,4 @@ in this directory. Git ignores both formats here.
 | V.250-200307 | V.250 | AT command set (pty front end) |
 | V.253-199802 | V.253 | voice-mode AT commands (+FCLASS=8, +VLS, +VSM, +VTX) used by DreamPi |
 | V.42-200203 | V.42 | LAPM error correction (client may negotiate it) |
+| V.42bis-199001 | V.42bis (01/90) | data compression over LAPM |

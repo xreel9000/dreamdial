@@ -153,6 +153,15 @@ def _load():
     lib.sv_p34_v42_info.argtypes = [C.c_void_p, lp]
     lib.sv_sess_v42_info.argtypes = [C.c_void_p, lp]
     lib.sv_v42_new.restype = C.c_void_p
+    lib.sv_v42bis_enc_new.restype = C.c_void_p
+    lib.sv_v42bis_enc_new.argtypes = [C.c_int, C.c_int, C.c_int]
+    lib.sv_v42bis_dec_new.restype = C.c_void_p
+    lib.sv_v42bis_dec_new.argtypes = [C.c_int, C.c_int]
+    lib.sv_v42bis_encode.argtypes = [C.c_void_p, bp, C.c_int, bp, C.c_int]
+    lib.sv_v42bis_decode.argtypes = [C.c_void_p, bp, C.c_int, bp, C.c_int]
+    lib.sv_v42bis_flush.argtypes = [C.c_void_p, bp, C.c_int]
+    lib.sv_v42bis_enc_info.argtypes = [C.c_void_p, lp]
+    lib.sv_v42bis_dec_info.argtypes = [C.c_void_p, lp]
     lib.sv_v42_new.argtypes = [C.c_int]
     lib.sv_v42_free.argtypes = [C.c_void_p]
     lib.sv_v42_set_time.argtypes = [C.c_void_p, C.c_double]
@@ -163,6 +172,7 @@ def _load():
     lib.sv_v42_queued.restype = C.c_long
     lib.sv_v42_queued.argtypes = [C.c_void_p]
     lib.sv_v42_disconnect.argtypes = [C.c_void_p]
+    lib.sv_v42_set_comp.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_int]
     lib.sv_v42_info.argtypes = [C.c_void_p, lp]
     lib.sv_v42_config.argtypes = [C.c_void_p, C.c_double, C.c_double, C.c_int, C.c_int, C.c_int]
     lib.sv_p34_write.argtypes = [C.c_void_p, bp, C.c_int]
@@ -723,13 +733,13 @@ class Session:
         o = (C.c_long * 2)(); lib.sv_sess_txq(self.h, o)
         return dict(queued=o[0], sent=o[1])
 
-    def set_v42(self, on=True):
-        """V.42 in data mode (detection phase, LAPM, async fallback); set before phase 4."""
-        lib.sv_sess_set_v42(self.h, int(bool(on)))
+    def set_v42(self, on=True, comp=False):
+        """V.42 in data mode (detection phase, LAPM, async fallback), comp: also V.42bis; before phase 4."""
+        lib.sv_sess_set_v42(self.h, (2 if comp else 1) if on else 0)
 
     def v42_info(self):
         """V.42 state (None when off / before phase 4), see V42.info."""
-        o = (C.c_long * 24)(); lib.sv_sess_v42_info(self.h, o)
+        o = (C.c_long * 32)(); lib.sv_sess_v42_info(self.h, o)
         return None if o[0] < 0 else _v42_dict(o)
 
     def set_rd_ucode(self, u):
@@ -1184,7 +1194,7 @@ class P34D:
     def p4_start(self):
         return lib.sv_p34_p4_start(self.h)
 
-    def set_v42(self, on=True): lib.sv_p34_set_v42(self.h, int(bool(on)))
+    def set_v42(self, on=True, comp=False): lib.sv_p34_set_v42(self.h, (2 if comp else 1) if on else 0)
 
     def v42_inject(self, bits):
         bits = np.asarray(bits, np.uint8)
@@ -1192,7 +1202,7 @@ class P34D:
         lib.sv_p34_v42_inject(self.h, b, len(bits))
 
     def v42_info(self):
-        o = (C.c_long * 24)(); lib.sv_p34_v42_info(self.h, o)
+        o = (C.c_long * 32)(); lib.sv_p34_v42_info(self.h, o)
         return None if o[0] < 0 else _v42_dict(o)
 
     def write(self, data):
@@ -1204,10 +1214,11 @@ class P34D:
 
 
 V42_PHASES = ("detect", "estab", "data", "async", "down")
-V42_RELEASE = ("", "DISC received", "N400 retries", "DM", "FRMR", "establishment failed")
+V42_RELEASE = ("", "DISC received", "N400 retries", "DM", "FRMR", "establishment failed", "V.42bis C-ERROR")
 _V42_KEYS = ("phase", "n401_tx", "n401_rx", "k_tx", "k_rx", "frames_ok", "frames_bad", "i_tx", "i_rx",
              "i_retx", "rej_tx", "rej_rx", "t401_exp", "seq_err", "bytes_in", "bytes_out", "rnr_rx",
-             "bad_nr", "aborted", "released", "odp", "adp_reps", "detect_ms", "frames_tx")
+             "bad_nr", "aborted", "released", "odp", "adp_reps", "detect_ms", "frames_tx",
+             "comp_tx", "comp_rx", "n2", "n7", "coded_out", "coded_in", "enc_compressed", "enc_flushes")
 
 
 def _v42_dict(o):
@@ -1219,9 +1230,10 @@ def _v42_dict(o):
 
 class V42:
     """A standalone V.42 entity over raw bit streams (tests: two back to back, or against spandsp)."""
-    def __init__(self, originator, t400=0, t401=0, n400=0, want_n401=0, want_k=0):
+    def __init__(self, originator, t400=0, t401=0, n400=0, want_n401=0, want_k=0, comp=False, max_n2=0, max_n7=0):
         self.h = lib.sv_v42_new(int(originator))
         lib.sv_v42_config(self.h, t400, t401, n400, want_n401, want_k)
+        lib.sv_v42_set_comp(self.h, int(bool(comp)), max_n2, max_n7)
 
     def __del__(self):
         if getattr(self, "h", None):
@@ -1250,5 +1262,47 @@ class V42:
     def disconnect(self): lib.sv_v42_disconnect(self.h)
 
     def info(self):
-        o = (C.c_long * 24)(); lib.sv_v42_info(self.h, o)
+        o = (C.c_long * 32)(); lib.sv_v42_info(self.h, o)
         return _v42_dict(o)
+
+
+class V42bisEncoder:
+    """Standalone V.42bis encoder. force: 0 = compressibility test, 1 = never compress, 2 = always."""
+    def __init__(self, n2=512, n7=6, force=0):
+        self.h = lib.sv_v42bis_enc_new(n2, n7, force)
+
+    def __del__(self):
+        if getattr(self, "h", None): lib.sv_free(self.h); self.h = None
+
+    def encode(self, data):
+        data = bytes(data)
+        out = (C.c_uint8 * (2 * len(data) + 16))()
+        n = lib.sv_v42bis_encode(self.h, (C.c_uint8 * max(1, len(data))).from_buffer_copy(data or b"\0"), len(data), out, len(out))
+        return bytes(out[:n])
+
+    def flush(self):
+        out = (C.c_uint8 * 16)(); n = lib.sv_v42bis_flush(self.h, out, 16)
+        return bytes(out[:n])
+
+    def info(self):
+        o = (C.c_long * 5)(); lib.sv_v42bis_enc_info(self.h, o)
+        return dict(compressed=o[0], c2=o[1], ecm=o[2], etm=o[3], flushes=o[4])
+
+
+class V42bisDecoder:
+    def __init__(self, n2=512, n7=6):
+        self.h, self.n7 = lib.sv_v42bis_dec_new(n2, n7), n7
+
+    def __del__(self):
+        if getattr(self, "h", None): lib.sv_free(self.h); self.h = None
+
+    def decode(self, data):
+        """bytes, or None on a C-ERROR."""
+        data = bytes(data)
+        out = (C.c_uint8 * (len(data) * 255 + 256))()
+        n = lib.sv_v42bis_decode(self.h, (C.c_uint8 * max(1, len(data))).from_buffer_copy(data or b"\0"), len(data), out, len(out))
+        return None if n < 0 else bytes(out[:n])
+
+    def info(self):
+        o = (C.c_long * 3)(); lib.sv_v42bis_dec_info(self.h, o)
+        return dict(compressed=o[0], c2=o[1], error=o[2])

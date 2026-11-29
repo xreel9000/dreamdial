@@ -447,7 +447,7 @@ static int next_bit(p4d *d)
     }
 }
 
-void p4d_enable_v42(p4d *d) { d->ec = 1; d->up_fed = 0; v42_init(&d->lapm, 0); }
+void p4d_enable_v42(p4d *d, int comp) { d->ec = 1; d->up_fed = 0; v42_init(&d->lapm, 0); v42_set_comp(&d->lapm, comp, 0, 0); }
 
 long p4d_queued(const p4d *d) { return d->ec ? v42_queued(&d->lapm) : d->txq_head - d->txq_tail; }
 

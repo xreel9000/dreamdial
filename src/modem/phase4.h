@@ -171,7 +171,7 @@ int  p4d_read(p4d *d, uint8_t *buf, int max);
 /* queue bytes for data mode; returns the number accepted */
 int  p4d_write(p4d *d, const uint8_t *buf, int n);
 /* switch data mode to V.42 (answerer: detection phase, LAPM, async fallback); call before data mode */
-void p4d_enable_v42(p4d *d);
+void p4d_enable_v42(p4d *d, int comp);   /* comp: also offer / accept V.42bis */
 long p4d_queued(const p4d *d);      /* user bytes waiting to be sent */
 
 #endif

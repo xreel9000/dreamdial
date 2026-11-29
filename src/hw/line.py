@@ -80,6 +80,7 @@ class LineConfig:
     answer_delay: float = 0.5
     blind_after: float = 15.0    # answer anyway this long after off-hook without digits (0 = never)
     v42: bool = False            # V.42 error correction in data mode (detection, LAPM, async fallback)
+    v42bis: bool = False         # ... and V.42bis compression when the client asks for it
     am_args: list = field(default_factory=list)
     out: str = "/tmp/line"       # prefix for -rx.wav / -tx.wav / -applemodem.log
 
@@ -312,12 +313,12 @@ class SoftV90Link:
         self.sess = Session(True, V90_SERVER, d0=dict(tx_pwr=3, max_pwr=mp, up3429=int(cfg.up3429)))
         self.sess.set_up_max(cfg.up_max)
         self.sess.set_down_max(cfg.down_max)
-        if cfg.v42:
-            self.sess.set_v42(True)
+        if cfg.v42 or cfg.v42bis:
+            self.sess.set_v42(True, comp=cfg.v42bis)
         self.data, self.ended, self.end_reason = False, False, None
         self.up_bytes = self.down_bytes = 0
         log(f"SoftV90 answering: V.90 server, INFO0d max power {-0.5 - 0.5 * mp:.1f} dBm0, gain {cfg.gain}"
-            + (f", downstream cap {cfg.down_max}" if cfg.down_max else "") + (", V.42 on" if cfg.v42 else ""))
+            + (f", downstream cap {cfg.down_max}" if cfg.down_max else "") + (", V.42 + V.42bis" if cfg.v42bis else ", V.42 on" if cfg.v42 else ""))
 
     def process(self, rx, ref=None):
         out = self.sess.process(rx) if ref is None else self.sess.process_ref(rx, ref)

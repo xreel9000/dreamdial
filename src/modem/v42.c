@@ -26,7 +26,7 @@
 #define S_SREJ  0x0D
 
 /* released_why */
-enum { REL_NONE, REL_DISC, REL_N400, REL_DM, REL_FRMR, REL_ESTAB };
+enum { REL_NONE, REL_DISC, REL_N400, REL_DM, REL_FRMR, REL_ESTAB, REL_COMP };
 
 static uint16_t fcs16_update(uint16_t f, const uint8_t *p, int n)
 {
@@ -52,6 +52,15 @@ void v42_init(v42 *v, int originator)
     v->rx_nbits = -1;                       /* hunting for a flag */
     v->tx_chpos = 10;
     v->tx_mode = 0;                         /* answerer: marks (7.2.1.3) */
+    v->comp_max_n2 = 2048;
+    v->comp_max_n7 = 32;
+}
+
+void v42_set_comp(v42 *v, int want, int max_n2, int max_n7)
+{
+    v->comp_want = want;
+    if (max_n2 >= 512) v->comp_max_n2 = max_n2 < V42BIS_MAX_N2 ? max_n2 : V42BIS_MAX_N2;
+    if (max_n7 >= 6) v->comp_max_n7 = max_n7 < V42_MAX_N7 ? max_n7 : V42_MAX_N7;
 }
 
 /* ------------------------------------------------------------------ async patterns (detection phase) */
@@ -105,7 +114,8 @@ static int put_param(uint8_t *o, int pi, unsigned val)
 }
 
 /* initiator -> responder values first (PI 5 / 7), then responder -> initiator (PI 6 / 8) */
-static int build_xid(uint8_t *o, int n401_ir, int n401_ri, int k_ir, int k_ri, int priv, int optlen)
+/* p0 < 0: no private parameter subfield; otherwise V.42bis P0 (and P1 / P2 when P0 != 0) */
+static int build_xid(uint8_t *o, int n401_ir, int n401_ri, int k_ir, int k_ri, int p0, int n2, int n7, int optlen)
 {
     int n = 0;
     o[n++] = 0x82;                                          /* FI: general purpose */
@@ -123,22 +133,27 @@ static int build_xid(uint8_t *o, int n401_ir, int n401_ri, int k_ir, int k_ri, i
     n += put_param(o + n, 7, (unsigned)k_ir);
     n += put_param(o + n, 8, (unsigned)k_ri);
     o[gl] = (uint8_t)((n - gl - 2) >> 8); o[gl + 1] = (uint8_t)(n - gl - 2);
-    if (priv) {                                             /* V.42bis: compression in neither direction */
+    if (p0 >= 0) {                                          /* V.42bis (Annex A) */
         o[n++] = 0xF0;
         int g2 = n; n += 2;
         o[n++] = 0; o[n++] = 3; o[n++] = 'V'; o[n++] = '4'; o[n++] = '2';    /* parameter set "V42" (ASCII, as V.42bis and
                                                                                  real modems have it; V.42's octets are a misprint) */
-        o[n++] = 1; o[n++] = 1; o[n++] = 0;                                     /* P0 = 00 */
+        o[n++] = 1; o[n++] = 1; o[n++] = (uint8_t)p0;                           /* P0: directions */
+        if (p0 > 0) {
+            o[n++] = 2; o[n++] = 2; o[n++] = (uint8_t)(n2 >> 8); o[n++] = (uint8_t)n2;   /* P1: codewords */
+            o[n++] = 3; o[n++] = 1; o[n++] = (uint8_t)n7;                             /* P2: string length */
+        }
         o[g2] = (uint8_t)((n - g2 - 2) >> 8); o[g2 + 1] = (uint8_t)(n - g2 - 2);
     }
     return n;
 }
 
-typedef struct { long n401_ir, n401_ri, k_ir, k_ri; int priv, optlen; } xid_vals;
+typedef struct { long n401_ir, n401_ri, k_ir, k_ri, p1, p2; int priv, optlen, p0; } xid_vals;
 
 static int parse_xid(const uint8_t *p, int n, xid_vals *x)
 {
     memset(x, 0, sizeof *x);
+    x->p0 = -1;
     if (n < 1 || p[0] != 0x82) return 0;
     int i = 1;
     while (i < n) {
@@ -160,6 +175,10 @@ static int parse_xid(const uint8_t *p, int n, xid_vals *x)
                 else if (pi == 6) x->n401_ri = val / 8;
                 else if (pi == 7) x->k_ir = val;
                 else if (pi == 8) x->k_ri = val;
+            } else if (gi == 0xF0) {
+                if (pi == 1) x->p0 = (int)(val & 3);
+                else if (pi == 2) x->p1 = val;
+                else if (pi == 3) x->p2 = val;
             }
             i += 2 + pl;
         }
@@ -203,6 +222,23 @@ static void t401_start(v42 *v) { v->t401_on = 1; v->t401_at = v->now + v->t401; 
 
 static int appropriate_s(const v42 *v) { return v->own_busy ? S_RNR : S_RR; }   /* Note 2 in 8.4.6 */
 
+/* V.42bis: top up the encoded staging buffer to one I frame from the raw user ring; when the ring runs
+ * dry, flush the encoder (5.7) so nothing waits for more data. Returns 1 if there is something to send. */
+static int fill_cbuf(v42 *v)
+{
+    while (v->cbuf_len < v->n401_tx && v->txr_head != v->txr_tail) {
+        uint8_t raw[64];
+        long avail = v->txr_head - v->txr_tail;
+        int n = avail < 64 ? (int)avail : 64;
+        for (int i = 0; i < n; i++) raw[i] = v->txr[(v->txr_tail + i) & (V42_RING - 1)];
+        v->txr_tail += n; v->bytes_out += n;
+        v->cbuf_len += v42bis_encode(&v->enc, raw, n, v->cbuf + v->cbuf_len, (int)sizeof v->cbuf - v->cbuf_len);
+    }
+    if (v->cbuf_len < v->n401_tx && v->txr_head == v->txr_tail && v42bis_enc_pending(&v->enc))
+        v->cbuf_len += v42bis_flush(&v->enc, v->cbuf + v->cbuf_len, (int)sizeof v->cbuf - v->cbuf_len);
+    return v->cbuf_len > 0;
+}
+
 /* the next frame to transmit, by priority; 0 = nothing (send a flag) */
 static int next_frame(v42 *v, v42_frame *f)
 {
@@ -213,7 +249,8 @@ static int next_frame(v42 *v, v42_frame *f)
     if (v->pend_xid_resp) { v->pend_xid_resp = 0; frame_u(f, ADDR_RESP(v), U_XID, v->xid_resp, v->xid_resp_len); return 1; }
     if (v->pend_xid_cmd) {
         uint8_t x[64];
-        int n = build_xid(x, v->want_n401, v->want_n401, v->want_k, v->want_k, 0, 3);
+        int n = build_xid(x, v->want_n401, v->want_n401, v->want_k, v->want_k,
+                          v->comp_want ? 3 : -1, v->comp_max_n2, v->comp_max_n7, 3);
         v->pend_xid_cmd = 0;
         frame_u(f, ADDR_CMD(v), U_XID, x, n);
         t401_start(v);
@@ -237,13 +274,22 @@ static int next_frame(v42 *v, v42_frame *f)
         int ns = -1;
         if (v->vs != v->vh) {                               /* retransmission after REJ / recovery */
             ns = v->vs; v->i_retx++;
-        } else if (DIST(v->va, v->vh) < v->k_tx && v->txr_head != v->txr_tail) {
+        } else if (DIST(v->va, v->vh) < v->k_tx && (v->comp_tx ? fill_cbuf(v) : v->txr_head != v->txr_tail)) {
             v42_frame *s = &v->store[v->vh % K_SLOTS];
-            long avail = v->txr_head - v->txr_tail;
-            int n = avail < v->n401_tx ? (int)avail : v->n401_tx;
-            for (int i = 0; i < n; i++) s->b[i] = v->txr[(v->txr_tail + i) & (V42_RING - 1)];
-            v->txr_tail += n; v->bytes_out += n;
+            int n;
+            if (v->comp_tx) {
+                n = v->cbuf_len < v->n401_tx ? v->cbuf_len : v->n401_tx;
+                memcpy(s->b, v->cbuf, (size_t)n);
+                memmove(v->cbuf, v->cbuf + n, (size_t)(v->cbuf_len - n));
+                v->cbuf_len -= n;
+            } else {
+                long avail = v->txr_head - v->txr_tail;
+                n = avail < v->n401_tx ? (int)avail : v->n401_tx;
+                for (int i = 0; i < n; i++) s->b[i] = v->txr[(v->txr_tail + i) & (V42_RING - 1)];
+                v->txr_tail += n; v->bytes_out += n;
+            }
             s->len = n;
+            v->coded_out += n;
             ns = v->vh; v->vh = (v->vh + 1) & 127; v->i_tx++;
         }
         if (ns >= 0) {
@@ -340,6 +386,9 @@ static void reset_link(v42 *v)
     v->t401_on = 0; v->rc = 0;
     v->timer_recovery = v->peer_busy = v->rej_sent = 0;
     v->pend_s = 0; v->ack_pending = 0; v->poll_out = 0;
+    if (v->comp_tx) v42bis_enc_init(&v->enc, v->comp_n2, v->comp_n7);   /* C-INIT (5.2, 5.6) */
+    if (v->comp_rx) v42bis_dec_init(&v->dec, v->comp_n2, v->comp_n7);
+    v->cbuf_len = 0;
 }
 
 static void rx_u(v42 *v, const uint8_t *p, int n, int is_cmd)
@@ -375,7 +424,20 @@ static void rx_u(v42 *v, const uint8_t *p, int n, int is_cmd)
             v->n401_tx = choose(x.n401_ri, 128, V42_MAX_N401);
             v->k_rx = choose(x.k_ir, 15, 127);
             v->k_tx = choose(x.k_ri, 15, V42_MAX_K);
-            v->xid_resp_len = build_xid(v->xid_resp, v->n401_rx, v->n401_tx, v->k_rx, v->k_tx, x.priv, x.optlen);
+            int p0 = x.priv ? 0 : -1;
+            v->comp_tx = v->comp_rx = 0;
+            if (v->comp_want && x.p0 > 0) {          /* V.42bis 5.1: the lower P1 / P2 win */
+                long p1 = x.p1 ? x.p1 : 512, p2 = x.p2 ? x.p2 : 6;
+                v->comp_n2 = (int)(p1 < v->comp_max_n2 ? p1 : v->comp_max_n2);
+                v->comp_n7 = (int)(p2 < v->comp_max_n7 ? p2 : v->comp_max_n7);
+                if (v->comp_n2 >= 512 && v->comp_n7 >= 6) {
+                    p0 = x.p0;
+                    v->comp_rx = (p0 & 1) != 0;      /* initiator -> responder: we decode */
+                    v->comp_tx = (p0 & 2) != 0;
+                }
+            }
+            v->xid_resp_len = build_xid(v->xid_resp, v->n401_rx, v->n401_tx, v->k_rx, v->k_tx,
+                                        p0, v->comp_n2, v->comp_n7, x.optlen);
             v->pend_xid_resp = 1;
             if (v->phase == V42_DETECT) go_hdlc(v);
         } else if (v->originator && v->phase == V42_ESTAB && !v->xid_done) {
@@ -385,6 +447,14 @@ static void rx_u(v42 *v, const uint8_t *p, int n, int is_cmd)
             v->n401_rx = choose(x.n401_ri, 128, V42_MAX_N401);
             v->k_tx = choose(x.k_ir, 15, V42_MAX_K);
             v->k_rx = choose(x.k_ri, 15, 127);
+            v->comp_tx = v->comp_rx = 0;
+            if (v->comp_want && x.p0 > 0) {
+                long p1 = x.p1 ? x.p1 : 512, p2 = x.p2 ? x.p2 : 6;
+                v->comp_n2 = (int)(p1 < v->comp_max_n2 ? p1 : v->comp_max_n2);
+                v->comp_n7 = (int)(p2 < v->comp_max_n7 ? p2 : v->comp_max_n7);
+                v->comp_tx = (x.p0 & 1) != 0;        /* initiator -> responder: we encode */
+                v->comp_rx = (x.p0 & 2) != 0;
+            }
             v->xid_done = 1; v->t401_on = 0;
             v->pend_sabme = 1; v->sabme_rc = 0;
         }
@@ -453,13 +523,22 @@ static void rx_i(v42 *v, const uint8_t *p, int n, int is_cmd)
         else if (P) set_pend_s(v, S_RR, 1);
         return;
     }
-    if (V42_RING - (v->rxr_head - v->rxr_tail) < len) {    /* no room: own-receiver busy (8.4.7) */
+    long need = v->comp_rx ? (long)len * v->comp_n7 + v->comp_n7 : len;
+    if (V42_RING - (v->rxr_head - v->rxr_tail) < need) {   /* no room: own-receiver busy (8.4.7) */
         v->own_busy = 1;
         set_pend_s(v, S_RNR, P);
         return;
     }
-    for (int i = 0; i < len; i++) v->rxr[v->rxr_head++ & (V42_RING - 1)] = p[3 + i];
-    v->bytes_in += len;
+    v->coded_in += len;
+    if (v->comp_rx) {
+        int m = v42bis_decode(&v->dec, p + 3, len, v->dbuf, (int)sizeof v->dbuf);
+        if (m < 0) { release(v, REL_COMP); return; }  /* C-ERROR (5.8) */
+        for (int i = 0; i < m; i++) v->rxr[v->rxr_head++ & (V42_RING - 1)] = v->dbuf[i];
+        v->bytes_in += m;
+    } else {
+        for (int i = 0; i < len; i++) v->rxr[v->rxr_head++ & (V42_RING - 1)] = p[3 + i];
+        v->bytes_in += len;
+    }
     v->vr = (v->vr + 1) & 127;
     v->i_rx++;
     v->rej_sent = 0;
@@ -632,7 +711,7 @@ int v42_read(v42 *v, uint8_t *buf, int max)
     return n;
 }
 
-long v42_queued(const v42 *v) { return v->txr_head - v->txr_tail; }
+long v42_queued(const v42 *v) { return v->txr_head - v->txr_tail + v->cbuf_len; }
 
 void v42_disconnect(v42 *v)
 {
@@ -648,5 +727,7 @@ void v42_info(const v42 *v, long *o)
     o[18] = v->frames_aborted; o[19] = v->released_why;
     o[20] = v->originator ? v->adp_seen : v->tx_mode >= 1 && v->odp_seen >= 4 ? 1 : (v->pat_reps > 0);
     o[23] = v->frames_tx;
+    o[24] = v->comp_tx; o[25] = v->comp_rx; o[26] = v->comp_n2; o[27] = v->comp_n7;
+    o[28] = v->coded_out; o[29] = v->coded_in; o[30] = v->enc.compressed; o[31] = v->enc.flushes;
     o[21] = v->pat_reps; o[22] = (long)(((v->t_hdlc > 0 ? v->t_hdlc : v->now) - v->t_start) * 1000);
 }

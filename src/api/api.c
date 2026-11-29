@@ -234,6 +234,7 @@ void sv_info0d_unpack(const uint8_t *bits, int *p)
 #include "modem/phase2.h"
 #include "modem/phase3.h"
 #include "modem/phase4.h"
+#include "modem/v42bis.h"
 #include "modem/ec.h"
 static void d0_from_params(info0d_t *d, const int *p)
 {
@@ -359,7 +360,7 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
                 p4d_init(&s->p4, &s->p3.rx, s->p3_uinfo, s->p3.scale, s->p2.rtd, upm);
                 s->p4.cidx_rev = s->cidx_rev;
                 s->p4.rd_ucode = s->rd_ucode;
-                if (s->v42) p4d_enable_v42(&s->p4);
+                if (s->v42) p4d_enable_v42(&s->p4, s->v42 >= 2);
                 s->stage = 4; s->p4_start = s->n + 1;
             }
         } else if (s->stage == 4) {
@@ -618,7 +619,7 @@ void sv_p34_run(void *h, const double *rx, double *tx, int n)
             if (x->p3.state == P3D_DONE) {
                 p4d_init(&x->p4, &x->p3.rx, x->p3.uinfo, x->p3.scale, x->p3.rtd, x->up_max);
                 x->stage = 1; x->p4_start = x->n + 1;
-                if (x->v42) p4d_enable_v42(&x->p4);
+                if (x->v42) p4d_enable_v42(&x->p4, x->v42 >= 2);
             } else if (x->p3.state == P3D_FAILED) x->stage = 2;
         } else if (x->stage == 1) p4d_run(&x->p4, &rc, tx + i, 1);
         else tx[i] = 0.0;
@@ -676,7 +677,7 @@ void sv_sess_set_down_max(void *h, int max_bps)
 /* data mode: queue bytes to send (phase 4 DATA); returns accepted. info: [queued, sent] */
 int sv_sess_write(void *h, const uint8_t *buf, int n) { sv_sess *s = h; return s->stage == 4 ? p4d_write(&s->p4, buf, n) : 0; }
 void sv_sess_txq(void *h, long *out) { p4d *d = &((sv_sess *)h)->p4; out[0] = p4d_queued(d); out[1] = d->ec ? d->lapm.bytes_out : d->bytes_sent; }
-/* V.42 in data mode (set before phase 4); info: see v42_info (20 values, phase -1 = V.42 off) */
+/* V.42 in data mode (set before phase 4): 1 = V.42, 2 = V.42 + V.42bis; info: see v42_info (phase -1 = off) */
 void sv_sess_set_v42(void *h, int on) { ((sv_sess *)h)->v42 = on; }
 void sv_sess_v42_info(void *h, long *out) { sv_sess *s = h; if (s->stage == 4 && s->p4.ec) v42_info(&s->p4.lapm, out); else out[0] = -1; }
 
@@ -690,6 +691,17 @@ int sv_v42_write(void *h, const uint8_t *buf, int n) { return v42_write(h, buf, 
 int sv_v42_read(void *h, uint8_t *buf, int max) { return v42_read(h, buf, max); }
 long sv_v42_queued(void *h) { return v42_queued(h); }
 void sv_v42_disconnect(void *h) { v42_disconnect(h); }
+void sv_v42_set_comp(void *h, int want, int max_n2, int max_n7) { v42_set_comp(h, want, max_n2, max_n7); }
+
+/* ---- standalone V.42bis codec (tests) ---- */
+void *sv_v42bis_enc_new(int n2, int n7, int force) { v42bis_enc *e = malloc(sizeof *e); if (e) { v42bis_enc_init(e, n2, n7); e->force = force; } return e; }
+int sv_v42bis_encode(void *h, const uint8_t *in, int n, uint8_t *out, int max) { return v42bis_encode(h, in, n, out, max); }
+int sv_v42bis_flush(void *h, uint8_t *out, int max) { return v42bis_flush(h, out, max); }
+void *sv_v42bis_dec_new(int n2, int n7) { v42bis_dec *d = malloc(sizeof *d); if (d) v42bis_dec_init(d, n2, n7); return d; }
+int sv_v42bis_decode(void *h, const uint8_t *in, int n, uint8_t *out, int max) { return v42bis_decode(h, in, n, out, max); }
+/* encoder: [mode compressed, c2, ecm, etm, flushes]; decoder: [mode compressed, c2, error] */
+void sv_v42bis_enc_info(void *h, long *o) { v42bis_enc *e = h; o[0] = e->compressed; o[1] = e->c2; o[2] = e->ecm; o[3] = e->etm; o[4] = e->flushes; }
+void sv_v42bis_dec_info(void *h, long *o) { v42bis_dec *d = h; o[0] = d->compressed; o[1] = d->c2; o[2] = d->error; }
 void sv_v42_info(void *h, long *out) { v42_info(h, out); }
 void sv_v42_config(void *h, double t400, double t401, int n400, int want_n401, int want_k)
 {
