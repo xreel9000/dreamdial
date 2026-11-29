@@ -53,7 +53,8 @@
 #define EP_PLAY 0x03
 #define MAXPKT 24          /* wMaxPacketSize of both iso endpoints */
 #define NPKT 8             /* iso packets (1 ms each) per transfer */
-#define NXFER 4            /* transfers in flight per direction */
+#define NXFER_MAX 8        /* transfers in flight per direction: --xfers (default 4, 8 ms each) */
+static int g_nxfer = 4;
 
 /* CDC PSTN (Direct Line Management) requests */
 #define CDC_SET_HOOK_STATE 0x11   /* CDC PSTN; the old 0x24 was wrong */
@@ -89,6 +90,12 @@ static long g_pipe_clean;                 /* samples played since the last under
 static int g_pipe_armed;                  /* timeline keeping active: after 1 s of clean playback */
 #define PIPE_ARM_AFTER 8000
 #define PIPE_DEBT_MAX 4000                /* a debt this large means no steady stream: give up, re-arm later */
+/* Before arming, the ring is held at g_pipe_target samples (the playback latency we add on top of the
+ * USB transfers in flight): excess is dropped, a shortfall is built up by playing silence. Start-up
+ * stalls used to leave their silence in the timeline for the whole call (up to +135 ms round trip). */
+static unsigned g_pipe_target = 320;
+static int g_pipe_hold;                   /* this transfer: silence, ring not consumed (building up) */
+static uint64_t g_pipe_trimmed, g_pipe_held, g_pipe_tr_shown;
 static void pipe_fill(void)
 {
     uint8_t buf[4096];
@@ -204,6 +211,7 @@ static int16_t next_sample(void)
         v = sin(g_phase1); g_phase1 += 2*M_PI*g_sine_hz/g_rate;
         break;
     case SRC_PIPE:
+        if (g_pipe_hold) { g_pipe_held++; return 0; }
         while (g_pipe_debt && g_pr_r != g_pr_w) { g_pr_r++; g_pipe_debt--; g_pipe_dropped++; }
         if (g_pr_r == g_pr_w) {
             g_pipe_underruns++; g_pipe_clean = 0;
@@ -258,7 +266,15 @@ static void fill_play(struct libusb_transfer *t)
     int nominal = g_rate / 1000;  /* used before feedback is available */
     int frac_acc = 0;
     size_t off = 0;
-    if (g_pipe) { pipe_fill(); fflush(stdout); }
+    if (g_pipe) {
+        pipe_fill(); fflush(stdout);
+        g_pipe_hold = 0;
+        if (!g_pipe_armed && g_pipe_target > 0 && g_src == SRC_PIPE) {
+            unsigned level = g_pr_w - g_pr_r;
+            if (level > g_pipe_target + 80) { g_pr_r = g_pr_w - g_pipe_target; g_pipe_trimmed += level - g_pipe_target; }
+            else if (level + 64 < g_pipe_target) g_pipe_hold = 1;
+        }
+    }
     for (int i = 0; i < t->num_iso_packets; i++) {
         int n;
         if (g_fb_r != g_fb_w && g_fb_ring[g_fb_r & 255]) {
@@ -509,6 +525,8 @@ static void usage(const char *p)
 "  --loopback      DAA digital loopback on (reg 10 = 1) while running\n"
 "  --dump-at SEC   read DAA registers 1..59 again SEC seconds into the run\n"
 "  --pipe          live audio: line -> stdout, stdin -> line (raw s16le mono)\n"
+"  --pipe-target N playback samples queued ahead before the timeline locks (default 320 = 40 ms)\n"
+"  --xfers N       USB iso transfers in flight per direction, 8 ms each (default 4, 2..8)\n"
 "  --ctl-fifo PATH read commands while running: \"w REG VAL\" / \"r REG\" (one per line)\n"
 "  --lc-poll SEC   while off-hook, print \"lc N fdt F\" (reg 12) to stderr every SEC\n"
 "  --no-stream     do control work only (with --hook/--ctrl), then wait -t SEC\n"
@@ -526,7 +544,7 @@ int main(int argc, char **argv)
         {"dialtone", 0, 0, 'D'}, {"sine", 1, 0, 'S'}, {"hook", 1, 0, 'H'},
         {"ctrl", 1, 0, 'C'}, {"probe", 0, 0, 'P'}, {"no-stream", 0, 0, 'N'},
         {"daa-dump", 0, 0, 'X'}, {"reg-read", 1, 0, 'R'}, {"reg-write", 1, 0, 'W'},
-        {"loopback", 0, 0, 'L'}, {"pipe", 0, 0, 'Q'}, {"dump-at", 1, 0, 'U'}, {"lc-poll", 1, 0, 'K'}, {"ctl-fifo", 1, 0, 'F'}, {"help", 0, 0, 'h'}, {0}
+        {"loopback", 0, 0, 'L'}, {"pipe", 0, 0, 'Q'}, {"dump-at", 1, 0, 'U'}, {"lc-poll", 1, 0, 'K'}, {"ctl-fifo", 1, 0, 'F'}, {"pipe-target", 1, 0, 'T'}, {"xfers", 1, 0, 'Y'}, {"help", 0, 0, 'h'}, {0}
     };
     int c;
     while ((c = getopt_long(argc, argv, "t:r:o:p:a:vh", lo, NULL)) != -1) {
@@ -557,6 +575,8 @@ int main(int argc, char **argv)
         case 'K': lc_poll = atof(optarg); break;
         case 'F': ctl_path = optarg; break;
         case 'Q': g_pipe = 1; g_src = SRC_PIPE; break;
+        case 'T': g_pipe_target = (unsigned)atoi(optarg); break;
+        case 'Y': g_nxfer = atoi(optarg); if (g_nxfer < 2) g_nxfer = 2; if (g_nxfer > NXFER_MAX) g_nxfer = NXFER_MAX; break;
         default: usage(argv[0]); return c == 'h' ? 0 : 2;
         }
     }
@@ -624,7 +644,7 @@ int main(int argc, char **argv)
     }
     if (loopback) daa_write(10, 1);
 
-    struct libusb_transfer *tr[NXFER] = {0}, *tp[NXFER] = {0};
+    struct libusb_transfer *tr[NXFER_MAX] = {0}, *tp[NXFER_MAX] = {0};
     if (stream) {
         if ((r = libusb_set_interface_alt_setting(g_h, IF_REC, 1))) { die_usb("alt rec", r); goto stop; }
         if ((r = libusb_set_interface_alt_setting(g_h, IF_PLAY, 1))) { die_usb("alt play", r); goto stop; }
@@ -646,7 +666,7 @@ int main(int argc, char **argv)
             if (!g_wav) { perror(out); goto stop; }
             wav_header(g_wav, g_rate, 0);
         }
-        for (int i = 0; i < NXFER; i++) {
+        for (int i = 0; i < g_nxfer; i++) {
             tr[i] = libusb_alloc_transfer(NPKT);
             libusb_fill_iso_transfer(tr[i], g_h, EP_REC, malloc(NPKT * MAXPKT),
                                      NPKT * MAXPKT, NPKT, cb_rec, NULL, 1000);
@@ -654,7 +674,7 @@ int main(int argc, char **argv)
             if ((r = libusb_submit_transfer(tr[i]))) { die_usb("submit rec", r); g_stop = 1; break; }
             g_inflight++;
         }
-        for (int i = 0; i < NXFER && !g_stop; i++) {
+        for (int i = 0; i < g_nxfer && !g_stop; i++) {
             tp[i] = libusb_alloc_transfer(NPKT);
             libusb_fill_iso_transfer(tp[i], g_h, EP_PLAY, malloc(NPKT * MAXPKT),
                                      NPKT * MAXPKT, NPKT, cb_play, NULL, 1000);
@@ -709,6 +729,11 @@ int main(int argc, char **argv)
             if (g_rate_fb_up || g_rate_fb_down)
                 fprintf(stderr, "         rate feedback: %lu x fewer, %lu x more\n", g_rate_fb_down, g_rate_fb_up);
             g_rate_fb_up = g_rate_fb_down = 0;
+            if (g_pipe && g_pipe_trimmed + g_pipe_held != g_pipe_tr_shown) {
+                fprintf(stderr, "pipe: latency trim: %llu samples dropped, %llu held, target %u (armed %d)\n",
+                        (unsigned long long)g_pipe_trimmed, (unsigned long long)g_pipe_held, g_pipe_target, g_pipe_armed);
+                g_pipe_tr_shown = g_pipe_trimmed + g_pipe_held;
+            }
             if (g_pipe && g_pipe_underruns != g_pipe_ur_shown) {
                 fprintf(stderr, "pipe: playback underrun %llu samples (total %llu); %llu late samples dropped to keep the timeline\n",
                         (unsigned long long)(g_pipe_underruns - g_pipe_ur_shown), (unsigned long long)g_pipe_underruns,
@@ -723,7 +748,7 @@ int main(int argc, char **argv)
 stop:
     g_stop = 1;
     if (ctl_fd >= 0) close(ctl_fd);
-    for (int i = 0; i < NXFER; i++) {
+    for (int i = 0; i < g_nxfer; i++) {
         if (tr[i]) libusb_cancel_transfer(tr[i]);
         if (tp[i]) libusb_cancel_transfer(tp[i]);
     }
@@ -748,7 +773,7 @@ stop:
                 g_rec_bytes / 2.0 / g_rate);
     }
     if (g_inflight == 0) {
-        for (int i = 0; i < NXFER; i++) {
+        for (int i = 0; i < g_nxfer; i++) {
             if (tr[i]) { free(tr[i]->buffer); libusb_free_transfer(tr[i]); }
             if (tp[i]) { free(tp[i]->buffer); libusb_free_transfer(tp[i]); }
         }

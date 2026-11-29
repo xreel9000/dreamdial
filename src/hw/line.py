@@ -170,10 +170,14 @@ def dtmf_selftest():
 # ----------------------------------------------------------------------------- applemodem
 class AppleModem:
     """build/applemodem --pipe: off-hook on start, 80-sample s16 blocks both ways, on-hook on close."""
-    CUSHION = 4 * BLOCK                                   # 40 ms of playback queued ahead (was 20 ms)
+    # playback queued ahead of the USB transfers, and transfers in flight (8 ms each). 2026-11-29 Lenovo
+    # runs: 40 ms + 4 -> local loop 101 ms, ping 206 ms; 20 ms + 2 -> 63 ms, ping 172 ms, still 0 underruns
+    # (the timeline is locked, so a stall would cost a glitch / V.42 retransmission, not a slip)
+    CUSHION = 2 * BLOCK
+    XFERS = 2
 
     def __init__(self, secs, lc_poll=True, reg26="0xC2", extra=(), out="/tmp/line"):
-        cmd = [os.path.join(ROOT, "build", "applemodem"), "--pipe", "-t", str(secs)]
+        cmd = [os.path.join(ROOT, "build", "applemodem"), "--pipe", "--pipe-target", str(self.CUSHION), "--xfers", str(self.XFERS), "-t", str(secs)]
         if lc_poll:
             cmd += ["--lc-poll", "0.2"]
         if reg26:
@@ -184,23 +188,21 @@ class AppleModem:
         os.set_blocking(self.p.stdout.fileno(), True)
         self.lc, self.lc_seq = None, 0                    # latest loop current, poll counter
         self.logf = open(out + "-applemodem.log", "w")
-        self.t_start, self.refill = time.time(), False    # see the cushion note below
         threading.Thread(target=self._stderr, daemon=True).start()
         self.p.stdin.write(bytes(2 * self.CUSHION))     # playback cushion against Python stalls
-        # applemodem's start-up stall (~140 samples at 1.4 s, every call) eats the cushion before the
-        # timeline keeping arms, and then every later hiccup drops downstream samples (2026-11-28
-        # 31 200 call: 25-sample losses every second for 5 s, every ~69 s). Refill it once after that.
+        # applemodem holds its playback ring at --pipe-target (= CUSHION) until the timeline locks, so
+        # start-up stalls neither eat the cushion nor stay in the round trip (they used to add 40-135 ms;
+        # the old one-off refill here added another 40 ms)
 
     def _stderr(self):
         for raw in self.p.stderr:
             line = raw.decode(errors="replace")
             self.logf.write(line); self.logf.flush()
-            if "underrun" in line and time.time() - self.t_start < 5.0:
-                self.refill = True
             m = re.match(r"lc (\d+) fdt (\d)", line)
             if m:
                 self.lc, self.lc_seq = int(m.group(1)), self.lc_seq + 1
-            elif "loop current" in line or "hook:" in line or "error" in line.lower() or "underrun" in line:
+            elif "loop current" in line or "hook:" in line or "error" in line.lower() or "underrun" in line \
+                    or "latency trim" in line:
                 log("applemodem: " + line.strip())
 
     def read(self):
@@ -213,10 +215,6 @@ class AppleModem:
 
     def write(self, tx):
         try:
-            if self.refill:
-                self.refill = False
-                self.p.stdin.write(bytes(2 * self.CUSHION))
-                log(f"playback cushion refilled ({self.CUSHION} samples) after the start-up underrun")
             self.p.stdin.write(np.clip(np.round(tx), -32767, 32767).astype("<i2").tobytes())
         except BrokenPipeError:                          # applemodem gone: read() returns None next
             pass
@@ -603,6 +601,24 @@ class LenovoLine:
     def close(self): self.am.close()
 
 
+def echo_lag_ms(rx, tx, at=None):
+    """Our own audio loop (playback + capture, without the line): the lag of our transmit signal's
+    near-end echo in what we record, from a whitened cross-correlation over 1 s of broadband data.
+    Returns (ms, quality) or None."""
+    if len(tx) < 3 * FS:
+        return None
+    a = int(at * FS) if at is not None else max(0, len(tx) - 6 * FS)
+    a = min(a, len(tx) - 2 * FS)
+    x, y = tx[a:a + FS], rx[a:a + FS + 6000]
+    if np.max(np.abs(x)) < 50:
+        return None
+    n = 1 << 15
+    g = np.fft.rfft(y, n) * np.conj(np.fft.rfft(x, n))
+    c = np.fft.irfft(g / (np.abs(g) + 1e-9), n)[:6000]
+    k = int(np.argmax(c))
+    return k / 8.0, float(c[k] / (np.median(np.abs(c)) + 1e-12))
+
+
 # ----------------------------------------------------------------------------- engine
 class LineEngine:
     """Runs one call: line source -> answer logic -> SoftV90Link. Callbacks (all optional):
@@ -671,6 +687,12 @@ class LineEngine:
             with wave.open(f"{prefix}-{name}.wav", "wb") as w:
                 w.setnchannels(1); w.setsampwidth(2); w.setframerate(FS)
                 w.writeframes(np.clip(np.round(data), -32767, 32767).astype("<i2").tobytes())
+        try:
+            r = echo_lag_ms(np.concatenate(self.rx_all), np.concatenate(self.tx_all))
+            if r:
+                log(f"local audio loop (playback + capture, from our echo): {r[0]:.1f} ms (quality {r[1]:.0f})")
+        except Exception as e:
+            log(f"echo lag: {e}")
         try:
             from combine import combine   # src/hw/combine.py: stereo, left = line, right = SoftV90
             combine(f"{prefix}-rx.wav", f"{prefix}-tx.wav", f"{prefix}-both.wav")
