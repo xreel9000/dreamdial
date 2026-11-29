@@ -401,6 +401,10 @@ class SoftV90Link:
                 log(f"SoftV90: DATA MODE, downstream {rate:.0f} bit/s"
                     + (f", upstream {up['rate']} bit/s" if up.get("on") else "")
                     + f" (receive SNR at MP {up['mp_snr']:.1f} dB -> up to {up['snr_cap'] * 2400} bit/s)")
+                if c:                                    # the client's downstream constellations (gain tests)
+                    cs = " ".join(f"{len(u)}pt U{u[0]}..{u[-1]}" if u else "0pt" for u in c["consts"])
+                    log(f"SoftV90: client CP: drn {c['drn']}, {c['nconst']} constellation(s): {cs}, "
+                        f"cidx {c['cidx']}, rates 0x{c['rates']:x}, codec {'A-law' if c['alaw'] else 'u-law'}")
 
     def _end(self, why):
         if not self.ended:
