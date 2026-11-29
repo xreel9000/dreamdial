@@ -284,7 +284,7 @@ typedef struct {
     long n, p2_start, p3_start;
     p3d p3;
     double p3_S, p3_fc; int p3_uinfo;
-    p4d p4; long p4_start; int up_max, up_meas, cidx_rev, rd_ucode, v42, v42_monitor;
+    p4d p4; long p4_start; int up_max, up_meas, cidx_rev, rd_ucode, v42, v42_monitor, trn1d_len;
     int info1_cap[6];                   /* INFO1d projected-rate caps (experiment), copied into p2 */
     int info1_pwr_red;                  /* INFO1d minimum power reduction for the client (experiment) */
     uint32_t jd_rates;          /* downstream rates enabled in Jd (0 = all) */
@@ -315,6 +315,7 @@ static int start_phase3(sv_sess *s)
      * picks the upstream rate read 30 dB instead of 40; the data-mode loop then trims the rest. */
     if (p->probe.ppm > -200 && p->probe.ppm < 200) s->p3.rx.fe.step *= 1.0 - p->probe.ppm * 1e-6;
     if (s->jd_rates) { s->p3.jd.rates = s->jd_rates; jd_pack(&s->p3.jd, s->p3.jd_bits); }
+    if (s->trn1d_len >= P3D_TRN1D_LEN && s->trn1d_len <= 32000) s->p3.trn1d_len = s->trn1d_len / 6 * 6;
     return 1;
 }
 void *sv_sess_new(int server, const int *menu, const int *info0p, const int *d0p, double amp, long te)
@@ -679,6 +680,8 @@ int sv_sess_write(void *h, const uint8_t *buf, int n) { sv_sess *s = h; return s
 void sv_sess_txq(void *h, long *out) { p4d *d = &((sv_sess *)h)->p4; out[0] = p4d_queued(d); out[1] = d->ec ? d->lapm.bytes_out : d->bytes_sent; }
 /* V.42 in data mode (set before phase 4): 1 = V.42, 2 = V.42 + V.42bis; info: see v42_info (phase -1 = off) */
 void sv_sess_set_v42(void *h, int on) { ((sv_sess *)h)->v42 = on; }
+/* experiment: TRN1d length in symbols (2040 .. 32000; 0 = 2040) */
+void sv_sess_set_trn1d(void *h, int len) { ((sv_sess *)h)->trn1d_len = len; }
 /* replays: V.42 takes the client's I frames without checking acknowledgements (see v42.monitor) */
 void sv_sess_set_v42_monitor(void *h, int on) { ((sv_sess *)h)->v42_monitor = on; }
 void sv_sess_v42_info(void *h, long *out) { sv_sess *s = h; if (s->stage == 4 && s->p4.ec) v42_info(&s->p4.lapm, out); else out[0] = -1; }

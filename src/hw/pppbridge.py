@@ -319,6 +319,7 @@ def main():
     ap.add_argument("--no-record", dest="record", action="store_false")
     ap.add_argument("--v42", action="store_true", help="V.42 error correction (falls back to async without an ODP)")
     ap.add_argument("--v42bis", action="store_true", help="V.42 + V.42bis compression (implies --v42)")
+    ap.add_argument("--trn1d", type=int, default=16000, help="TRN1d length in symbols (2040 .. 32000; default 2 s)")
     ap.add_argument("--caller", choices=("dreamcast", "lenovo"), default="dreamcast",
                     help="lenovo: the Lenovo USB modem dials in and runs its own pppd (no Dreamcast needed)")
     ap.add_argument("--tty", default="/dev/ttyACM0", help="Lenovo serial port")
@@ -345,7 +346,7 @@ def main():
         if not a.dns:
             a.dns = list(DL.DEFAULT_DNS)
 
-    cfg = LineConfig(v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
+    cfg = LineConfig(trn1d=a.trn1d, v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
                      dial_tone=not a.no_dial_tone, am_args=a.am_arg, out=a.out)
     peer = shlex.split(a.peer_cmd) if a.peer_cmd else pppd_argv(a)
     if peer[0] == "pppd" and os.geteuid() != 0:

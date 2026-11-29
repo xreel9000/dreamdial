@@ -82,6 +82,10 @@ class LineConfig:
     v42: bool = False            # V.42 error correction in data mode (detection, LAPM, async fallback)
     v42bis: bool = False         # ... and V.42bis compression when the client asks for it
     v42_monitor: bool = False    # replays: decode the client's I frames without checking acknowledgements
+    # TRN1d length in symbols (2040 = spec minimum). The analogue modem waits ~4.2 s after Ja whatever we
+    # send (Lenovo and Dreamcast), so 2 s costs nothing: the Lenovo then trained to 53 333 at EQM 0x70
+    # (was 52 000 or less at 0x87-0x8D); Jd still arrives ~2 s before the client's timeout (V.90 9.3.2.7)
+    trn1d: int = 16000
     am_args: list = field(default_factory=list)
     out: str = "/tmp/line"       # prefix for -rx.wav / -tx.wav / -applemodem.log
 
@@ -315,6 +319,8 @@ class SoftV90Link:
         self.sess = Session(True, V90_SERVER, d0=dict(tx_pwr=3, max_pwr=mp, up3429=int(cfg.up3429)))
         self.sess.set_up_max(cfg.up_max)
         self.sess.set_down_max(cfg.down_max)
+        if cfg.trn1d:
+            self.sess.set_trn1d(cfg.trn1d)
         if cfg.v42 or cfg.v42bis:
             self.sess.set_v42(True, comp=cfg.v42bis)
             if cfg.v42_monitor:

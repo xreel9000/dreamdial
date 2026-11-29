@@ -166,13 +166,14 @@ int jd_parse(const uint8_t *bits, int avail, jd_t *v);  /* 72 ok, 0 need more, -
 /* ---------- digital-modem phase 3: receiver + PCM transmitter (9.3.1) ---------- */
 enum { P3D_RX = 0, P3D_WAIT, P3D_SD, P3D_SDBAR, P3D_TRN1D, P3D_JD, P3D_JDP, P3D_DIL, P3D_DONE, P3D_FAILED };
 #define P3D_JA_WAIT 400      /* 50 ms after Ja is decoded (<= 500 ms allowed) */
-#define P3D_TRN1D_LEN 2040       /* >= 2040T, multiple of 6 */
+#define P3D_TRN1D_LEN 2040       /* >= 2040T, multiple of 6 (the minimum) */
 
 typedef struct {
     p3rx    rx;
     int     state;
     long    n, t_state, k;   /* 8 kHz sample = PCM symbol counter; k = symbols in this state */
     int     uinfo;
+    int     trn1d_len;               /* TRN1d symbols (>= 2040, <= 32000 = 4 s), multiple of 6 */
     double  scale;
     long    rtd;
     v34_scr scr;

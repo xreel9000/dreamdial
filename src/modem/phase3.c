@@ -577,6 +577,7 @@ void p3d_init(p3d *d, double S, double fc, int uinfo, long rtd, double amp)
     d->scale = amp / P3_NOM_PEAK;
     d->jd.rates = (1u << JD_NRATES) - 1;    /* all of 28000..56000 enabled */
     d->jd.lookahead = 1;
+    d->trn1d_len = P3D_TRN1D_LEN;
     jd_pack(&d->jd, d->jd_bits);
 }
 
@@ -644,7 +645,7 @@ void p3d_run(p3d *d, const double *rx, double *tx, int n)
         case P3D_TRN1D:
             d->sign = v34_scramble(&d->scr, 1);      /* 8.4.5: signs = scrambled ones */
             y = pcm(d, d->uinfo, d->sign);
-            if (d->k == P3D_TRN1D_LEN - 1) {
+            if (d->k == d->trn1d_len - 1) {
                 enter(d, P3D_JD); d->k = -1;
                 d->jd_pos = 0;
                 d->rev_base = d->rx.n_rev;
