@@ -12,7 +12,7 @@ Pieces (also used by v90call.py):
 The engine knows nothing about PPP: the caller gets on_data_mode / on_upstream / on_end callbacks and
 calls engine.link.write() for downstream bytes. See pppbridge.py.
 """
-import os, re, signal, subprocess, sys, threading, time, wave
+import os, re, select, signal, subprocess, sys, termios, threading, time, tty, wave
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -79,6 +79,7 @@ class LineConfig:
     digit_gap: float = 2.0       # silence that ends the number
     answer_delay: float = 0.5
     blind_after: float = 15.0    # answer anyway this long after off-hook without digits (0 = never)
+    v42: bool = False            # V.42 error correction in data mode (detection, LAPM, async fallback)
     am_args: list = field(default_factory=list)
     out: str = "/tmp/line"       # prefix for -rx.wav / -tx.wav / -applemodem.log
 
@@ -311,10 +312,12 @@ class SoftV90Link:
         self.sess = Session(True, V90_SERVER, d0=dict(tx_pwr=3, max_pwr=mp, up3429=int(cfg.up3429)))
         self.sess.set_up_max(cfg.up_max)
         self.sess.set_down_max(cfg.down_max)
+        if cfg.v42:
+            self.sess.set_v42(True)
         self.data, self.ended, self.end_reason = False, False, None
         self.up_bytes = self.down_bytes = 0
         log(f"SoftV90 answering: V.90 server, INFO0d max power {-0.5 - 0.5 * mp:.1f} dBm0, gain {cfg.gain}"
-            + (f", downstream cap {cfg.down_max}" if cfg.down_max else ""))
+            + (f", downstream cap {cfg.down_max}" if cfg.down_max else "") + (", V.42 on" if cfg.v42 else ""))
 
     def process(self, rx, ref=None):
         out = self.sess.process(rx) if ref is None else self.sess.process_ref(rx, ref)
@@ -430,6 +433,170 @@ class _ReplayAnswer:
     def tx(self, rx, n): return np.zeros(BLOCK)
     def ready(self, n): return True
     def hung_up(self): return False
+
+
+# ----------------------------------------------------------------------------- Lenovo (AT modem) as the caller
+class Port:
+    def __init__(self, path):
+        self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY)
+        tty.setraw(self.fd)
+        a = termios.tcgetattr(self.fd); a[4] = a[5] = termios.B115200
+        termios.tcsetattr(self.fd, termios.TCSANOW, a)
+        self.lines, self.stop = [], False
+
+    def write(self, s): os.write(self.fd, s.encode())
+
+    def read(self, t):
+        r, _, _ = select.select([self.fd], [], [], t)
+        return os.read(self.fd, 4096) if r else b""
+
+    def cmd(self, c, timeout=3.0):
+        self.write(c + "\r")
+        buf, end = b"", time.time() + timeout
+        while time.time() < end and b"OK" not in buf and b"ERROR" not in buf:
+            buf += self.read(0.1)
+        txt = " ".join(buf.decode(errors="replace").split())
+        log(f"lenovo {c!r} -> {txt}")
+        return txt
+
+    def monitor(self, handoff=False):
+        """Log result lines; after CONNECT, keep every byte (the data the Lenovo received) in self.raw.
+        handoff=True: stop reading at CONNECT (someone else, e.g. pppd, takes over the tty)."""
+        buf = b""
+        self.raw, self.connected = bytearray(), False
+        while not self.stop:
+            if self.connected and handoff:
+                return
+            chunk = self.read(0.1)
+            if self.connected:
+                self.raw += chunk
+                continue
+            buf += chunk
+            while not self.connected and (b"\r" in buf or b"\n" in buf):
+                i = min(x for x in (buf.find(b"\r"), buf.find(b"\n")) if x >= 0)
+                line, buf = buf[:i].strip(), buf[i + 1:]
+                if line:
+                    log(f"lenovo says: {line.decode(errors='replace')}")
+                    self.lines.append(line)
+                    if line.startswith(b"CONNECT"):
+                        self.connected = True
+                        self.raw += buf.lstrip(b"\r\n")
+                        buf = b""
+
+
+
+# AT#UD keys (Conexant AT command manual 102184B, table 3-5); values are hex
+UD_KEYS = {"1": "call setup result", "2": "multimedia mode", "4": "V.8 CM", "5": "V.8 JM",
+           "10": "rx signal power -dBm", "11": "tx signal power -dBm", "12": "noise level -dBm",
+           "17": "round trip delay ms", "18": "V.34 INFO bits",
+           "20": "tx modulation", "21": "rx modulation", "22": "tx symbol rate", "23": "rx symbol rate",
+           "24": "tx carrier Hz", "25": "rx carrier Hz", "26": "initial tx bit/s", "27": "initial rx bit/s",
+           "30": "carrier losses", "31": "rate renegotiations", "32": "retrains requested",
+           "33": "retrains granted", "34": "final tx bit/s", "35": "final rx bit/s",
+           "40": "error control", "41": "EC frame size", "42": "EC timeouts", "43": "EC NAKs",
+           "44": "compression", "52": "chars from DTE", "53": "chars to DTE",
+           "54": "tx chars lost", "55": "rx chars lost", "60": "termination cause"}
+UD_MOD = {"A": "V.32", "B": "V.32bis", "C": "V.34", "E": "V.90/V.92", "1": "V.21", "3": "V.22bis"}
+
+
+def decode_ud(txt):
+    """'DIAG <2A4D3263 0=10 1=0 ...>' -> readable 'name = value' lines (unknown keys kept raw)."""
+    out = []
+    for m in re.finditer(r"\b([0-9A-Fa-f]{1,2})=(\"[^\"]*\"|[0-9A-Fa-f]+)", txt):
+        k, v = m.group(1).upper(), m.group(2)
+        name = UD_KEYS.get(k, f"key {k}")
+        if v.startswith('"'): val = v
+        elif k in ("20", "21"): val = UD_MOD.get(v.upper(), v)
+        elif k in ("4", "5", "18", "1", "2", "40", "44", "60"): val = v
+        else: val = str(int(v, 16))
+        out.append(f"{name} = {val}")
+    return out
+
+
+
+LENOVO_PLAIN = ("AT\\N0", "AT%C0")          # no V.42, no V.42bis (what the Dreamcast gets from SoftV90 today)
+LENOVO_EC = ("AT\\N3", "AT%C1")             # V.42 with fallback, V.42bis
+
+
+class LenovoModem:
+    """The Lenovo USB modem (Conexant, /dev/ttyACM0) dialing blind into the inducer line, for scripted
+    tests without a Dreamcast. After CONNECT the tty is left to someone else (pppd); hang_up() escapes,
+    hangs up and logs the Lenovo's own view of the call (AT#UD)."""
+    def __init__(self, path="/dev/ttyACM0", ec=False, extra=()):
+        self.path, self.p = path, Port(path)
+        self.p.cmd("ATZ"); self.p.cmd("ATE0V1")
+        m = re.search(r"\+GCI:\s*([0-9A-F]{2})", self.p.cmd("AT+GCI?"))
+        self.gci0 = m.group(1) if m else None
+        self.extra = list(extra)
+        for c in self.extra:                           # first: AT+GCI=.. resets settings such as ATW2
+            self.p.cmd(c)
+        # buffered mode (+ES=1, not 0 = direct mode, which delivered nothing over USB); long carrier wait
+        # (our start-up takes ~17 s); report the DCE rate on CONNECT; RTS/CTS flow control
+        for c in (LENOVO_EC if ec else LENOVO_PLAIN) + ("AT+ES=%d,0,1" % (3 if ec else 1), "AT+DS=%d" % (3 if ec else 0),
+                                                         "AT&K3", "ATS7=120", "ATW2", "AT+ES?"):
+            self.p.cmd(c)
+        self.p.cmd("AT+MS?")
+
+    def dial(self):
+        time.sleep(0.5)
+        log("Lenovo dialing (ATX3DT1, blind dial)")
+        self.p.write("ATX3DT1\r")
+        threading.Thread(target=self.p.monitor, kwargs=dict(handoff=True), daemon=True).start()
+
+    @property
+    def connected(self):
+        return getattr(self.p, "connected", False)
+
+    def hang_up(self):
+        # pppd had the tty: reopen it fresh (the old descriptor gave EAGAIN after pppd let go of it)
+        self.p.stop = True; time.sleep(0.2)
+        connected = self.connected
+        try: os.close(self.p.fd)
+        except OSError: pass
+        self.p = Port(self.path)
+        self.p.connected = connected
+        if self.connected:
+            time.sleep(1.2); self.p.write("+++"); time.sleep(1.5)
+        else:
+            self.p.write("\r"); time.sleep(0.5)          # any character aborts the Lenovo's handshake
+        self.p.stop = True; time.sleep(0.2)
+        termios.tcflush(self.p.fd, termios.TCIFLUSH)
+        self.p.cmd("ATH0")
+        if self.gci0 and any(c.upper().startswith("AT+GCI=") for c in self.extra):
+            self.p.cmd(f"AT+GCI={self.gci0}")
+        ud = self.p.cmd("AT#UD", timeout=5.0)
+        for line in decode_ud(ud): log("  lenovo diag: " + line)
+        self.p.cmd("AT&V1", timeout=5.0)
+        os.close(self.p.fd)
+
+
+class _TimedAnswer:
+    """Answer a fixed time after the start (the Lenovo dials blind, nothing to detect on the line)."""
+    def __init__(self, at):
+        self.at, self.state = at, "dialing"
+    def poll(self, n): pass
+    def tx(self, rx, n): return np.zeros(BLOCK)
+    def ready(self, n):
+        if n >= self.at * FS: self.state = "answer"
+        return self.state == "answer"
+    def hung_up(self): return False
+
+
+class LenovoLine:
+    """Live: the Apple modem off-hook, the Lenovo dials in, SoftV90 answers after answer_at s."""
+    realtime = True
+
+    def __init__(self, cfg, secs, lenovo, answer_at=2.5):
+        self.am = AppleModem(secs + 5, lc_poll=False, reg26=cfg.reg26, extra=cfg.am_args, out=cfg.out)
+        self.answer = _TimedAnswer(answer_at)
+        lenovo.dial()
+
+    def read(self):
+        raw = self.am.read()
+        return None if raw is None else (np.frombuffer(raw, "<i2").astype(np.float64), None)
+
+    def write(self, tx): self.am.write(tx)
+    def close(self): self.am.close()
 
 
 # ----------------------------------------------------------------------------- engine

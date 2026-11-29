@@ -8,6 +8,9 @@ the pty is a plain 8-bit byte pipe, pppd does the async HDLC framing itself.
       sudo python3 src/hw/pppbridge.py
   Offline replay of a recorded call (pppd needs root for /dev/ppp):
       sudo python3 src/hw/pppbridge.py --replay recordings/10-dreamcast-clean-connect-36k
+  Scripted test with the Lenovo USB modem as the client (its own pppd in a network namespace, so the
+  traffic really crosses the phone line), measuring throughput and ping with pppspeed.py:
+      sudo python3 src/hw/pppbridge.py --caller lenovo --test
   Offline without pppd/root (any command that talks on the tty, {tty} = slave path):
       python3 src/hw/pppbridge.py --replay recordings/10-dreamcast-clean-connect-36k --peer-cmd 'cat {tty}'
 
@@ -15,10 +18,14 @@ In a replay the Dreamcast cannot hear pppd (the recording is fixed), so expect p
 Dreamcast's LCP Configure-Requests and answer them (Conf-Req + Conf-Ack queued downstream), and LCP to
 never come up. pppd is not given a default route or NAT here; dreampi-linux does that.
 """
-import argparse, os, shlex, signal, subprocess, sys, termios, tty
+import argparse, os, shlex, signal, socket, subprocess, sys, termios, threading, time, tty
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from line import FS, AppleLine, LineConfig, LineEngine, ReplayLine, dtmf_selftest, log  # noqa: E402
+from line import (FS, AppleLine, LenovoLine, LenovoModem, LineConfig, LineEngine, ReplayLine,  # noqa: E402
+                  dtmf_selftest, log)
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+NETNS = "softv90-client"
 
 PPP_PROTO = {0xC021: "LCP", 0xC023: "PAP", 0xC223: "CHAP", 0x8021: "IPCP", 0x0021: "IP", 0x80FD: "CCP",
              0x8057: "IPV6CP"}
@@ -133,11 +140,25 @@ class PtyBridge:
             log(f"pty full, dropped {len(data)} upstream bytes")
 
     def on_block(self, eng):
+        if eng.link and eng.link.data:
+            v = eng.link.sess.v42_info()
+            if v and v["phase"] != getattr(self, "v42_phase", None):
+                self.v42_phase = v["phase"]
+                log(f"V.42: {v['phase']}" + {"estab": " (ODP seen / flags: LAPM starting)",
+                                              "data": f" - LAPM connected, N401 {v['n401_tx']}/{v['n401_rx']}, k {v['k_tx']}/{v['k_rx']}",
+                                              "async": " - no V.42 from the client, plain async",
+                                              "down": f" - released: {v['released']}"}.get(v["phase"], ""))
         if self.data_n is not None and (eng.n - self.data_n) % (5 * FS) == 0 and eng.n > self.data_n:
             u = eng.link.sess.p4().up_info()
             log(f"upstream {u['rate']} bit/s: SNR {u['snr']:.1f} dB, shell errors {u['bad_frames']}, {u['chars']} chars "
                 f"(no stop bit {u['framing']}), PPP frames ok {self.up.good} / bad {self.up.bad}; "
                 f"downstream {eng.link.down_bytes} B")
+            v = eng.link.sess.v42_info()
+            if v:
+                log(f"V.42 {v['phase']}" + (f" ({v['released']})" if v['released'] else "")
+                    + f": N401 {v['n401_tx']}/{v['n401_rx']} k {v['k_tx']}/{v['k_rx']}, frames ok {v['frames_ok']} / bad "
+                    f"{v['frames_bad']}, I sent {v['i_tx']} (+{v['i_retx']} again) / received {v['i_rx']}, REJ sent "
+                    f"{v['rej_tx']} / received {v['rej_rx']}, T401 {v['t401_exp']}, bytes in {v['bytes_in']} out {v['bytes_out']}")
         if self.proc is None:
             if self.data_n is not None and eng.n - self.data_n >= self.start_timeout * FS:
                 self._start(f"no PPP frame from the Dreamcast after {self.start_timeout:.0f} s")
@@ -167,6 +188,85 @@ class PtyBridge:
         for fd in (self.master, self.slave):
             try: os.close(fd)
             except OSError: pass
+
+
+class LenovoClient:
+    """The Lenovo as the Dreamcast stand-in: after its CONNECT, a client pppd runs on its tty inside
+    network namespace NETNS (else the kernel would route 192.168.1.98 <-> .99 locally, not over the
+    line). With --test, pppspeed.py runs in the namespace once the client's address is up, then the
+    call ends."""
+    def __init__(self, a, eng_ref):
+        self.a, self.eng_ref = a, eng_ref
+        self.modem = LenovoModem(a.tty, ec=a.lenovo_ec, extra=a.lenovo_at)
+        self.proc = self.test = None
+        self.result = None
+        subprocess.run(["ip", "netns", "del", NETNS], stderr=subprocess.DEVNULL)
+        subprocess.run(["ip", "netns", "add", NETNS], check=True)
+        subprocess.run(["ip", "-n", NETNS, "link", "set", "lo", "up"], check=True)
+        log(f"network namespace {NETNS} ready for the client pppd")
+
+    def argv(self):
+        a = self.a
+        v = ["ip", "netns", "exec", NETNS, "pppd", a.tty, "115200", "nodetach", "local", "crtscts", "noauth",
+             "noipdefault", "ipcp-accept-local", "ipcp-accept-remote", "nodefaultroute", "noccp", "noipv6",
+             "nopersist", "maxfail", "1", "lcp-echo-interval", "0", "lcp-max-terminate", "1", "logfile", f"{a.out}-client-pppd.log"]
+        return v + (["debug"] if a.debug else []) + a.client_opt
+
+    def on_block(self, eng):
+        if self.proc is None:
+            if self.modem.connected:
+                v = self.argv()
+                log(f"Lenovo connected; client pppd: {' '.join(v)}")
+                self.proc = subprocess.Popen(v, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                threading.Thread(target=self._watch, daemon=True).start()
+            return
+        if self.proc.poll() is not None and self.test is None:
+            eng.stop(f"client pppd exited ({self.proc.returncode})")
+
+    def _watch(self):
+        """Wait for the client's IP address, then run the test (or just report the link)."""
+        t0 = time.time()
+        while time.time() - t0 < 90 and self.proc.poll() is None:
+            out = subprocess.run(["ip", "-n", NETNS, "-4", "addr"], capture_output=True, text=True).stdout
+            if f"inet {self.a.dc_ip}" in out:
+                break
+            time.sleep(0.5)
+        else:
+            log("client PPP link never came up"); return
+        log(f"client PPP link up after {time.time() - t0:.1f} s ({self.a.dc_ip} in {NETNS})")
+        if not self.a.test:
+            return
+        cmd = ["ip", "netns", "exec", NETNS, sys.executable, os.path.join(HERE, "pppspeed.py"),
+               "--server", self.a.local_ip, "--json", f"{self.a.out}-speed.json"]
+        self.test = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
+        for line in self.test.stdout:
+            log(line.rstrip())
+        self.test.wait()
+        self.eng_ref[0].stop("speed test done")
+
+    def close(self):
+        for p in (self.test, self.proc):
+            if p and p.poll() is None:
+                p.send_signal(signal.SIGHUP if p is self.proc else signal.SIGTERM)
+                try: p.wait(timeout=8)
+                except subprocess.TimeoutExpired: p.kill(); p.wait()
+        try:
+            self.modem.hang_up()
+        except Exception as e:
+            log(f"Lenovo hang-up/diag failed: {e}")
+        subprocess.run(["ip", "netns", "del", NETNS], stderr=subprocess.DEVNULL)
+
+
+def ensure_speedtest(port=8000):
+    """Start speedtest.py (the server side of pppspeed) unless something already listens on the port."""
+    with socket.socket() as s:
+        if s.connect_ex(("127.0.0.1", port)) == 0:
+            return None
+    log("starting speedtest.py on port %d" % port)
+    p = subprocess.Popen([sys.executable, os.path.join(HERE, "speedtest.py"), "--port", str(port)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    return p
 
 
 def pppd_argv(a):
@@ -201,7 +301,7 @@ def main():
                          "(0 = at once, as the first live call did)")
     ap.add_argument("--secs", type=float, default=600.0, help="max call length after answering")
     ap.add_argument("--wait", type=float, default=180.0, help="live: max seconds to wait for the Dreamcast")
-    ap.add_argument("--gain", type=float, default=2.0)
+    ap.add_argument("--gain", type=float, default=None, help="default 2.0 (Dreamcast), 2.5 (Lenovo)")
     ap.add_argument("--max-pwr", type=float, default=-6.5)
     ap.add_argument("--down-max", type=int, default=0)
     ap.add_argument("--up-max", type=int, default=14,
@@ -214,7 +314,22 @@ def main():
     ap.add_argument("--am-arg", action="append", default=[])
     ap.add_argument("--out", default="/tmp/pppbridge", help="prefix for recordings and logs")
     ap.add_argument("--no-record", dest="record", action="store_false")
+    ap.add_argument("--v42", action="store_true", help="V.42 error correction (falls back to async without an ODP)")
+    ap.add_argument("--caller", choices=("dreamcast", "lenovo"), default="dreamcast",
+                    help="lenovo: the Lenovo USB modem dials in and runs its own pppd (no Dreamcast needed)")
+    ap.add_argument("--tty", default="/dev/ttyACM0", help="Lenovo serial port")
+    ap.add_argument("--answer-at", type=float, default=2.5, help="lenovo: seconds after dialing to answer")
+    ap.add_argument("--lenovo-ec", action="store_true", help="lenovo: ask for V.42 + V.42bis (default: plain)")
+    ap.add_argument("--lenovo-at", action="append", default=[], help="lenovo: extra AT command (repeatable)")
+    ap.add_argument("--client-opt", action="append", default=[], help="lenovo: extra client pppd option")
+    ap.add_argument("--test", action="store_true",
+                    help="lenovo: run pppspeed.py once the link is up, then end the call")
     a = ap.parse_args()
+    lenovo_mode = a.caller == "lenovo" and not a.replay
+    if a.caller == "lenovo" and a.gain is None:
+        a.gain = 2.5                                   # the Lenovo's best (52 000) setting, see linesweep
+    if a.gain is None:
+        a.gain = 2.0
     hostnet = None
     if a.nat:
         import logging
@@ -224,25 +339,39 @@ def main():
         if not a.dns:
             a.dns = list(DL.DEFAULT_DNS)
 
-    cfg = LineConfig(gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
+    cfg = LineConfig(v42=a.v42, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
                      dial_tone=not a.no_dial_tone, am_args=a.am_arg, out=a.out)
     peer = shlex.split(a.peer_cmd) if a.peer_cmd else pppd_argv(a)
     if peer[0] == "pppd" and os.geteuid() != 0:
         sys.exit("pppd needs root (/dev/ppp): run with sudo, or use --peer-cmd for a dry run")
     if not a.replay:
         import hwaccess; hwaccess.require(what="the live line")
-        if not dtmf_selftest():
+        if lenovo_mode:
+            hwaccess.require(a.tty)
+        if not lenovo_mode and not dtmf_selftest():
             sys.exit("DTMF self-test failed")
 
     if a.replay:
         line = ReplayLine(a.replay, pace=not a.fast)
         if a.down_max == 0 and "10-dreamcast" in a.replay:
             cfg.down_max = 40000                       # recording 10 was made with a 40 000 cap
-    else:
-        line = AppleLine(cfg, a.secs)
     br = PtyBridge(peer, a.max_queue, a.start_timeout)
+    client, st_server, eng_ref = None, None, [None]
+    on_block = br.on_block
+    if lenovo_mode:
+        if a.test:
+            st_server = ensure_speedtest()
+        client = LenovoClient(a, eng_ref)
+        line = LenovoLine(cfg, a.secs, client.modem, a.answer_at)
+
+        def both(eng):
+            br.on_block(eng); client.on_block(eng)
+        on_block = both
+    elif not a.replay:
+        line = AppleLine(cfg, a.secs)
     eng = LineEngine(line, cfg, a.secs, on_data_mode=br.on_data_mode, on_upstream=br.on_upstream,
-                     on_block=br.on_block, record=a.record and not a.replay)
+                     on_block=on_block, record=a.record and not a.replay)
+    eng_ref[0] = eng
     signal.signal(signal.SIGINT, lambda *_: eng.stop("interrupted"))
     signal.signal(signal.SIGTERM, lambda *_: eng.stop("terminated"))
     signal.signal(signal.SIGHUP, lambda *_: eng.stop("terminal closed"))
@@ -254,7 +383,11 @@ def main():
             log(f"NAT up for {a.dc_ip}, DNS {' '.join(a.dns)}")
         why = eng.run()
     finally:
+        if client:
+            client.close()                # client pppd, Lenovo hang-up + its AT#UD report, namespace
         br.close()
+        if st_server:
+            st_server.terminate()
         if hostnet:
             hostnet.teardown()
             log("NAT rules removed")
@@ -264,6 +397,9 @@ def main():
     if eng.link:
         log(f"SoftV90: {eng.link.up_bytes} bytes upstream, {eng.link.down_bytes} bytes queued downstream, "
             f"{eng.link.sess.txq()['sent'] if eng.link.sess.info()['stage'] == 4 else 0} sent")
+    v = eng.link.sess.v42_info() if eng.link else None
+    if v:
+        log("V.42 final: " + ", ".join(f"{k} {v[k]}" for k in v))
     log(br.up.summary())
     log(br.down.summary())
     return 0

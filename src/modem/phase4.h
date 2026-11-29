@@ -25,6 +25,7 @@
 #define SV_PHASE4_H
 #include "modem/phase3.h"
 #include "modem/v34rx.h"
+#include "modem/v42.h"
 
 /* ---------- CP (Table 14/V.90) ---------- */
 #define CP_MAX_CONST 6
@@ -155,6 +156,10 @@ typedef struct {
     double  up_leak;                 /* equaliser tap leakage in data mode (< 0 = default) */
     double  up_tkp, up_tki;          /* fractional timing loop gains (< 0 = default, kp 0 = T/2 shifts only) */
     double  up_pll_a, up_pll_b;      /* data-mode carrier loop gains (< 0 = default) */
+    /* V.42 error correction between the bit streams and p4d_read / p4d_write (0 = plain V.14 async) */
+    int     ec;
+    long    up_fed;                  /* upstream bits handed to the V.42 receiver */
+    v42     lapm;
 } p4d;
 void p4d_init(p4d *d, p3rx *rx, int uinfo, double scale, long rtd, int up_max);
 void p4d_run(p4d *d, const double *rx, double *tx, int n);
@@ -165,5 +170,8 @@ int  p4d_snr_rate(double snr_db, double sym_rate);   /* upstream drn a receive S
 int  p4d_read(p4d *d, uint8_t *buf, int max);
 /* queue bytes for data mode; returns the number accepted */
 int  p4d_write(p4d *d, const uint8_t *buf, int n);
+/* switch data mode to V.42 (answerer: detection phase, LAPM, async fallback); call before data mode */
+void p4d_enable_v42(p4d *d);
+long p4d_queued(const p4d *d);      /* user bytes waiting to be sent */
 
 #endif

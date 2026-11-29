@@ -435,6 +435,7 @@ static int next_bit(p4d *d)
     case SRC_ZEROS: return 0;
     default:
         if (d->gen_tag != P4D_DATA) return 1;
+        if (d->ec) return v42_tx_bit(&d->lapm);
         /* data mode: async characters (V.14 style), ones when idle */
         if (d->ch_pos >= 10) {
             if (d->txq_tail == d->txq_head) return 1;
@@ -446,8 +447,13 @@ static int next_bit(p4d *d)
     }
 }
 
+void p4d_enable_v42(p4d *d) { d->ec = 1; d->up_fed = 0; v42_init(&d->lapm, 0); }
+
+long p4d_queued(const p4d *d) { return d->ec ? v42_queued(&d->lapm) : d->txq_head - d->txq_tail; }
+
 int p4d_write(p4d *d, const uint8_t *buf, int n)
 {
+    if (d->ec) return v42_write(&d->lapm, buf, n);
     int k = 0;
     while (k < n && d->txq_head - d->txq_tail < P4D_TXQ) d->txq[d->txq_head++ % P4D_TXQ] = buf[k++];
     return k;
@@ -560,7 +566,13 @@ static int up_hook(void *ctx, long m, cplx y, cplx *ref)
 {
     p4d *d = ctx;
     if (!d->up_on || m < d->up_m0) return 0;
-    return v34rx_sym(&d->up, y, ref);
+    int r = v34rx_sym(&d->up, y, ref);
+    if (d->ec) {                                   /* descrambled upstream bits -> V.42 */
+        if (d->up.nout < d->up_fed) d->up_fed = 0; /* receiver restarted (renegotiation) */
+        if (d->up.nout - d->up_fed > V34RX_OUT) d->up_fed = d->up.nout - V34RX_OUT;
+        for (; d->up_fed < d->up.nout; d->up_fed++) v42_rx_bit(&d->lapm, d->up.out[d->up_fed & (V34RX_OUT - 1)]);
+    }
+    return r;
 }
 
 static void up_start(p4d *d)
@@ -587,6 +599,7 @@ static void up_start(p4d *d)
 
 int p4d_read(p4d *d, uint8_t *buf, int max)
 {
+    if (d->ec) return v42_read(&d->lapm, buf, max);
     if (!d->up_on) return 0;
     long avail = d->up.nch - d->up_read;
     if (avail > V34RX_CH) { d->up_read = d->up.nch - V34RX_CH; avail = V34RX_CH; }   /* overrun */
@@ -599,6 +612,7 @@ int p4d_read(p4d *d, uint8_t *buf, int max)
 void p4d_run(p4d *d, const double *rx, double *tx, int n)
 {
     static const int r_pat[6] = { 1, 1, 1, 0, 0, 0 };
+    if (d->ec && d->state == P4D_DATA) v42_set_time(&d->lapm, d->n / 8000.0);
     for (int i = 0; i < n; i++, d->n++, d->k++) {
         p3rx_push(d->rx, rx[i]);
         if (d->cpp_at && !d->e_at && d->rx->ones_run >= 20) {

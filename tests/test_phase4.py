@@ -320,3 +320,85 @@ def test_data_mode_carries_async_text():
     run_duplex(Writer(srv, text), cli, ChannelConfig.ideal(), 8000 * 6)
     bits = np.concatenate([f[2] for f in cli.frames if f[1] == "B1d"][2:])
     assert async_decode(bits) == text
+
+
+# ------------------------------------------------------------------ data mode: V.42 frames downstream
+def hdlc_frames(bits):
+    """Frames (without FCS check) between flags in a bit stream; zero deletion, aborts on 7 ones."""
+    frames, cur, ones = [], None, 0
+    for b in bits:
+        if b:
+            ones += 1
+            if ones >= 7:
+                cur = None
+                continue
+        else:
+            if ones == 6:
+                if cur and len(cur) > 7 and (len(cur) - 7) % 8 == 0:
+                    bb = cur[:-7]
+                    frames.append(bytes(sum(bb[i * 8 + j] << j for j in range(8)) for i in range(len(bb) // 8)))
+                cur, ones = [], 0
+                continue
+            if ones == 5:
+                ones = 0
+                continue
+            ones = 0
+        if cur is not None:
+            cur.append(int(b))
+    return frames
+
+
+def fcs16(f):
+    v = 0xFFFF
+    for c in f:
+        v ^= c
+        for _ in range(8):
+            v = (v >> 1) ^ 0x8408 if v & 1 else v >> 1
+    return v
+
+
+def hdlc_bits(f):
+    c = (~fcs16(f)) & 0xFFFF
+    out, ones = [], 0
+    for byte in f + bytes([c & 0xFF, c >> 8]):
+        for i in range(8):
+            b = (byte >> i) & 1
+            out.append(b)
+            ones = ones + 1 if b else 0
+            if ones == 5:
+                out.append(0)
+                ones = 0
+    return out
+
+
+LENOVO_XID = bytes.fromhex("03af8280001303038a89000502040006020400070 10f08010ff0000f000356343201010302020200030120"
+                           "ff40035634344101004201034302020044020200450120460120470204004802 0400".replace(" ", ""))
+
+
+class XidInjector:
+    """Once in data mode, feeds the Lenovo's flags + XID command into the server's V.42 receiver."""
+    def __init__(self, srv):
+        self.srv, self.done = srv, False
+
+    def process(self, rx):
+        out = self.srv.process(rx)
+        if not self.done and N.P4D_STATES[self.srv.p4.info()["state"]] == "DATA":
+            flag = [0, 1, 1, 1, 1, 1, 1, 0]
+            self.srv.v42_inject(flag * 20 + hdlc_bits(LENOVO_XID) + flag * 4)
+            self.done = True
+        return out
+
+
+def test_v42_xid_response_survives_the_downstream_encoder():
+    srv = N.P34D(93)
+    srv.set_v42(True)
+    cli = AnalogSim4(make_dil(12, seed=12), 93, srv.p3.info()["scale"])
+    inj = XidInjector(srv)
+    run_duplex(inj, cli, ChannelConfig.ideal(), 8000 * 6)
+    assert srv.v42_info()["frames_tx"] >= 1
+    bits = np.concatenate([f[2] for f in cli.frames if f[1] == "B1d"][2:])
+    frames = [f for f in hdlc_frames(bits) if len(f) >= 4]
+    assert frames, "no HDLC frame reached the analogue modem"
+    f = frames[0]
+    assert fcs16(f) == 0xF0B8
+    assert f[:3] == bytes([0x03, 0xAF, 0x82])

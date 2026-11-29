@@ -13,7 +13,7 @@ SoftV90 currently stops after phase 2 ranging, so the call cannot reach data mod
 how far a real modem gets with our code. Run as root:  sudo python3 src/hw/v90call.py
 Build first as your user: make && make applemodem
 """
-import argparse, ctypes as C, math, os, re, select, sys, termios, threading, time, tty, wave
+import argparse, ctypes as C, math, os, re, sys, threading, time, wave
 
 import numpy as np
 
@@ -72,8 +72,8 @@ ap.add_argument("--out", default="/tmp/v90call", help="prefix for -rx.wav / -tx.
 ap.add_argument("--selftest", action="store_true", help="test the DTMF detector on synthetic audio and exit")
 ARGS = ap.parse_args()
 
-from line import (BLOCK, FS, AppleModem, DreamcastAnswer, LineConfig, log,  # noqa: E402  (src/hw/line.py)
-                  dtmf_selftest as selftest)
+from line import (BLOCK, FS, AppleModem, DreamcastAnswer, LineConfig, Port, decode_ud, log,  # noqa: E402
+                  dtmf_selftest as selftest)                                  # (src/hw/line.py)
 V8_STATES = {0: "silence", 1: "ANSam, waiting for CM", 2: "sending JM", 3: "final gap", 4: "done", 5: "failed"}
 V90_SERVER = menu(modn=items(1, 2), has_pcm=1, pcm_digital=1, has_access=1, acc_digital=1)
 
@@ -275,51 +275,6 @@ def v8dbg(sess):
 
 
 # ----------------------------------------------------------------------------- Lenovo (AT modem)
-class Port:
-    def __init__(self, path):
-        self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY)
-        tty.setraw(self.fd)
-        a = termios.tcgetattr(self.fd); a[4] = a[5] = termios.B115200
-        termios.tcsetattr(self.fd, termios.TCSANOW, a)
-        self.lines, self.stop = [], False
-
-    def write(self, s): os.write(self.fd, s.encode())
-
-    def read(self, t):
-        r, _, _ = select.select([self.fd], [], [], t)
-        return os.read(self.fd, 4096) if r else b""
-
-    def cmd(self, c, timeout=3.0):
-        self.write(c + "\r")
-        buf, end = b"", time.time() + timeout
-        while time.time() < end and b"OK" not in buf and b"ERROR" not in buf:
-            buf += self.read(0.1)
-        txt = " ".join(buf.decode(errors="replace").split())
-        log(f"lenovo {c!r} -> {txt}")
-        return txt
-
-    def monitor(self):
-        """Log result lines; after CONNECT, keep every byte (the data the Lenovo received) in self.raw."""
-        buf = b""
-        self.raw, self.connected = bytearray(), False
-        while not self.stop:
-            chunk = self.read(0.1)
-            if self.connected:
-                self.raw += chunk
-                continue
-            buf += chunk
-            while not self.connected and (b"\r" in buf or b"\n" in buf):
-                i = min(x for x in (buf.find(b"\r"), buf.find(b"\n")) if x >= 0)
-                line, buf = buf[:i].strip(), buf[i + 1:]
-                if line:
-                    log(f"lenovo says: {line.decode(errors='replace')}")
-                    self.lines.append(line)
-                    if line.startswith(b"CONNECT"):
-                        self.connected = True
-                        self.raw += buf.lstrip(b"\r\n")
-                        buf = b""
-
-
 # ----------------------------------------------------------------------------- call
 class Caller:
     """Decides when SoftV90 should answer. tx(rx, n) returns the samples to send before answering."""
@@ -402,34 +357,6 @@ class LenovoCaller(Caller):
         ud = self.p.cmd("AT#UD", timeout=5.0)
         for line in decode_ud(ud): log("  lenovo diag: " + line)
         for c in ("AT&V1", "AT#UG"): self.p.cmd(c, timeout=5.0)
-
-
-# AT#UD keys (Conexant AT command manual 102184B, table 3-5); values are hex
-UD_KEYS = {"1": "call setup result", "2": "multimedia mode", "4": "V.8 CM", "5": "V.8 JM",
-           "10": "rx signal power -dBm", "11": "tx signal power -dBm", "12": "noise level -dBm",
-           "17": "round trip delay ms", "18": "V.34 INFO bits",
-           "20": "tx modulation", "21": "rx modulation", "22": "tx symbol rate", "23": "rx symbol rate",
-           "24": "tx carrier Hz", "25": "rx carrier Hz", "26": "initial tx bit/s", "27": "initial rx bit/s",
-           "30": "carrier losses", "31": "rate renegotiations", "32": "retrains requested",
-           "33": "retrains granted", "34": "final tx bit/s", "35": "final rx bit/s",
-           "40": "error control", "41": "EC frame size", "42": "EC timeouts", "43": "EC NAKs",
-           "44": "compression", "52": "chars from DTE", "53": "chars to DTE",
-           "54": "tx chars lost", "55": "rx chars lost", "60": "termination cause"}
-UD_MOD = {"A": "V.32", "B": "V.32bis", "C": "V.34", "E": "V.90/V.92", "1": "V.21", "3": "V.22bis"}
-
-
-def decode_ud(txt):
-    """'DIAG <2A4D3263 0=10 1=0 ...>' -> readable 'name = value' lines (unknown keys kept raw)."""
-    out = []
-    for m in re.finditer(r"\b([0-9A-Fa-f]{1,2})=(\"[^\"]*\"|[0-9A-Fa-f]+)", txt):
-        k, v = m.group(1).upper(), m.group(2)
-        name = UD_KEYS.get(k, f"key {k}")
-        if v.startswith('"'): val = v
-        elif k in ("20", "21"): val = UD_MOD.get(v.upper(), v)
-        elif k in ("4", "5", "18", "1", "2", "40", "44", "60"): val = v
-        else: val = str(int(v, 16))
-        out.append(f"{name} = {val}")
-    return out
 
 
 def main():

@@ -283,7 +283,7 @@ typedef struct {
     long n, p2_start, p3_start;
     p3d p3;
     double p3_S, p3_fc; int p3_uinfo;
-    p4d p4; long p4_start; int up_max, up_meas, cidx_rev, rd_ucode;
+    p4d p4; long p4_start; int up_max, up_meas, cidx_rev, rd_ucode, v42;
     int info1_cap[6];                   /* INFO1d projected-rate caps (experiment), copied into p2 */
     int info1_pwr_red;                  /* INFO1d minimum power reduction for the client (experiment) */
     uint32_t jd_rates;          /* downstream rates enabled in Jd (0 = all) */
@@ -359,6 +359,7 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
                 p4d_init(&s->p4, &s->p3.rx, s->p3_uinfo, s->p3.scale, s->p2.rtd, upm);
                 s->p4.cidx_rev = s->cidx_rev;
                 s->p4.rd_ucode = s->rd_ucode;
+                if (s->v42) p4d_enable_v42(&s->p4);
                 s->stage = 4; s->p4_start = s->n + 1;
             }
         } else if (s->stage == 4) {
@@ -598,7 +599,7 @@ int sv_pe_run(void *h, const uint8_t *bits, int nframes, int *ucode, int *sign, 
 }
 
 /* phase 3 followed by phase 4 (the Session's stages 3-4 without V.8 / phase 2), for simulation */
-typedef struct { p3d p3; p4d p4; int stage, up_max; long p4_start, n; echo_c ec; int use_ec; } sv_p34;
+typedef struct { p3d p3; p4d p4; int stage, up_max; long p4_start, n; echo_c ec; int use_ec, v42; } sv_p34;
 void *sv_p34_new(double S, double fc, int uinfo, long rtd, double amp, int up_max)
 {
     sv_p34 *x = calloc(1, sizeof *x);
@@ -617,6 +618,7 @@ void sv_p34_run(void *h, const double *rx, double *tx, int n)
             if (x->p3.state == P3D_DONE) {
                 p4d_init(&x->p4, &x->p3.rx, x->p3.uinfo, x->p3.scale, x->p3.rtd, x->up_max);
                 x->stage = 1; x->p4_start = x->n + 1;
+                if (x->v42) p4d_enable_v42(&x->p4);
             } else if (x->p3.state == P3D_FAILED) x->stage = 2;
         } else if (x->stage == 1) p4d_run(&x->p4, &rc, tx + i, 1);
         else tx[i] = 0.0;
@@ -673,7 +675,35 @@ void sv_sess_set_down_max(void *h, int max_bps)
 }
 /* data mode: queue bytes to send (phase 4 DATA); returns accepted. info: [queued, sent] */
 int sv_sess_write(void *h, const uint8_t *buf, int n) { sv_sess *s = h; return s->stage == 4 ? p4d_write(&s->p4, buf, n) : 0; }
-void sv_sess_txq(void *h, long *out) { p4d *d = &((sv_sess *)h)->p4; out[0] = d->txq_head - d->txq_tail; out[1] = d->bytes_sent; }
+void sv_sess_txq(void *h, long *out) { p4d *d = &((sv_sess *)h)->p4; out[0] = p4d_queued(d); out[1] = d->ec ? d->lapm.bytes_out : d->bytes_sent; }
+/* V.42 in data mode (set before phase 4); info: see v42_info (20 values, phase -1 = V.42 off) */
+void sv_sess_set_v42(void *h, int on) { ((sv_sess *)h)->v42 = on; }
+void sv_sess_v42_info(void *h, long *out) { sv_sess *s = h; if (s->stage == 4 && s->p4.ec) v42_info(&s->p4.lapm, out); else out[0] = -1; }
+
+/* ---- standalone V.42 entity (tests: two of them back to back, or against spandsp) ---- */
+void *sv_v42_new(int originator) { v42 *v = malloc(sizeof *v); if (v) v42_init(v, originator); return v; }
+void sv_v42_free(void *h) { free(h); }
+void sv_v42_set_time(void *h, double t) { v42_set_time(h, t); }
+void sv_v42_tx_bits(void *h, uint8_t *out, int n) { for (int i = 0; i < n; i++) out[i] = (uint8_t)v42_tx_bit(h); }
+void sv_v42_rx_bits(void *h, const uint8_t *in, int n) { for (int i = 0; i < n; i++) v42_rx_bit(h, in[i] & 1); }
+int sv_v42_write(void *h, const uint8_t *buf, int n) { return v42_write(h, buf, n); }
+int sv_v42_read(void *h, uint8_t *buf, int max) { return v42_read(h, buf, max); }
+long sv_v42_queued(void *h) { return v42_queued(h); }
+void sv_v42_disconnect(void *h) { v42_disconnect(h); }
+void sv_v42_info(void *h, long *out) { v42_info(h, out); }
+void sv_v42_config(void *h, double t400, double t401, int n400, int want_n401, int want_k)
+{
+    v42 *v = h;
+    if (t400 > 0) v->t400 = t400;
+    if (t401 > 0) v->t401 = t401;
+    if (n400 > 0) v->n400 = n400;
+    if (want_n401 > 0) v->want_n401 = want_n401;
+    if (want_k > 0) v->want_k = want_k;
+}
+void sv_p34_set_v42(void *h, int on) { ((sv_p34 *)h)->v42 = on; }
+/* tests: bits straight into the V.42 receiver (stands in for the upstream decoder) */
+void sv_p34_v42_inject(void *h, const uint8_t *bits, int n) { sv_p34 *x = h; for (int i = 0; i < n; i++) v42_rx_bit(&x->p4.lapm, bits[i] & 1); }
+void sv_p34_v42_info(void *h, long *out) { sv_p34 *x = h; if (x->stage == 1 && x->p4.ec) v42_info(&x->p4.lapm, out); else out[0] = -1; }
 int sv_p34_write(void *h, const uint8_t *buf, int n) { sv_p34 *x = h; return x->stage == 1 ? p4d_write(&x->p4, buf, n) : 0; }
 void sv_sess_set_rd_ucode(void *h, int u) { ((sv_sess *)h)->rd_ucode = u; }
 

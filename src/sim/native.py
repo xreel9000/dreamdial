@@ -147,6 +147,24 @@ def _load():
     lib.sv_sess_set_rd_ucode.argtypes = [C.c_void_p, C.c_int]
     lib.sv_sess_write.argtypes = [C.c_void_p, bp, C.c_int]
     lib.sv_sess_txq.argtypes = [C.c_void_p, lp]
+    lib.sv_sess_set_v42.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_p34_set_v42.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_p34_v42_inject.argtypes = [C.c_void_p, bp, C.c_int]
+    lib.sv_p34_v42_info.argtypes = [C.c_void_p, lp]
+    lib.sv_sess_v42_info.argtypes = [C.c_void_p, lp]
+    lib.sv_v42_new.restype = C.c_void_p
+    lib.sv_v42_new.argtypes = [C.c_int]
+    lib.sv_v42_free.argtypes = [C.c_void_p]
+    lib.sv_v42_set_time.argtypes = [C.c_void_p, C.c_double]
+    lib.sv_v42_tx_bits.argtypes = [C.c_void_p, bp, C.c_int]
+    lib.sv_v42_rx_bits.argtypes = [C.c_void_p, bp, C.c_int]
+    lib.sv_v42_write.argtypes = [C.c_void_p, bp, C.c_int]
+    lib.sv_v42_read.argtypes = [C.c_void_p, bp, C.c_int]
+    lib.sv_v42_queued.restype = C.c_long
+    lib.sv_v42_queued.argtypes = [C.c_void_p]
+    lib.sv_v42_disconnect.argtypes = [C.c_void_p]
+    lib.sv_v42_info.argtypes = [C.c_void_p, lp]
+    lib.sv_v42_config.argtypes = [C.c_void_p, C.c_double, C.c_double, C.c_int, C.c_int, C.c_int]
     lib.sv_p34_write.argtypes = [C.c_void_p, bp, C.c_int]
     lib.sv_p3rx_mse_all.restype = C.c_double
     lib.sv_p3rx_mse_all.argtypes = [C.c_void_p]
@@ -705,6 +723,15 @@ class Session:
         o = (C.c_long * 2)(); lib.sv_sess_txq(self.h, o)
         return dict(queued=o[0], sent=o[1])
 
+    def set_v42(self, on=True):
+        """V.42 in data mode (detection phase, LAPM, async fallback); set before phase 4."""
+        lib.sv_sess_set_v42(self.h, int(bool(on)))
+
+    def v42_info(self):
+        """V.42 state (None when off / before phase 4), see V42.info."""
+        o = (C.c_long * 24)(); lib.sv_sess_v42_info(self.h, o)
+        return None if o[0] < 0 else _v42_dict(o)
+
     def set_rd_ucode(self, u):
         """Experiment: Ucode for Rd / Rt in renegotiation (0 = the spec's largest code per interval)."""
         lib.sv_sess_set_rd_ucode(self.h, int(u))
@@ -1157,9 +1184,71 @@ class P34D:
     def p4_start(self):
         return lib.sv_p34_p4_start(self.h)
 
+    def set_v42(self, on=True): lib.sv_p34_set_v42(self.h, int(bool(on)))
+
+    def v42_inject(self, bits):
+        bits = np.asarray(bits, np.uint8)
+        b = (C.c_uint8 * len(bits)).from_buffer_copy(bits.tobytes())
+        lib.sv_p34_v42_inject(self.h, b, len(bits))
+
+    def v42_info(self):
+        o = (C.c_long * 24)(); lib.sv_p34_v42_info(self.h, o)
+        return None if o[0] < 0 else _v42_dict(o)
+
     def write(self, data):
         b = (C.c_uint8 * len(data)).from_buffer_copy(bytes(data))
         return lib.sv_p34_write(self.h, b, len(data))
 
     def __del__(self):
         lib.sv_free(self.h)
+
+
+V42_PHASES = ("detect", "estab", "data", "async", "down")
+V42_RELEASE = ("", "DISC received", "N400 retries", "DM", "FRMR", "establishment failed")
+_V42_KEYS = ("phase", "n401_tx", "n401_rx", "k_tx", "k_rx", "frames_ok", "frames_bad", "i_tx", "i_rx",
+             "i_retx", "rej_tx", "rej_rx", "t401_exp", "seq_err", "bytes_in", "bytes_out", "rnr_rx",
+             "bad_nr", "aborted", "released", "odp", "adp_reps", "detect_ms", "frames_tx")
+
+
+def _v42_dict(o):
+    d = dict(zip(_V42_KEYS, list(o)))
+    d["phase"] = V42_PHASES[d["phase"]]
+    d["released"] = V42_RELEASE[d["released"]] if 0 <= d["released"] < len(V42_RELEASE) else str(d["released"])
+    return d
+
+
+class V42:
+    """A standalone V.42 entity over raw bit streams (tests: two back to back, or against spandsp)."""
+    def __init__(self, originator, t400=0, t401=0, n400=0, want_n401=0, want_k=0):
+        self.h = lib.sv_v42_new(int(originator))
+        lib.sv_v42_config(self.h, t400, t401, n400, want_n401, want_k)
+
+    def __del__(self):
+        if getattr(self, "h", None):
+            lib.sv_v42_free(self.h); self.h = None
+
+    def set_time(self, t): lib.sv_v42_set_time(self.h, float(t))
+
+    def tx_bits(self, n):
+        b = (C.c_uint8 * n)(); lib.sv_v42_tx_bits(self.h, b, n)
+        return np.frombuffer(bytes(b), np.uint8)
+
+    def rx_bits(self, bits):
+        bits = np.asarray(bits, np.uint8)
+        b = (C.c_uint8 * len(bits)).from_buffer_copy(bits.tobytes())
+        lib.sv_v42_rx_bits(self.h, b, len(bits))
+
+    def write(self, data):
+        b = (C.c_uint8 * len(data)).from_buffer_copy(bytes(data))
+        return lib.sv_v42_write(self.h, b, len(data))
+
+    def read(self, max_bytes=65536):
+        b = (C.c_uint8 * max_bytes)(); n = lib.sv_v42_read(self.h, b, max_bytes)
+        return bytes(b[:n])
+
+    def queued(self): return lib.sv_v42_queued(self.h)
+    def disconnect(self): lib.sv_v42_disconnect(self.h)
+
+    def info(self):
+        o = (C.c_long * 24)(); lib.sv_v42_info(self.h, o)
+        return _v42_dict(o)
