@@ -328,15 +328,20 @@ def main():
     ap.add_argument("--out", default=None,
                     help="prefix for recordings and logs (default: a new folder captures/<date>/<time>-pppbridge-<caller>/call)")
     ap.add_argument("--no-record", dest="record", action="store_false")
-    ap.add_argument("--v42", action="store_true", help="V.42 error correction (falls back to async without an ODP)")
-    ap.add_argument("--v42bis", action="store_true", help="V.42 + V.42bis compression (implies --v42)")
+    ap.add_argument("--no-v42bis", dest="v42bis", action="store_false",
+                    help="V.42 without V.42bis compression (default: V.42 + V.42bis, async fallback without an ODP)")
+    ap.add_argument("--no-v42", dest="v42", action="store_false", help="plain async only: no V.42, no V.42bis")
+    ap.add_argument("--v42", action="store_true", default=True, help=argparse.SUPPRESS)      # old flags, now the default
+    ap.add_argument("--v42bis", action="store_true", default=True, help=argparse.SUPPRESS)
     ap.add_argument("--trn1d", type=int, default=0, help="experiment: TRN1d symbols (2040 .. 32000; 0 = 2040)")
     ap.add_argument("--trn2d", type=int, default=0, help="experiment: TRN2d symbols at start-up (0 = 4080)")
     ap.add_argument("--caller", choices=("dreamcast", "lenovo"), default="dreamcast",
                     help="lenovo: the Lenovo USB modem dials in and runs its own pppd (no Dreamcast needed)")
     ap.add_argument("--tty", default="/dev/ttyACM0", help="Lenovo serial port")
     ap.add_argument("--answer-at", type=float, default=2.5, help="lenovo: seconds after dialing to answer")
-    ap.add_argument("--lenovo-ec", action="store_true", help="lenovo: ask for V.42 + V.42bis (default: plain)")
+    ap.add_argument("--lenovo-plain", dest="lenovo_ec", action="store_false",
+                    help="lenovo: plain async, no V.42 / V.42bis (default: ask for both)")
+    ap.add_argument("--lenovo-ec", action="store_true", default=True, help=argparse.SUPPRESS)  # old flag, now the default
     ap.add_argument("--lenovo-at", action="append", default=[], help="lenovo: extra AT command (repeatable)")
     ap.add_argument("--client-opt", action="append", default=[], help="lenovo: extra client pppd option")
     ap.add_argument("--client-baud", type=int, default=460800,
@@ -364,6 +369,8 @@ def main():
         if not a.dns:
             a.dns = list(DL.DEFAULT_DNS)
 
+    if not a.v42:
+        a.v42bis = False                               # --no-v42 also turns compression off
     cfg = LineConfig(trn1d=a.trn1d, trn2d=a.trn2d, v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
                      dial_tone=not a.no_dial_tone, am_args=a.am_arg, out=a.out, rt=a.rt)
     peer = shlex.split(a.peer_cmd) if a.peer_cmd else pppd_argv(a)

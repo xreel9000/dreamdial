@@ -18,11 +18,17 @@ class SlowStart(PtyBridge):
         time.sleep(0.5)
 
 
-def test_bridge_replay_recording_10(tmp_path):
+import pytest
+
+
+@pytest.mark.parametrize("v42", [False, True], ids=["async", "v42bis-default"])
+def test_bridge_replay_recording_10(tmp_path, v42):
     got = tmp_path / "peer-rx.bin"
     peer = [sys.executable, str(ROOT / "tests" / "fake_ppp_peer.py"), "{tty}", str(got)]
     br = SlowStart(peer, max_queue=512)
     cfg = LineConfig(down_max=40000, up_max=12, up3429=False)   # as recording 10 was made
+    if v42:                                           # pppbridge's default since V.42 + V.42bis went on:
+        cfg.v42 = cfg.v42bis = cfg.v42_monitor = True  # this pre-V.42 call must still reach pppd as async
     eng = LineEngine(ReplayLine(str(ROOT / "recordings" / "10-dreamcast-clean-connect-36k")), cfg,
                      on_data_mode=br.on_data_mode, on_upstream=br.on_upstream, on_block=br.on_block,
                      record=False)
