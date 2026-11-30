@@ -121,6 +121,10 @@ static int shell_map_t(const shell_t *sp, int64_t R0, int *ring)
     return 1;
 }
 
+void v34_shell_init(v34_shell *s, int M) { shell_tables(s, M); }
+int  v34_shell_map_tab(const v34_shell *s, int64_t R0, int *ring) { return shell_map_t(s, R0, ring); }
+int  v34_t13(int s0, int s1) { return t13[s0 & 7][s1 & 7]; }
+
 int v34_shell_map(int64_t R0, int M, int *ring)
 {
     if (M < 1 || M > 18) return 0;

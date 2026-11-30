@@ -81,5 +81,8 @@ void v34_quarter_point(int label, int *x, int *y);
 int  v34_subset(int x, int y);            /* Figure 9 subset label (0..7) of an odd-integer point */
 int  v34_shell_map(int64_t R0, int M, int *ring);       /* 8 ring indices; 0 if R0 too large */
 int64_t v34_shell_unmap(const int *ring, int M);
+void v34_shell_init(v34_shell *s, int M);                         /* tables for M rings (M <= 18) */
+int  v34_shell_map_tab(const v34_shell *s, int64_t R0, int *ring);
+int  v34_t13(int s0, int s1);             /* Table 13: subset labels -> Y4 Y3 Y2 Y1 */
 
 #endif

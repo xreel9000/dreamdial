@@ -209,6 +209,13 @@ def _load():
     lib.sv_p4d_up_bits.restype = C.c_long
     lib.sv_p4d_set_up_mu.argtypes = [C.c_void_p, C.c_double]
     lib.sv_p4d_set_up_pll.argtypes = [C.c_void_p, C.c_double, C.c_double]
+    lib.sv_v34tx_new.restype = C.c_void_p
+    lib.sv_v34tx_new.argtypes = [C.c_int, C.c_int, C.c_int, C.c_int, ip, C.c_int, C.c_int]
+    lib.sv_v34tx_frames.argtypes = [C.c_void_p, bp, C.c_long, C.c_int, dp]
+    lib.sv_v34tx_frames.restype = C.c_long
+    lib.sv_v34tx_params.argtypes = [C.c_void_p, lp]
+    lib.sv_v34_conv_next.argtypes = [C.c_int, C.c_int, C.c_int]
+    lib.sv_v34_conv_y0.argtypes = [C.c_int, C.c_int]
     lib.sv_v34rx_new.restype = C.c_void_p
     lib.sv_v34rx_new.argtypes = [C.c_int, C.c_int]
     lib.sv_v34rx_run.argtypes = [C.c_void_p, dp, C.c_int, dp]
@@ -1226,6 +1233,41 @@ class V34Rx:
     def __del__(self):
         if getattr(self, "h", None):
             lib.sv_free(self.h)
+
+
+class V34Tx:
+    """Standalone V.34 data transmitter (clause 9): bits in, 2D symbols (grid units) out."""
+    def __init__(self, rate, sidx=4, trellis=16, expanded=False, h=None, nonlin=False, answer=True):
+        hp = (C.c_int * 6)(*[int(v) for v in h]) if h is not None else None
+        self.h = lib.sv_v34tx_new(int(rate), int(sidx), int(trellis), int(expanded), hp, int(nonlin), int(answer))
+        if not self.h:
+            raise ValueError("unsupported V.34 transmitter parameters")
+
+    def params(self):
+        o = (C.c_long * 15)()
+        lib.sv_v34tx_params(self.h, o)
+        p = dict(zip(["R", "J", "P", "N", "b", "r", "K", "M", "q", "L", "swp", "w", "trellis", "g", "e_avg"], list(o)))
+        p["g"] /= 1000.0; p["e_avg"] /= 1000.0
+        return p
+
+    def frames(self, bits, nframes):
+        """Encode nframes mapping frames; returns (symbols, bits taken)."""
+        b = np.ascontiguousarray(np.asarray(bits, np.uint8))
+        out = np.zeros(16 * nframes)
+        n = lib.sv_v34tx_frames(self.h, b.ctypes.data_as(C.POINTER(C.c_uint8)), len(b), int(nframes), _ptr(out))
+        return out[0::2] + 1j * out[1::2], n
+
+    def __del__(self):
+        if getattr(self, "h", None):
+            lib.sv_free(self.h)
+
+
+def v34_conv_next(trellis, s, y):
+    return lib.sv_v34_conv_next(int(trellis), int(s), int(y))
+
+
+def v34_conv_y0(trellis, s):
+    return lib.sv_v34_conv_y0(int(trellis), int(s))
 
 
 def v34_shell_map(R0, M):

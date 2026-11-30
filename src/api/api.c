@@ -250,6 +250,7 @@ void sv_info0d_unpack(const uint8_t *bits, int *p)
 #include "modem/phase4.h"
 #include "modem/v42bis.h"
 #include "modem/ec.h"
+#include "modem/v34tx.h"
 static void d0_from_params(info0d_t *d, const int *p)
 {
     memset(d, 0, sizeof *d);
@@ -878,6 +879,37 @@ void sv_v34rx_params(void *h, long *o)
     long p[13] = { v->R, v->J, v->P, v->N, v->b, v->r, v->K, v->M, v->q, v->L, v->swp, (long)(v->g * 1000), (long)(v->e_avg * 1000) };
     memcpy(o, p, sizeof p);
 }
+/* ---- V.34 data transmitter ---- */
+void *sv_v34tx_new(int rate, int sidx, int trellis, int expanded, const int *h, int nonlin, int answer)
+{
+    v34tx *t = calloc(1, sizeof *t);
+    if (!v34tx_init(t, rate, sidx, trellis, expanded, h, nonlin, answer)) { free(t); return NULL; }
+    return t;
+}
+typedef struct { const uint8_t *b; long n, pos; } bitsrc_t;
+static int bitsrc_get(void *c) { bitsrc_t *s = c; return s->pos < s->n ? s->b[s->pos++] : 1; }
+/* encode nframes mapping frames from bits (1s once they run out); out = 16 doubles per frame (re, im
+ * of 8 symbols, grid units). Returns the number of bits taken. */
+long sv_v34tx_frames(void *h, const uint8_t *bits, long nbits, int nframes, double *out)
+{
+    bitsrc_t s = { bits, nbits, 0 };
+    for (int f = 0; f < nframes; f++) {
+        cplx o[8];
+        v34tx_frame(h, bitsrc_get, &s, o);
+        for (int k = 0; k < 8; k++) { out[16 * f + 2 * k] = creal(o[k]); out[16 * f + 2 * k + 1] = cimag(o[k]); }
+    }
+    return s.pos;
+}
+/* params: [R, J, P, N, b, r, K, M, q, L, swp, w, trellis, g x1000, e_avg x1000] */
+void sv_v34tx_params(void *h, long *o)
+{
+    v34tx *t = h;
+    long p[15] = { t->R, t->J, t->P, t->N, t->b, t->r, t->K, t->M, t->q, t->L, t->swp, t->w, t->trellis,
+                   (long)(t->g * 1000), (long)(t->e_avg * 1000) };
+    memcpy(o, p, sizeof p);
+}
+int sv_v34_conv_next(int trellis, int s, int y) { return v34_conv_next(trellis, s, y); }
+int sv_v34_conv_y0(int trellis, int s) { return v34_conv_y0(trellis, s); }
 int sv_v34_shell_map(long long R0, int M, int *ring) { return v34_shell_map(R0, M, ring); }
 long long sv_v34_shell_unmap(const int *ring, int M) { return v34_shell_unmap(ring, M); }
 int sv_v34_quarter_label(int x, int y) { return v34_quarter_label(x, y); }
