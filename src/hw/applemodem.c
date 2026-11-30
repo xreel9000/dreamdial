@@ -74,6 +74,24 @@ static int g_verbose;
 static FILE *g_wav;
 static uint32_t g_rec_bytes;
 static uint64_t g_rec_pkts, g_rec_bad, g_rec_samples;
+/* capture health (dropout hunting, 2026-11-29: the modem sometimes delivers ~10 ms of exact zeros):
+ * packets with no data, an unusual size (not 7..9 samples at 8 kHz / 1 ms), all-zero content, and
+ * failed transfers each way; plus a history of the last packets (bytes | status << 8 | zero << 15) */
+static uint64_t g_rec_empty, g_rec_odd, g_rec_zero_pkts, g_rec_xfer_err, g_play_xfer_err, g_play_pkt_err;
+static uint16_t g_pkt_hist[64]; static unsigned g_pkt_hist_w;
+/* The modem's glitch (2026-11-29): now and then it sends 9 x 9-sample packets of zeros instead of 8 real
+ * samples each. Playback mirrors the capture packet sizes, so those 9 extra samples went out too and the
+ * downstream stayed 9 samples late for good - V.90 frame sync lost, the client's renegotiation then always
+ * failed (reproduced with rt_slip(+9)). Fix: an all-zero packet longer than nominal counts as nominal
+ * (g_clamp_zero, default on); the samples it drops are counted in g_clamped.
+ * g_fake_glitch (test): the next n packets are replaced by 9 zero samples, like the real glitch. */
+static int g_clamp_zero = 1, g_fake_glitch;
+/* the clamp acts only while a call is attached (librtline sets this): idle with no loop current the
+ * modem streams zeros, its 9-sample packets there are real rate adjustments, and clamping them starved
+ * its playback until it froze (twice, 2026-11-29 19:18 / 20:05, ~4000 underrun samples) */
+static volatile int g_clamp_armed;
+static void (*g_glitch_hook)(void);   /* librtline: called once at the start of each absorbed glitch */
+static uint64_t g_clamped, g_clamp_events;
 static double g_rms_acc; static uint64_t g_rms_n; static int g_peak;
 
 /* ---- playback ---- */
@@ -255,9 +273,30 @@ static void cb_rec(struct libusb_transfer *t)
             g_rec_pkts++;
             unsigned len = d->status == LIBUSB_TRANSFER_COMPLETED ? d->actual_length : 0;
             if (d->status != LIBUSB_TRANSFER_COMPLETED) g_rec_bad++;
+            static const int16_t zeros[MAXPKT / 2];
+            const int16_t *pk = len ? (const int16_t *)libusb_get_iso_packet_buffer_simple(t, i) : NULL;
+            if (g_fake_glitch > 0 && len) { g_fake_glitch--; pk = zeros; len = 18; }
+            int allzero = 0;
+            if (len) {
+                const int16_t *z = pk;
+                allzero = 1;
+                for (unsigned k = 0; k < len / 2; k++) if (z[k]) { allzero = 0; break; }
+                if (allzero) g_rec_zero_pkts++;
+                if (len / 2 < 7 || len / 2 > 9) g_rec_odd++;
+            } else g_rec_empty++;
+            g_pkt_hist[g_pkt_hist_w++ & 63] = (uint16_t)((len & 0xff) | ((d->status & 0x7f) << 8) | (allzero << 15));
+            unsigned nominal = (unsigned)(g_rate / 1000) * 2;
+            /* not during the first 2 s: the modem's own start-up zeros (8z 9z 9z ...) stay as they always were */
+            if (g_clamp_zero && g_clamp_armed && allzero && len > nominal) {
+                static unsigned last_pkt;
+                if (g_rec_pkts - last_pkt > 1) { g_clamp_events++; if (g_glitch_hook) g_glitch_hook(); }
+                last_pkt = (unsigned)g_rec_pkts;
+                g_clamped += (len - nominal) / 2;
+                len = nominal;
+            }
             g_fb_ring[g_fb_w++ & 255] = len / 2;
             if (!len) continue;
-            const int16_t *s = (const int16_t *)libusb_get_iso_packet_buffer_simple(t, i);
+            const int16_t *s = pk;
             for (unsigned k = 0; k < len / 2; k++) {
                 int a = abs(s[k]); if (a > g_peak) g_peak = a;
                 g_rms_acc += (double)s[k] * s[k]; g_rms_n++;
@@ -268,6 +307,7 @@ static void cb_rec(struct libusb_transfer *t)
             if (g_rec_hook) g_rec_hook(s, len / 2);
         }
     } else if (t->status != LIBUSB_TRANSFER_CANCELLED) {
+        g_rec_xfer_err++;
         fprintf(stderr, "rec transfer status %d\n", t->status);
     }
     if (!g_stop && t->status != LIBUSB_TRANSFER_NO_DEVICE &&
@@ -309,9 +349,14 @@ static void fill_play(struct libusb_transfer *t)
 
 static void cb_play(struct libusb_transfer *t)
 {
-    if (t->status == LIBUSB_TRANSFER_COMPLETED) g_play_pkts += t->num_iso_packets;
-    else if (t->status != LIBUSB_TRANSFER_CANCELLED)
+    if (t->status == LIBUSB_TRANSFER_COMPLETED) {
+        g_play_pkts += t->num_iso_packets;
+        for (int i = 0; i < t->num_iso_packets; i++)
+            if (t->iso_packet_desc[i].status != LIBUSB_TRANSFER_COMPLETED) g_play_pkt_err++;
+    } else if (t->status != LIBUSB_TRANSFER_CANCELLED) {
+        g_play_xfer_err++;
         fprintf(stderr, "play transfer status %d\n", t->status);
+    }
     if (!g_stop && t->status != LIBUSB_TRANSFER_NO_DEVICE) {
         fill_play(t);
         if (libusb_submit_transfer(t) == 0) return;

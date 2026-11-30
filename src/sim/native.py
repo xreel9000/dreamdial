@@ -145,6 +145,9 @@ def _load():
     lib.sv_sess_set_cidx_rev.argtypes = [C.c_void_p, C.c_int]
     lib.sv_sess_set_down_max.argtypes = [C.c_void_p, C.c_int]
     lib.sv_sess_set_rd_ucode.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_sess_set_rtrn2d.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_sess_reneg.argtypes = [C.c_void_p]
+    lib.sv_sess_reneg.restype = C.c_int
     lib.sv_sess_write.argtypes = [C.c_void_p, bp, C.c_int]
     lib.sv_sess_txq.argtypes = [C.c_void_p, lp]
     lib.sv_sess_set_v42.argtypes = [C.c_void_p, C.c_int]
@@ -756,6 +759,14 @@ class Session:
         """V.42 state (None when off / before phase 4), see V42.info."""
         o = (C.c_long * 32)(); lib.sv_sess_v42_info(self.h, o)
         return None if o[0] < 0 else _v42_dict(o)
+
+    def set_rtrn2d(self, n):
+        """renegotiation TRN2d length in symbols (0 = default 2040, max 15996 = 2 s)"""
+        lib.sv_sess_set_rtrn2d(self.h, int(n))
+
+    def reneg(self):
+        """start a rate renegotiation from our side (data mode only); True if requested"""
+        return bool(lib.sv_sess_reneg(self.h))
 
     def set_rd_ucode(self, u):
         """Experiment: Ucode for Rd / Rt in renegotiation (0 = the spec's largest code per interval)."""

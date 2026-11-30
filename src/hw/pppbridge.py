@@ -230,22 +230,39 @@ class PtyBridge:
 
 class HandshakeSpeaker:
     """Like an old modem's speaker (ATM1): the line - our dial tone, the Dreamcast's DTMF and the
-    whole V.8/V.90 handshake - is written as 8 kHz mono s16le to a FIFO until data mode, then it
-    goes quiet. Whoever reads the FIFO plays it (dreampi_gui.py runs a player as the desktop user).
+    whole V.8/V.90 handshake - is written as 8 kHz mono s16le to a FIFO from the dial tone until
+    data mode, then it goes quiet. Whoever reads the FIFO plays it (dreampi_gui.py runs a player as
+    the desktop user). Nothing before the dial tone (no off-hook clicks while waiting), nothing for a
+    Dreamcast left off-hook by the last call, fades in and out (no pops), and a level cap so a
+    full-power modem carrier is never loud.
     Never blocks the call: no reader -> retry every second; full pipe -> the block is dropped."""
+    CAP_RMS = 2500.0          # ~ -22 dBFS: a comfortable modem-speaker level whatever the line does
+    FADE = 0.03               # s of fade-in / fade-out
+
     def __init__(self, path, mute_after=0.5):
         self.path, self.fd, self.retry, self.done = path, None, 0, False
         self.mute_after, self.data_n = mute_after, None
+        self.gain, self.started = 1.0, False
 
     def feed(self, eng, rx, tx):
         if self.done:
             return
-        if eng.link and eng.link.data:
+        st = getattr(eng.line.answer, "state", "answer")
+        if not self.started:
+            if st in ("wait", "stale"):                  # waiting for the Dreamcast: stay silent
+                return
+            self.started = True
+        last = False
+        if eng.link and eng.link.ended or getattr(eng.line.answer, "off_count", 0) >= 2:
+            last = True                                   # call over / Dreamcast hung up
+        elif eng.link and eng.link.data:
             if self.data_n is None:
                 self.data_n = eng.n
             elif eng.n - self.data_n > self.mute_after * FS:
-                self.close(); self.done = True; return
+                last = True
         if self.fd is None:
+            if last:
+                self.done = True; return
             if eng.n < self.retry:
                 return
             self.retry = eng.n + FS
@@ -253,15 +270,30 @@ class HandshakeSpeaker:
                 self.fd = os.open(self.path, os.O_WRONLY | os.O_NONBLOCK)
             except OSError:
                 return
+            ramp = np.minimum(1.0, np.arange(len(rx)) / (self.FADE * FS))   # first block: fade in
+        else:
+            ramp = None
         # both sides, like a speaker on the line (rx already carries some of our own echo)
         mix = np.asarray(rx, np.float32) + 0.5 * np.asarray(tx, np.float32)
-        out = np.clip(0.8 * mix, -32767, 32767).astype("<i2").tobytes()
+        rms = float(np.sqrt(np.mean(mix * mix))) + 1e-9
+        want = min(1.0, self.CAP_RMS / rms)
+        # down fast (one block), up slowly (~0.3 s), so loud bursts never get through
+        g0, g1 = self.gain, (want if want < self.gain else self.gain + (want - self.gain) * 0.03)
+        self.gain = g1
+        env = np.linspace(g0, g1, len(mix), dtype=np.float32)
+        if ramp is not None:
+            env *= ramp
+        if last:
+            env *= np.linspace(1.0, 0.0, len(mix), dtype=np.float32)        # fade out, then close
+        out = np.clip(mix * env, -32767, 32767).astype("<i2").tobytes()
         try:
             os.write(self.fd, out)
         except BlockingIOError:
             pass
         except OSError:
             self.close()
+        if last:
+            self.close(); self.done = True
 
     def close(self):
         if self.fd is not None:
@@ -397,6 +429,9 @@ def main():
     ap.add_argument("--out", default=None,
                     help="prefix for recordings and logs (default: a new folder captures/<date>/<time>-pppbridge-<caller>/call)")
     ap.add_argument("--no-record", dest="record", action="store_false")
+    ap.add_argument("--ring", type=float, default=0.0, metavar="SECS",
+                    help="with --no-record: keep the last SECS of line audio and save them only if the "
+                         "call drops (the modem link fails rather than a normal hang-up)")
     ap.add_argument("--listen", metavar="FIFO",
                     help="write the line audio (dial tone, DTMF, handshake) as 8 kHz mono s16le to "
                          "this FIFO until data mode, like an old modem speaker")
@@ -407,6 +442,21 @@ def main():
     ap.add_argument("--v42bis", action="store_true", default=True, help=argparse.SUPPRESS)
     ap.add_argument("--trn1d", type=int, default=0, help="experiment: TRN1d symbols (2040 .. 32000; 0 = 2040)")
     ap.add_argument("--trn2d", type=int, default=0, help="experiment: TRN2d symbols at start-up (0 = 4080)")
+    ap.add_argument("--reneg-trn2d", type=int, default=0,
+                    help="TRN2d symbols in a rate renegotiation (0 = 2040; up to 15996 = 2 s)")
+    ap.add_argument("--no-auto-reneg", dest="auto_reneg", action="store_false",
+                    help="do not renegotiate by ourselves when the upstream collapses in data mode")
+    ap.add_argument("--glitch-comp", default="", metavar="PLAY[:CAP]",
+                    help="experiment: at each real Apple modem glitch shift our playback by PLAY samples "
+                         "(+ = later) and drop CAP more capture samples")
+    ap.add_argument("--glitch-test", default="", metavar="SECS[:nofix]",
+                    help="test: SECS into data mode fake the Apple modem's glitch (9 packets of 9 zero samples); "
+                         ":nofix turns the fix off for that call")
+    ap.add_argument("--slip-test", default="", metavar="SECS:N[:UNDO_MS]",
+                    help="test: SECS into data mode insert N zero samples into the downstream (like the Apple "
+                         "modem's 9-sample zero packets), optionally removing them again UNDO_MS later")
+    ap.add_argument("--reneg-test", type=float, default=0.0, metavar="SECS",
+                    help="test: start a rate renegotiation from our side SECS into data mode")
     ap.add_argument("--caller", choices=("dreamcast", "lenovo"), default="dreamcast",
                     help="lenovo: the Lenovo USB modem dials in and runs its own pppd (no Dreamcast needed)")
     ap.add_argument("--tty", default="/dev/ttyACM0", help="Lenovo serial port")
@@ -448,7 +498,8 @@ def main():
 
     if not a.v42:
         a.v42bis = False                               # --no-v42 also turns compression off
-    cfg = LineConfig(trn1d=a.trn1d, trn2d=a.trn2d, v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
+    cfg = LineConfig(trn1d=a.trn1d, trn2d=a.trn2d, rtrn2d=a.reneg_trn2d, reneg_test=a.reneg_test, slip_test=a.slip_test,
+                     glitch_test=a.glitch_test, glitch_comp=a.glitch_comp, auto_reneg=a.auto_reneg, v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
                      dial_tone=not a.no_dial_tone, am_args=a.am_arg, out=a.out, rt=a.rt)
     peer = shlex.split(a.peer_cmd) if a.peer_cmd else pppd_argv(a)
     if peer[0] == "pppd" and os.geteuid() != 0:
@@ -480,7 +531,8 @@ def main():
     elif not a.replay:
         line = AppleLine(cfg, a.secs)
     eng = LineEngine(line, cfg, a.secs, on_data_mode=br.on_data_mode, on_upstream=br.on_upstream,
-                     on_block=on_block, record=a.record and not a.replay)
+                     on_block=on_block, record=a.record and not a.replay,
+                     ring=0.0 if a.replay else a.ring)
     eng_ref[0] = eng
     speaker = HandshakeSpeaker(a.listen) if a.listen else None
     if speaker:
@@ -508,6 +560,8 @@ def main():
             log("NAT rules removed")
         if eng.record:
             eng.save()                    # first: the call recording must survive whatever follows
+        elif eng.link and eng.link.ended and eng.save_ring():
+            log(f"call dropped: saved its last {a.ring:.0f} s of line audio for diagnosis")
     log(f"call ended: {why}")
     if eng.link:
         log(f"SoftV90: {eng.link.up_bytes} bytes upstream, {eng.link.down_bytes} bytes queued downstream, "

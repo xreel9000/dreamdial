@@ -15,6 +15,7 @@ calls engine.link.write() for downstream bytes. See pppbridge.py.
 import os, re, select, signal, subprocess, sys, termios, threading, time, tty, wave
 from dataclasses import dataclass, field
 
+import collections
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -101,6 +102,14 @@ class LineConfig:
     # 53 333 call with 2 s was chance.
     trn1d: int = 0
     trn2d: int = 0               # experiment: TRN2d symbols at start-up (0 = 4080, max 15996)
+    rtrn2d: int = 0              # TRN2d symbols in a rate renegotiation (0 = 2040, max 15996 = 2 s)
+    reneg_test: float = 0.0      # test: start a rate renegotiation from our side this many s into data mode
+    glitch_test: str = ""        # test "SECS[:nofix]": SECS into data mode fake the modem's 9 x 9-zero-sample glitch
+    auto_reneg: bool = True      # data mode: upstream SNR > 6 dB under its usual level for 3 s -> we renegotiate
+    glitch_comp: str = ""        # "PLAY[:CAP]": at each real modem glitch shift our playback by PLAY samples and
+                                 # drop CAP more capture samples (experiment: which keeps the Dreamcast in sync)
+    slip_test: str = ""          # test "SECS:N[:UNDO_MS]": SECS into data mode insert N zero samples into the
+                                 # playback (downstream shift), optionally removing them again UNDO_MS later
     am_args: list = field(default_factory=list)
     # live calls: the call loop in C (build/librtline.so: USB + SoftV90 + pppd pty threads, ~1 ms chunks)
     # instead of applemodem --pipe + this Python loop (10 ms blocks); see src/hw/rtline.py
@@ -264,6 +273,7 @@ class DreamcastAnswer:
         self.offhook_n = self.last_digit_n = self.end_n = None
         self.seen_seq, self.on_count, self.off_count = 0, 0, 0
         self.pulse_breaks = 0
+        self.hangup_polls = 5            # loop-current polls (0.2 s) without current = hung up; 15 in data mode
 
     def start(self):
         log("Apple modem off-hook. Start a dial-up on the Dreamcast now "
@@ -276,18 +286,35 @@ class DreamcastAnswer:
             self.on_count, self.off_count = self.on_count + 1, 0
         else:
             self.off_count, self.on_count = self.off_count + 1, 0
-        if self.state == "wait" and self.on_count >= 2:
+        if self.state == "wait" and n < 2 * FS and lc > 0:
+            # loop current within 2 s of going off-hook: the Dreamcast is still off-hook from the last call
+            # (its modem may still be in data mode, retraining). Not a new call: no dial tone, no
+            # speaker, until it hangs up.
+            self.state = "stale"
+            log(f"Dreamcast still off-hook from the last call (loop current {lc}); "
+                "waiting for it to hang up before answering again")
+        elif self.state == "stale":
+            if self.off_count >= 3:
+                self.state, self.on_count = "wait", 0
+                log("Dreamcast hung up; ready. Start a dial-up on the Dreamcast now")
+        elif self.state == "wait" and self.on_count >= 2:
             self.offhook_n = n
             self.state = "dialtone"
             log(f"Dreamcast off-hook (loop current {lc}); "
                 + ("playing dial tone" if self.cfg.dial_tone else "sending silence (no dial tone)"))
         elif self.state in ("dialtone", "digits") and self.off_count == 1:
             self.pulse_breaks += 1                        # short breaks could be pulse dialing
+        if self.state not in ("wait", "stale"):
+            if lc == 0 and self.off_count == 1:
+                self._break_n = n
+            elif lc > 0 and self.on_count == 1 and getattr(self, "_break_n", None) is not None:
+                log(f"loop current back after {(n - self._break_n) / FS:.1f} s without it (line break, not a hang-up)")
+                self._break_n = None
 
     poll = _poll_lc
 
     def hung_up(self):
-        return self.state != "wait" and self.off_count >= 5      # ~1 s without loop current
+        return self.state not in ("wait", "stale") and self.off_count >= self.hangup_polls
 
     def ready(self, n):
         return self.state == "answer"
@@ -297,7 +324,7 @@ class DreamcastAnswer:
 
     def tx(self, rx, n):
         self._poll_lc(n)
-        if self.state == "wait":
+        if self.state in ("wait", "stale"):
             return np.zeros(BLOCK)
         d = self.dtmf.feed(rx)
         if d:
@@ -343,6 +370,9 @@ class SoftV90Link:
             self.sess.set_trn1d(cfg.trn1d)
         if cfg.trn2d:
             self.sess.set_trn2d(cfg.trn2d)
+        if cfg.rtrn2d:
+            self._sess.set_rtrn2d(cfg.rtrn2d)
+        self._reneg_seen = (0, 6, 0, 0, 0)               # (renegs, state, cp_ok, cpp, e) last logged
         if cfg.v42 or cfg.v42bis:
             self.sess.set_v42(True, comp=cfg.v42bis)
             if cfg.v42_monitor:
@@ -395,7 +425,8 @@ class SoftV90Link:
                 err = {1: "bad CPt", 2: "timeout", 3: "bad CP", 4: "cleardown",
                        5: "renegotiation timeout"}.get(p["err"], f"error {p['err']}")
                 self._end(f"phase 4 ended: {err}")
-            elif p["state"] == 6 and not self.data:
+            self._log_reneg(p)
+            if p["state"] == 6 and not self.data:
                 self.data = True
                 c = self.sess.p4().cp(1)
                 rate = (c["drn"] + (20 if c["is_cp"] else 8)) * 8000 / 6 if c else 0
@@ -407,6 +438,39 @@ class SoftV90Link:
                     cs = " ".join(f"{len(u)}pt U{u[0]}..{u[-1]}" if u else "0pt" for u in c["consts"])
                     log(f"SoftV90: client CP: drn {c['drn']}, {c['nconst']} constellation(s): {cs}, "
                         f"cidx {c['cidx']}, rates 0x{c['rates']:x}, codec {'A-law' if c['alaw'] else 'u-law'}")
+
+    P4_STATES = {0: "Ri", 1: "Ri-bar", 2: "TRN2d", 3: "MP", 4: "Ed", 5: "B1d", 6: "data", 7: "failed",
+                 8: "Rd", 9: "Rd-bar", 10: "silence", 11: "Rt", 12: "Rt-bar"}
+
+    def _log_reneg(self, p):
+        """rate renegotiation progress, one line per step (they used to show only as the final timeout)"""
+        if not p["renegs"]:
+            return
+        now = (p["renegs"], p["state"], p["cp_ok"], int(p["cpp_at"] > 0), int(p["e_at"] > 0))
+        last, self._reneg_seen = self._reneg_seen, now
+        if now == last:
+            return
+        msgs = []
+        if now[0] != last[0]:
+            msgs.append(f"rate renegotiation #{now[0]} started (sending Rd)")
+        elif now[1] != last[1] and now[1] != 3:
+            msgs.append(f"renegotiation: sending {self.P4_STATES.get(now[1], now[1])}")
+        if now[2] > last[2] and now[0] == last[0] and (now[2] - last[2] > 1 or not getattr(self, "_cp_logged", 0)):
+            self._cp_logged = 1
+            c = self.sess.p4().cp(1)
+            msgs.append(f"renegotiation: CP from the client ({now[2]} so far"
+                        + (f", drn {c['drn']}, silence {'yes' if c['silence'] else 'no'}" if c else "") + ")")
+        if now[3] and not last[3]:
+            msgs.append("renegotiation: CP' received (the client accepted our MP)")
+        if now[4] and not last[4]:
+            msgs.append("renegotiation: E received")
+        if now[1] == 6 and last[1] != 6:
+            c = self.sess.p4().cp(1)
+            rate = (c["drn"] + (20 if c["is_cp"] else 8)) * 8000 / 6 if c else 0
+            msgs.append(f"renegotiation #{now[0]} DONE: back in data mode, downstream {rate:.0f} bit/s")
+            self._cp_logged = 0
+        for m in msgs:
+            log("SoftV90: " + m)
 
     def _log_dil(self):
         """The client's Ja / DIL request (what it asked us to send in phase 3). Replays only for now: in a
@@ -716,8 +780,10 @@ class LineEngine:
       on_block(engine)            after every 10 ms block (feed downstream with engine.link.write here)
     run() returns the reason the call ended. stop() ends it from another callback / thread."""
     def __init__(self, line, cfg, secs=600.0, on_data_mode=None, on_upstream=None, on_block=None,
-                 record=True):
+                 record=True, ring=0.0):
         self.line, self.cfg, self.secs = line, cfg, secs
+        # ring > 0 (and no full recording): keep only the last `ring` seconds, for save_ring() after a drop
+        self.ring = collections.deque(maxlen=int(ring * FS) // BLOCK) if ring > 0 and not record else None
         self.on_data_mode, self.on_upstream, self.on_block = on_data_mode, on_upstream, on_block
         self.link, self.n, self.answer_n = None, 0, None
         self.record, self.rx_all, self.tx_all = record, [], []
@@ -744,6 +810,12 @@ class LineEngine:
 
     def _run(self):
         ans, data_seen, end_at = self.line.answer, False, None
+        data_n, reneg_asked = 0, False
+        slip = [float(x) for x in self.cfg.slip_test.split(":")] if self.cfg.slip_test else None
+        slip_done, slip_undo_at = False, None
+        ar_base, ar_low, ar_last, ar_next, ar_renegs = None, 0, -10**9, 0, 0
+        gl = self.cfg.glitch_test.split(":") if self.cfg.glitch_test else None
+        gl_done = False
         rt_line, last_report = getattr(self.line, "rt", None), 0
         while True:
             if self.rt:                   # the DSP thread runs the call: follow its recording copy
@@ -768,10 +840,16 @@ class LineEngine:
                         # captured sample on; this block's tx is the last one Python plays
                         self.link.attach_rt(rt_line)
                         self.rt = rt_line
+                        if self.cfg.glitch_comp:
+                            gc = [int(x) for x in self.cfg.glitch_comp.split(":")] + [0]
+                            rt_line.glitch_comp(gc[0], gc[1])
+                            log(f"glitch compensation armed: playback {gc[0]:+d}, capture -{max(gc[1], 0)} samples per glitch")
                 tx = ans.tx(rx, self.n) if self.link is None or self.rt else self.link.process(rx, ref)
                 self.line.write(tx)
             if self.record:
                 self.rx_all.append(rx); self.tx_all.append(tx)
+            elif self.ring is not None:
+                self.ring.append((rx, tx))
             if self.on_audio:
                 self.on_audio(self, rx, tx)
             self.n += BLOCK
@@ -785,7 +863,55 @@ class LineEngine:
             if self.link:
                 if self.link.data and not data_seen:
                     data_seen = True
+                    data_n = self.n
+                    if hasattr(ans, "hangup_polls"):
+                        ans.hangup_polls = 15         # data mode: a short loop break (line hit, loose plug) is not a hang-up
                     if self.on_data_mode: self.on_data_mode(self)
+                # automatic recovery: after a line hit (Apple modem glitch, plug bump) the upstream can stay
+                # broken without anyone renegotiating (2026-11-29 20:54: SNR 39 -> 29.8, no data for 60 s,
+                # then the Dreamcast hung up); a renegotiation from our side retrains both directions
+                if self.cfg.auto_reneg and data_seen and self.n >= ar_next:
+                    ar_next = self.n + FS
+                    p4 = self.link.sess.p4()
+                    pi = p4.info()
+                    if pi["renegs"] != ar_renegs:            # after any renegotiation: new baseline
+                        ar_renegs, ar_base, ar_low = pi["renegs"], None, 0
+                        ar_next = self.n + 5 * FS
+                    elif pi["state"] == 6:
+                        snr = p4.up_info()["snr"]
+                        if ar_base is None:
+                            ar_base = snr
+                        elif snr > ar_base - 3:
+                            ar_base, ar_low = 0.9 * ar_base + 0.1 * snr, 0
+                        elif snr < ar_base - 6:
+                            ar_low += 1
+                            if ar_low >= 3 and self.n - ar_last > 15 * FS:
+                                ar_last, ar_low = self.n, 0
+                                ok = self.link._sess.reneg()
+                                log(f"upstream collapsed (SNR {snr:.1f} dB, usually {ar_base:.1f}): asking for a "
+                                    f"rate renegotiation to recover ({'requested' if ok else 'not possible now'})")
+                if gl and self.rt and data_seen and not gl_done and self.n - data_n > float(gl[0]) * FS:
+                    gl_done = True
+                    fix = "nofix" not in gl[1:]
+                    self.rt.clamp_zero(fix)
+                    self.rt.fake_glitch(9)
+                    log(f"TEST: faking the modem glitch (9 packets of 9 zero samples), glitch fix {'ON' if fix else 'OFF'}")
+                if slip and self.rt and data_seen and not slip_done and self.n - data_n > slip[0] * FS:
+                    slip_done = True
+                    self.rt.slip(int(slip[1]))
+                    log(f"TEST: inserted {int(slip[1])} extra samples into our downstream"
+                        + (f", removing them again in {slip[2]:.0f} ms" if len(slip) > 2 else " (left in: shifted for good)"))
+                    if len(slip) > 2:
+                        slip_undo_at = self.n + int(slip[2] / 1000 * FS)
+                if slip_undo_at is not None and self.n >= slip_undo_at:
+                    slip_undo_at = None
+                    self.rt.slip(-int(slip[1]))
+                    log(f"TEST: removed the {int(slip[1])} samples again (downstream back in place)")
+                if (self.cfg.reneg_test and data_seen and not reneg_asked
+                        and self.n - data_n > self.cfg.reneg_test * FS):
+                    reneg_asked = True
+                    ok = self.link._sess.reneg()
+                    log(f"TEST: asking for a rate renegotiation from our side ({'requested' if ok else 'not in data mode'})")
                 up = self.link.read()
                 if up and self.on_upstream: self.on_upstream(self, up)
                 if self.link.ended and end_at is None:
@@ -795,6 +921,15 @@ class LineEngine:
             if self.on_block: self.on_block(self)
             if self._stop:
                 return self._stop
+
+    def save_ring(self, prefix=None):
+        """Write the rolling buffer (the last seconds of the call) like save() writes a full recording."""
+        if not self.ring:
+            return False
+        self.rx_all = [b[0] for b in self.ring]
+        self.tx_all = [b[1] for b in self.ring]
+        self.save(prefix)
+        return True
 
     def save(self, prefix=None):
         prefix = prefix or self.cfg.out

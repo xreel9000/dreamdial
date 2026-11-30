@@ -76,6 +76,19 @@ static int g_pty = -1, g_max_queue = 512;
 static uint8_t g_pend[4096]; static int g_pend_len, g_pend_off;
 static unsigned long g_pty_drop;
 static long g_trim_out;                      /* DSP output samples still to drop (level -> target) */
+/* test (rt_slip): > 0 = insert that many zero samples into the playback (the downstream arrives that much
+ * later from then on, like the modem's 9 x 9-sample zero packets would cause); < 0 = drop that many */
+static long g_slip;
+/* glitch compensation (rt_glitch_comp): at the start of each absorbed modem glitch shift the playback by
+ * g_comp_play samples (rt_slip semantics) and drop g_comp_cap more capture samples (> 0) */
+static long g_comp_play, g_comp_cap, g_cap_skip, g_comp_events;
+static void glitch_hook(void)
+{
+    if (g_comp_play) __atomic_add_fetch(&g_slip, g_comp_play, __ATOMIC_ACQ_REL);
+    if (g_comp_cap > 0) g_cap_skip += g_comp_cap;
+    g_comp_events++;
+    fprintf(stderr, "glitch compensation #%ld: playback %+ld, capture -%ld\n", g_comp_events, g_comp_play, g_comp_cap > 0 ? g_comp_cap : 0);
+}
 
 /* stats */
 static double g_dsp_max_ms, g_dsp_sum_ms; static unsigned long g_dsp_chunks, g_dsp_over1, g_dsp_over4;
@@ -96,8 +109,36 @@ static void set_prio(int prio)
         fprintf(stderr, "rtline: no SCHED_FIFO %d (%s), normal priority\n", prio, strerror(errno));
 }
 
+/* capture dropouts: runs of >= 16 exact-zero samples (a live line never gives that). Each one is
+ * counted and logged with the last packets the modem sent (size, status, z = all zeros). */
+static unsigned long g_cap_n, g_zrun, g_zero_runs, g_zero_last_at, g_zero_last_len;
+static void zero_run_end(void)
+{
+    if (g_zrun >= 16) {
+        g_zero_runs++; g_zero_last_at = g_cap_n - g_zrun; g_zero_last_len = g_zrun;
+        char h[64 * 8], *p = h;
+        for (unsigned i = g_pkt_hist_w - 32; i != g_pkt_hist_w; i++) {
+            unsigned v = g_pkt_hist[i & 63];
+            p += sprintf(p, " %u%s%s", (v & 0xff) / 2, (v >> 15) ? "z" : "", ((v >> 8) & 0x7f) ? "!" : "");
+        }
+        fprintf(stderr, "dropout: %lu zero samples at capture sample %lu (%.3f s); last packets (samples, z = all zero, ! = error):%s; "
+                "totals: empty %llu, odd size %llu, zero %llu, bad %llu, rec xfer err %llu, play xfer err %llu, play pkt err %llu\n",
+                g_zrun, g_zero_last_at, g_zero_last_at / 8000.0, h,
+                (unsigned long long)g_rec_empty, (unsigned long long)g_rec_odd, (unsigned long long)g_rec_zero_pkts,
+                (unsigned long long)g_rec_bad, (unsigned long long)g_rec_xfer_err, (unsigned long long)g_play_xfer_err,
+                (unsigned long long)g_play_pkt_err);
+        fflush(stderr);
+    }
+    g_zrun = 0;
+}
+
 static void rec_hook(const int16_t *s, unsigned n)
 {
+    while (g_cap_skip > 0 && n > 0) { s++; n--; g_cap_skip--; }   /* glitch compensation (capture) */
+    for (unsigned k = 0; k < n; k++, g_cap_n++) {
+        if (s[k] == 0) g_zrun++;
+        else if (g_zrun) zero_run_end();
+    }
     unsigned w = g_rx_w, r = LD(g_rx_r);
     for (unsigned k = 0; k < n; k++) {
         if (w - r >= RX_RING) { g_rx_over++; break; }
@@ -224,7 +265,12 @@ static void *dsp_main(void *a)
             if (level < g_level_min) g_level_min = level;
             if (level > g_level_max) g_level_max = level;
         }
+        long sl = __atomic_exchange_n(&g_slip, 0, __ATOMIC_ACQ_REL);
+        if (sl) fprintf(stderr, "slip test: %+ld playback samples at DSP sample %ld\n", sl, g_n);
+        for (; sl > 0 && pw - pr < PIPE_RING; sl--) g_pring[pw++ & (PIPE_RING - 1)] = 0;
+        long drop = sl < 0 ? -sl : 0;
         for (int i = 0; i < n; i++) {
+            if (drop > 0) { drop--; continue; }
             if (g_trim_out > 0) { g_trim_out--; continue; }
             if (pw - pr >= PIPE_RING) break;
             g_pring[pw++ & (PIPE_RING - 1)] = q[i];
@@ -359,6 +405,7 @@ int rt_attach(void *sess, double gain)
     if (pthread_create(&g_dsp_th, NULL, dsp_main, NULL)) return -2;
     g_dsp_on = 1;
     fprintf(stderr, "rtline: session attached (gain %.2f, ring %u + capture backlog %u, trimming %ld)\n", gain, level, backlog, g_trim_out);
+    g_clamp_armed = 1;
     return 0;
 }
 
@@ -371,6 +418,7 @@ void rt_detach(void)
     pthread_join(g_dsp_th, NULL);
     g_dsp_on = 0;
     ST(g_pty, -1);
+    g_clamp_armed = 0;
     fprintf(stderr, "rtline: session detached after %ld samples\n", g_n);
 }
 
@@ -437,11 +485,20 @@ int rt_snap(long *info, long *p3, double *p3d, long *p4, int *cp, uint8_t *masks
     return -1;
 }
 
+void rt_slip(long n) { __atomic_add_fetch(&g_slip, n, __ATOMIC_ACQ_REL); }
+/* test: replace the next n capture packets by 9 zero samples each (the modem's glitch) */
+void rt_fake_glitch(int n) { __atomic_store_n(&g_fake_glitch, n, __ATOMIC_RELEASE); }
+/* 1 (default) = all-zero capture packets longer than nominal count as nominal (keeps the timeline) */
+void rt_clamp_zero(int on) { g_clamp_zero = on; }
+void rt_glitch_comp(long play, long cap) { g_comp_play = play; g_comp_cap = cap; g_glitch_hook = glitch_hook; }
+
 void rt_lc(int *lc, long *seq) { *seq = __atomic_load_n(&g_lc_seq, __ATOMIC_ACQUIRE); *lc = g_lc_val; }
 
 /* [underrun samples, late samples dropped, trimmed, held, armed, ring level now, level min / max
  *  while armed, DSP chunks, DSP worst ms x1000, DSP mean us, chunks > 1 ms, chunks > 4 ms,
- *  rx overflow, pty bytes dropped, USB alive] */
+ *  rx overflow, pty bytes dropped, USB alive, zero runs, last zero run at (capture sample) / length,
+ *  empty capture packets, odd-size packets, bad packets, failed transfers (both ways + play packets),
+ *  capture packets, extra zero samples ignored (glitch fix), glitches absorbed] (26 values) */
 void rt_stats(long *o)
 {
     o[0] = (long)g_pipe_underruns; o[1] = (long)g_pipe_dropped; o[2] = (long)g_pipe_trimmed; o[3] = (long)g_pipe_held;
@@ -450,6 +507,10 @@ void rt_stats(long *o)
     o[8] = (long)g_dsp_chunks; o[9] = (long)(g_dsp_max_ms * 1000); o[10] = g_dsp_chunks ? (long)(g_dsp_sum_ms * 1000 / g_dsp_chunks) : 0;
     o[11] = (long)g_dsp_over1; o[12] = (long)g_dsp_over4; o[13] = (long)g_rx_over; o[14] = (long)g_pty_drop;
     o[15] = g_inflight > 0 && !g_stop;
+    o[16] = (long)g_zero_runs; o[17] = (long)g_zero_last_at; o[18] = (long)g_zero_last_len;
+    o[19] = (long)g_rec_empty; o[20] = (long)g_rec_odd; o[21] = (long)g_rec_bad;
+    o[22] = (long)(g_rec_xfer_err + g_play_xfer_err + g_play_pkt_err); o[23] = (long)g_rec_pkts;
+    o[24] = (long)g_clamped; o[25] = (long)g_clamp_events;
 }
 
 /* stop everything, go on-hook, release the modem */

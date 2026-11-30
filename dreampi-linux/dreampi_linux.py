@@ -29,6 +29,7 @@ import math
 import os
 import random
 import re
+import shlex
 import select
 import shutil
 import signal
@@ -409,6 +410,9 @@ def softv90_available():
 # pppbridge log line -> (GUI state, log level). Everything else goes to the debug log.
 SOFTV90_EVENTS = [
     ("Start a dial-up on the Dreamcast now", "listening"),
+    ("still off-hook from the last call", "hangup_wait"),
+    ("call dropped: saved", None),
+    ("renegotiation", None), ("upstream collapsed", None), ("glitch compensation", None), ("TEST:", None), ("loop current back", None), ("CAPTURE DROPOUT", None), ("USB capture packets", None),
     ("Dreamcast off-hook", None),
     ("Hearing digits", None),
     ("Dialed number:", "answering"),
@@ -420,6 +424,23 @@ SOFTV90_EVENTS = [
     ("call ended", None),
     ("local  IP address", None), ("remote IP address", None), ("Connection terminated", None),
 ]
+
+
+# pppbridge's "call ended: <why>" -> what to tell the player. A normal hang-up is not a drop.
+SOFTV90_NORMAL_END = ("Dreamcast hung up", "interrupted", "terminated", "terminal closed", "never picked up")
+SOFTV90_DROP_HINTS = [
+    ("renegotiation timeout", "the line got noisy and the modems could not retrain"),
+    ("cleardown", "the Dreamcast's modem ended the connection"),
+    ("timeout", "the modems stopped hearing each other"),
+]
+
+
+def softv90_drop_text(why):
+    """None for a normal hang-up, else a short explanation for the GUI."""
+    if not why or any(k in why for k in SOFTV90_NORMAL_END):
+        return None
+    hint = next((h for k, h in SOFTV90_DROP_HINTS if k in why), why)
+    return "Call dropped: %s." % hint
 
 
 SOFTV90_ERR = re.compile(r"\b(error|failed|could not)\b|LIBUSB_ERROR|Traceback|Exception", re.I)
@@ -440,15 +461,26 @@ class SoftV90Call:
         if verbose:
             peer += ["debug"]
         day = str(24 * 3600)
-        self.argv = [sys.executable, "-u", "-I", PPPBRIDGE, "--no-record", "--wait", day, "--secs", day,
+        self.argv = [sys.executable, "-u", "-I", PPPBRIDGE, "--no-record", "--ring", "30",
+                     "--wait", day, "--secs", day,
                      "--local-ip", local_ip, "--dc-ip", dc_ip,
                      "--peer-cmd", " ".join(shlex_quote(x) for x in peer)]
         if not dial_tone:
             self.argv.append("--no-dial-tone")
         if listen:
             self.argv += ["--listen", listen]
+        # developer tests: extra pppbridge options from a file next to this script (read at every call)
+        extra = os.path.join(os.path.dirname(os.path.abspath(__file__)), "softv90-test-args.txt")
+        if os.path.exists(extra):
+            with open(extra) as f:
+                opts = shlex.split(" ".join(l for l in f.read().splitlines() if not l.lstrip().startswith("#")))
+            if opts:
+                log.warning("softv90: TEST OPTIONS from %s: %s", os.path.basename(extra), " ".join(opts))
+                self.argv += opts
         self.proc = None
         self.connected = False
+        self.end_reason = None            # pppbridge's "call ended: <why>"
+        self.last_speed = None
 
     def run(self, on_connect, on_disconnect):
         """Blocks until the call (or the wait for one) ends. Returns pppbridge's exit code."""
@@ -462,15 +494,22 @@ class SoftV90Call:
                 hit = next(((key, st) for key, st in SOFTV90_EVENTS if key in msg), None)
                 important = hit or SOFTV90_ERR.search(msg) or not line.startswith("[")
                 log.log(logging.INFO if important else logging.DEBUG, "softv90: %s", msg)
+                if msg.startswith("call ended: "):
+                    self.end_reason = msg[len("call ended: "):]
                 if hit and hit[1]:
                     if hit[1] == "connected" and not self.connected:
                         self.connected = True
                         m = re.search(r"downstream (\d+) bit/s, upstream (\d+) bit/s", msg)
                         if m:
+                            self.last_speed = "downstream %s upstream %s" % (m.group(1), m.group(2))
                             status("speed", "%s / %s bit/s" % (m.group(1), m.group(2)))
                         on_connect()
                     elif hit[1] != "connected":
                         status("state", hit[1])
+                m = re.search(r"renegotiation #\d+ DONE: back in data mode, downstream (\d+) bit/s", msg)
+                if m:                              # the speed shown follows rate renegotiations
+                    up = re.search(r"upstream (\d+)", self.last_speed or "")
+                    status("speed", "%s / %s bit/s" % (m.group(1), up.group(1) if up else "?"))
         except BaseException:
             self.stop()                    # Stop/Ctrl+C: end the call cleanly before cleanup
             raise
@@ -1564,8 +1603,13 @@ def run_softv90(opts, net, local_ip, dc_ip, dcnow, upnp, threads):
         t0 = time.monotonic()
         code = call.run(connected, disconnected)
         if call.connected:
-            log.info("Call ended, ready for the next one")
-            status("state", "ended")
+            dropped = softv90_drop_text(call.end_reason)
+            if dropped:
+                log.warning("%s (%s) Ready for the next one.", dropped, call.end_reason)
+                status("dropped", dropped)
+            else:
+                log.info("Call ended, ready for the next one")
+                status("state", "ended")
         elif code != 0:
             log.warning("SoftV90 stopped with exit code %d (see the log above)", code)
             if time.monotonic() - t0 < 10:

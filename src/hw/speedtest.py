@@ -140,8 +140,11 @@ def main():
     ap.add_argument("--kb", type=int, default=64, help="size of /text and /rand")
     ap.add_argument("--dt", type=float, default=0.25, help="counter sample period, s")
     ap.add_argument("--idle", type=float, default=1.5, help="silence that ends a burst, s")
-    ap.add_argument("--log", default="/tmp/speedtest.log")
+    ap.add_argument("--log", default=None, help="default: captures/<date>/<time>-speedtest/speedtest.log")
     a = ap.parse_args()
+    if a.log is None:
+        import captures
+        a.log = os.path.join(captures.run_dir("speedtest"), "speedtest.log")
     LOG = open(a.log, "a")
     build(a.kb)
     log(f"speedtest on :{a.port}, watching {a.dev}; pages " +

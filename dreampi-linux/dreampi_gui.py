@@ -13,6 +13,7 @@ Closing the window stops DreamPi and quits. Standard library only.
 """
 
 import base64
+import fcntl
 import hashlib
 import html
 import http.cookiejar
@@ -308,10 +309,10 @@ def audio_player_cmd():
     """A raw 8 kHz mono s16le player for this desktop, low latency."""
     if shutil.which("paplay"):
         return ["paplay", "--raw", "--format=s16le", "--rate=8000", "--channels=1",
-                "--latency-msec=60", "--client-name=DreamPi", "--stream-name=Modem handshake"]
+                "--latency-msec=100", "--client-name=DreamPi", "--stream-name=Modem handshake"]
     if shutil.which("pw-cat"):
         return ["pw-cat", "--playback", "--format", "s16", "--rate", "8000", "--channels", "1",
-                "--latency", "60ms", "-"]
+                "--latency", "100ms", "-"]
     if shutil.which("aplay"):
         return ["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", "8000", "-c", "1"]
     return None
@@ -335,30 +336,49 @@ class HandshakeSpeaker(threading.Thread):
         except OSError:
             return False
 
+    PIPE_SZ = 4096          # bytes = 128 ms of 8 kHz s16: Linux pipes default to 64 KB = 4 s of backlog
+
+    @staticmethod
+    def _small_pipe(fd):
+        try:
+            fcntl.fcntl(fd, 1031, HandshakeSpeaker.PIPE_SZ)          # F_SETPIPE_SZ
+        except OSError:
+            pass
+
     def run(self):
+        """Live, not late: both pipes (backend -> us -> player) are kept at the minimum size and audio that
+        does not fit is dropped instead of queued (the default 64 KB pipes let ~3-4 s pile up while the
+        player started, and the whole handshake then played that late)."""
         while True:
             try:
-                f = open(HANDSHAKE_FIFO, "rb", buffering=0)     # blocks until a call starts writing
+                fd = os.open(HANDSHAKE_FIFO, os.O_RDONLY)            # blocks until a call starts writing
             except OSError:
                 time.sleep(5); continue
+            self._small_pipe(fd)
             player = None
-            with f:
+            try:
                 while True:
-                    chunk = f.read(1600)
+                    chunk = os.read(fd, self.PIPE_SZ)
                     if not chunk:
-                        break                                    # data mode (or the call ended)
+                        break                                        # data mode (or the call ended)
                     if player is None and self.enabled():
                         try:
                             player = subprocess.Popen(self.cmd, stdin=subprocess.PIPE,
                                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            self._small_pipe(player.stdin.fileno())
+                            os.set_blocking(player.stdin.fileno(), False)
                         except OSError:
                             self.cmd = None
                             break
                     if player:
                         try:
-                            player.stdin.write(chunk)
+                            os.write(player.stdin.fileno(), chunk)
+                        except BlockingIOError:
+                            pass                                     # player busy (starting): drop, stay live
                         except OSError:
                             player = None
+            finally:
+                os.close(fd)
             if player:
                 try:
                     player.stdin.close()
@@ -375,6 +395,7 @@ class Controller:
         self.proc = None
         self.state = "stopped"
         self.detail = ""
+        self.last_drop = ""         # "Call dropped: ..." shown while waiting for the next call
         self.info = {}
         self.connected_since = None
         self.log = []
@@ -457,11 +478,17 @@ class Controller:
             q.put(event)
 
     def set_state(self, state, detail=""):
+        if state == "dropped":
+            self.last_drop = detail
+        elif state in ("answering", "connected", "stopped"):
+            self.last_drop = ""
+        elif state == "listening" and not detail and self.last_drop:
+            detail = self.last_drop + " Connect again from the Dreamcast."
         self.state, self.detail = state, detail
         if state == "connected":
             self.connected_since = time.time()
             threading.Thread(target=self._push_profile, daemon=True).start()
-        elif state in ("listening", "stopped", "ended", "error"):
+        elif state in ("listening", "stopped", "ended", "dropped", "error"):
             self.connected_since = None
             if self.info.get("game"):
                 self.info.pop("game", None)
@@ -470,7 +497,7 @@ class Controller:
             self.game_cover = ""
         self.emit({"type": "state", "state": state, "detail": detail,
                    "connected_for": self._connected_for(), "running": self.running()})
-        if state in ("connected", "listening", "stopped", "ended", "error"):
+        if state in ("connected", "listening", "stopped", "ended", "dropped", "error"):
             self.update_discord()
 
     def _push_profile(self):
@@ -640,6 +667,8 @@ class Controller:
             self.set_state(value)
         elif key == "error":
             self.set_state("error", value)
+        elif key == "dropped":
+            self.set_state("dropped", value)
         elif key == "modem":
             self.set_info("modem", value)
         elif key == "speed":
@@ -1190,6 +1219,8 @@ const STATES={
   answering:["Connecting","The Dreamcast is calling. Answering…"],
   connected:["Connected","Have fun!"],
   ended:["Hung up","Resetting the modem…"],
+  dropped:["Call dropped","The connection was lost."],
+  hangup_wait:["Hang up","The Dreamcast is still on the last call. Cancel or hang up on the Dreamcast, then connect again."],
   error:["Error","Check the log below."]
 };
 const TOGGLES=[
@@ -1209,8 +1240,9 @@ let S={settings:{},running:false,id:""}, since=null, me=new Set(), list="online"
 function setState(st,detail,cf,running){
   const [label,hint]=STATES[st]||[st,""];
   $("state").textContent=label; $("state").classList.toggle("blink",st==="answering");
-  $("detail").textContent=detail||hint;
-  $("lcd").dataset.tone={connected:"on",listening:"ready",starting:"busy",answering:"busy",error:"err"}[st]||"off";
+  $("detail").textContent=detail||hint; $("detail").title=detail||hint;
+  $("lcd").dataset.tone={connected:"on",listening:(detail&&/^Call dropped/.test(detail))?"err":"ready",starting:"busy",
+    answering:"busy",error:"err",dropped:"err",hangup_wait:"busy"}[st]||"off";
   since=(cf!=null)?Date.now()-cf*1000:null; tick();
   $("ic-modem").classList.toggle("on",["listening","answering","connected","ended"].includes(st));
   $("ic-call").classList.toggle("on",["answering","connected"].includes(st));

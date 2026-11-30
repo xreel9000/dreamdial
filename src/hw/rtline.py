@@ -32,11 +32,17 @@ def rtlib():
         _rt.rt_snap.argtypes = [C.c_void_p] * 10
         _rt.rt_lc.argtypes = [C.POINTER(C.c_int), C.POINTER(C.c_long)]
         _rt.rt_stats.argtypes = [C.c_void_p]
+        _rt.rt_slip.argtypes = [C.c_long]
+        _rt.rt_fake_glitch.argtypes = [C.c_int]
+        _rt.rt_clamp_zero.argtypes = [C.c_int]
+        _rt.rt_glitch_comp.argtypes = [C.c_long, C.c_long]
     return _rt
 
 
 STAT_KEYS = ["underrun", "dropped", "trimmed", "held", "armed", "level", "level_min", "level_max",
-             "chunks", "dsp_max_us", "dsp_mean_us", "over1ms", "over4ms", "rx_over", "pty_drop", "alive"]
+             "chunks", "dsp_max_us", "dsp_mean_us", "over1ms", "over4ms", "rx_over", "pty_drop", "alive",
+             "zero_runs", "zero_at", "zero_len", "rec_empty", "rec_odd", "rec_bad", "usb_err", "rec_pkts",
+             "clamped", "clamp_events"]
 
 
 class _Snap:
@@ -169,8 +175,24 @@ class RtModem:
     def set_pty(self, fd, max_queue):
         rtlib().rt_set_pty(int(fd), int(max_queue))
 
+    def slip(self, n):
+        """test: shift the downstream by n samples (> 0 insert zeros, < 0 drop samples)"""
+        rtlib().rt_slip(int(n))
+
+    def fake_glitch(self, packets=9):
+        """test: the next capture packets become 9 zero samples each, like the modem's glitch"""
+        rtlib().rt_fake_glitch(int(packets))
+
+    def glitch_comp(self, play, cap=0):
+        """at each absorbed modem glitch: shift the playback by play samples, drop cap more capture samples"""
+        rtlib().rt_glitch_comp(int(play), int(cap))
+
+    def clamp_zero(self, on):
+        """the glitch fix (default on): oversized all-zero capture packets count as 8 samples"""
+        rtlib().rt_clamp_zero(int(bool(on)))
+
     def stats(self):
-        o = (C.c_long * 16)(); rtlib().rt_stats(o)
+        o = (C.c_long * len(STAT_KEYS))(); rtlib().rt_stats(o)
         return dict(zip(STAT_KEYS, list(o)))
 
     def report(self):
@@ -181,6 +203,16 @@ class RtModem:
                      f"{s['dropped']} late samples dropped to keep the timeline; DSP worst {s['dsp_max_us'] / 1000:.2f} ms")
         if s["rx_over"] != last["rx_over"] or s["pty_drop"] != last["pty_drop"]:
             self.log(f"rtline: capture overflow {s['rx_over']}, pty bytes dropped {s['pty_drop']}")
+        if s["clamp_events"] != last["clamp_events"]:
+            self.log(f"rtline: modem glitch absorbed: ignored {s['clamped'] - last['clamped']} extra zero samples "
+                     f"so the downstream keeps its timing (#{s['clamp_events']})")
+        if s["zero_runs"] != last["zero_runs"]:
+            self.log(f"rtline: CAPTURE DROPOUT: {s['zero_len']} zero samples from the modem at {s['zero_at'] / 8000:.2f} s "
+                     f"of the stream (#{s['zero_runs']}; packets so far: {s['rec_empty']} empty, {s['rec_odd']} odd size, "
+                     f"{s['rec_bad']} bad, {s['usb_err']} USB errors; details in -applemodem.log)")
+        elif any(s[k] != last[k] for k in ("rec_empty", "rec_odd", "rec_bad", "usb_err")):
+            self.log(f"rtline: USB capture packets: {s['rec_empty']} empty, {s['rec_odd']} odd size, {s['rec_bad']} bad, "
+                     f"{s['usb_err']} USB errors (of {s['rec_pkts']})")
         if not s["alive"] and last["alive"]:
             self.log("rtline: USB streaming stopped")
         return s

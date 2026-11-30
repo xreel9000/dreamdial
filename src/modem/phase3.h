@@ -113,6 +113,12 @@ typedef struct {
     double  t_kp, t_ki;                   /* loop gains per update (0 = whole-tap shifts only) */
     double  t_fr;                         /* clock correction, T/2 samples per update */
     double  t_adj;                        /* total resampling phase moved, T/2 samples (+ later) */
+    /* data mode only: the Apple modem now and then delivers ~9 ms of exact zeros. Adapting across that
+     * hole wrecked the equaliser for good (live + offline 2026-11-29: SNR 40 -> 29.7 dB, every frame bad).
+     * While gate > 0 (input samples) nothing adapts: equaliser, carrier loop, timing. */
+    int     zrun, gate;
+    int     rawzero;                      /* set by the owner per sample: the raw line sample was exactly 0 */
+    long    dropouts;
     /* optional log of data-mode equaliser outputs (diagnostics / offline decoding) */
     cplx   *ylog;
     long    ylog_n, ylog_cap, ylog_m0;

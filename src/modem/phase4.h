@@ -136,6 +136,8 @@ typedef struct {
     long    cpt_at, cp_at, cpp_at, e_at, mp_at, ed_at, b1d_at, data_at;   /* sample indices */
     /* rate renegotiation */
     int     renegs, reneg_pending, cp_base, rev_base, cps_ack, cp_clear;
+    int     rtrn2d_len;                  /* renegotiation TRN2d symbols (0 = P4D_RTRN2D_LEN) */
+    volatile int reneg_request;          /* set from another thread: start a renegotiation (9.6.1.1) */
     long    rdbar_at;
     double  rephase_deg;
     int     cidx_rev;                /* experiment: CP constellation index fields in reverse interval order */

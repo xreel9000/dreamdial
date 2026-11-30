@@ -626,6 +626,16 @@ void p4d_run(p4d *d, const double *rx, double *tx, int n)
             d->rev_base = d->rx->n_rev;
             d->rephase_deg = p3rx_rephase(d->rx);
             d->reneg_pending = 1;
+        } else if (d->renegs && d->state != P4D_DATA && d->state != P4D_FAILED && !d->e_at &&
+                   d->rx->n_rev > d->rev_base) {
+            /* our own renegotiation (9.6.1.1): the analogue modem answers S -> S-bar, then SCR and CP in
+             * the 4-point constellation, so re-acquire the phase and let the 4-point slicer decode again */
+            d->rev_base = d->rx->n_rev;
+            d->rephase_deg = p3rx_rephase(d->rx);
+        }
+        if (d->reneg_request) {
+            d->reneg_request = 0;
+            if (d->state == P4D_DATA) { d->rev_base = d->rx->n_rev; d->reneg_pending = 1; }
         }
         /* fixed-pattern state transitions (all lengths are whole data frames) */
         if (d->k % 6 == 0) {
@@ -636,7 +646,7 @@ void p4d_run(p4d *d, const double *rx, double *tx, int n)
             case P4D_RIBAR: if (d->k == 24) enc_start(d, 0, d->trn2d_len, 0); break;
             case P4D_RD:    if (d->k == 384) enter(d, P4D_RDBAR); break;
             case P4D_RDBAR:
-                if (d->k == 24) { d->rdbar_at = d->n; enc_start(d, 1, P4D_RTRN2D_LEN, 0); }
+                if (d->k == 24) { d->rdbar_at = d->n; enc_start(d, 1, d->rtrn2d_len > 0 ? d->rtrn2d_len : P4D_RTRN2D_LEN, 0); }
                 break;
             case P4D_SIL:     /* 9.6.1.2.6: CP with bit 30 clear -> Rt 384T + Rt-bar 24T, then MP */
                 if (d->cp_clear) {

@@ -285,7 +285,8 @@ static void symbol(p3rx *r)
          * lags behind a frequency offset), then NLMS on the error rotated back */
         cplx rot = cexp(-I * r->d_ph);
         cplx yr = y * rot, d;
-        if (r->data_hook(r->data_ctx, m, yr, &d)) {
+        int gated = r->gate > 0;
+        if (r->data_hook(r->data_ctx, m, yr, &d) && !gated) {
             double pe = cimag(yr * conj(d)) / (creal(d * conj(d)) + 1e-12);   /* phase error, rad */
             r->d_fr += r->pll_b * pe;
             r->d_ph += r->pll_a * pe + r->d_fr;
@@ -300,8 +301,10 @@ static void symbol(p3rx *r)
             if (r->data_leak > 0) for (int i = 0; i < r->eq.n; i++) r->eq.w[i] *= 1.0 - r->data_leak;
             r->mse += 0.01 * (creal(e * conj(e)) - r->mse);
         }
-        if (r->t_kp > 0) { if (r->tc0 < 0 || (m & 15) == 0) track_timing_frac(r); }
-        else if (r->tc0 < 0 || (m & 127) == 0) track_timing(r);
+        if (!gated) {
+            if (r->t_kp > 0) { if (r->tc0 < 0 || (m & 15) == 0) track_timing_frac(r); }
+            else if (r->tc0 < 0 || (m & 127) == 0) track_timing(r);
+        }
         r->m++;
         return;
     }
@@ -418,8 +421,20 @@ static void t2_sample(p3rx *r, cplx y)
         while (r->st + 2 * r->m + P3_EQ_HALF <= j) symbol(r);
 }
 
+#define P3_DROP_MIN   16      /* exact zeros in a row = a dropout (a live line never does that) */
+#define P3_DROP_TAIL  320     /* freeze this long after the last zero (front end + equaliser span) */
+
 void p3rx_push(p3rx *r, double x)
 {
+    if (r->data_hook) {
+        if (r->rawzero) {
+            if (++r->zrun == P3_DROP_MIN) r->dropouts++;
+            if (r->zrun >= P3_DROP_MIN) r->gate = P3_DROP_TAIL;
+        } else {
+            r->zrun = 0;
+            if (r->gate > 0) r->gate--;
+        }
+    }
     cplx out[4];
     int k = qam_fe_push(&r->fe, x, out);
     for (int i = 0; i < k; i++) t2_sample(r, out[i]);
