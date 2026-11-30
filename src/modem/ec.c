@@ -22,19 +22,28 @@ static void pick_delay(echo_c *e)
     e->d0 = best - EC_PRE < 1 ? 1 : best - EC_PRE;
 }
 
-/* solve the symmetric Toeplitz system R w = p (Cholesky, light diagonal loading) */
+/* solve the symmetric Toeplitz system R w = p (Cholesky, light diagonal loading). r[] is not a proper
+ * (biased) autocorrelation estimate, so R need not be positive definite for a band-limited tx (V.34
+ * TRN, simulated pstn_good: failed at row 55 with 3120 samples, which left the taps at zero): then retry
+ * with 10x the loading, up to 1e-1 r[0]. */
 static void solve(echo_c *e)
 {
     static double L[EC_TAPS][EC_TAPS];
-    double y[EC_TAPS], load = 1e-4 * e->r[0] + 1e-9;
-    for (int i = 0; i < EC_TAPS; i++) {
-        for (int j = 0; j <= i; j++) {
-            double s = e->r[i - j] + (i == j ? load : 0.0);
-            for (int k = 0; k < j; k++) s -= L[i][k] * L[j][k];
-            if (i == j) { if (s <= 0) return; L[i][i] = sqrt(s); }
-            else L[i][j] = s / L[j][j];
+    double y[EC_TAPS];
+    int ok = 0;
+    for (double rel = 1e-4; !ok && rel < 0.2; rel *= 10.0) {
+        double load = rel * e->r[0] + 1e-9;
+        ok = 1;
+        for (int i = 0; ok && i < EC_TAPS; i++) {
+            for (int j = 0; j <= i; j++) {
+                double s = e->r[i - j] + (i == j ? load : 0.0);
+                for (int k = 0; k < j; k++) s -= L[i][k] * L[j][k];
+                if (i == j) { if (s <= 0) { ok = 0; break; } L[i][i] = sqrt(s); }
+                else L[i][j] = s / L[j][j];
+            }
         }
     }
+    if (!ok) return;
     for (int i = 0; i < EC_TAPS; i++) {
         double s = e->p[i];
         for (int k = 0; k < i; k++) s -= L[i][k] * y[k];

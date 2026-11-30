@@ -57,6 +57,7 @@ int v34mp_parse(const uint8_t *bits, int avail, v34mp_t *m);     /* length if va
  * longer (it costs nothing: the call fails either way) */
 #define V34P_SBAR_TMO  24000
 #define V34P_SNR_OFFSET 8.5     /* dB: receive SNR -> rate (see mp_build) */
+#define V34P_LOW_SNR   24.0     /* dB: below this receive SNR at MP, a small data-mode equaliser step (up_start) */
 
 typedef struct {
     int     role;

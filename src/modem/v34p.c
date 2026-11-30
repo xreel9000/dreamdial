@@ -337,7 +337,11 @@ static void up_start(v34p *p)
     r->hold = 1;
     r->data_hook = up_hook;
     r->data_ctx = p;
-    r->data_mu = 0.3;
+    /* decision-directed NLMS step: 0.3 tracks best on good lines (simulated pi_direct 39.5 dB vs 30.6
+     * at 0.03; live Lenovo ran clean on it), but on a noisy line the wrong decisions make it diverge at
+     * the start of data (simulated pstn_poor ~17-20 dB: every rate above 4800 failed, data SNR ~7 dB;
+     * at 0.03 all clean) */
+    r->data_mu = p->snr_rx > 0 && p->snr_rx < V34P_LOW_SNR ? 0.03 : 0.3;
     r->data_leak = 3e-5;
     r->d_ph = r->d_fr = 0;
     r->pll_a = 0.02;
@@ -456,10 +460,15 @@ void v34p_run(v34p *p, const double *rx, double *tx, int n)
             if (p->p4_at > 0 && !p->up_on && p->n - p->p4_at > 64000 + 2 * p->rtd) fail(p, 4);
         }
         /* echo canceller training: we send, the peer is silent */
+        /* only S .. TRN, not J: the peer starts its S during our J (live Lenovo ~55 ms in) and n_s needs
+         * a few symbols to see it; those samples of a signal ~34 dB above the echo spoilt the
+         * least-squares taps, so the canceller added noise ~26 dB down whenever we sent (replay of
+         * 2026-11-30 145152 with the recorded tx as reference: MP SNR 26.3 dB before, 34.2 dB after;
+         * simulated ideal channel 30.3 -> 48.7 dB) */
         if (p->role == V34P_ANSWER)
-            p->ec_train = p->tstate >= V34T_S && p->tstate <= V34T_J && !p->sbar_seen && p->rx.n_s == 0;
+            p->ec_train = p->tstate >= V34T_S && p->tstate <= V34T_TRN && p->rx.n_s == 0;
         else
-            p->ec_train = p->tstate == V34T_TRN || (p->tstate == V34T_J && p->rx.n_s == p->s_base);
+            p->ec_train = p->tstate == V34T_TRN;
         tx[i] = p->tstate == V34T_FAILED ? 0.0 : qam_tx_sample(&p->tx);
     }
 }

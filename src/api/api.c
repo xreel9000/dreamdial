@@ -1048,6 +1048,7 @@ long sv_v34p_slog(void *h, double *reim, uint8_t *st, long max)
     return n;
 }
 void *sv_v34p_core(void *h) { return &((sv_v34p *)h)->v; }
+void *sv_v34p_rx(void *h) { return &((v34p *)h)->rx; }   /* its p3rx (sv_p3rx_ylog_* on it) */
 void sv_v34p_set_ec(void *h, int on) { ((sv_v34p *)h)->use_ec = on; }
 void sv_v34p_run(void *h, const double *rx, double *tx, int n)
 {
