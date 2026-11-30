@@ -79,6 +79,10 @@ def log(msg):
         pass
 
 
+P3D_NAMES = ["rx", "wait", "Sd", "Sd-bar", "TRN1d", "Jd", "Jd'", "DIL", "DONE", "FAILED"]
+P3RX_NAMES = ["search", "S", "S-bar", "PP", "TRN", "Ja", "DONE"]
+
+
 @dataclass
 class LineConfig:
     gain: float = 2.0            # SoftV90 output scale before the line (see staircase.py: 2.0 = no overshoot)
@@ -432,8 +436,19 @@ class SoftV90Link:
             self._end("V.8 failed / no common mode")
         elif st == 1 and i["status"] == 2:
             self._end("phase 2 failed")
+        elif st == 1 and i["status"] == 3 and not i["v90"]:
+            # V.8 chose V.34 (the client has no V.90: 33.6k modems); phase 2 completes, but V.34 phase 3/4
+            # and a V.34 data transmitter do not exist yet: hang up instead of holding the line
+            self._end("client is V.34-only (33.6k, no V.90): V.34 data mode is not implemented yet")
         elif st == 3 and self.sess.p3().info()["state"] == 9:
             self._end("phase 3 failed")
+        if st == 3:                                      # phase 3 step by step (where its ~8.6 s go)
+            q = self.sess.p3().info()
+            now = (q["state"], q["rx_state"])
+            if now != getattr(self, "_p3_seen", None):
+                self._p3_seen = now
+                log(f"SoftV90: phase 3: we send {P3D_NAMES[q['state']] if q['state'] < len(P3D_NAMES) else q['state']}"
+                    f", client {P3RX_NAMES[q['rx_state']] if 0 <= q['rx_state'] < len(P3RX_NAMES) else q['rx_state']}")
         elif st == 4:
             p = self.sess.p4().info()
             if p["state"] == 7:

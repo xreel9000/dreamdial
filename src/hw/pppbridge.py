@@ -11,6 +11,9 @@ the pty is a plain 8-bit byte pipe, pppd does the async HDLC framing itself.
   Scripted test with the Lenovo USB modem as the client (its own pppd in a network namespace, so the
   traffic really crosses the phone line), measuring throughput and ping with pppspeed.py:
       sudo python3 src/hw/pppbridge.py --caller lenovo --test
+  Retrain test with the Lenovo (no pppd, no root): it escapes (+++) and retrains (ATO1) on a timer
+  while a test pattern is echoed end to end (ptyecho.py on our side) to check V.42 survives:
+      python3 src/hw/pppbridge.py --caller lenovo --retrain-test 20:30:5
   Offline without pppd/root (any command that talks on the tty, {tty} = slave path):
       python3 src/hw/pppbridge.py --replay recordings/10-dreamcast-clean-connect-36k --peer-cmd 'cat {tty}'
 
@@ -305,6 +308,91 @@ class HandshakeSpeaker:
             self.fd = None
 
 
+class RetrainTester:
+    """--retrain-test FIRST:EVERY:N with the Lenovo as caller. After CONNECT we own the Lenovo's tty:
+    numbered lines are sent every 0.25 s and must come back from ptyecho.py on our side of the call
+    (proves V.42 + data path); FIRST s into the call, then every EVERY s, the Lenovo is escaped to
+    command mode (+++) and told ATO1 (return online with a retrain); we time CONNECT and check the
+    echo resumes. N retrains, then the call ends."""
+    def __init__(self, spec, modem, eng_ref):
+        v = [float(x) for x in spec.split(":")]
+        self.first, self.every, self.n = v[0], (v[1] if len(v) > 1 else 30.0), int(v[2] if len(v) > 2 else 3)
+        self.modem, self.eng_ref = modem, eng_ref
+        self.sent, self.got, self.lost, self.results = {}, set(), [], []
+        self.stop = False
+
+    def start(self):
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _read(self, t):
+        p = self.modem.p
+        return p.read(t)
+
+    def _wait_for(self, words, timeout):
+        buf, end = b"", time.time() + timeout
+        while time.time() < end:
+            buf += self._read(0.1)
+            for w in words:
+                if w in buf:
+                    return w, buf
+        return None, buf
+
+    def _echo(self, secs):
+        """Send numbered lines for secs, collect echoes."""
+        import re
+        p, end, nxt, rx = self.modem.p, time.time() + secs, 0.0, b""
+        while time.time() < end and not self.stop:
+            if time.time() >= nxt:
+                i = len(self.sent)
+                self.sent[i] = time.time()
+                p.write(f"<{i:05d}:the quick brown fox jumps over the lazy dog>\n")
+                nxt = time.time() + 0.25
+            rx += self._read(0.05)
+            for m in re.finditer(rb"<(\d{5}):the quick brown fox jumps over the lazy dog>", rx):
+                self.got.add(int(m.group(1)))
+            rx = rx[-200:]
+        time.sleep(0.5)                                  # last echoes
+        rx += self._read(0.5)
+        for m in re.finditer(rb"<(\d{5}):the quick brown fox jumps over the lazy dog>", rx):
+            self.got.add(int(m.group(1)))
+
+    def _report_echo(self, tag):
+        missing = [i for i in self.sent if i not in self.got]
+        new = [i for i in missing if i not in self.lost]
+        self.lost += new
+        log(f"retrain test {tag}: echo {len(self.got)}/{len(self.sent)} lines back"
+            + (f", missing {new[:12]}{' ...' if len(new) > 12 else ''}" if new else ", none missing"))
+
+    def _run(self):
+        time.sleep(1.0)
+        termios.tcflush(self.modem.p.fd, termios.TCIFLUSH)
+        self._echo(self.first)
+        self._report_echo("before retrain #1")
+        for k in range(1, self.n + 1):
+            if self.stop:
+                return
+            time.sleep(1.3)                              # escape guard time (S12 = 1 s)
+            self.modem.p.write("+++")
+            w, buf = self._wait_for([b"OK"], 3.0)
+            if not w:
+                log(f"retrain test #{k}: no OK after +++ ({buf[-80:]!r})"); break
+            t0 = time.time()
+            log(f"retrain test #{k}: Lenovo in command mode, sending ATO1")
+            self.modem.p.write("ATO1\r")
+            w, buf = self._wait_for([b"CONNECT", b"NO CARRIER", b"ERROR"], 60.0)
+            dt = time.time() - t0
+            txt = " ".join(buf.decode(errors="replace").split())
+            log(f"retrain test #{k}: {w.decode() if w else 'TIMEOUT'} after {dt:.1f} s ({txt[-60:]})")
+            self.results.append((k, w.decode() if w else "TIMEOUT", round(dt, 1)))
+            if w != b"CONNECT":
+                break
+            self._echo(self.every if k < self.n else 8.0)
+            self._report_echo(f"after retrain #{k}")
+        log(f"retrain test results: {self.results}; lost lines {len(self.lost)} of {len(self.sent)}")
+        self.modem.p.connected = True
+        self.eng_ref[0].stop("retrain test done")
+
+
 class LenovoClient:
     """The Lenovo as the Dreamcast stand-in: after its CONNECT, a client pppd runs on its tty inside
     network namespace NETNS (else the kernel would route 192.168.1.98 <-> .99 locally, not over the
@@ -315,6 +403,9 @@ class LenovoClient:
         self.modem = LenovoModem(a.tty, ec=a.lenovo_ec, extra=a.lenovo_at)
         self.proc = self.test = None
         self.result = None
+        self.retrain = RetrainTester(a.retrain_test, self.modem, eng_ref) if a.retrain_test else None
+        if self.retrain:
+            return                                       # no client pppd, no namespace (no root needed)
         subprocess.run(["ip", "netns", "del", NETNS], stderr=subprocess.DEVNULL)
         subprocess.run(["ip", "netns", "add", NETNS], check=True)
         subprocess.run(["ip", "-n", NETNS, "link", "set", "lo", "up"], check=True)
@@ -328,6 +419,12 @@ class LenovoClient:
         return v + (["debug"] if a.debug else []) + a.client_opt
 
     def on_block(self, eng):
+        if self.retrain:
+            if self.modem.connected and not getattr(self, "rt_started", False):
+                self.rt_started = True
+                log("Lenovo connected; retrain test starting")
+                self.retrain.start()
+            return
         if self.proc is None:
             if self.modem.connected:
                 v = self.argv()
@@ -360,6 +457,8 @@ class LenovoClient:
         self.eng_ref[0].stop("speed test done")
 
     def close(self):
+        if self.retrain:
+            self.retrain.stop = True; time.sleep(0.3)
         for p in (self.test, self.proc):
             if p and p.poll() is None:
                 p.send_signal(signal.SIGHUP if p is self.proc else signal.SIGTERM)
@@ -369,7 +468,8 @@ class LenovoClient:
             self.modem.hang_up()
         except Exception as e:
             log(f"Lenovo hang-up/diag failed: {e}")
-        subprocess.run(["ip", "netns", "del", NETNS], stderr=subprocess.DEVNULL)
+        if not self.retrain:
+            subprocess.run(["ip", "netns", "del", NETNS], stderr=subprocess.DEVNULL)
 
 
 def ensure_speedtest(port=8000):
@@ -480,7 +580,14 @@ def main():
                     help="lenovo: DTE rate of the Lenovo's port (115200 capped V.42bis downloads near 9 kB/s)")
     ap.add_argument("--test", action="store_true",
                     help="lenovo: run pppspeed.py once the link is up, then end the call")
+    ap.add_argument("--retrain-test", default="", metavar="FIRST[:EVERY[:N]]",
+                    help="lenovo: no pppd; echo a test pattern, retrain from the Lenovo (+++ ATO1) FIRST s after "
+                         "CONNECT, then every EVERY s (default 30), N times (default 3)")
     a = ap.parse_args()
+    if a.retrain_test:
+        a.caller = "lenovo"
+        a.peer_cmd = a.peer_cmd or shlex.join([sys.executable, os.path.join(HERE, "ptyecho.py"), "{tty}"])
+        a.start_timeout = 0
     lenovo_mode = a.caller == "lenovo" and not a.replay
     if a.out is None:
         a.out = "/tmp/pppbridge-replay" if a.replay else \
