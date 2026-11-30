@@ -361,6 +361,22 @@ exist. DreamPi source cloned to `reference/dreampi/` (not yet read).
   (rec 10: 35.8), PPP frames equal or better. Open: ~60 chars of garbage decoded during a renegotiation
   (receiver keeps decoding while the line retrains); rate offset 7 dB may be conservative.
 
+## V.34 answer mode for 33.6k clients (2026-11-30, simulation only)
+- src/modem/v34p.c: V.34 phases 3 / 4 (11.3.1, 11.4.1) and data mode, both roles in one state machine
+  (call role = simulated 33.6k client). Session stage 5 after a V.34 phase 2 (V.8 picked V.34).
+  TX: S / S-bar / PP / TRN / J (4-point), phase 4 TRN / MP / E in 4 or 16 points as the client's J asks,
+  B1 + data through v34tx with the client's MP options (trellis 16/32/64, precoder, Θ, shaping).
+  RX: p3rx with the GPC descrambler (p3rx_set_gpc) and a bit hook for J / J' / E, MP via ext_parse,
+  then v34rx (our MP asks for 16-state, no precoding, minimum shaping).
+- Our MP's upstream rate = receive SNR - 8.5 dB at 3 dB per bit/symbol (V.90 path uses 7 dB; random data
+  at 21 600 / 3200 baud on 27.4 dB gave bad frames in simulation).
+- Phase 2 for V.34 projects rates with a linear-equaliser (harmonic mean) SNR (probe rate_le), not the
+  MMSE-DFE bound used for V.90 INFO1d: our receiver does not ask for precoding, and the DFE bound put
+  3429 baud on a 300-3400 Hz channel (15 dB, bad frames).
+- The INFO1c minimum power reduction is applied to our V.34 transmitter (Lenovo asked for 5 dB).
+- Not done: pre-emphasis (INFO1c preemph index), V.34 retrains / renegotiation (failure = hang-up),
+  echo-canceller retraining in phase 4, INFOMARKS recovery. Next: Lenovo `AT+MS=V34` live test.
+
 ## Next steps
 0. FIRST: `sudo python3 src/hw/v90call.py --caller lenovo --max-pwr -0.5 --rd-ucode 95 --data-secs 30`
    (no cap). Success = after RATE RENEGOTIATION a new CP' with a lower rate and DATA again, mostly ok

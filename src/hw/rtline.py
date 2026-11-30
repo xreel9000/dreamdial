@@ -12,7 +12,7 @@ import os
 
 import numpy as np
 
-from sim.native import P4D_KEYS, SESS_INFO_KEYS, UP_KEYS, _cp_out, _v42_dict, lib as _svlib  # noqa: F401 (loads libsoftv90 first)
+from sim.native import P4D_KEYS, SESS_INFO_KEYS, UP_KEYS, _cp_out, _v42_dict, v34p_info_dict, lib as _svlib  # noqa: F401 (loads libsoftv90 first)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _rt = None
@@ -30,6 +30,7 @@ def rtlib():
         _rt.rt_up.argtypes = _rt.rt_down.argtypes = [C.c_void_p, C.c_int]
         _rt.rt_set_pty.argtypes = [C.c_int, C.c_int]
         _rt.rt_snap.argtypes = [C.c_void_p] * 10
+        _rt.rt_snap_v34.argtypes = [C.c_void_p]
         _rt.rt_lc.argtypes = [C.POINTER(C.c_int), C.POINTER(C.c_long)]
         _rt.rt_stats.argtypes = [C.c_void_p]
         _rt.rt_slip.argtypes = [C.c_long]
@@ -63,6 +64,14 @@ class _P3View:
         return r
 
 
+class _V34View:
+    """stage 5 (V.34 answer mode): the v34p part of the snapshot"""
+    def info(self):
+        o = (C.c_long * 40)()
+        rtlib().rt_snap_v34(o)
+        return v34p_info_dict(o)
+
+
 class _P4View:
     def __init__(self, s): self.s = s
     def info(self): return dict(zip(P4D_KEYS, list(self.s.p4)))
@@ -80,9 +89,10 @@ class SnapSession:
     def info(self):
         s = self._s()
         d = dict(zip(SESS_INFO_KEYS, list(s.info)))
-        d["ranged"] = d["stage"] in (1, 3, 4) and d["rtd"] >= 0 and d["status"] in (1, 3)
+        d["ranged"] = d["stage"] in (1, 3, 4, 5) and d["rtd"] >= 0 and d["status"] in (1, 3)
         return d
     def p3(self): return _P3View(self._s())
+    def v34(self): return _V34View()
     def p4(self): return _P4View(self._s())
     def v42_info(self):
         s = self._s()

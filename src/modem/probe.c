@@ -305,12 +305,19 @@ void probe_analyse(const probe_rx *r, double gap_db, probe_result *out)
     for (int i = 0; i < 6; i++) {
         double S = probe_sym_rate[i];
         for (int c = 0; c < 2; c++) {
-            double fc = probe_carrier[i][c], acc = 0.0;
+            double fc = probe_carrier[i][c], acc = 0.0, hm = 0.0;
             for (int j = 0; j < NPTS; j++) {
                 double f = fc - S / 2 + S * (j + 0.5) / NPTS;
-                acc += log1p(pow(10.0, interp(dens, f) / 10.0));
+                double sf = pow(10.0, interp(dens, f) / 10.0);
+                acc += log1p(sf);
+                hm += 1.0 / (1.0 + sf);
             }
             double snr = expm1(acc / NPTS);
+            /* linear MMSE equaliser: 1 + SNR = 1 / mean(1 / (1 + SNR(f))) - band-edge losses count in full */
+            double sle = NPTS / hm - 1.0;
+            out->snr_le[i][c] = 10.0 * log10(sle + 1e-12);
+            int rle = (int)floor(S * log2(1.0 + sle / gap) / 2400.0);
+            out->rate_le[i][c] = rle < 1 ? 0 : rle > probe_max_rate[i] ? probe_max_rate[i] : rle;
             out->snr_eq[i][c] = 10.0 * log10(snr + 1e-12);
             int rate = (int)floor(S * log2(1.0 + snr / gap) / 2400.0);
             if (rate < 1) rate = 0;
@@ -336,6 +343,14 @@ void probe_analyse(const probe_rx *r, double gap_db, probe_result *out)
         }
     }
     out->ok = 1;
+}
+
+void probe_fill_info1_le(const probe_result *res, const info0_t *peer, info1c_t *v)
+{
+    probe_result r = *res;
+    memcpy(r.rate, r.rate_le, sizeof r.rate);
+    memcpy(r.snr_eq, r.snr_le, sizeof r.snr_eq);
+    probe_fill_info1(&r, peer, v);
 }
 
 void probe_fill_info1(const probe_result *res, const info0_t *peer, info1c_t *v)

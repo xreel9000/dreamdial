@@ -76,6 +76,8 @@ typedef struct {
     double ppm;                  /* drift slope c1 in parts per million */
     double snr_eq[6][2];         /* dB, equalised SNR over the Nyquist band */
     int    rate[6][2];           /* projected max data rate / 2400 (0 = unusable) */
+    double snr_le[6][2];         /* dB, the same for a linear equaliser (harmonic mean, no precoding) */
+    int    rate_le[6][2];        /* projected rate with that SNR: what v34p's receiver gets (V.34) */
     int    preemph[6][2];        /* 0..10 */
 } probe_result;
 
@@ -86,6 +88,8 @@ void probe_analyse(const probe_rx *r, double gap_db, probe_result *out);
 /* Fill the probing fields of an INFO1c / INFO1d (bits 25:88) from a result and the peer's INFO0a
  * capabilities. Power reduction and MD length are left as they are in *v. */
 void probe_fill_info1(const probe_result *res, const info0_t *peer, info1c_t *v);
+/* the same from the linear-equaliser projection (rate_le): V.34, where our receiver asks for no precoding */
+void probe_fill_info1_le(const probe_result *res, const info0_t *peer, info1c_t *v);
 
 /* Transmit spectrum of pre-emphasis index idx at frequency f for symbol rate s, dB (Figures 1/2). */
 double probe_preemph_db(int idx, double f, double s);

@@ -102,6 +102,8 @@ void p3rx_init(p3rx *r, double S, double fc, double min_pow)
     v34_scr_init(&r->dscr, 1);
 }
 
+void p3rx_set_gpc(p3rx *r) { r->gpc = 1; v34_scr_init(&r->dscr, 0); }
+
 static cplx ring_at(const p3rx *r, long j) { return r->ring[((j % P3_RING) + P3_RING) % P3_RING]; }
 
 /* equaliser input for symbol m (relative to st), newest first */
@@ -123,6 +125,7 @@ static void push_bit(p3rx *r, int b)
         r->ncand = k;
     }
     r->bits[r->nbits++] = (uint8_t)b;
+    if (r->bit_hook) r->bit_hook(r->ext_ctx, b);
     r->ones_run = b ? r->ones_run + 1 : 0;
     if (r->ones_run == 20) { r->ones20_m = r->m; r->ones20_odd = ((r->bits_base + r->nbits - 1) & 1) == 0; }
     long a = r->bits_base + r->nbits - 1;
@@ -137,12 +140,13 @@ static void push_bit(p3rx *r, int b)
         long off = r->cand[i] - r->bits_base;
         dil_t d;
         int res;
-        if (r->ext_parse && r->dil_count > 0) {
+        if (r->ext_parse && (r->dil_count > 0 || r->v34)) {
             res = r->ext_parse(r->ext_ctx, r->bits + off, r->nbits - (int)off, r->cand[i]);
             if (res != 0) continue;                    /* consumed or invalid */
             r->cand[k++] = r->cand[i];
             continue;
         }
+        if (r->v34) continue;
         res = dil_parse(r->bits + off, r->nbits - (int)off, &d);
         if (res > 0) {
             if (r->dil_count == 0) { r->dil = d; r->ja_at = r->m; }
@@ -213,7 +217,7 @@ static void find_trn(p3rx *r)
     double best = -1;
     for (long t = 288; t <= 292; t++) {
         v34_scr s;
-        v34_scr_init(&s, 1);
+        v34_scr_init(&s, !r->gpc);
         cplx acc = 0.0;
         for (int i = 0; i < 64; i++) {
             int b1 = v34_scramble(&s, 1), b2 = v34_scramble(&s, 1);
@@ -222,7 +226,7 @@ static void find_trn(p3rx *r)
         }
         if (cabs(acc) > best) { best = cabs(acc); r->trn0 = t; }
     }
-    v34_scr_init(&r->ref_scr, 1);
+    v34_scr_init(&r->ref_scr, !r->gpc);
     r->m = 288;
 }
 

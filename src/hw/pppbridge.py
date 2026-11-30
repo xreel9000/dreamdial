@@ -182,7 +182,12 @@ class PtyBridge:
                 self.bl_all["pty_max"] = max(self.bl_all["pty_max"], d["pty_max"])
                 self.bl_all["q_max"] = max(self.bl_all["q_max"], d["q_max"])
                 self.bl = dict(pty_max=0, q_max=0, pty_sum=0, q_sum=0, n=0)
-            u = eng.link.sess.p4().up_info()
+            if eng.link.sess.info()["stage"] == 5:      # V.34 client: the v34p receiver
+                w = eng.link.sess.v34().info()
+                u = dict(rate=w["rate_rx"], snr=w["snr_now"], bad_frames=w["up_bad_frames"], chars=w["up_chars"],
+                         framing=w["up_framing"])
+            else:
+                u = eng.link.sess.p4().up_info()
             log(f"upstream {u['rate']} bit/s: SNR {u['snr']:.1f} dB, shell errors {u['bad_frames']}, {u['chars']} chars "
                 f"(no stop bit {u['framing']}), PPP frames ok {self.up.good} / bad {self.up.bad}; "
                 f"downstream {eng.link.down_bytes} B")
@@ -684,7 +689,7 @@ def main():
     log(f"call ended: {why}")
     if eng.link:
         log(f"SoftV90: {eng.link.up_bytes} bytes upstream, {eng.link.down_bytes} bytes queued downstream, "
-            f"{eng.link.sess.txq()['sent'] if eng.link.sess.info()['stage'] == 4 else 0} sent")
+            f"{eng.link.sess.txq()['sent'] if eng.link.sess.info()['stage'] in (4, 5) else 0} sent")
     v = eng.link.sess.v42_info() if eng.link else None
     if v:
         log("V.42 final: " + ", ".join(f"{k} {v[k]}" for k in v))

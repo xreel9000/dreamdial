@@ -410,7 +410,12 @@ class SoftV90Link:
 
     RETRAIN_ERR = {-2: "phase 2 failed", -3: "phase 3 failed", 1: "bad CPt", 2: "phase 4 timeout", 3: "bad CP",
                    5: "renegotiation timeout"}
-    STAGE_NAMES = {0: "V.8", 1: "phase 2 (probing / ranging)", 3: "phase 3 (training)", 4: "phase 4 (rates, then data)"}
+    STAGE_NAMES = {0: "V.8", 1: "phase 2 (probing / ranging)", 3: "phase 3 (training)", 4: "phase 4 (rates, then data)",
+                   5: "V.34 phases 3-4 (33.6k client: training, rates, then data)"}
+    V34_ERR = {1: "no S -> S-bar from the client after our J (phase 3)", 2: "no J from the client (phase 3)",
+               3: "no S / S-bar (call role)", 4: "phase 4 timeout (no E from the client)",
+               5: "no usable data rate / transmitter parameters", 6: "no usable upstream data rate"}
+    V34_SYM = (2400, 2743, 2800, 3000, 3200, 3429)
 
     def _check(self):
         i = self.sess.info()
@@ -419,6 +424,10 @@ class SoftV90Link:
             self._stage = st
             if st in (1, 3, 4):
                 log(f"SoftV90: phase {2 if st == 1 else st}: {self.STAGE_NAMES[st]}")
+            elif st == 5:
+                v = self.sess.v34().info()
+                log(f"SoftV90: {self.STAGE_NAMES[5]}: we send {self.V34_SYM[v['sidx_tx']]} baud on {v['fc_tx']:.0f} Hz, "
+                    f"client {self.V34_SYM[v['sidx_rx']]} baud on {v['fc_rx']:.0f} Hz")
             if st == 4:
                 self._log_dil()
         rt = i.get("retrains", 0)
@@ -436,12 +445,10 @@ class SoftV90Link:
             self._end("V.8 failed / no common mode")
         elif st == 1 and i["status"] == 2:
             self._end("phase 2 failed")
-        elif st == 1 and i["status"] == 3 and not i["v90"]:
-            # V.8 chose V.34 (the client has no V.90: 33.6k modems); phase 2 completes, but V.34 phase 3/4
-            # and a V.34 data transmitter do not exist yet: hang up instead of holding the line
-            self._end("client is V.34-only (33.6k, no V.90): V.34 data mode is not implemented yet")
         elif st == 3 and self.sess.p3().info()["state"] == 9:
             self._end("phase 3 failed")
+        if st == 5:
+            self._check_v34()
         if st == 3:                                      # phase 3 step by step (where its ~8.6 s go)
             q = self.sess.p3().info()
             now = (q["state"], q["rx_state"])
@@ -476,6 +483,38 @@ class SoftV90Link:
                     cs = " ".join(f"{len(u)}pt U{u[0]}..{u[-1]}" if u else "0pt" for u in c["consts"])
                     log(f"SoftV90: client CP: drn {c['drn']}, {c['nconst']} constellation(s): {cs}, "
                         f"cidx {c['cidx']}, rates 0x{c['rates']:x}, codec {'A-law' if c['alaw'] else 'u-law'}")
+
+    def _check_v34(self):
+        """V.34 answer mode (stage 5): one line per step, then data mode"""
+        v = self.sess.v34().info()
+        now = (v["state"], v["peer_j"], v["jp"], min(v["peer_mp"], 1), min(v["peer_mpp"], 1), v["peer_e"])
+        last, self._v34_seen = getattr(self, "_v34_seen", None), now
+        if now != last:
+            what = []
+            if last is None or now[0] != last[0]:
+                what.append(f"we send {v['state']}")
+            if v["peer_j"] and (last is None or not last[1]):
+                what.append(f"client J ({v['peer_j']}-point phase 4 asked of us)")
+            if v["jp"] and (last is None or not last[2]):
+                what.append("client J'")
+            if v["peer_mp"] and (last is None or not last[3]):
+                what.append(f"client MP: max {v['peer_c2a'] * 2400} up / {v['peer_a2c'] * 2400} down, "
+                            f"trellis {(16, 32, 64, 0)[v['peer_trellis'] & 3]}-state, "
+                            f"{'precoding' if v['peer_type'] else 'no precoding'}, "
+                            f"{'non-linear' if v['peer_nonlin'] else 'linear'}, "
+                            f"{'expanded' if v['peer_shaping'] else 'minimum'} shaping")
+            if v["peer_mpp"] and (last is None or not last[4]):
+                what.append("client MP'")
+            if v["peer_e"] and (last is None or not last[5]):
+                what.append("client E")
+            log("SoftV90: V.34: " + ", ".join(what))
+        if v["state"] == "FAILED":
+            self._end("V.34 " + self.V34_ERR.get(v["err"], f"error {v['err']}"))
+        elif v["state"] == "DATA" and v["up_on"] and not self.data:
+            self.data = True
+            log(f"SoftV90: DATA MODE, downstream {v['rate_tx']} bit/s, upstream {v['rate_rx']} bit/s (V.34, "
+                f"receive SNR at MP {v['snr_mp']:.1f} dB, our MP offered up to {v['mp_c2a'] * 2400} up / "
+                f"{v['mp_a2c'] * 2400} down)")
 
     P4_STATES = {0: "Ri", 1: "Ri-bar", 2: "TRN2d", 3: "MP", 4: "Ed", 5: "B1d", 6: "data", 7: "failed",
                  8: "Rd", 9: "Rd-bar", 10: "silence", 11: "Rt", 12: "Rt-bar"}
@@ -533,9 +572,10 @@ class SoftV90Link:
             b = self.rt.up()                             # copies of what the DSP thread sent to the pty
             self.up_bytes += len(b)
             return b
-        if self.sess.info()["stage"] != 4:
+        st = self.sess.info()["stage"]
+        if st not in (4, 5):
             return b""
-        b = self.sess.p4().read()
+        b = self.sess.p4().read() if st == 4 else self.sess.read()
         self.up_bytes += len(b)
         return b
 
@@ -548,7 +588,7 @@ class SoftV90Link:
         return n
 
     def queued(self):
-        return self.sess.txq()["queued"] if self.sess.info()["stage"] == 4 else 0
+        return self.sess.txq()["queued"] if self.sess.info()["stage"] in (4, 5) else 0
 
 
 # ----------------------------------------------------------------------------- line sources

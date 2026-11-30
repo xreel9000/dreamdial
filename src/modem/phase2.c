@@ -148,7 +148,8 @@ static void build_info1c(phase2 *p)
     info0_t peer;
     memset(&v, 0, sizeof v);
     info0_unpack(&peer, p->peer_bits);
-    probe_fill_info1(&p->probe, &peer, &v);
+    if (p->v90) probe_fill_info1(&p->probe, &peer, &v);
+    else probe_fill_info1_le(&p->probe, &peer, &v);      /* V.34: v34p's linear-equaliser receiver */
     for (int i = 0; i < 6; i++)
         if (p->info1_cap[i] > 0 && v.r[i].max_rate > p->info1_cap[i]) v.r[i].max_rate = p->info1_cap[i];
     if (p->info1_pwr_red > 0) v.min_pwr_red = p->info1_pwr_red > 7 ? 7 : p->info1_pwr_red;
@@ -170,7 +171,7 @@ static void build_info1a(phase2 *p)
         info0_t peer;
         memset(&mine, 0, sizeof mine);
         info0_unpack(&peer, p->peer_bits);
-        probe_fill_info1(&p->probe, &peer, &mine);
+        probe_fill_info1_le(&p->probe, &peer, &mine);
         info1a_t a;
         memset(&a, 0, sizeof a);
         a.sr_a2c = best_rate(d.r, 0, 5);

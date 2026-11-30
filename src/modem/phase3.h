@@ -88,6 +88,10 @@ typedef struct {
      * return convention as dil_parse; called on every sync candidate (17 ones + 0). */
     int   (*ext_parse)(void *ctx, const uint8_t *bits, int avail, long at);
     void   *ext_ctx;
+    /* V.34 (v34p): no DIL descriptor; ext_parse runs from the start, bit_hook sees every decoded bit
+     * (J / J' / E detection), and gpc = the peer is a V.34 call modem (GPC scrambler, clause 7) */
+    int     v34, gpc;
+    void  (*bit_hook)(void *ctx, int bit);
     long    ones_run;                     /* current run of decoded ones (E = 20 ones) */
     long    ones20_m;                     /* symbol whose 2nd bit completed the latest run of 20 ones */
     int     ones20_odd;                   /* 1 if that run ended on the 1st bit of the symbol */
@@ -127,6 +131,8 @@ typedef struct {
 } p3rx;
 void p3rx_init(p3rx *r, double S, double fc, double min_pow);
 void p3rx_push(p3rx *r, double x);
+/* the peer scrambles with GPC (a V.34 call modem): Ja / J / MP descrambler and TRN reference */
+void p3rx_set_gpc(p3rx *r);
 double p3rx_snr(const p3rx *r);           /* running decision SNR, dB */
 /* After a long hold (data mode) the carrier phase has drifted: re-estimate it from the last 64 equaliser
  * outputs (4th power, the 90-degree ambiguity is harmless with differential coding), rotate the taps

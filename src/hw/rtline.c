@@ -47,6 +47,9 @@ void sv_sess_v42_info(void *h, long *out);
 void sv_sess_txq(void *h, long *out);
 int sv_p4d_read(void *h, uint8_t *buf, int max);
 int sv_sess_write(void *h, const uint8_t *buf, int n);
+int sv_sess_read(void *h, uint8_t *buf, int max);
+void *sv_sess_v34(void *h);
+void sv_v34p_info(void *h, long *o);
 
 #define LD(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
 #define ST(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELEASE)
@@ -99,6 +102,7 @@ typedef struct {
     long info[10], p3[9]; double p3d[1];
     long p4[19]; int cp_ok, cp[21]; uint8_t masks[12 * 128];
     double up[17]; long v42[32], txq[2], n;
+    long v34[40];                            /* stage 5: sv_v34p_info */
 } snap_t;
 static snap_t g_snap; static unsigned g_snap_seq; static long g_n, g_snap_n;
 
@@ -177,8 +181,13 @@ static void take_snapshot(void)
     ST(g_snap_seq, g_snap_seq + 1);                      /* odd: writing */
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     sv_sess_info(g_sess, s->info);
-    if (s->info[0] >= 3) sv_p3d_info(sv_sess_p3(g_sess), s->p3, s->p3d);
-    if (s->info[0] == 4) {
+    if (s->info[0] == 3 || s->info[0] == 4) sv_p3d_info(sv_sess_p3(g_sess), s->p3, s->p3d);
+    if (s->info[0] == 5) {
+        sv_v34p_info(sv_sess_v34(g_sess), s->v34);
+        sv_sess_v42_info(g_sess, s->v42);
+        sv_sess_txq(g_sess, s->txq);
+        s->cp_ok = 0;
+    } else if (s->info[0] == 4) {
         void *p4 = sv_sess_p4(g_sess);
         sv_p4d_info(p4, s->p4);
         s->cp_ok = sv_p4d_cp(p4, 1, s->cp, s->masks);
@@ -204,11 +213,10 @@ static void data_io(void)
 {
     long info[10];
     sv_sess_info(g_sess, info);
-    if (info[0] != 4) return;
-    void *p4 = sv_sess_p4(g_sess);
+    if (info[0] != 4 && info[0] != 5) return;
     uint8_t b[2048];
     int k;
-    while ((k = sv_p4d_read(p4, b, sizeof b)) > 0) {
+    while ((k = sv_sess_read(g_sess, b, sizeof b)) > 0) {
         by_put(g_up, &g_up_w, LD(g_up_r), b, k);
         int fd = LD(g_pty);
         if (fd >= 0) {
@@ -455,6 +463,25 @@ void rt_set_pty(int fd, int max_queue)
     g_max_queue = max_queue;
     if (fd >= 0) fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
     ST(g_pty, fd);
+}
+
+/* V.34 part of the latest snapshot (40 longs, sv_v34p_info; valid in stage 5); returns 0, -1 if none yet */
+int rt_snap_v34(long *out)
+{
+    static snap_t s;
+    for (int tries = 0; tries < 1000; tries++) {
+        unsigned a = LD(g_snap_seq);
+        if (a & 1) { sched_yield(); continue; }
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        memcpy(&s, &g_snap, sizeof s);
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        if (LD(g_snap_seq) == a) {
+            if (a == 0) return -1;
+            memcpy(out, s.v34, sizeof s.v34);
+            return 0;
+        }
+    }
+    return -1;
 }
 
 /* latest status snapshot (any pointer may be NULL); returns cp_ok, or -1 if none yet */

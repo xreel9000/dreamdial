@@ -231,6 +231,33 @@ def _load():
     lib.sv_p3rx_ylog_enable.argtypes = [C.c_void_p, C.c_long]
     lib.sv_p3rx_ylog.argtypes = [C.c_void_p, dp, C.c_long, lp]
     lib.sv_p3rx_ylog.restype = C.c_long
+    # V.34 phases 3-4 / data (v34p)
+    lib.sv_v34p_new.restype = C.c_void_p
+    lib.sv_v34p_new.argtypes = [C.c_int, C.c_int, C.c_double, C.c_int, C.c_double, C.c_double, C.c_long]
+    lib.sv_v34p_free.argtypes = [C.c_void_p]
+    lib.sv_v34p_core.restype = C.c_void_p
+    lib.sv_v34p_core.argtypes = [C.c_void_p]
+    lib.sv_v34p_set_ec.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_v34p_run.argtypes = [C.c_void_p, dp, dp, C.c_int]
+    lib.sv_v34p_info.argtypes = [C.c_void_p, lp]
+    lib.sv_v34p_limits.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_int]
+    lib.sv_v34p_set_trn.argtypes = [C.c_void_p, C.c_int, C.c_int]
+    lib.sv_v34p_enable_v42.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_v34p_write.argtypes = [C.c_void_p, bp, C.c_int]
+    lib.sv_v34p_read.argtypes = [C.c_void_p, bp, C.c_int]
+    lib.sv_v34p_bits.argtypes = [C.c_void_p, bp, C.c_long]
+    lib.sv_v34p_bits.restype = C.c_long
+    lib.sv_v34mp_pack.argtypes = [ip, bp]
+    lib.sv_v34mp_parse.argtypes = [bp, C.c_int, ip]
+    lib.sv_sess_v34.restype = C.c_void_p
+    lib.sv_sess_v34.argtypes = [C.c_void_p]
+    lib.sv_sess_v34_start.restype = C.c_long
+    lib.sv_sess_v34_start.argtypes = [C.c_void_p]
+    lib.sv_sess_read.argtypes = [C.c_void_p, bp, C.c_int]
+    lib.sv_v34p_want16.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_v34p_slog_enable.argtypes = [C.c_void_p, C.c_long]
+    lib.sv_v34p_slog.argtypes = [C.c_void_p, dp, bp, C.c_long]
+    lib.sv_v34p_slog.restype = C.c_long
     return lib
 
 
@@ -739,7 +766,7 @@ class Session:
         out = (C.c_long * 10)()
         lib.sv_sess_info(self.h, out)
         d = dict(zip(SESS_INFO_KEYS, list(out)))
-        d["ranged"] = d["stage"] in (1, 3, 4) and d["rtd"] >= 0 and d["status"] in (P2_RANGED, P2_DONE)
+        d["ranged"] = d["stage"] in (1, 3, 4, 5) and d["rtd"] >= 0 and d["status"] in (P2_RANGED, P2_DONE)
         return d
 
     def p2_info(self):
@@ -1417,3 +1444,130 @@ class V42bisDecoder:
     def info(self):
         o = (C.c_long * 3)(); lib.sv_v42bis_dec_info(self.h, o)
         return dict(compressed=o[0], c2=o[1], error=o[2])
+
+
+# ------------------------------------------------------------------ V.34 phases 3-4 / data (v34p)
+V34P_CALL, V34P_ANSWER = 0, 1
+V34T_STATES = ("SIL", "S", "SBAR", "PP", "TRN", "J", "WAIT", "S4", "SBAR4", "JP", "TRN4", "MP", "E", "B1",
+               "DATA", "FAILED")
+V34P_INFO_KEYS = ("tstate", "err", "n", "peer_j", "jp", "peer_mp", "peer_mpp", "peer_e", "mp_sent", "mpp_sent",
+                  "rate_tx", "rate_rx", "up_on", "p4_at", "e_at", "b1_at", "data_at", "c16", "rx_state",
+                  "snr_mp", "snr_now", "up_bits", "up_chars", "up_framing", "up_bad_frames", "peer_trellis",
+                  "peer_nonlin", "peer_shaping", "peer_type", "mp_c2a", "mp_a2c", "peer_rates",
+                  "sidx_tx", "sidx_rx", "fc_tx", "fc_rx", "rtd", "_r0", "_r1", "_r2")
+V34MP_KEYS = ("type", "c2a", "a2c", "aux", "trellis", "nonlin", "shaping", "ack", "rates", "asym")
+
+
+def _v34p_info(h):
+    o = (C.c_long * 40)()
+    lib.sv_v34p_info(h, o)
+    return v34p_info_dict(o)
+
+
+def v34p_info_dict(o):
+    """sv_v34p_info's 40 longs -> dict (also used for librtline's snapshot)"""
+    d = dict(zip(V34P_INFO_KEYS, list(o)))
+    d["state"] = V34T_STATES[d["tstate"]]
+    d["snr_mp"] /= 100.0
+    d["snr_now"] /= 100.0
+    d["peer_c2a"], d["peer_a2c"] = d["peer_rates"] >> 8, d["peer_rates"] & 255
+    d["fc_tx"] /= 10.0
+    d["fc_rx"] /= 10.0
+    return d
+
+
+def v34mp_pack(h=None, **kw):
+    f = [int(kw.get(k, 0)) for k in V34MP_KEYS] + [int(v) for v in (h or [0] * 6)]
+    b = _bits_buf(188)
+    n = lib.sv_v34mp_pack((C.c_int * 16)(*f), b)
+    return np.array(b[:n], np.uint8)
+
+
+def v34mp_parse(bits):
+    bits = np.asarray(bits, np.uint8)
+    b = (C.c_uint8 * len(bits)).from_buffer_copy(bits.tobytes())
+    f = (C.c_int * 16)()
+    r = lib.sv_v34mp_parse(b, len(bits), f)
+    if r <= 0:
+        return r, None
+    d = dict(zip(V34MP_KEYS, list(f)[:10]))
+    d["h"] = list(f)[10:]
+    return r, d
+
+
+class _V34PView:
+    """read / write / info on a v34p owned by something else (sv_v34p or a Session)"""
+    def __init__(self, core):
+        self.core = core
+
+    def info(self):
+        return _v34p_info(self.core)
+
+    def limits(self, max_tx=0, max_rx=0, c1664=True):
+        lib.sv_v34p_limits(self.core, int(max_tx), int(max_rx), int(c1664))
+
+    def set_trn(self, trn3=0, trn4=0):
+        lib.sv_v34p_set_trn(self.core, int(trn3), int(trn4))
+
+    def enable_v42(self, comp=False):
+        lib.sv_v34p_enable_v42(self.core, int(comp))
+
+    def write(self, data):
+        b = (C.c_uint8 * max(1, len(data))).from_buffer_copy(bytes(data) or b"\0")
+        return lib.sv_v34p_write(self.core, b, len(data))
+
+    def read(self, max_bytes=65536):
+        b = (C.c_uint8 * max_bytes)()
+        n = lib.sv_v34p_read(self.core, b, max_bytes)
+        return bytes(b[:n])
+
+    def bits(self, max_bits=65536):
+        b = (C.c_uint8 * max_bits)()
+        n = lib.sv_v34p_bits(self.core, b, max_bits)
+        return np.array(b[:n], np.uint8)
+
+
+class V34P(_V34PView):
+    """V.34 phases 3-4 and data mode, one role, with its own echo canceller (simulation endpoint).
+    sidx 0..5 = 2400 2743 2800 3000 3200 3429 baud."""
+    def __init__(self, role, sidx_tx=4, fc_tx=1829.0, sidx_rx=4, fc_rx=1829.0, amp=4000.0, rtd=0, ec=True):
+        self.h = lib.sv_v34p_new(int(role), int(sidx_tx), float(fc_tx), int(sidx_rx), float(fc_rx), float(amp), int(rtd))
+        super().__init__(lib.sv_v34p_core(self.h))
+        lib.sv_v34p_set_ec(self.h, int(ec))
+
+    def process(self, rx):
+        rx = np.ascontiguousarray(rx, dtype=np.float64)
+        out = np.zeros(len(rx))
+        lib.sv_v34p_run(self.h, _ptr(rx), _ptr(out), len(rx))
+        return out
+
+    def want16(self, on=True):
+        lib.sv_v34p_want16(self.h, int(on))
+
+    def slog_enable(self, cap=200000):
+        lib.sv_v34p_slog_enable(self.h, int(cap))
+
+    def slog(self, max_n=200000):
+        reim = np.zeros(2 * max_n)
+        st = (C.c_uint8 * max_n)()
+        n = lib.sv_v34p_slog(self.h, _ptr(reim), st, max_n)
+        return reim[0:2 * n:2] + 1j * reim[1:2 * n:2], np.array(st[:n], np.uint8)
+
+    def __del__(self):
+        if getattr(self, "h", None):
+            lib.sv_v34p_free(self.h)
+
+
+def _sess_v34(self):
+    """the session's V.34 phases 3-4 / data object (stage 5)"""
+    return _V34PView(lib.sv_sess_v34(self.h))
+
+
+def _sess_read(self, max_bytes=65536):
+    b = (C.c_uint8 * max_bytes)()
+    n = lib.sv_sess_read(self.h, b, max_bytes)
+    return bytes(b[:n])
+
+
+Session.v34 = _sess_v34
+Session.read = _sess_read

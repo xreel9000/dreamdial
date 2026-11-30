@@ -1,5 +1,6 @@
 /* Flat C API for ctypes / the test harness. Handles are opaque pointers. */
 #include <stdlib.h>
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 #include "modem/v8.h"
@@ -251,6 +252,8 @@ void sv_info0d_unpack(const uint8_t *bits, int *p)
 #include "modem/v42bis.h"
 #include "modem/ec.h"
 #include "modem/v34tx.h"
+#include "modem/v34p.h"
+#include "modem/probe.h"
 static void d0_from_params(info0d_t *d, const int *p)
 {
     memset(d, 0, sizeof *d);
@@ -294,7 +297,8 @@ void sv_p2_retrain(void *h) { phase2_retrain(h); }
  * server = V.8 answerer. Phase 2 role: V.90 negotiated -> server is the digital modem (call role,
  * INFO0d), client the analogue modem (answer role). V.34 -> roles follow the V.8 call direction. */
 typedef struct {
-    int server, stage; /* 0 = V.8, 1 = phase 2, 2 = V.8 failed, 3 = phase 3 (digital side) */
+    int server, stage; /* 0 = V.8, 1 = phase 2, 2 = V.8 failed, 3 = phase 3 (digital side), 4 = V.90
+                        * phase 4 / data, 5 = V.34 phases 3-4 / data (v34p) */
     v8_answer a; v8_call c;
     phase2 p2; info0_t i0; info0d_t d0; double amp;
     long n, p2_start, p3_start;
@@ -313,6 +317,8 @@ typedef struct {
     volatile int retrain_request;       /* set from another thread: initiate one (9.5.1.1) */
     v42 *lapm_kept;                     /* the V.42 link of the last data mode, carried over the retrain */
     long p4_first;                      /* absolute sample of the first phase 4 (V.42 clock base) */
+    v34p v34;                           /* stage 5 */
+    long v34_start;
 } sv_sess;
 
 #define SESS_MAX_RETRAINS 4
@@ -366,6 +372,36 @@ static int start_phase3(sv_sess *s)
     if (s->trn1d_len >= P3D_TRN1D_LEN && s->trn1d_len <= 32000) s->p3.trn1d_len = s->trn1d_len / 6 * 6;
     return 1;
 }
+/* After a V.34 phase 2 (either role): phases 3 and 4 at the symbol rates / carriers of INFO1a, the
+ * carriers per direction from the INFO1 of the receiving side (INFO1c for answer -> call). */
+static int start_v34(sv_sess *s)
+{
+    phase2 *p = &s->p2;
+    if (p->v90 || p->status != P2_DONE) return 0;
+    int ans = p->role == P2_ANSWER;
+    const uint8_t *ab = ans ? p->info1_bits : p->peer1_bits, *cb = ans ? p->peer1_bits : p->info1_bits;
+    if ((ans ? p->info1_n : p->peer1_n) != INFO1A_BITS || info1a_mode(ab) > 5) return 0;
+    info1a_t a; info1a_unpack(&a, ab);
+    info1c_t c; info1c_unpack(&c, cb);
+    int sa = a.sr_a2c, sc = a.sr_c2a;
+    if (sa < 0 || sa > 5 || sc < 0 || sc > 5) return 0;
+    double fa = probe_carrier[sa][c.r[sa].hi_carrier ? PROBE_HI : PROBE_LO];
+    double fc = probe_carrier[sc][a.r.hi_carrier ? PROBE_HI : PROBE_LO];
+    /* the receiving side's minimum power reduction for our transmitter (INFO1c / INFO1a bits 12:14, dB;
+     * the Lenovo asked for 5 dB on our line, 2026-11-30 call 135109) */
+    int red = ans ? c.min_pwr_red : a.min_pwr_red;
+    double amp = s->amp * pow(10.0, -(red < 0 ? 0 : red > 7 ? 7 : red) / 20.0);
+    if (ans) v34p_init(&s->v34, V34P_ANSWER, sa, fa, sc, fc, amp, p->rtd);
+    else v34p_init(&s->v34, V34P_CALL, sc, fc, sa, fa, amp, p->rtd);
+    /* projected rates of phase 2 (each side's L1/L2 measurement of what it receives) */
+    s->v34.max_tx = ans ? c.r[sa].max_rate : a.r.max_rate;
+    s->v34.max_rx = ans ? a.r.max_rate : c.r[sa].max_rate;
+    info0_t peer; info0_unpack(&peer, p->peer_bits);
+    s->v34.c1664 = s->i0.c1664 && peer.c1664;
+    if (s->v42) v34p_enable_v42(&s->v34, s->v42 >= 2);
+    return 1;
+}
+
 void *sv_sess_new(int server, const int *menu, const int *info0p, const int *d0p, double amp, long te)
 {
     sv_sess *s = calloc(1, sizeof *s); v8_menu m; menu_from_params(&m, menu);
@@ -402,6 +438,7 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
             if (s->retrain_request) s->retrain_request = 0;      /* already training */
             phase2_run(&s->p2, rx + i, tx + i, 1);
             if (s->p2.status == P2_DONE && start_phase3(s)) { s->stage = 3; s->p3_start = s->n + 1; tonea_init(&s->ta, SESS_TONEA_AMP); }
+            else if (s->p2.status == P2_DONE && start_v34(s)) { s->stage = 5; s->v34_start = s->n + 1; ec_init(&s->ec); }
             else if (s->p2.status == P2_FAILED && can_retrain(s)) start_retrain(s, 2, -2);
         } else if (s->stage == 3) {
             double rc = s->use_ec ? ec_process(&s->ec, rx[i], ec_train_now(&s->p3)) : rx[i];
@@ -438,6 +475,10 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
             if (s->retrain_request) { s->retrain_request = 0; if (can_retrain(s)) start_retrain(s, 2, 0); }
             else if (s->ta.present && can_retrain(s)) start_retrain(s, 1, 0);
             else if (s->p4.state == P4D_FAILED && s->p4.err != 4 && can_retrain(s)) start_retrain(s, 2, s->p4.err);
+        } else if (s->stage == 5) {
+            double rc = s->use_ec ? ec_process(&s->ec, rx[i], s->v34.ec_train) : rx[i];
+            s->v34.rx.rawzero = rx[i] == 0.0;
+            v34p_run(&s->v34, &rc, tx + i, 1);
         } else {
             tx[i] = 0.0;
         }
@@ -754,8 +795,25 @@ void sv_sess_set_down_max(void *h, int max_bps)
     ((sv_sess *)h)->jd_rates = max_bps > 0 ? (m ? m : 1u) : 0;
 }
 /* data mode: queue bytes to send (phase 4 DATA); returns accepted. info: [queued, sent] */
-int sv_sess_write(void *h, const uint8_t *buf, int n) { sv_sess *s = h; return s->stage == 4 ? p4d_write(&s->p4, buf, n) : 0; }
-void sv_sess_txq(void *h, long *out) { p4d *d = &((sv_sess *)h)->p4; out[0] = p4d_queued(d); out[1] = d->ec ? d->lapm.bytes_out : d->bytes_sent; }
+int sv_sess_write(void *h, const uint8_t *buf, int n)
+{
+    sv_sess *s = h;
+    return s->stage == 4 ? p4d_write(&s->p4, buf, n) : s->stage == 5 && v34p_data(&s->v34) ? v34p_write(&s->v34, buf, n) : 0;
+}
+/* data mode: bytes received (V.90 phase 4 or V.34) */
+int sv_sess_read(void *h, uint8_t *buf, int max)
+{
+    sv_sess *s = h;
+    return s->stage == 4 ? p4d_read(&s->p4, buf, max) : s->stage == 5 ? v34p_read(&s->v34, buf, max) : 0;
+}
+void sv_sess_txq(void *h, long *out)
+{
+    sv_sess *s = h;
+    if (s->stage == 5) { v34p *v = &s->v34; out[0] = v34p_queued(v); out[1] = v->ec ? v->lapm.bytes_out : v->bytes_sent; return; }
+    p4d *d = &s->p4; out[0] = p4d_queued(d); out[1] = d->ec ? d->lapm.bytes_out : d->bytes_sent;
+}
+void *sv_sess_v34(void *h) { return &((sv_sess *)h)->v34; }
+long sv_sess_v34_start(void *h) { return ((sv_sess *)h)->v34_start; }
 /* V.42 in data mode (set before phase 4): 1 = V.42, 2 = V.42 + V.42bis; info: see v42_info (phase -1 = off) */
 void sv_sess_set_v42(void *h, int on) { ((sv_sess *)h)->v42 = on; }
 /* experiment: TRN1d length in symbols (2040 .. 32000; 0 = 2040) */
@@ -768,7 +826,13 @@ void sv_sess_set_rtrn2d(void *h, int len) { sv_sess *s = h; s->rtrn2d_len = len 
 int sv_sess_reneg(void *h) { sv_sess *s = h; if (s->stage != 4 || s->p4.state != P4D_DATA) return 0; s->p4.reneg_request = 1; return 1; }
 /* replays: V.42 takes the client's I frames without checking acknowledgements (see v42.monitor) */
 void sv_sess_set_v42_monitor(void *h, int on) { ((sv_sess *)h)->v42_monitor = on; }
-void sv_sess_v42_info(void *h, long *out) { sv_sess *s = h; if (s->stage == 4 && s->p4.ec) v42_info(&s->p4.lapm, out); else out[0] = -1; }
+void sv_sess_v42_info(void *h, long *out)
+{
+    sv_sess *s = h;
+    if (s->stage == 4 && s->p4.ec) v42_info(&s->p4.lapm, out);
+    else if (s->stage == 5 && s->v34.ec) v42_info(&s->v34.lapm, out);
+    else out[0] = -1;
+}
 
 /* ---- standalone V.42 entity (tests: two of them back to back, or against spandsp) ---- */
 void *sv_v42_new(int originator) { v42 *v = malloc(sizeof *v); if (v) v42_init(v, originator); return v; }
@@ -955,3 +1019,88 @@ long sv_p3rx_xlog(void *h, double *reim, long max, long *out)
 void sv_p3rx_eq_sum(void *h, double *out) { p3rx *r = h; cplx s = 0; for (int i = 0; i < r->eq.n; i++) s += r->eq.w[i]; out[0] = creal(s); out[1] = cimag(s); }
 /* upstream drn (rate / 2400) a receive SNR supports at a symbol rate (phase 4 MP offer) */
 int sv_p4d_snr_rate(double snr_db, double sym_rate) { return p4d_snr_rate(snr_db, sym_rate); }
+
+/* ---- V.34 phases 3-4 / data (v34p), both roles; with its own echo canceller for simulation ---- */
+typedef struct { v34p v; echo_c ec; int use_ec; } sv_v34p;
+void *sv_v34p_new(int role, int sidx_tx, double fc_tx, int sidx_rx, double fc_rx, double amp, long rtd)
+{
+    sv_v34p *x = calloc(1, sizeof *x);
+    if (!x) return NULL;
+    v34p_init(&x->v, role, sidx_tx, fc_tx, sidx_rx, fc_rx, amp, rtd);
+    ec_init(&x->ec); x->use_ec = 1;
+    return x;
+}
+void sv_v34p_free(void *h) { sv_v34p *x = h; if (x) { free(x->v.slog); free(x->v.slog_st); } free(h); }
+void sv_v34p_want16(void *h, int on) { ((sv_v34p *)h)->v.want16 = on; }
+void sv_v34p_slog_enable(void *h, long cap)
+{
+    v34p *p = &((sv_v34p *)h)->v;
+    free(p->slog); free(p->slog_st);
+    p->slog = cap > 0 ? calloc((size_t)cap, sizeof(cplx)) : NULL;
+    p->slog_st = cap > 0 ? calloc((size_t)cap, 1) : NULL;
+    p->slog_cap = cap; p->slog_n = 0;
+}
+long sv_v34p_slog(void *h, double *reim, uint8_t *st, long max)
+{
+    v34p *p = &((sv_v34p *)h)->v;
+    long n = p->slog_n < max ? p->slog_n : max;
+    for (long i = 0; i < n; i++) { reim[2 * i] = creal(p->slog[i]); reim[2 * i + 1] = cimag(p->slog[i]); st[i] = p->slog_st[i]; }
+    return n;
+}
+void *sv_v34p_core(void *h) { return &((sv_v34p *)h)->v; }
+void sv_v34p_set_ec(void *h, int on) { ((sv_v34p *)h)->use_ec = on; }
+void sv_v34p_run(void *h, const double *rx, double *tx, int n)
+{
+    sv_v34p *x = h;
+    for (int i = 0; i < n; i++) {
+        double rc = x->use_ec ? ec_process(&x->ec, rx[i], x->v.ec_train) : rx[i];
+        v34p_run(&x->v, &rc, tx + i, 1);
+        ec_tx(&x->ec, tx[i]);
+    }
+}
+/* on a v34p (sv_v34p_core / sv_sess_v34): out (32): [tstate, err, n, peer_j, jp, peer_mp, peer_mpp,
+ * peer_e, mp_sent, mpp_sent, rate_tx, rate_rx, up_on, p4_at, e_at, b1_at, data_at, c16, rx state,
+ * snr_rx x100, rx snr now x100, up nout, up nch, up framing, up bad frames, peer trellis, peer nonlin,
+ * peer shaping, peer type, mp c2a, mp a2c, peer c2a << 8 | peer a2c, sidx tx, sidx rx, fc tx x10,
+ * fc rx x10, rtd, ec trained (owner's, -1 here), 0, 0] (40) */
+void sv_v34p_info(void *h, long *o)
+{
+    v34p *p = h;
+    long v[40] = { p->tstate, p->err, p->n, p->peer_j, p->jp, p->peer_mp, p->peer_mpp, p->peer_e,
+                   p->mp_sent, p->mpp_sent, p->rate_tx, p->rate_rx, p->up_on, p->p4_at, p->e_at, p->b1_at,
+                   p->data_at, p->c16, p->rx.state, (long)(p->snr_rx * 100), (long)(p3rx_snr(&p->rx) * 100),
+                   p->up.nout, p->up.nch, p->up.ch_framing, p->up.nerr_frames, p->peer.trellis, p->peer.nonlin,
+                   p->peer.shaping, p->peer.type, p->mp.c2a, p->mp.a2c, p->peer.c2a << 8 | p->peer.a2c,
+                   p->sidx_tx, p->sidx_rx, lround(p->tx.fc * 10), lround(p->rx.fc * 10), p->rtd, -1, 0, 0 };
+    memcpy(o, v, sizeof v);
+}
+void sv_v34p_limits(void *h, int max_tx, int max_rx, int c1664) { v34p *p = h; p->max_tx = max_tx; p->max_rx = max_rx; p->c1664 = c1664; }
+void sv_v34p_set_trn(void *h, int trn3, int trn4) { v34p *p = h; if (trn3 >= 512) p->trn3_len = trn3; if (trn4 >= 512) p->trn4_len = trn4; }
+void sv_v34p_enable_v42(void *h, int comp) { v34p_enable_v42(h, comp); }
+int sv_v34p_write(void *h, const uint8_t *buf, int n) { return v34p_write(h, buf, n); }
+int sv_v34p_read(void *h, uint8_t *buf, int max) { return v34p_read(h, buf, max); }
+/* decoded upstream bits (descrambled data-mode bit stream), newest n */
+long sv_v34p_bits(void *h, uint8_t *out, long max)
+{
+    v34rx *v = &((v34p *)h)->up;
+    long n = v->nout < max ? v->nout : max;
+    if (n > V34RX_OUT) n = V34RX_OUT;
+    for (long i = 0; i < n; i++) out[i] = v->out[(v->nout - n + i) & (V34RX_OUT - 1)];
+    return n;
+}
+int sv_v34mp_pack(const int *f, uint8_t *bits)
+{
+    v34mp_t m = { f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9], { f[10], f[11], f[12], f[13], f[14], f[15] } };
+    return v34mp_pack(&m, bits);
+}
+int sv_v34mp_parse(const uint8_t *bits, int avail, int *f)
+{
+    v34mp_t m;
+    int r = v34mp_parse(bits, avail, &m);
+    if (r > 0) {
+        int v[16] = { m.type, m.c2a, m.a2c, m.aux, m.trellis, m.nonlin, m.shaping, m.ack, m.rates, m.asym,
+                      m.h[0], m.h[1], m.h[2], m.h[3], m.h[4], m.h[5] };
+        memcpy(f, v, sizeof v);
+    }
+    return r;
+}
