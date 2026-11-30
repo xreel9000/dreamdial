@@ -96,7 +96,7 @@ static unsigned g_level_min = ~0u, g_level_max;
 
 /* ---- status snapshot (seqlock: the DSP thread never waits) ---- */
 typedef struct {
-    long info[7], p3[9]; double p3d[1];
+    long info[10], p3[9]; double p3d[1];
     long p4[19]; int cp_ok, cp[21]; uint8_t masks[12 * 128];
     double up[17]; long v42[32], txq[2], n;
 } snap_t;
@@ -202,7 +202,7 @@ static void by_put(uint8_t *ring, unsigned *w, unsigned r, const uint8_t *b, int
 
 static void data_io(void)
 {
-    long info[7];
+    long info[10];
     sv_sess_info(g_sess, info);
     if (info[0] != 4) return;
     void *p4 = sv_sess_p4(g_sess);

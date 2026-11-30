@@ -161,6 +161,7 @@ typedef struct {
     double  up_pll_a, up_pll_b;      /* data-mode carrier loop gains (< 0 = default) */
     /* V.42 error correction between the bit streams and p4d_read / p4d_write (0 = plain V.14 async) */
     int     ec;
+    long    v42_n0;                  /* V.42 clock = (n + v42_n0) / 8000 s: stays monotonic across retrains */
     long    up_fed;                  /* upstream bits handed to the V.42 receiver */
     v42     lapm;
 } p4d;

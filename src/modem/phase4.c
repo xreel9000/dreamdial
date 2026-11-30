@@ -613,7 +613,7 @@ int p4d_read(p4d *d, uint8_t *buf, int max)
 void p4d_run(p4d *d, const double *rx, double *tx, int n)
 {
     static const int r_pat[6] = { 1, 1, 1, 0, 0, 0 };
-    if (d->ec && d->state == P4D_DATA) v42_set_time(&d->lapm, d->n / 8000.0);
+    if (d->ec && d->state == P4D_DATA) v42_set_time(&d->lapm, (d->n + d->v42_n0) / 8000.0);
     for (int i = 0; i < n; i++, d->n++, d->k++) {
         p3rx_push(d->rx, rx[i]);
         if (d->cpp_at && !d->e_at && d->rx->ones_run >= 20) {

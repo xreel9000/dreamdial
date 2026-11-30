@@ -35,4 +35,20 @@ typedef struct {
 void tone_rx_init(tone_rx *r, double freq, double min_amp);
 void tone_rx_push(tone_rx *r, double x);
 
+/* Tone A (2400 Hz, optionally with the 1800 Hz guard) during phases 3/4 and data mode, where the
+ * analogue modem otherwise sends wideband QAM: a retrain request (V.90 9.5.1.2). Blocks of 160 samples
+ * (20 ms, whole cycles of both tones); a block counts when the 2400 Hz bin is above min_amp and the two
+ * tone bins hold >= TONEA_FRAC of the block's energy (QAM / PCM echo spread over the band hold a few
+ * percent). present = TONEA_BLOCKS blocks in a row (60 ms; the spec asks for > 50 ms). */
+#define TONEA_N 160
+#define TONEA_FRAC 0.7
+#define TONEA_BLOCKS 3
+typedef struct {
+    double c24r, c24i, c18r, c18i, e, min_amp;
+    int k, run, present;
+    double frac, amp;    /* last block: tone energy fraction, 2400 Hz amplitude */
+} tonea_det;
+void tonea_init(tonea_det *d, double min_amp);
+void tonea_push(tonea_det *d, double x);
+
 #endif

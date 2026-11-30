@@ -225,6 +225,37 @@ def load_dial_tone(source="standard", dbm0=DIAL_TONE_DBM0):
 SILENCE = bytes([128]) * 8000
 
 
+# Microsoft Unimodem diagnostic keys (AT#UD on Conexant/Rockwell); values are hex.
+UNIMODEM_DIAG = {
+    0x10: ("Receive level", "-%d dBm"),
+    0x11: ("Transmit level", "-%d dBm"),
+    0x12: ("Noise level", "-%d dBm"),
+    0x16: ("Round trip delay", "%d ms"),
+    0x26: ("Initial TX rate", "%d bps"),
+    0x27: ("Initial RX rate", "%d bps"),
+    0x30: ("Carrier losses", "%d"),
+    0x31: ("Rate renegotiations", "%d"),
+    0x32: ("Retrains requested", "%d"),
+    0x33: ("Retrains granted", "%d"),
+    0x34: ("Final TX rate", "%d bps"),
+    0x35: ("Final RX rate", "%d bps"),
+    0x42: ("EC link timeouts", "%d"),
+    0x43: ("EC link NAKs", "%d"),
+    0x60: ("Termination cause", "0x%X"),
+}
+
+
+def decode_unimodem_diag(lines):
+    """Pick the well-known fields out of 'DIAG <2A4D3263 key=val ...>' lines."""
+    out = []
+    for m in re.finditer(r"\b([0-9A-Fa-f]{1,2})=([0-9A-Fa-f]+)\b", " ".join(lines)):
+        key, val = int(m.group(1), 16), int(m.group(2), 16)
+        if key in UNIMODEM_DIAG:
+            name, fmt = UNIMODEM_DIAG[key]
+            out.append("%s: %s" % (name, fmt % val))
+    return out
+
+
 class Modem:
     FINAL = (b"OK", b"ERROR", b"CONNECT", b"VCON", b"NO CARRIER", b"BUSY", b"NO DIALTONE")
 
@@ -300,6 +331,40 @@ class Modem:
                 self.command("ATH0", timeout=3)
             except IOError:
                 log.warning("Modem did not acknowledge hang-up")
+
+    def query(self, cmd, timeout=5.0):
+        """Send an AT command, return all response lines (without the final OK)."""
+        log.debug(">> %s", cmd)
+        self.port.read(0)
+        self.port.write(cmd.encode() + b"\r")
+        buf = b""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            buf += self.port.read(0.1)
+            lines = [l.strip().decode(errors="replace") for l in re.split(rb"[\r\n]+", buf) if l.strip()]
+            if lines and lines[-1] == "OK":
+                return lines[:-1]
+            if lines and lines[-1] == "ERROR":
+                raise IOError("%s -> ERROR" % cmd)
+        raise IOError("%s -> timeout" % cmd)
+
+    def log_diagnostics(self):
+        """Log the modem's report on the call that just ended (before reset() wipes it)."""
+        for cmd in ("AT#UD", "ATI11"):
+            try:
+                lines = self.query(cmd)
+            except IOError as e:
+                log.debug("%s", e)
+                continue
+            if not lines:
+                continue
+            log.info("Modem diagnostics (%s):", cmd)
+            for line in lines:
+                log.info("  %s", line)
+            for line in decode_unimodem_diag(lines):
+                log.info("  %s", line)
+            return
+        log.info("Modem gave no call diagnostics")
 
     # -- voice mode: dial tone + DTMF listening --
     def start_dial_tone(self):
@@ -412,7 +477,7 @@ SOFTV90_EVENTS = [
     ("Start a dial-up on the Dreamcast now", "listening"),
     ("still off-hook from the last call", "hangup_wait"),
     ("call dropped: saved", None),
-    ("renegotiation", None), ("upstream collapsed", None), ("glitch compensation", None), ("TEST:", None), ("loop current back", None), ("CAPTURE DROPOUT", None), ("USB capture packets", None),
+    ("renegotiation", None), ("RETRAIN", None), ("after retrain", None), ("upstream collapsed", None), ("glitch compensation", None), ("TEST:", None), ("loop current back", None), ("CAPTURE DROPOUT", None), ("USB capture packets", None),
     ("Dreamcast off-hook", None),
     ("Hearing digits", None),
     ("Dialed number:", "answering"),
@@ -430,6 +495,7 @@ SOFTV90_EVENTS = [
 SOFTV90_NORMAL_END = ("Dreamcast hung up", "interrupted", "terminated", "terminal closed", "never picked up")
 SOFTV90_DROP_HINTS = [
     ("renegotiation timeout", "the line got noisy and the modems could not retrain"),
+    ("phase 2 failed", "the line got noisy and the modems could not retrain"),
     ("cleardown", "the Dreamcast's modem ended the connection"),
     ("timeout", "the modems stopped hearing each other"),
 ]
@@ -451,7 +517,8 @@ class SoftV90Call:
     the DSP code stays separate from DreamPi's networking; DreamPi's NAT, DNS proxy, Dreamcast
     Now, packet fixes and VMU page keep running around it."""
 
-    def __init__(self, local_ip, dc_ip, dns, verbose, use_pap, dial_tone=True, listen=None):
+    def __init__(self, local_ip, dc_ip, dns, verbose, use_pap, dial_tone=True, listen=None,
+                 listen_always=False, record_calls=False):
         peer = ["pppd", "{tty}", str(SERIAL_SPEED), "nodetach", "local", "logfd", "2", "unit", "77",
                 "%s:%s" % (local_ip, dc_ip), "noproxyarp", "nodefaultroute", "noccp", "nopersist",
                 "maxfail", "1", "lcp-echo-interval", "0", "noipv6"]
@@ -461,14 +528,18 @@ class SoftV90Call:
         if verbose:
             peer += ["debug"]
         day = str(24 * 3600)
-        self.argv = [sys.executable, "-u", "-I", PPPBRIDGE, "--no-record", "--ring", "30",
+        # record_calls: keep the last 30 min of line audio (int16 ring, ~58 MB) and save it after every call
+        # to captures/<date>/<time>-pppbridge-dreamcast/; otherwise 30 s, saved only when a call drops
+        self.argv = [sys.executable, "-u", "-I", PPPBRIDGE, "--no-record", "--ring", "1800" if record_calls else "30",
                      "--wait", day, "--secs", day,
                      "--local-ip", local_ip, "--dc-ip", dc_ip,
                      "--peer-cmd", " ".join(shlex_quote(x) for x in peer)]
         if not dial_tone:
             self.argv.append("--no-dial-tone")
         if listen:
-            self.argv += ["--listen", listen]
+            self.argv += ["--listen", listen] + (["--listen-always"] if listen_always else [])
+        if record_calls:
+            self.argv.append("--ring-save-always")
         # developer tests: extra pppbridge options from a file next to this script (read at every call)
         extra = os.path.join(os.path.dirname(os.path.abspath(__file__)), "softv90-test-args.txt")
         if os.path.exists(extra):
@@ -510,6 +581,11 @@ class SoftV90Call:
                 if m:                              # the speed shown follows rate renegotiations
                     up = re.search(r"upstream (\d+)", self.last_speed or "")
                     status("speed", "%s / %s bit/s" % (m.group(1), up.group(1) if up else "?"))
+                m = re.search(r"back in DATA MODE after retrain #\d+, downstream (\d+) bit/s(?:, upstream (\d+) bit/s)?", msg)
+                if m:                              # ... and retrains (both directions can change)
+                    up = m.group(2) or (re.search(r"upstream (\d+)", self.last_speed or "") or [None, "?"])[1]
+                    self.last_speed = "downstream %s upstream %s" % (m.group(1), up)
+                    status("speed", "%s / %s bit/s" % (m.group(1), up))
         except BaseException:
             self.stop()                    # Stop/Ctrl+C: end the call cleanly before cleanup
             raise
@@ -1599,7 +1675,7 @@ def run_softv90(opts, net, local_ip, dc_ip, dcnow, upnp, threads):
 
     while True:
         call = SoftV90Call(local_ip, dc_ip, dns, opts.verbose, opts.pap, dial_tone=not opts.no_dial_tone,
-                           listen=opts.listen)
+                           listen=opts.listen, listen_always=opts.listen_always, record_calls=opts.record_calls)
         t0 = time.monotonic()
         code = call.run(connected, disconnected)
         if call.connected:
@@ -1627,6 +1703,12 @@ def main():
     ap.add_argument("--listen", metavar="FIFO",
                     help="softv90: write the call's dial tone + handshake audio (8 kHz mono s16le) to this "
                          "FIFO, like an old modem speaker (the GUI plays it)")
+    ap.add_argument("--listen-always", action="store_true",
+                    help="softv90: keep that modem speaker on for the whole call, not just the handshake "
+                         "(hear retrains and renegotiations)")
+    ap.add_argument("--record-calls", action="store_true",
+                    help="softv90: save the line audio of every call (its last 30 min) and its logs to "
+                         "captures/<date>/ for diagnosis")
     ap.add_argument("--device", help="modem device (default: auto-detect ttyACM*/ttyUSB*)")
     ap.add_argument("--no-dial-tone", action="store_true",
                     help="send silence instead of a dial tone (Dreamcast set to blind dial)")
@@ -1747,6 +1829,10 @@ def main():
                 log.info("Call ended (pppd exit %d), resetting modem", code)
                 status("state", "ended")
                 modem.open()
+                try:
+                    modem.log_diagnostics()   # before ATH0, which may clear the report
+                except IOError as e:
+                    log.debug("diagnostics failed: %s", e)
                 modem.hang_up()
                 time.sleep(1)
         except Stop:

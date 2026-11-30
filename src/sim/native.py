@@ -148,6 +148,15 @@ def _load():
     lib.sv_sess_set_rtrn2d.argtypes = [C.c_void_p, C.c_int]
     lib.sv_sess_reneg.argtypes = [C.c_void_p]
     lib.sv_sess_reneg.restype = C.c_int
+    lib.sv_sess_set_max_retrains.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_sess_retrain.argtypes = [C.c_void_p]
+    lib.sv_sess_retrain.restype = C.c_int
+    lib.sv_sess_free.argtypes = [C.c_void_p]
+    lib.sv_p2_retrain.argtypes = [C.c_void_p]
+    lib.sv_tonea_new.restype = C.c_void_p
+    lib.sv_tonea_new.argtypes = [C.c_double]
+    lib.sv_tonea_run.restype = C.c_int
+    lib.sv_tonea_run.argtypes = [C.c_void_p, dp, C.c_int, lp, C.c_int, dp]
     lib.sv_sess_write.argtypes = [C.c_void_p, bp, C.c_int]
     lib.sv_sess_txq.argtypes = [C.c_void_p, lp]
     lib.sv_sess_set_v42.argtypes = [C.c_void_p, C.c_int]
@@ -610,6 +619,10 @@ def _d0_params(d0):
 
 
 P2_STATUS = {0: "running", 1: "ranged", 2: "FAILED", 3: "DONE"}
+# sv_sess_info: retrain_cause 1 = the client sent Tone A (we respond, V.90 9.5.1.2), 2 = we initiated one
+# (9.5.1.1) after phase 2/3/4 failed with retrain_err (phase 4 error code, or -2 / -3 for phase 2 / 3)
+SESS_INFO_KEYS = ["stage", "role", "v90", "status", "rtd", "p2_start", "recoveries",
+                  "retrains", "retrain_cause", "retrain_err"]
 
 
 def _p2_info(h):
@@ -678,6 +691,28 @@ class Phase2:
     def set_uinfo(self, u):
         lib.sv_p2_set_uinfo(self.h, u)
 
+    def retrain(self):
+        """V.90 9.5: 70 ms of silence, then Tone B (call / digital) or Tone A (answer / analogue) and
+        ranging again; INFO0 is not repeated"""
+        lib.sv_p2_retrain(self.h)
+
+    def __del__(self):
+        lib.sv_free(self.h)
+
+
+class ToneADetector:
+    """Tone A retrain detector of phases 3 / 4 (tones.h tonea_det)."""
+    def __init__(self, min_amp=200.0):
+        self.h = lib.sv_tonea_new(float(min_amp))
+
+    def run(self, x):
+        """feed samples; returns the offsets (into x) where Tone A became present"""
+        x = np.ascontiguousarray(x, dtype=np.float64)
+        on = (C.c_long * 64)(); last = (C.c_double * 2)()
+        k = lib.sv_tonea_run(self.h, _ptr(x), len(x), on, 64, last)
+        self.frac, self.amp = last[0], last[1]
+        return list(on[:min(k, 64)])
+
     def __del__(self):
         lib.sv_free(self.h)
 
@@ -694,9 +729,9 @@ class Session:
         return out
 
     def info(self):
-        out = (C.c_long * 7)()
+        out = (C.c_long * 10)()
         lib.sv_sess_info(self.h, out)
-        d = dict(zip(["stage", "role", "v90", "status", "rtd", "p2_start", "recoveries"], list(out)))
+        d = dict(zip(SESS_INFO_KEYS, list(out)))
         d["ranged"] = d["stage"] in (1, 3, 4) and d["rtd"] >= 0 and d["status"] in (P2_RANGED, P2_DONE)
         return d
 
@@ -768,6 +803,14 @@ class Session:
         """start a rate renegotiation from our side (data mode only); True if requested"""
         return bool(lib.sv_sess_reneg(self.h))
 
+    def set_max_retrains(self, n):
+        """retrains in a row without reaching data mode before giving up (0 = never retrain; default 4)"""
+        lib.sv_sess_set_max_retrains(self.h, int(n))
+
+    def retrain(self):
+        """initiate a retrain from our side (phases 3 / 4, V.90 9.5.1.1); True if requested"""
+        return bool(lib.sv_sess_retrain(self.h))
+
     def set_rd_ucode(self, u):
         """Experiment: Ucode for Rd / Rt in renegotiation (0 = the spec's largest code per interval)."""
         lib.sv_sess_set_rd_ucode(self.h, int(u))
@@ -808,7 +851,7 @@ class Session:
         return dict(S=d[0], fc=d[1], uinfo=int(d[2]), start=int(d[3]))
 
     def __del__(self):
-        lib.sv_free(self.h)
+        lib.sv_sess_free(self.h)
 
 
 # ------------------------------------------------------------------ line probing L1/L2

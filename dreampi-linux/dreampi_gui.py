@@ -66,6 +66,7 @@ DEFAULTS = {
     "pap": False, "verbose": False, "recorded_tone": False, "theme": "console",
     "discord": False, "discord_app_id": "", "vmu": True,
     "device": "", "username": "", "email": "", "modem": "auto", "handshake_sound": True,
+    "listen_always": False, "record_calls": False,
 }
 
 
@@ -570,6 +571,10 @@ class Controller:
             args += ["--modem", s["modem"]]
         if s["handshake_sound"] and self.speaker.is_alive():
             args += ["--listen", HANDSHAKE_FIFO]
+            if s["listen_always"]:
+                args.append("--listen-always")
+        if s["record_calls"]:
+            args.append("--record-calls")
         if s["device"]:
             args += ["--device", s["device"]]
         if s["vmu"]:
@@ -1231,6 +1236,8 @@ const TOGGLES=[
   ["pap","Ask for a login (PAP)","Try this if a game fails while logging in."],
   ["recorded_tone","DreamPi's recorded dial tone","Play DreamPi's recording instead of the standard 350 + 440 Hz tone."],
   ["handshake_sound","Hear the handshake","Play the dial tone and modem handshake through your speakers, like an old modem (Apple USB Modem / SoftV90)."],
+  ["listen_always","Keep listening during the call","With \"Hear the handshake\": leave the modem sound on for the whole call, so you hear retrains and renegotiations (SoftV90)."],
+  ["record_calls","Record calls (diagnosis)","Save every call's line audio (last 30 min) and logs in the captures folder, to find out why a call dropped (SoftV90)."],
   ["discord","Show on Discord","Show what you're playing as your Discord status while connected."],
   ["vmu","VMU saves page","Back up and restore saves from the Dreamcast's web browser at vmu.local while connected."],
   ["verbose","Verbose log","Show every modem command and pppd's debug output here."]

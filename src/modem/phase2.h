@@ -15,7 +15,8 @@
  * (digital) / 9.2.2.1.5-9 (analogue), same flow as V.34 11.2.1.1.5-8 / 11.2.1.2.5-9: receive L1/L2,
  * Tone B / Tone A handshake, send L1/L2, INFO1d (or INFO1c) -> INFO1a.
  * Status: P2_RUNNING -> P2_RANGED (RTD known, probing under way) -> P2_DONE (INFO1a exchanged).
- * Recovery after ranging is minimal: timeouts resend INFO1 or fail (retrains are not implemented).
+ * Recovery after ranging is minimal: timeouts resend INFO1 or fail; the session then retrains
+ * (phase2_retrain, V.90 9.5.1: silence, Tone B, ranging again from 9.2.1.1.3; INFO0 is not repeated).
  *
  * Time base: one sample counter for rx and tx ("line terminals" = this object's I/O). */
 #ifndef SV_PHASE2_H
@@ -49,6 +50,8 @@ enum { P2_RUNNING = 0, P2_RANGED = 1, P2_FAILED = 2, P2_DONE = 3 };
 #define P2_PROBE_TMO  8000   /* 1 s without L1 after ranging: go on without a measurement */
 #define P2_TONEA_PRE  400    /* analogue: Tone A 50 ms before its reversal (9.2.2.1.6) */
 #define P2_INFO1_TRIES 3
+#define P2_RT_SIL     560    /* 9.5.1: 70 ms of silence before Tone B in a retrain */
+#define P2_RT_STUCK   24000  /* retrain: 3 s of Tone B without the Tone A reversal -> fall back (see phase2.c) */
 #define P2_UINFO_DEFAULT 100 /* analogue role (simulation): Ucode for the 2-point train */
 
 /* presence of one tone via a 160-sample sliding DFT */
@@ -119,11 +122,18 @@ typedef struct {
     uint8_t peer1_bits[INFO_MAX_BITS];  /* INFO1 received (c/d at the answer side, a at the call side) */
     int     peer1_n, peer1_frames;
     int     uinfo;             /* answer role, V.90: UINFO to request */
+    int     retrains;          /* phase2_retrain calls (diagnostic) */
+    int     rt_mode;           /* in a retrain: no reversal yet (fallbacks armed) */
+    int     rt_fallbacks;      /* times a retrain fell back (INFO0d / Tone B restart) */
 } phase2;
 
 /* info0: our INFO0 capabilities (ack bit is managed internally). For role CALL with v90, d0 gives
  * the INFO0d extra fields (may be NULL for defaults). amp: nominal transmit amplitude (int16 units). */
 void phase2_init(phase2 *p, int role, int v90, const info0_t *info0, const info0d_t *d0, double amp);
 void phase2_run(phase2 *p, const double *rx, double *tx, int n);
+/* Retrain (V.90 9.5.1.1 / 9.5.1.2, call / digital role): 70 ms of silence, then Tone B, wait for
+ * Tone A and its reversal, and continue from 9.2.1.1.3 (ranging, L1/L2, INFO1). The peer's INFO0, our
+ * INFO0 and the INFO1d settings of the first training are kept; the sample counter starts again. */
+void phase2_retrain(phase2 *p);
 
 #endif

@@ -106,6 +106,8 @@ class LineConfig:
     reneg_test: float = 0.0      # test: start a rate renegotiation from our side this many s into data mode
     glitch_test: str = ""        # test "SECS[:nofix]": SECS into data mode fake the modem's 9 x 9-zero-sample glitch
     auto_reneg: bool = True      # data mode: upstream SNR > 6 dB under its usual level for 3 s -> we renegotiate
+    win_back: bool = False       # experiment: renegotiate when the line is clean again but the downstream stayed low
+                                 # (off: the Dreamcast stepped DOWN even on a clean, completed renegotiation, 2026-11-30)
     glitch_comp: str = ""        # "PLAY[:CAP]": at each real modem glitch shift our playback by PLAY samples and
                                  # drop CAP more capture samples (experiment: which keeps the Dreamcast in sync)
     slip_test: str = ""          # test "SECS:N[:UNDO_MS]": SECS into data mode insert N zero samples into the
@@ -402,6 +404,8 @@ class SoftV90Link:
         self._check()
         return out * self.cfg.gain
 
+    RETRAIN_ERR = {-2: "phase 2 failed", -3: "phase 3 failed", 1: "bad CPt", 2: "phase 4 timeout", 3: "bad CP",
+                   5: "renegotiation timeout"}
     STAGE_NAMES = {0: "V.8", 1: "phase 2 (probing / ranging)", 3: "phase 3 (training)", 4: "phase 4 (rates, then data)"}
 
     def _check(self):
@@ -413,6 +417,17 @@ class SoftV90Link:
                 log(f"SoftV90: phase {2 if st == 1 else st}: {self.STAGE_NAMES[st]}")
             if st == 4:
                 self._log_dil()
+        rt = i.get("retrains", 0)
+        if rt != getattr(self, "_retrains", 0):
+            self._retrains = rt
+            why = ("the client asked (Tone A)" if i["retrain_cause"] == 1 else
+                   "requested from our side" if i["retrain_err"] == 0 else
+                   f"ours, after {self.RETRAIN_ERR.get(i['retrain_err'], 'error %d' % i['retrain_err'])}")
+            log(f"SoftV90: RETRAIN #{rt} ({why}): back to phase 2 on the same call"
+                + (", V.42 link kept" if self.data else ""))
+        if st == 1 and rt and i["recoveries"] != getattr(self, "_p2_rec", i["recoveries"]):
+            log(f"SoftV90: retrain phase 2 recovery #{i['recoveries']} (resent INFO0d / restarted Tone B)")
+        self._p2_rec = i["recoveries"]
         if st == 2:
             self._end("V.8 failed / no common mode")
         elif st == 1 and i["status"] == 2:
@@ -426,8 +441,16 @@ class SoftV90Link:
                        5: "renegotiation timeout"}.get(p["err"], f"error {p['err']}")
                 self._end(f"phase 4 ended: {err}")
             self._log_reneg(p)
+            if p["state"] == 6 and self.data and getattr(self, "_data_rt", 0) != rt:
+                self._data_rt = rt
+                c = self.sess.p4().cp(1)
+                rate = (c["drn"] + (20 if c["is_cp"] else 8)) * 8000 / 6 if c else 0
+                up = self.sess.p4().up_info()
+                log(f"SoftV90: back in DATA MODE after retrain #{rt}, downstream {rate:.0f} bit/s"
+                    + (f", upstream {up['rate']} bit/s" if up.get("on") else ""))
             if p["state"] == 6 and not self.data:
                 self.data = True
+                self._data_rt = rt
                 c = self.sess.p4().cp(1)
                 rate = (c["drn"] + (20 if c["is_cp"] else 8)) * 8000 / 6 if c else 0
                 up = self.sess.p4().up_info()
@@ -814,6 +837,9 @@ class LineEngine:
         slip = [float(x) for x in self.cfg.slip_test.split(":")] if self.cfg.slip_test else None
         slip_done, slip_undo_at = False, None
         ar_base, ar_low, ar_last, ar_next, ar_renegs = None, 0, -10**9, 0, 0
+        # speed win-back: best downstream / cleanest upstream SNR of the call, seconds the line has looked
+        # clean again while the downstream is still low, last attempt, attempts, (renegs, retrains) seen
+        wb_best, wb_snr, wb_ok, wb_last, wb_tries, wb_key, wb_next = 0, 0.0, 0, -10**9, 0, None, 0
         gl = self.cfg.glitch_test.split(":") if self.cfg.glitch_test else None
         gl_done = False
         rt_line, last_report = getattr(self.line, "rt", None), 0
@@ -848,8 +874,9 @@ class LineEngine:
                 self.line.write(tx)
             if self.record:
                 self.rx_all.append(rx); self.tx_all.append(tx)
-            elif self.ring is not None:
-                self.ring.append((rx, tx))
+            elif self.ring is not None:          # int16: a long ring stays small (save() clips the same way)
+                self.ring.append((np.clip(np.round(rx), -32767, 32767).astype(np.int16),
+                                  np.clip(np.round(tx), -32767, 32767).astype(np.int16)))
             if self.on_audio:
                 self.on_audio(self, rx, tx)
             self.n += BLOCK
@@ -870,7 +897,7 @@ class LineEngine:
                 # automatic recovery: after a line hit (Apple modem glitch, plug bump) the upstream can stay
                 # broken without anyone renegotiating (2026-11-29 20:54: SNR 39 -> 29.8, no data for 60 s,
                 # then the Dreamcast hung up); a renegotiation from our side retrains both directions
-                if self.cfg.auto_reneg and data_seen and self.n >= ar_next:
+                if self.cfg.auto_reneg and data_seen and self.n >= ar_next and self.link.sess.info()["stage"] == 4:
                     ar_next = self.n + FS
                     p4 = self.link.sess.p4()
                     pi = p4.info()
@@ -890,6 +917,35 @@ class LineEngine:
                                 ok = self.link._sess.reneg()
                                 log(f"upstream collapsed (SNR {snr:.1f} dB, usually {ar_base:.1f}): asking for a "
                                     f"rate renegotiation to recover ({'requested' if ok else 'not possible now'})")
+                # Speed win-back: a retrain / renegotiation while the line was bad (phone off-hook, a shout
+                # into it) leaves the downstream low for good - the Dreamcast never asks to go back up, and
+                # the recovery above only reacts to things getting worse. Once the upstream SNR is back at
+                # the call's clean level for 20 s with the downstream well under its best, renegotiate:
+                # the Dreamcast picks its rate again (2026-11-30: stuck at 30 667 after a retrain, best 46 667).
+                if self.cfg.win_back and data_seen and self.n >= wb_next and self.link.sess.info()["stage"] == 4:
+                    wb_next = self.n + FS
+                    si, p4 = self.link.sess.info(), self.link.sess.p4()
+                    pi = p4.info()
+                    key = (pi["renegs"], si.get("retrains", 0))
+                    if key != wb_key:                        # something changed the rates: start counting again
+                        wb_key, wb_ok = key, 0
+                    if pi["state"] == 6:
+                        c = p4.cp(1)
+                        down = (c["drn"] + (20 if c["is_cp"] else 8)) * 8000 / 6 if c else 0
+                        snr = p4.up_info()["snr"]
+                        if down >= wb_best:                  # the cleanest SNR seen at the best rate = "clean"
+                            wb_best, wb_tries = down, 0
+                            wb_snr = max(wb_snr, snr) if down == wb_best else snr
+                        if down and down < wb_best - 2000 and snr >= wb_snr - 2.5:
+                            wb_ok += 1
+                        else:
+                            wb_ok = 0
+                        if wb_ok >= 20 and wb_tries < 3 and self.n - wb_last > 60 * FS:
+                            wb_ok, wb_tries, wb_last = 0, wb_tries + 1, self.n
+                            ok = self.link._sess.reneg()
+                            log(f"line clean again (upstream SNR {snr:.1f} dB, best {wb_snr:.1f}) but downstream "
+                                f"{down:.0f} < {wb_best:.0f} bit/s: renegotiating to win the speed back "
+                                f"(try {wb_tries}/3, {'requested' if ok else 'not possible now'})")
                 if gl and self.rt and data_seen and not gl_done and self.n - data_n > float(gl[0]) * FS:
                     gl_done = True
                     fix = "nofix" not in gl[1:]
@@ -926,8 +982,8 @@ class LineEngine:
         """Write the rolling buffer (the last seconds of the call) like save() writes a full recording."""
         if not self.ring:
             return False
-        self.rx_all = [b[0] for b in self.ring]
-        self.tx_all = [b[1] for b in self.ring]
+        self.rx_all = [b[0].astype(float) for b in self.ring]
+        self.tx_all = [b[1].astype(float) for b in self.ring]
         self.save(prefix)
         return True
 

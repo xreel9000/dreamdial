@@ -1,5 +1,6 @@
 #include "modem/phase2.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Levels (V.34 10.1.2.1, 10.1.2.3.1; V.90 8.2.3.1):
@@ -15,7 +16,8 @@ enum { ST_INFO, ST_TONE_C, ST_C_REV, ST_C_WAIT2, ST_C_WAITA,
        /* after ranging, call / digital side (V.90 9.2.1.1.5-8) */
        ST_C_PROBE, ST_C_TONEB2, ST_C_REV3, ST_C_L1L2, ST_C_INFO1, ST_C_WAIT1A,
        /* after ranging, answer / analogue side (V.90 9.2.2.1.5-9) */
-       ST_A_L1L2, ST_A_TONEA2, ST_A_WAITREVB, ST_A_PROBE, ST_A_WAIT1, ST_A_INFO1A };
+       ST_A_L1L2, ST_A_TONEA2, ST_A_WAITREVB, ST_A_PROBE, ST_A_WAIT1, ST_A_INFO1A,
+       ST_RT_SIL /* retrain: silence before Tone B */ };
 
 /* ---- tone presence, 160-sample sliding DFT. 1200 / 1800 / 2400 Hz are the comb slots that
  * L1/L2 leave out, and 160 samples hold whole comb periods, so L1/L2 (ours echoed or the peer's)
@@ -227,6 +229,32 @@ void phase2_init(phase2 *p, int role, int v90, const info0_t *info0, const info0
     start_info(p, 0);
 }
 
+void phase2_retrain(phase2 *p)
+{
+    phase2 *k = malloc(sizeof *k);           /* what survives a retrain */
+    if (!k) return;
+    *k = *p;
+    info0d_t d;
+    memset(&d, 0, sizeof d);
+    if (k->role == P2_CALL && k->v90) info0d_unpack(&d, k->my_bits);
+    else info0_unpack(&d.base, k->my_bits);
+    phase2_init(p, k->role, k->v90, &d.base, &d, k->amp);
+    memcpy(p->my_bits, k->my_bits, sizeof p->my_bits); p->my_n = k->my_n;
+    memcpy(p->peer_bits, k->peer_bits, sizeof p->peer_bits); p->peer_n = k->peer_n;
+    p->peer_frames = k->peer_frames; p->peer_ack = k->peer_ack;
+    memcpy(p->info1_cap, k->info1_cap, sizeof p->info1_cap);
+    p->info1_pwr_red = k->info1_pwr_red;
+    p->uinfo = k->uinfo;
+    p->recoveries = k->recoveries;
+    p->retrains = k->retrains + 1;
+    free(k);
+    p->itx_active = 0;                       /* no INFO0 this time */
+    tone_tx_set(&p->tone, 0);
+    p->state = ST_RT_SIL;
+    p->t_state = 0;
+    p->rt_mode = 1;
+}
+
 void phase2_run(phase2 *p, const double *rx, double *tx, int n)
 {
     int peer_len_ok0 = INFO0_BITS;
@@ -334,6 +362,10 @@ void phase2_run(phase2 *p, const double *rx, double *tx, int n)
 
         /* ---- state machine ---- */
         switch (p->state) {
+        case ST_RT_SIL:
+            /* 9.5.1: after 70 ms of silence, Tone B; the Tone A reversal is then handled as in 9.2.1.1.3 */
+            if (now - p->t_state >= P2_RT_SIL) tone_on(p);
+            break;
         case ST_INFO:
             if (p->repeat_info) {
                 /* 11.2.2.x.1: stop repeating once the peer acked ours, or its tone follows its INFO0 */
@@ -348,7 +380,17 @@ void phase2_run(phase2 *p, const double *rx, double *tx, int n)
             if (need_repeat || steady_noinfo) {
                 p->recoveries++;
                 start_info(p, 1);
+            } else if (p->rt_mode && !rev_ok && now - p->t_state > P2_RT_STUCK) {
+                /* Retrain stuck: the Dreamcast (2026-11-29) kept Tone A up for 30 s against our Tone B
+                 * without reversing it after a retrain we started. Fall back alternately to (a) INFO0d,
+                 * as at the start of the call (V.34 11.5.1.1 lets the peer of a retrain answer with
+                 * INFO0; a modem that restarted phase 2 waits for it), and (b) a fresh 70 ms silence +
+                 * Tone B onset. */
+                p->recoveries++;
+                if (p->rt_fallbacks++ % 2 == 0) start_info(p, 0);   /* one INFO0d (ack set), then Tone B */
+                else { tone_tx_set(&p->tone, 0); p->state = ST_RT_SIL; p->t_state = now; }
             } else if (rev_ok) {
+                p->rt_mode = 0;
                 /* 11.2.1.1.3: Tone B reversal 40 ms after the Tone A reversal, then 10 ms of B */
                 p->first_rev_rx = crv;
                 p->rev_tx_at = crv + P2_TURN;
@@ -476,7 +518,7 @@ void phase2_run(phase2 *p, const double *rx, double *tx, int n)
                 start_info1(p);
                 p->state = ST_C_INFO1;
             } else if (now - (p->l1_from + PROBE_L1_SAMPLES) > 5200 + p->rtd) {
-                /* 9.2.1.2.5 would retrain; not implemented */
+                /* 9.2.1.2.5: retrain (done by the session on P2_FAILED) */
                 p->status = P2_FAILED;
                 p->ptx_on = 0;
                 p->state = ST_DONE;

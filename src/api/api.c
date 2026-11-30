@@ -204,6 +204,20 @@ void sv_tone_tx_run(void *h, double *out, int n, const long *rev, int nrev, long
 void *sv_tone_rx_new(double f, double min_amp) { tone_rx *r = malloc(sizeof *r); tone_rx_init(r, f, min_amp); return r; }
 void sv_tone_rx_run(void *h, const double *in, int n) { for (int i = 0; i < n; i++) tone_rx_push(h, in[i]); }
 int  sv_tone_rx_present(void *h) { return ((tone_rx *)h)->present; }
+/* Tone A retrain detector (tests / analysis): runs n samples, stores the sample offsets where it became
+ * present (up to max), returns how many; frac/amp of the last block in last[2] */
+void *sv_tonea_new(double min_amp) { tonea_det *d = malloc(sizeof *d); tonea_init(d, min_amp); return d; }
+int sv_tonea_run(void *h, const double *in, int n, long *on_at, int max, double *last)
+{
+    tonea_det *d = h; int k = 0;
+    for (int i = 0; i < n; i++) {
+        int was = d->present;
+        tonea_push(d, in[i]);
+        if (d->present && !was) { if (k < max) on_at[k] = i; k++; }
+    }
+    if (last) { last[0] = d->frac; last[1] = d->amp; }
+    return k;
+}
 int  sv_tone_rx_revs(void *h, long *out, int max)
 {
     tone_rx *r = h; int n = r->nrev < TONE_NREV ? r->nrev : TONE_NREV;
@@ -273,6 +287,7 @@ int sv_p2_bits(void *h, int which, uint8_t *bits)
 /* the phase 2 object's L1/L2 receiver (for sv_probe_analyse / sv_probe_rx_state) */
 void *sv_p2_probe_rx(void *h) { return &((phase2 *)h)->prx; }
 void sv_p2_set_uinfo(void *h, int u) { ((phase2 *)h)->uinfo = u; }
+void sv_p2_retrain(void *h) { phase2_retrain(h); }
 
 /* ---- Session: V.8 then phase 2, sample-exact hand-off (75 ms gap comes from V.8) ----
  * server = V.8 answerer. Phase 2 role: V.90 negotiated -> server is the digital modem (call role,
@@ -290,7 +305,39 @@ typedef struct {
     uint32_t jd_rates;          /* downstream rates enabled in Jd (0 = all) */
     echo_c ec; int use_ec;
     const double *ec_ref;   /* replay: recorded tx used as the echo reference (NULL = own output) */
+    /* retrains (V.90 9.5.1): back to phase 2 on the same call instead of giving up */
+    tonea_det ta;                       /* the client's Tone A during phases 3 / 4 */
+    int max_retrains;                   /* in a row without reaching data mode (0 = never retrain) */
+    int retrains, rt_run, rt_cause, rt_err;
+    volatile int retrain_request;       /* set from another thread: initiate one (9.5.1.1) */
+    v42 *lapm_kept;                     /* the V.42 link of the last data mode, carried over the retrain */
+    long p4_first;                      /* absolute sample of the first phase 4 (V.42 clock base) */
 } sv_sess;
+
+#define SESS_MAX_RETRAINS 4
+#define SESS_TONEA_AMP 200.0
+
+static int can_retrain(const sv_sess *s)
+{
+    return s->max_retrains > 0 && s->rt_run < s->max_retrains &&
+           s->p2.role == P2_CALL && s->p2.v90 && s->p2.peer_frames > 0;
+}
+
+/* cause 1: the client's Tone A (9.5.1.2); 2: ours (9.5.1.1) after a failure err (or a request, err 0) */
+static void start_retrain(sv_sess *s, int cause, int err)
+{
+    if (s->stage == 4 && s->p4.ec) {    /* keep the error-corrected link: PPP rides through the retrain */
+        if (!s->lapm_kept) s->lapm_kept = malloc(sizeof *s->lapm_kept);
+        if (s->lapm_kept) *s->lapm_kept = s->p4.lapm;
+    }
+    phase2_retrain(&s->p2);
+    ec_init(&s->ec);                    /* the echo path may have changed (plug, extension phone); Jd retrains it */
+    tonea_init(&s->ta, SESS_TONEA_AMP);
+    s->retrains++; s->rt_run++;
+    s->rt_cause = cause; s->rt_err = err;
+    s->stage = 1;
+    s->p2_start = s->n + 1;
+}
 
 /* echo canceller training window: we send Jd and the analogue modem is silent until its S */
 static int ec_train_now(const p3d *p) { return p->state == P3D_JD && p->rx.n_s == p->s_base; }
@@ -326,6 +373,9 @@ void *sv_sess_new(int server, const int *menu, const int *info0p, const int *d0p
     if (server) v8_answer_init(&s->a, &m, 6000.0, 4000.0);
     else v8_call_init(&s->c, &m, te, 4000.0);
     s->p2_start = -1;
+    s->p4_first = -1;
+    s->max_retrains = SESS_MAX_RETRAINS;
+    tonea_init(&s->ta, SESS_TONEA_AMP);
     s->up_max = 14;                     /* manual ceiling only; the probe measurement caps it per call */
     ec_init(&s->ec); s->use_ec = 1;
     return s;
@@ -348,11 +398,17 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
                 s->p2_start = s->n + 1;
             }
         } else if (s->stage == 1) {
+            if (s->retrain_request) s->retrain_request = 0;      /* already training */
             phase2_run(&s->p2, rx + i, tx + i, 1);
-            if (s->p2.status == P2_DONE && start_phase3(s)) { s->stage = 3; s->p3_start = s->n + 1; }
+            if (s->p2.status == P2_DONE && start_phase3(s)) { s->stage = 3; s->p3_start = s->n + 1; tonea_init(&s->ta, SESS_TONEA_AMP); }
+            else if (s->p2.status == P2_FAILED && can_retrain(s)) start_retrain(s, 2, -2);
         } else if (s->stage == 3) {
             double rc = s->use_ec ? ec_process(&s->ec, rx[i], ec_train_now(&s->p3)) : rx[i];
             p3d_run(&s->p3, &rc, tx + i, 1);
+            tonea_push(&s->ta, rc);
+            if (s->retrain_request) { s->retrain_request = 0; if (can_retrain(s)) { start_retrain(s, 2, 0); goto next; } }
+            if (s->ta.present && can_retrain(s)) { start_retrain(s, 1, 0); goto next; }
+            if (s->p3.state == P3D_FAILED && can_retrain(s)) { start_retrain(s, 2, -3); goto next; }
             if (s->p3.state == P3D_DONE) {
                 /* phase 4 starts on the next symbol: frame alignment from Sd is kept */
                 /* upstream offer = what we measured the line can carry at the client's symbol rate,
@@ -363,16 +419,28 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
                 s->p4.rd_ucode = s->rd_ucode;
                 s->p4.rtrn2d_len = s->rtrn2d_len;
                 if (s->trn2d_len >= 2040 && s->trn2d_len <= 15996) s->p4.trn2d_len = s->trn2d_len / 6 * 6;
-                if (s->v42) { p4d_enable_v42(&s->p4, s->v42 >= 2); s->p4.lapm.monitor = s->v42_monitor; }
-                s->stage = 4; s->p4_start = s->n + 1;
+                s->p4_start = s->n + 1;
+                if (s->p4_first < 0) s->p4_first = s->p4_start;
+                if (s->lapm_kept) {             /* after a retrain: the same V.42 link, its clock running on */
+                    s->p4.ec = 1; s->p4.up_fed = 0;
+                    s->p4.lapm = *s->lapm_kept;
+                    s->p4.v42_n0 = s->p4_start - s->p4_first;
+                } else if (s->v42) { p4d_enable_v42(&s->p4, s->v42 >= 2); s->p4.lapm.monitor = s->v42_monitor; }
+                s->stage = 4;
             }
         } else if (s->stage == 4) {
             double rc = s->use_ec ? ec_process(&s->ec, rx[i], 0) : rx[i];
             s->p3.rx.rawzero = rx[i] == 0.0; /* before the echo canceller: dropout detection (p3rx gate) */
             p4d_run(&s->p4, &rc, tx + i, 1);
+            tonea_push(&s->ta, rc);
+            if (s->p4.state == P4D_DATA) s->rt_run = 0;
+            if (s->retrain_request) { s->retrain_request = 0; if (can_retrain(s)) start_retrain(s, 2, 0); }
+            else if (s->ta.present && can_retrain(s)) start_retrain(s, 1, 0);
+            else if (s->p4.state == P4D_FAILED && s->p4.err != 4 && can_retrain(s)) start_retrain(s, 2, s->p4.err);
         } else {
             tx[i] = 0.0;
         }
+    next:
         ec_tx(&s->ec, s->ec_ref ? s->ec_ref[i] : tx[i]);
     }
 }
@@ -386,13 +454,19 @@ void sv_sess_run_ref(void *h, const double *rx, double *tx, const double *ref, i
     sv_sess_run(h, rx, tx, n);
     s->ec_ref = NULL;
 }
-/* out: [stage, p2 role, p2 v90, p2 status, rtd, p2_start, recoveries] */
+/* out: [stage, p2 role, p2 v90, p2 status, rtd, p2_start, recoveries, retrains, retrain cause, retrain err] */
 void sv_sess_info(void *h, long *out)
 {
     sv_sess *s = h;
     out[0] = s->stage; out[1] = s->p2.role; out[2] = s->p2.v90; out[3] = s->p2.status;
     out[4] = s->p2.rtd; out[5] = s->p2_start; out[6] = s->p2.recoveries;
+    out[7] = s->retrains; out[8] = s->rt_cause; out[9] = s->rt_err;
 }
+/* retrains in a row without reaching data mode before giving up (0 = never retrain; default 4) */
+void sv_sess_set_max_retrains(void *h, int n) { ((sv_sess *)h)->max_retrains = n < 0 ? 0 : n; }
+/* initiate a retrain from our side (safe while another thread runs the session); 0 = not possible now */
+int sv_sess_retrain(void *h) { sv_sess *s = h; if ((s->stage != 3 && s->stage != 4) || !can_retrain(s)) return 0; s->retrain_request = 1; return 1; }
+void sv_sess_free(void *h) { sv_sess *s = h; if (s) free(s->lapm_kept); free(s); }
 
 void *sv_sess_p2(void *h) { return &((sv_sess *)h)->p2; }
 void *sv_sess_p3(void *h) { return &((sv_sess *)h)->p3; }

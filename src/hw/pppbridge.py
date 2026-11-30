@@ -253,8 +253,11 @@ class HandshakeSpeaker:
                 return
             self.started = True
         last = False
-        if eng.link and eng.link.ended or getattr(eng.line.answer, "off_count", 0) >= 2:
-            last = True                                   # call over / Dreamcast hung up
+        ans = eng.line.answer
+        gone = ans.hung_up() if hasattr(ans, "hung_up") else getattr(ans, "off_count", 0) >= 2
+        if eng.link and eng.link.ended or gone:
+            last = True                                   # call over / Dreamcast hung up (the call's own
+                                                          # test: a cable pull or line break is not a hang-up)
         elif eng.link and eng.link.data:
             if self.data_n is None:
                 self.data_n = eng.n
@@ -435,6 +438,13 @@ def main():
     ap.add_argument("--listen", metavar="FIFO",
                     help="write the line audio (dial tone, DTMF, handshake) as 8 kHz mono s16le to "
                          "this FIFO until data mode, like an old modem speaker")
+    ap.add_argument("--win-back", action="store_true",
+                    help="experiment: renegotiate once the line is clean again while the downstream stayed low "
+                         "after a retrain (the Dreamcast may step down instead)")
+    ap.add_argument("--listen-always", action="store_true",
+                    help="with --listen: keep the speaker on for the whole call (hear retrains / renegotiations)")
+    ap.add_argument("--ring-save-always", action="store_true",
+                    help="with --ring: save the last SECS of every answered call, not only dropped ones")
     ap.add_argument("--no-v42bis", dest="v42bis", action="store_false",
                     help="V.42 without V.42bis compression (default: V.42 + V.42bis, async fallback without an ODP)")
     ap.add_argument("--no-v42", dest="v42", action="store_false", help="plain async only: no V.42, no V.42bis")
@@ -499,7 +509,7 @@ def main():
     if not a.v42:
         a.v42bis = False                               # --no-v42 also turns compression off
     cfg = LineConfig(trn1d=a.trn1d, trn2d=a.trn2d, rtrn2d=a.reneg_trn2d, reneg_test=a.reneg_test, slip_test=a.slip_test,
-                     glitch_test=a.glitch_test, glitch_comp=a.glitch_comp, auto_reneg=a.auto_reneg, v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
+                     glitch_test=a.glitch_test, glitch_comp=a.glitch_comp, auto_reneg=a.auto_reneg, win_back=a.win_back, v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
                      dial_tone=not a.no_dial_tone, am_args=a.am_arg, out=a.out, rt=a.rt)
     peer = shlex.split(a.peer_cmd) if a.peer_cmd else pppd_argv(a)
     if peer[0] == "pppd" and os.geteuid() != 0:
@@ -534,7 +544,7 @@ def main():
                      on_block=on_block, record=a.record and not a.replay,
                      ring=0.0 if a.replay else a.ring)
     eng_ref[0] = eng
-    speaker = HandshakeSpeaker(a.listen) if a.listen else None
+    speaker = HandshakeSpeaker(a.listen, mute_after=float("inf") if a.listen_always else 0.5) if a.listen else None
     if speaker:
         eng.on_audio = speaker.feed
     signal.signal(signal.SIGINT, lambda *_: eng.stop("interrupted"))
@@ -562,6 +572,8 @@ def main():
             eng.save()                    # first: the call recording must survive whatever follows
         elif eng.link and eng.link.ended and eng.save_ring():
             log(f"call dropped: saved its last {a.ring:.0f} s of line audio for diagnosis")
+        elif eng.link and a.ring_save_always and eng.save_ring():
+            log(f"call recording: saved its last {a.ring:.0f} s of line audio")
     log(f"call ended: {why}")
     if eng.link:
         log(f"SoftV90: {eng.link.up_bytes} bytes upstream, {eng.link.down_bytes} bytes queued downstream, "

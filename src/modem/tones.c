@@ -74,3 +74,28 @@ void tone_rx_push(tone_rx *r, double x)
         }
     }
 }
+
+void tonea_init(tonea_det *d, double min_amp)
+{
+    memset(d, 0, sizeof *d);
+    d->min_amp = min_amp;
+}
+
+void tonea_push(tonea_det *d, double x)
+{
+    /* 2400 Hz = 3/10 and 1800 Hz = 9/40 of the sample rate: phase from the block position (exact) */
+    double p24 = SV_TWO_PI * 0.3 * d->k, p18 = SV_TWO_PI * 0.225 * d->k;
+    d->c24r += x * cos(p24); d->c24i -= x * sin(p24);
+    d->c18r += x * cos(p18); d->c18i -= x * sin(p18);
+    d->e += x * x;
+    if (++d->k < TONEA_N) return;
+    double t24 = (d->c24r * d->c24r + d->c24i * d->c24i) * 2.0 / TONEA_N;
+    double t18 = (d->c18r * d->c18r + d->c18i * d->c18i) * 2.0 / TONEA_N;
+    d->amp = 2.0 * sqrt(d->c24r * d->c24r + d->c24i * d->c24i) / TONEA_N;
+    d->frac = d->e > 0 ? (t24 + t18) / d->e : 0;
+    int hit = d->amp > d->min_amp && d->frac >= TONEA_FRAC && t24 > t18;
+    d->run = hit ? d->run + 1 : 0;
+    d->present = d->run >= TONEA_BLOCKS;
+    d->k = 0;
+    d->c24r = d->c24i = d->c18r = d->c18i = d->e = 0;
+}

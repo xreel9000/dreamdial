@@ -12,7 +12,7 @@ import os
 
 import numpy as np
 
-from sim.native import P4D_KEYS, UP_KEYS, _cp_out, _v42_dict, lib as _svlib  # noqa: F401 (loads libsoftv90 first)
+from sim.native import P4D_KEYS, SESS_INFO_KEYS, UP_KEYS, _cp_out, _v42_dict, lib as _svlib  # noqa: F401 (loads libsoftv90 first)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _rt = None
@@ -48,7 +48,7 @@ STAT_KEYS = ["underrun", "dropped", "trimmed", "held", "armed", "level", "level_
 class _Snap:
     """One consistent copy of the DSP thread's status snapshot."""
     def __init__(self):
-        self.info = (C.c_long * 7)(); self.p3 = (C.c_long * 9)(); self.p3d = (C.c_double * 1)()
+        self.info = (C.c_long * 10)(); self.p3 = (C.c_long * 9)(); self.p3d = (C.c_double * 1)()
         self.p4 = (C.c_long * 19)(); self.cp = (C.c_int * 21)(); self.masks = (C.c_uint8 * (12 * 128))()
         self.up = (C.c_double * 17)(); self.v42 = (C.c_long * 32)(); self.txq = (C.c_long * 2)(); self.n = C.c_long()
         self.cp_ok = rtlib().rt_snap(self.info, self.p3, self.p3d, self.p4, self.cp, self.masks, self.up,
@@ -79,7 +79,7 @@ class SnapSession:
     def _s(self): return _Snap()
     def info(self):
         s = self._s()
-        d = dict(zip(["stage", "role", "v90", "status", "rtd", "p2_start", "recoveries"], list(s.info)))
+        d = dict(zip(SESS_INFO_KEYS, list(s.info)))
         d["ranged"] = d["stage"] in (1, 3, 4) and d["rtd"] >= 0 and d["status"] in (1, 3)
         return d
     def p3(self): return _P3View(self._s())
