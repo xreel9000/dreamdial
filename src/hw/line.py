@@ -493,6 +493,10 @@ class SoftV90Link:
             what = []
             if last is None or now[0] != last[0]:
                 what.append(f"we send {v['state']}")
+                if v["state"] == "WAIT" and v["sbar_wait"]:
+                    what.append(f"client S -> S-bar {v['sbar_wait'] / 8.0:.0f} ms after our J started (RTD {v['rtd'] / 8.0:.0f} ms)")
+                if v["state"] == "FAILED":
+                    what.append(f"client S detections so far: {v['rx_n_s']}")
             if v["peer_j"] and (last is None or not last[1]):
                 what.append(f"client J ({v['peer_j']}-point phase 4 asked of us)")
             if v["jp"] and (last is None or not last[2]):

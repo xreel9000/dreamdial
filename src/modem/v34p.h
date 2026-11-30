@@ -53,6 +53,9 @@ int v34mp_parse(const uint8_t *bits, int avail, v34mp_t *m);     /* length if va
 #define V34P_TRN4_MIN  512
 #define V34P_J_WAIT    400      /* samples after the peer's J before we go on (<= 500 ms) */
 #define V34P_DQ        8192
+/* 11.3.2.2.1 says 600 ms + RTD; the real Lenovo had not answered after 800 ms + RTD (2026-11-30), so wait
+ * longer (it costs nothing: the call fails either way) */
+#define V34P_SBAR_TMO  24000
 #define V34P_SNR_OFFSET 8.5     /* dB: receive SNR -> rate (see mp_build) */
 
 typedef struct {
@@ -102,6 +105,7 @@ typedef struct {
     long    rx_trn_m;           /* p3rx symbol where the peer's phase 4 TRN starts (-1 unknown) */
     int     s_base, rev_base;
     long    j_from;             /* sample: our J started (answer timeout) / ended */
+    long    sbar_wait;          /* answer: samples from our J to the call modem's S -> S-bar (diagnostic) */
     v34mp_t peer;
     int     peer_mp, peer_mpp;  /* MP / MP' received */
     int     ones;               /* run of ones after the peer's MP (E) */

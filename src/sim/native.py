@@ -1454,7 +1454,7 @@ V34P_INFO_KEYS = ("tstate", "err", "n", "peer_j", "jp", "peer_mp", "peer_mpp", "
                   "rate_tx", "rate_rx", "up_on", "p4_at", "e_at", "b1_at", "data_at", "c16", "rx_state",
                   "snr_mp", "snr_now", "up_bits", "up_chars", "up_framing", "up_bad_frames", "peer_trellis",
                   "peer_nonlin", "peer_shaping", "peer_type", "mp_c2a", "mp_a2c", "peer_rates",
-                  "sidx_tx", "sidx_rx", "fc_tx", "fc_rx", "rtd", "_r0", "_r1", "_r2")
+                  "sidx_tx", "sidx_rx", "fc_tx", "fc_rx", "rtd", "_r0", "sbar_wait", "rx_n_s")
 V34MP_KEYS = ("type", "c2a", "a2c", "aux", "trellis", "nonlin", "shaping", "ack", "rates", "asym")
 
 

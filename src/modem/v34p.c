@@ -432,8 +432,8 @@ void v34p_run(v34p *p, const double *rx, double *tx, int n)
         if (st != V34T_FAILED) {
             /* phase 3, answer: the call modem's S -> S-bar ends our J (11.3.1.2.4) */
             if (p->role == V34P_ANSWER && st == V34T_J && !p->sbar_seen) {
-                if (p->rx.n_rev > p->rev_base) { p->sbar_seen = 1; p->j_from = p->n; }
-                else if (p->n - p->j_from > 6400 + p->rtd) fail(p, 1);     /* 600 ms + RTD (+ 200 ms) */
+                if (p->rx.n_rev > p->rev_base) { p->sbar_seen = 1; p->sbar_wait = p->n - p->j_from; p->j_from = p->n; }
+                else if (p->n - p->j_from > V34P_SBAR_TMO + p->rtd) fail(p, 1);
             }
             /* the peer's J: phase 4 (answer) / our phase 3 signals (call) after up to 500 ms */
             if (p->peer_j && p->go_at != -2) {

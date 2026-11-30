@@ -1071,7 +1071,7 @@ void sv_v34p_info(void *h, long *o)
                    p->data_at, p->c16, p->rx.state, (long)(p->snr_rx * 100), (long)(p3rx_snr(&p->rx) * 100),
                    p->up.nout, p->up.nch, p->up.ch_framing, p->up.nerr_frames, p->peer.trellis, p->peer.nonlin,
                    p->peer.shaping, p->peer.type, p->mp.c2a, p->mp.a2c, p->peer.c2a << 8 | p->peer.a2c,
-                   p->sidx_tx, p->sidx_rx, lround(p->tx.fc * 10), lround(p->rx.fc * 10), p->rtd, -1, 0, 0 };
+                   p->sidx_tx, p->sidx_rx, lround(p->tx.fc * 10), lround(p->rx.fc * 10), p->rtd, -1, p->sbar_wait, p->rx.n_s };
     memcpy(o, v, sizeof v);
 }
 void sv_v34p_limits(void *h, int max_tx, int max_rx, int c1664) { v34p *p = h; p->max_tx = max_tx; p->max_rx = max_rx; p->c1664 = c1664; }
