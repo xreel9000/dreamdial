@@ -241,6 +241,13 @@ def _load():
     lib.sv_v34p_run.argtypes = [C.c_void_p, dp, dp, C.c_int]
     lib.sv_v34p_info.argtypes = [C.c_void_p, lp]
     lib.sv_v34p_limits.argtypes = [C.c_void_p, C.c_int, C.c_int, C.c_int]
+    lib.sv_v34p_reneg.argtypes = [C.c_void_p]
+    lib.sv_v34p_reneg.restype = C.c_int
+    lib.sv_v34p_cleardown.argtypes = [C.c_void_p]
+    lib.sv_v34p_cleardown.restype = C.c_int
+    lib.sv_v34p_auto_up.argtypes = [C.c_void_p, C.c_int, C.c_int]
+    lib.sv_sess_set_v34_auto.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_v34p_test_dgain.argtypes = [C.c_void_p, C.c_double]
     lib.sv_v34p_set_trn.argtypes = [C.c_void_p, C.c_int, C.c_int]
     lib.sv_v34p_enable_v42.argtypes = [C.c_void_p, C.c_int]
     lib.sv_v34p_write.argtypes = [C.c_void_p, bp, C.c_int]
@@ -875,6 +882,10 @@ class Session:
         """Experiment: INFO1d minimum power reduction (dB, 0-7) for the client's transmitter."""
         lib.sv_sess_set_info1_pwr_red(self.h, int(db))
 
+    def set_v34_auto(self, on=True):
+        """V.34 (33.6k client): renegotiate in data mode when its SNR allows another rate (default on)"""
+        lib.sv_sess_set_v34_auto(self.h, int(on))
+
     def set_up_max(self, drn):
         """Max upstream rate offered in MP, in units of 2400 bit/s (default 12 = 28 800)."""
         lib.sv_sess_set_up_max(self.h, int(drn))
@@ -1454,12 +1465,13 @@ V34P_INFO_KEYS = ("tstate", "err", "n", "peer_j", "jp", "peer_mp", "peer_mpp", "
                   "rate_tx", "rate_rx", "up_on", "p4_at", "e_at", "b1_at", "data_at", "c16", "rx_state",
                   "snr_mp", "snr_now", "up_bits", "up_chars", "up_framing", "up_bad_frames", "peer_trellis",
                   "peer_nonlin", "peer_shaping", "peer_type", "mp_c2a", "mp_a2c", "peer_rates",
-                  "sidx_tx", "sidx_rx", "fc_tx", "fc_rx", "rtd", "_r0", "sbar_wait", "rx_n_s")
+                  "sidx_tx", "sidx_rx", "fc_tx", "fc_rx", "rtd", "_r0", "sbar_wait", "rx_n_s",
+                  "renegs", "reneg", "snr_data", "auto_up", "auto_done", "clear", "rx_dropouts", "acq_scale")
 V34MP_KEYS = ("type", "c2a", "a2c", "aux", "trellis", "nonlin", "shaping", "ack", "rates", "asym")
 
 
 def _v34p_info(h):
-    o = (C.c_long * 40)()
+    o = (C.c_long * 48)()
     lib.sv_v34p_info(h, o)
     return v34p_info_dict(o)
 
@@ -1470,6 +1482,8 @@ def v34p_info_dict(o):
     d["state"] = V34T_STATES[d["tstate"]]
     d["snr_mp"] /= 100.0
     d["snr_now"] /= 100.0
+    d["snr_data"] /= 100.0
+    d["acq_scale"] /= 10000.0
     d["peer_c2a"], d["peer_a2c"] = d["peer_rates"] >> 8, d["peer_rates"] & 255
     d["fc_tx"] /= 10.0
     d["fc_rx"] /= 10.0
@@ -1508,6 +1522,18 @@ class _V34PView:
 
     def set_trn(self, trn3=0, trn4=0):
         lib.sv_v34p_set_trn(self.core, int(trn3), int(trn4))
+
+    def reneg(self):
+        """data mode: start a rate renegotiation (V.34 11.6); True if started"""
+        return bool(lib.sv_v34p_reneg(self.core))
+
+    def cleardown(self):
+        """data mode: start a cleardown (V.34 11.7); True if started"""
+        return bool(lib.sv_v34p_cleardown(self.core))
+
+    def auto_up(self, on=True, max_renegs=-1):
+        """renegotiate up when the data-mode SNR supports a higher receive rate than phase 4 gave"""
+        lib.sv_v34p_auto_up(self.core, int(on), int(max_renegs))
 
     def enable_v42(self, comp=False):
         lib.sv_v34p_enable_v42(self.core, int(comp))

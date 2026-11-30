@@ -67,7 +67,7 @@ class _P3View:
 class _V34View:
     """stage 5 (V.34 answer mode): the v34p part of the snapshot"""
     def info(self):
-        o = (C.c_long * 40)()
+        o = (C.c_long * 48)()
         rtlib().rt_snap_v34(o)
         return v34p_info_dict(o)
 

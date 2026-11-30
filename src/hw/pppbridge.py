@@ -559,6 +559,8 @@ def main():
     ap.add_argument("--trn2d", type=int, default=0, help="experiment: TRN2d symbols at start-up (0 = 4080)")
     ap.add_argument("--reneg-trn2d", type=int, default=0,
                     help="TRN2d symbols in a rate renegotiation (0 = 2040; up to 15996 = 2 s)")
+    ap.add_argument("--no-v34-auto-up", dest="v34_auto_up", action="store_false",
+                    help="V.34 client: do not renegotiate when the data-mode SNR allows a higher upstream rate")
     ap.add_argument("--no-auto-reneg", dest="auto_reneg", action="store_false",
                     help="do not renegotiate by ourselves when the upstream collapses in data mode")
     ap.add_argument("--glitch-comp", default="", metavar="PLAY[:CAP]",
@@ -621,7 +623,7 @@ def main():
     if not a.v42:
         a.v42bis = False                               # --no-v42 also turns compression off
     cfg = LineConfig(trn1d=a.trn1d, trn2d=a.trn2d, rtrn2d=a.reneg_trn2d, reneg_test=a.reneg_test, slip_test=a.slip_test,
-                     glitch_test=a.glitch_test, glitch_comp=a.glitch_comp, auto_reneg=a.auto_reneg, win_back=a.win_back, v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
+                     glitch_test=a.glitch_test, glitch_comp=a.glitch_comp, auto_reneg=a.auto_reneg, v34_auto_up=a.v34_auto_up, win_back=a.win_back, v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
                      dial_tone=not a.no_dial_tone, am_args=a.am_arg, out=a.out, rt=a.rt)
     peer = shlex.split(a.peer_cmd) if a.peer_cmd else pppd_argv(a)
     if peer[0] == "pppd" and os.geteuid() != 0:

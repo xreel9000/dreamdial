@@ -57,6 +57,18 @@ int v34mp_parse(const uint8_t *bits, int avail, v34mp_t *m);     /* length if va
  * longer (it costs nothing: the call fails either way) */
 #define V34P_SBAR_TMO  24000
 #define V34P_SNR_OFFSET 8.5     /* dB: receive SNR -> rate (see mp_build) */
+/* 11.6.2: no E within 2500 ms + 2 (initiating) / 3 (responding) round trips after our S -> S-bar: retrain.
+ * We have no retrain, so the call fails (err 8). Counted from the start of the renegotiation. */
+#define V34P_RENEG_TMO 24000
+/* auto up-shift: data mode this long before measuring (live Lenovo 2026-11-30: data-mode SNR climbed
+ * 34 -> 44 dB over the first ~4 s as the decision-directed equaliser converged) */
+#define V34P_AUTO_SETTLE 32000
+#define V34P_AUTO_WIN  20       /* ... then the lowest of this many 100 ms SNR readings decides */
+/* data receiver start: hold this many symbols, fit scale / rotation to the lattice, then decode them
+ * (live Lenovo 33 600 at 3429 baud arrived 3 % larger and 1 deg rotated against our power model; at
+ * q = 5 the outer points have only +-1 grid unit of margin, so every decision was wrong from the start
+ * and the equaliser followed them into garbage; 26 400 / 31 200 fitted at exactly 1.00) */
+#define V34P_ACQ       96
 #define V34P_LOW_SNR   24.0     /* dB: below this receive SNR at MP, a small data-mode equaliser step (up_start) */
 
 typedef struct {
@@ -66,7 +78,8 @@ typedef struct {
     long    rtd;
     long    n;                  /* samples since start */
     int     err;                /* FAILED: 1 no S -> S-bar, 2 no J, 3 no S / S-bar (call), 4 phase 4 timeout,
-                                 * 5 bad rates, 6 no data receiver */
+                                 * 5 bad rates, 6 no data receiver, 7 cleared down (11.7, not an error),
+                                 * 8 renegotiation timeout (11.6.2: no E) */
     int     ec_train;           /* the owner's echo canceller may train on this sample */
 
     /* ---- transmitter ---- */
@@ -122,7 +135,32 @@ typedef struct {
     int     c1664;              /* rates above 12 * 2400 allowed (INFO0 bit 25 of both) */
     double  snr_rx;             /* receive SNR when our MP was built */
 
+    /* ---- rate renegotiation (11.6) / cleardown (11.7), from data mode ---- */
+    int     reneg;              /* 0 none, 1 we initiated, 2 the peer did (its S seen first) */
+    int     reneg_go;           /* tx: leave data for S at the next mapping frame */
+    int     reneg_rx;           /* rx: left data mode on the peer's S, waiting for its S-bar / TRN / MP / E */
+    int     renegs;             /* completed renegotiations (both directions in data mode again) */
+    int     s_base_d;           /* rx.n_s when the data receiver started (a new S = the peer renegotiates) */
+    int     rev_base_d;
+    double  snr_data;           /* data-mode receive SNR when the renegotiation began (our MP uses it) */
+    double  mse_avg;            /* data mode: decision MSE smoothed over ~0.5 s (0 = no reading yet) */
+    long    mse_next;
+    int     snr_set;            /* snr_data already chosen for this renegotiation (auto up-shift) */
+    int     clear_req;          /* we initiate a cleardown (MP with zero rates) */
+    int     clear;              /* a cleardown is under way (either side asked for zero rates) */
+    int     clear_end;          /* MP' sent after the condition to end it was met */
+    long    reneg_at;           /* sample: the renegotiation began (0 = none; timeout 11.6.2) */
+    /* automatic rate fix: once in data mode, if the data-mode SNR supports a higher receive rate than
+     * the phase 4 estimate gave - or a lower one while frames arrive bad - renegotiate (at most
+     * auto_max times per call) */
+    int     auto_up, auto_max, auto_done;
+    double  auto_min;           /* lowest SNR seen in the current window */
+    long    auto_next, auto_win;
+    long    auto_bad;           /* the data receiver's bad frames at the start of the window */
+
     /* ---- tests / diagnostics ---- */
+    double  test_dgain;         /* > 0: data-mode symbols scaled by this (a peer with another power model) */
+    int     force_rx;           /* > 0: our MP asks for exactly this receive rate (x 2400; replays) */
     int     want16;             /* our J asks for the 16-point phase 4 (the receiver cannot decode it: tests) */
     cplx   *slog;               /* optional log of transmitted symbols (unit scale) and the tstate of each */
     uint8_t *slog_st;
@@ -132,6 +170,9 @@ typedef struct {
     int     ec;                 /* V.42 between the bit streams and read / write */
     v42     lapm;
     long    up_fed, up_read;
+    cplx    acq[V34P_ACQ];      /* first data symbols, held for the scale / rotation fit */
+    int     acq_n, acq_on;
+    double  acq_scale, acq_rot, acq_mse;   /* last fit: scale applied to g, rotation (deg), lattice MSE */
     uint8_t txq[V34P_DQ];
     long    txq_head, txq_tail;
     int     ch_bits, ch_pos;
@@ -148,5 +189,8 @@ int  v34p_read(v34p *p, uint8_t *buf, int max);
 long v34p_queued(const v34p *p);
 int  v34p_failed(const v34p *p);
 int  v34p_data(const v34p *p);       /* both directions in data mode */
+/* data mode only: start a rate renegotiation (11.6.1.1) / a cleardown (11.7.1); 1 if started */
+int  v34p_reneg(v34p *p);
+int  v34p_cleardown(v34p *p);
 
 #endif

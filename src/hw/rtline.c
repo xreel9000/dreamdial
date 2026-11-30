@@ -102,7 +102,7 @@ typedef struct {
     long info[10], p3[9]; double p3d[1];
     long p4[19]; int cp_ok, cp[21]; uint8_t masks[12 * 128];
     double up[17]; long v42[32], txq[2], n;
-    long v34[40];                            /* stage 5: sv_v34p_info */
+    long v34[48];                            /* stage 5: sv_v34p_info */
 } snap_t;
 static snap_t g_snap; static unsigned g_snap_seq; static long g_n, g_snap_n;
 
@@ -465,7 +465,7 @@ void rt_set_pty(int fd, int max_queue)
     ST(g_pty, fd);
 }
 
-/* V.34 part of the latest snapshot (40 longs, sv_v34p_info; valid in stage 5); returns 0, -1 if none yet */
+/* V.34 part of the latest snapshot (48 longs, sv_v34p_info; valid in stage 5); returns 0, -1 if none yet */
 int rt_snap_v34(long *out)
 {
     static snap_t s;

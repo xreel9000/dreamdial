@@ -130,23 +130,32 @@ static cplx trn_sym(v34p *p, int c16)              /* 10.1.3.8 */
     return pt16(2 * Q2 + Q1, p->z);
 }
 
-static void mp_build(v34p *p)
+/* the highest receive rate (x 2400) we ask for on this SNR: ~3 dB per bit and symbol as for the V.90
+ * upstream (p4d_snr_rate), but with V34P_SNR_OFFSET instead of 7 dB: in simulation (pstn_good) the
+ * data-mode SNR sits 1-2 dB under the phase 4 estimate and random data at 21 600 / 3200 baud on 27.4 dB
+ * gave bad frames (V.42 resends) */
+static int rx_limit(const v34p *p, double snr)
 {
-    p->snr_rx = p3rx_snr(&p->rx);
-    double S = v34_sym_rate[p->sidx_rx];
-    int rx = sym_max[p->sidx_rx], tx = sym_max[p->sidx_tx];
-    /* receive SNR -> rate: ~3 dB per bit and symbol as for the V.90 upstream (p4d_snr_rate), but with
-     * V34P_SNR_OFFSET instead of 7 dB: in simulation (pstn_good) the data-mode SNR sits 1-2 dB under the
-     * phase 4 estimate and random data at 21 600 / 3200 baud on 27.4 dB gave bad frames (V.42 resends) */
-    if (p->snr_rx > 0) {
-        int k = (int)floor((p->snr_rx - V34P_SNR_OFFSET) / 3.0 * S / 2400.0);
+    int rx = sym_max[p->sidx_rx];
+    if (snr > 0) {
+        int k = (int)floor((snr - V34P_SNR_OFFSET) / 3.0 * v34_sym_rate[p->sidx_rx] / 2400.0);
         if (k < rx) rx = k;
     }
     if (p->max_rx > 0 && p->max_rx < rx) rx = p->max_rx;
+    if (!p->c1664 && rx > 12) rx = 12;
+    return rx < 1 ? 1 : rx;
+}
+
+static void mp_build(v34p *p)
+{
+    /* in a renegotiation: the data-mode SNR from just before it (the phase 4 estimate comes from a
+     * barely trained equaliser: live 34 dB at MP, 44-46 dB in data mode) */
+    p->snr_rx = p->reneg && p->snr_data > 0 ? p->snr_data : p3rx_snr(&p->rx);
+    int rx = p->force_rx > 0 ? p->force_rx : rx_limit(p, p->snr_rx), tx = sym_max[p->sidx_tx];
     if (p->max_tx > 0 && p->max_tx < tx) tx = p->max_tx;
-    if (!p->c1664) { if (rx > 12) rx = 12; if (tx > 12) tx = 12; }
-    if (rx < 1) rx = 1;
+    if (!p->c1664 && tx > 12) tx = 12;
     if (tx < 1) tx = 1;
+    if (p->clear) rx = tx = 0;                     /* 11.7: cleardown = MP asking for zero rates */
     int ack = p->mp.ack;
     memset(&p->mp, 0, sizeof p->mp);
     p->mp.ack = ack;
@@ -202,6 +211,20 @@ static int tx_trained(const v34p *p)
 
 static void fail(v34p *p, int err) { if (p->tstate != V34T_FAILED) { p->err = err; tenter(p, V34T_FAILED); } }
 
+/* 11.6.1.1.1 / 11.6.1.2.2: data off, S 128T, S-bar 16T, TRN, MP (the S4 .. B1 states of phase 4) */
+static void reneg_tx_start(v34p *p)
+{
+    p->reneg_go = 0;
+    p->mp.ack = 0;
+    p->mp_sent = p->mpp_sent = 0;
+    if (!p->reneg_rx) {                            /* we initiate: forget phase 4's peer MP / TRN */
+        p->peer_mp = p->peer_mpp = p->peer_e = 0;
+        p->rx_trn_m = -1;
+    }
+    if (!p->reneg_at) p->reneg_at = p->n;
+    tenter(p, V34T_S4);
+}
+
 static int tx_src(void *ctx, cplx *sym)
 {
     v34p *p = ctx;
@@ -221,7 +244,8 @@ static int tx_src(void *ctx, cplx *sym)
             if (p->tstate == V34T_SBAR) { tenter(p, V34T_PP); continue; }
             v34_scr_init(&p->scr, p->role == V34P_ANSWER);
             p->trn4_from = p->tsym;
-            p->c16 = p->peer_j == 16;
+            p->c16 = !p->reneg && p->peer_j == 16;   /* 11.6: TRN / MP / E in 4 points */
+            if (p->clear_req) { mp_build(p); tenter(p, V34T_MP); continue; }   /* 11.7.1.1: no TRN */
             tenter(p, V34T_TRN4); continue;
         case V34T_PP:
             if (p->tk < 288) { *sym = pp_sym((int)p->tk); goto out; }
@@ -263,10 +287,15 @@ static int tx_src(void *ctx, cplx *sym)
             if (p->bpos == 0 && p->tk > 0) {       /* one MP / MP' complete (bpos wrapped) */
                 if (p->mp.ack) p->mpp_sent++; else p->mp_sent++;
                 if (p->mp.ack && (p->peer_mpp || p->peer_e)) {    /* then a single E */
+                    /* 11.7.1.4 / 11.7.2.3: MP' both ways ends the call; one more MP' first so the peer
+                     * decodes a whole one before our transmitter goes quiet */
+                    if (p->clear && ++p->clear_end >= 2) { fail(p, 7); continue; }
+                    if (p->clear) { *sym = pat_sym(p, p->c16); goto out; }
                     load_ones(p, 20);
                     tenter(p, V34T_E); continue;
                 }
                 if (p->peer_mp) p->mp.ack = 1;
+                if (p->clear) p->mp.c2a = p->mp.a2c = 0;         /* the peer asked for a cleardown */
                 p->nbits = v34mp_pack(&p->mp, p->bits);
             }
             *sym = pat_sym(p, p->c16);
@@ -287,12 +316,13 @@ static int tx_src(void *ctx, cplx *sym)
         case V34T_B1:
         case V34T_DATA:
             if (p->dpos == 8) {
+                if (p->reneg_go && p->tstate == V34T_DATA) { reneg_tx_start(p); continue; }
                 if (p->dframes == p->dtx.P && p->tstate == V34T_B1) { p->data_at = p->n; tenter(p, V34T_DATA); }
                 v34tx_frame(&p->dtx, data_bit, p, p->dsym);
                 p->dframes++;
                 p->dpos = 0;
             }
-            *sym = p->dsym[p->dpos++] / p->dtx.g;
+            *sym = p->dsym[p->dpos++] / p->dtx.g * (p->test_dgain > 0 ? p->test_dgain : 1.0);
             goto out;
         case V34T_FAILED:
         default:
@@ -313,15 +343,64 @@ static int is_rot(int v, int pat)
     return 0;
 }
 
+static void feed_v42(v34p *p)
+{
+    if (!p->ec) return;
+    if (p->up.nout - p->up_fed > V34RX_OUT) p->up_fed = p->up.nout - V34RX_OUT;
+    for (; p->up_fed < p->up.nout; p->up_fed++) v42_rx_bit(&p->lapm, p->up.out[p->up_fed & (V34RX_OUT - 1)]);
+}
+
+/* mean squared distance (grid units) of the held points, scaled by sc and rotated by e^(i th), to the
+ * odd-integer lattice */
+static double lattice_mse(const v34p *p, double sc, double th)
+{
+    cplx k = p->up.g * sc * cexp(I * th * PI / 180.0);
+    double acc = 0;
+    for (int i = 0; i < p->acq_n; i++) {
+        cplx z = p->acq[i] * k;
+        double x = creal(z), y = cimag(z);
+        double ex = x - (2.0 * floor(x / 2.0) + 1.0), ey = y - (2.0 * floor(y / 2.0) + 1.0);
+        acc += ex * ex + ey * ey;
+    }
+    return acc / p->acq_n;
+}
+
+/* coarse-to-fine search: scale 0.90 .. 1.10, rotation -3 .. +3 deg */
+static void acq_fit(v34p *p)
+{
+    double bs = 1.0, bt = 0.0, bm = lattice_mse(p, 1.0, 0.0), m0 = bm;
+    for (double sc = 0.90; sc <= 1.1001; sc += 0.01)
+        for (double th = -3.0; th <= 3.001; th += 0.5) {
+            double m = lattice_mse(p, sc, th);
+            if (m < bm) { bm = m; bs = sc; bt = th; }
+        }
+    double cs = bs, ct = bt;
+    for (double sc = cs - 0.005; sc <= cs + 0.0051; sc += 0.00125)
+        for (double th = ct - 0.25; th <= ct + 0.251; th += 0.05) {
+            double m = lattice_mse(p, sc, th);
+            if (m < bm) { bm = m; bs = sc; bt = th; }
+        }
+    /* only a clear lattice counts (random points: 0.667); otherwise keep the nominal scale */
+    if (bm > 0.45 || bm > 0.8 * m0) { bs = 1.0; bt = 0.0; bm = m0; }
+    p->acq_scale = bs; p->acq_rot = bt; p->acq_mse = bm;
+    p->up.g *= bs;
+    p->rx.d_ph -= bt * PI / 180.0;                 /* the carrier loop rotates every later symbol */
+    cplx rot = cexp(I * bt * PI / 180.0), ref;
+    for (int i = 0; i < p->acq_n; i++) v34rx_sym(&p->up, p->acq[i] * rot, &ref);
+    feed_v42(p);
+}
+
 static int up_hook(void *ctx, long m, cplx y, cplx *ref)
 {
     v34p *p = ctx;
     if (!p->up_on || m < p->up_m0) return 0;
-    int r = v34rx_sym(&p->up, y, ref);
-    if (p->ec) {
-        if (p->up.nout - p->up_fed > V34RX_OUT) p->up_fed = p->up.nout - V34RX_OUT;
-        for (; p->up_fed < p->up.nout; p->up_fed++) v42_rx_bit(&p->lapm, p->up.out[p->up_fed & (V34RX_OUT - 1)]);
+    if (p->acq_on) {                               /* held: no decisions, no adaptation yet */
+        p->acq[p->acq_n++] = y;
+        if (p->acq_n == V34P_ACQ) { acq_fit(p); p->acq_on = 0; }
+        return 0;
     }
+    int r = v34rx_sym(&p->up, y, ref);
+    feed_v42(p);
     return r;
 }
 
@@ -334,6 +413,14 @@ static void up_start(v34p *p)
     if (!p->up_on) { fail(p, 6); return; }
     if (p->role == V34P_ANSWER) v34_scr_init(&p->up.dscr, 0);   /* a call modem scrambles with GPC */
     p->up_m0 = p->e_m + 1;
+    p->up_fed = p->up_read = 0;                    /* v34rx_init restarted its counters */
+    p->acq_n = 0;
+    p->acq_on = 1;
+    p->mse_avg = 0;
+    p->snr_set = 0;
+    p->s_base_d = r->n_s;                          /* a later S = the peer renegotiates */
+    p->reneg_rx = 0;
+    double t_fr = r->t_fr;
     r->hold = 1;
     r->data_hook = up_hook;
     r->data_ctx = p;
@@ -349,6 +436,58 @@ static void up_start(v34p *p)
     r->t_kp = 0.003;
     r->t_ki = 2.25e-6;
     r->t_fr = r->t_adj = 0;
+    if (p->reneg) { r->t_fr = t_fr; r->tc0 = -1.0; }   /* keep the clock correction, new delay reference */
+}
+
+/* the peer's S in data mode (11.6.1.1.2 / 11.6.1.2.1): back to the 4-point receiver for its S-bar, TRN,
+ * MP and E. The data-mode carrier loop's phase goes into the taps; no adaptation on S / S-bar. */
+static double snr_avg(const v34p *p)
+{
+    return p->mse_avg > 0 ? -10.0 * log10(p->mse_avg) : p3rx_snr(&p->rx);
+}
+
+static void rx_leave_data(v34p *p)
+{
+    p3rx *r = &p->rx;
+    if (!p->snr_set) p->snr_data = snr_avg(p);    /* (an auto up-shift has set it already) */
+    cplx rot = cexp(-I * r->d_ph);
+    for (int i = 0; i < r->eq.n; i++) r->eq.w[i] *= rot;
+    r->d_ph = r->d_fr = 0;
+    r->data_hook = NULL;
+    r->hold = 1;
+    p->up_on = 0;
+    p->peer_mp = p->peer_mpp = p->peer_e = 0;
+    p->ones = 0;
+    p->rx_trn_m = -1;
+    p->rev_base_d = r->n_rev;
+    p->reneg_rx = 1;
+    if (!p->reneg) { p->reneg = 2; p->reneg_go = 1; }   /* the peer started it: we respond */
+    if (!p->reneg_at) p->reneg_at = p->n;
+}
+
+static void auto_check(v34p *p)
+{
+    if (p->n < p->auto_next) return;
+    p->auto_next = p->n + 800;
+    if (p->n - p->data_at < V34P_AUTO_SETTLE) { p->auto_min = 1e9; p->auto_win = 0; p->auto_bad = p->up.nerr_frames; return; }
+    double s = p3rx_snr(&p->rx);
+    if (s < p->auto_min) p->auto_min = s;
+    if (++p->auto_win < V34P_AUTO_WIN) return;
+    int k = rx_limit(p, p->auto_min);
+    /* the peer's MP caps our receive rate - unless it only repeated our own offer (the live Lenovo's MP
+     * always carried exactly the upstream maximum our MP had offered: 19 200, 28 800) */
+    int peer = p->role == V34P_ANSWER ? p->peer.c2a : p->peer.a2c;
+    int ours = p->role == V34P_ANSWER ? p->mp.c2a : p->mp.a2c;
+    if (peer > 0 && peer < ours && peer < k) k = peer;
+    p->auto_win = 0;
+    double m = p->auto_min;
+    p->auto_min = 1e9;
+    long bad = p->up.nerr_frames - p->auto_bad;
+    p->auto_bad = p->up.nerr_frames;
+    /* up when the SNR allows it; down only if it is also costing frames (the offset is a margin) */
+    if ((2400 * k > p->rate_rx || (2400 * k < p->rate_rx && bad >= 2)) && v34p_reneg(p)) {
+        p->auto_done++; p->snr_data = m; p->snr_set = 1;
+    }
 }
 
 static void bit_hook(void *ctx, int b)
@@ -387,6 +526,7 @@ static int mp_hook(void *ctx, const uint8_t *bits, int avail, long at)
     int r = v34mp_parse(bits, avail, &m);
     if (r > 0 && p->tstate >= V34T_S4 && p->tstate != V34T_FAILED && !p->peer_e) {
         if (!m.type) memcpy(m.h, p->peer.h, sizeof m.h);   /* type 0 leaves the coefficients alone */
+        if (p->reneg && !m.c2a && !m.a2c) p->clear = 1;    /* 11.7.2: the peer clears down */
         p->peer = m;
         p->peer_mp++;
         if (m.ack) p->peer_mpp++;
@@ -418,6 +558,8 @@ void v34p_init(v34p *p, int role, int sidx_tx, double fc_tx, int sidx_rx, double
     p->go_at = -1;
     p->ch_pos = 10;
     p->c1664 = 1;
+    p->auto_max = 2;
+    p->auto_min = 1e9;
 }
 
 void v34p_enable_v42(v34p *p, int comp)
@@ -457,7 +599,25 @@ void v34p_run(v34p *p, const double *rx, double *tx, int n)
                     p->rx_trn_m = p->rx.m + 16;    /* its TRN follows 16T of S-bar */
                 } else if (p->n - p->j_from > 20800 + 2 * p->rtd) fail(p, 3);
             }
-            if (p->p4_at > 0 && !p->up_on && p->n - p->p4_at > 64000 + 2 * p->rtd) fail(p, 4);
+            if (p->p4_at > 0 && !p->up_on && !p->reneg && p->n - p->p4_at > 64000 + 2 * p->rtd) fail(p, 4);
+            /* rate renegotiation / cleardown */
+            if (p->up_on && !p->reneg && p->n >= p->mse_next) {
+                p->mse_next = p->n + 160;          /* 20 ms readings, ~0.5 s average */
+                double e = p->rx.mse;
+                p->mse_avg = p->mse_avg > 0 ? p->mse_avg + 0.04 * (e - p->mse_avg) : e;
+            }
+            if (p->up_on && p->rx.n_s > p->s_base_d) rx_leave_data(p);
+            if (p->reneg_rx && p->rx_trn_m < 0 && p->rx.n_rev > p->rev_base_d)
+                p->rx_trn_m = p->rx.m + 16;        /* its TRN (or MP, cleardown) follows 16T of S-bar */
+            if (p->reneg_rx && p->rx.hold && p->rx_trn_m >= 0 && p->rx.m >= p->rx_trn_m + 8)
+                p->rx.hold = 0;                    /* adapt again on its 4-point TRN */
+            if (p->reneg && !p->peer_e && p->n - p->reneg_at > V34P_RENEG_TMO + 3 * p->rtd)
+                fail(p, p->clear ? 7 : 8);         /* a cleardown whose last MP' got lost: still over */
+            if (p->reneg && p->tstate == V34T_DATA && p->data_at > p->reneg_at && p->up_on && p->peer_e && !p->reneg_rx) {
+                p->reneg = 0; p->reneg_at = 0; p->renegs++;   /* both directions in data mode again */
+            }
+            if (p->auto_up && p->tstate == V34T_DATA && p->up_on && !p->reneg && p->auto_done < p->auto_max)
+                auto_check(p);
         }
         /* echo canceller training: we send, the peer is silent */
         /* only S .. TRN, not J: the peer starts its S during our J (live Lenovo ~55 ms in) and n_s needs
@@ -496,3 +656,19 @@ int v34p_read(v34p *p, uint8_t *buf, int max)
 long v34p_queued(const v34p *p) { return p->ec ? v42_queued(&p->lapm) : p->txq_head - p->txq_tail; }
 int  v34p_failed(const v34p *p) { return p->tstate == V34T_FAILED; }
 int  v34p_data(const v34p *p) { return p->tstate == V34T_DATA && p->up_on; }
+
+int v34p_reneg(v34p *p)
+{
+    if (!v34p_data(p) || p->reneg) return 0;
+    p->reneg = 1;
+    p->reneg_go = 1;
+    p->reneg_at = p->n;
+    return 1;
+}
+
+int v34p_cleardown(v34p *p)
+{
+    if (!v34p_reneg(p)) return 0;
+    p->clear_req = p->clear = 1;
+    return 1;
+}

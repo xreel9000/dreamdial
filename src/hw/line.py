@@ -109,6 +109,7 @@ class LineConfig:
     rtrn2d: int = 0              # TRN2d symbols in a rate renegotiation (0 = 2040, max 15996 = 2 s)
     reneg_test: float = 0.0      # test: start a rate renegotiation from our side this many s into data mode
     glitch_test: str = ""        # test "SECS[:nofix]": SECS into data mode fake the modem's 9 x 9-zero-sample glitch
+    v34_auto_up: bool = True     # V.34 client: renegotiate once data mode shows the real SNR (v34p auto_up)
     auto_reneg: bool = True      # data mode: upstream SNR > 6 dB under its usual level for 3 s -> we renegotiate
     win_back: bool = False       # experiment: renegotiate when the line is clean again but the downstream stayed low
                                  # (off: the Dreamcast stepped DOWN even on a clean, completed renegotiation, 2026-11-30)
@@ -378,6 +379,7 @@ class SoftV90Link:
             self.sess.set_trn2d(cfg.trn2d)
         if cfg.rtrn2d:
             self._sess.set_rtrn2d(cfg.rtrn2d)
+        self._sess.set_v34_auto(cfg.v34_auto_up)
         self._reneg_seen = (0, 6, 0, 0, 0)               # (renegs, state, cp_ok, cpp, e) last logged
         if cfg.v42 or cfg.v42bis:
             self.sess.set_v42(True, comp=cfg.v42bis)
@@ -414,7 +416,8 @@ class SoftV90Link:
                    5: "V.34 phases 3-4 (33.6k client: training, rates, then data)"}
     V34_ERR = {1: "no S -> S-bar from the client after our J (phase 3)", 2: "no J from the client (phase 3)",
                3: "no S / S-bar (call role)", 4: "phase 4 timeout (no E from the client)",
-               5: "no usable data rate / transmitter parameters", 6: "no usable upstream data rate"}
+               5: "no usable data rate / transmitter parameters", 6: "no usable upstream data rate",
+               7: "cleardown (the call ended by V.34 11.7)", 8: "rate renegotiation timeout (no E)"}
     V34_SYM = (2400, 2743, 2800, 3000, 3200, 3429)
 
     def _check(self):
@@ -512,6 +515,16 @@ class SoftV90Link:
             if v["peer_e"] and (last is None or not last[5]):
                 what.append("client E")
             log("SoftV90: V.34: " + ", ".join(what))
+        rn = (v["renegs"], v["reneg"])
+        last_rn, self._v34_rn = getattr(self, "_v34_rn", (0, 0)), rn
+        if rn[1] and not last_rn[1]:
+            log(f"SoftV90: V.34 RATE RENEGOTIATION #{rn[0] + 1} started by "
+                + ("us" + (" (auto: data-mode SNR allows another upstream rate)" if v["auto_done"] else "") if rn[1] == 1 else "the client")
+                + f", upstream {v['rate_rx']} bit/s, downstream {v['rate_tx']} bit/s before")
+        if rn[0] > last_rn[0]:
+            log(f"SoftV90: back in DATA MODE after V.34 renegotiation #{rn[0]}: downstream {v['rate_tx']} bit/s, "
+                f"upstream {v['rate_rx']} bit/s (our MP from data-mode SNR {v['snr_data']:.1f} dB offered "
+                f"{v['mp_c2a'] * 2400} up; client MP max {v['peer_c2a'] * 2400} up / {v['peer_a2c'] * 2400} down)")
         if v["state"] == "FAILED":
             self._end("V.34 " + self.V34_ERR.get(v["err"], f"error {v['err']}"))
         elif v["state"] == "DATA" and v["up_on"] and not self.data:

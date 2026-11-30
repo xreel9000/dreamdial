@@ -306,6 +306,7 @@ typedef struct {
     double p3_S, p3_fc; int p3_uinfo;
     p4d p4; long p4_start; int up_max, up_meas, cidx_rev, rd_ucode, v42, v42_monitor, trn1d_len, trn2d_len, rtrn2d_len;
     int info1_cap[6];                   /* INFO1d projected-rate caps (experiment), copied into p2 */
+    int v34_auto;                       /* V.34 data mode: renegotiate to the data-mode SNR (v34p.auto_up) */
     int info1_pwr_red;                  /* INFO1d minimum power reduction for the client (experiment) */
     uint32_t jd_rates;          /* downstream rates enabled in Jd (0 = all) */
     echo_c ec; int use_ec;
@@ -399,6 +400,7 @@ static int start_v34(sv_sess *s)
     info0_t peer; info0_unpack(&peer, p->peer_bits);
     s->v34.c1664 = s->i0.c1664 && peer.c1664;
     if (s->v42) v34p_enable_v42(&s->v34, s->v42 >= 2);
+    s->v34.auto_up = s->v34_auto;
     return 1;
 }
 
@@ -414,6 +416,7 @@ void *sv_sess_new(int server, const int *menu, const int *info0p, const int *d0p
     s->max_retrains = SESS_MAX_RETRAINS;
     tonea_init(&s->ta, SESS_TONEA_AMP);
     s->up_max = 14;                     /* manual ceiling only; the probe measurement caps it per call */
+    s->v34_auto = 1;
     ec_init(&s->ec); s->use_ec = 1;
     return s;
 }
@@ -649,6 +652,7 @@ int sv_p3rx_bits(void *h, uint8_t *out, int max, long *base)
 void *sv_sess_p4(void *h) { return &((sv_sess *)h)->p4; }
 long sv_sess_p4_start(void *h) { return ((sv_sess *)h)->p4_start; }
 void sv_sess_set_up_max(void *h, int drn) { ((sv_sess *)h)->up_max = drn; }
+void sv_sess_set_v34_auto(void *h, int on) { ((sv_sess *)h)->v34_auto = on; }
 /* experiment: ask the client to transmit dB quieter (INFO1d minimum power reduction, 0-7) */
 void sv_sess_set_info1_pwr_red(void *h, int db) { sv_sess *s = h; s->info1_pwr_red = s->p2.info1_pwr_red = db; }
 /* experiment: cap the INFO1d projected rate for symbol rate sidx (0..5) at drn x 2400 (0 = no cap) */
@@ -823,7 +827,14 @@ void sv_sess_set_trn2d(void *h, int len) { ((sv_sess *)h)->trn2d_len = len; }
 /* renegotiation TRN2d symbols (multiple of 6, <= 2 s = 15996; 0 = default) - applies from phase 4 on */
 void sv_sess_set_rtrn2d(void *h, int len) { sv_sess *s = h; s->rtrn2d_len = len >= 0 && len <= 15996 ? len / 6 * 6 : 0; s->p4.rtrn2d_len = s->rtrn2d_len; }
 /* ask for a rate renegotiation from our side (safe while another thread runs the session) */
-int sv_sess_reneg(void *h) { sv_sess *s = h; if (s->stage != 4 || s->p4.state != P4D_DATA) return 0; s->p4.reneg_request = 1; return 1; }
+int sv_sess_reneg(void *h)
+{
+    sv_sess *s = h;
+    if (s->stage == 5) return v34p_reneg(&s->v34);
+    if (s->stage != 4 || s->p4.state != P4D_DATA) return 0;
+    s->p4.reneg_request = 1;
+    return 1;
+}
 /* replays: V.42 takes the client's I frames without checking acknowledgements (see v42.monitor) */
 void sv_sess_set_v42_monitor(void *h, int on) { ((sv_sess *)h)->v42_monitor = on; }
 void sv_sess_v42_info(void *h, long *out)
@@ -913,9 +924,12 @@ long sv_p4d_up_bits(void *h, uint8_t *out, long max, long *base)
     return n;
 }
 /* newest received upstream points (grid units, re/im pairs): returns count, *base = symbol index of the first */
-long sv_p4d_up_syms(void *h, double *reim, long max, long *base)
+static long up_syms(v34rx *v, double *reim, long max, long *base);
+long sv_p4d_up_syms(void *h, double *reim, long max, long *base) { return up_syms(&((p4d *)h)->up, reim, max, base); }
+/* the same on a v34p's data receiver (sv_sess_v34 / sv_v34p_core) */
+long sv_v34p_up_syms(void *h, double *reim, long max, long *base) { return up_syms(&((v34p *)h)->up, reim, max, base); }
+static long up_syms(v34rx *v, double *reim, long max, long *base)
 {
-    v34rx *v = &((p4d *)h)->up;
     long n = v->n < max ? v->n : max;
     if (n > V34RX_ZLOG) n = V34RX_ZLOG;
     for (long i = 0; i < n; i++) {
@@ -1063,18 +1077,26 @@ void sv_v34p_run(void *h, const double *rx, double *tx, int n)
  * peer_e, mp_sent, mpp_sent, rate_tx, rate_rx, up_on, p4_at, e_at, b1_at, data_at, c16, rx state,
  * snr_rx x100, rx snr now x100, up nout, up nch, up framing, up bad frames, peer trellis, peer nonlin,
  * peer shaping, peer type, mp c2a, mp a2c, peer c2a << 8 | peer a2c, sidx tx, sidx rx, fc tx x10,
- * fc rx x10, rtd, ec trained (owner's, -1 here), 0, 0] (40) */
+ * fc rx x10, rtd, ec trained (owner's, -1 here), sbar_wait, rx n_s, renegs, reneg (1 ours, 2 peer's),
+ * snr_data x100, auto_up, auto_done, clear, rx dropouts, data-start fitted scale x10000] (48) */
 void sv_v34p_info(void *h, long *o)
 {
     v34p *p = h;
-    long v[40] = { p->tstate, p->err, p->n, p->peer_j, p->jp, p->peer_mp, p->peer_mpp, p->peer_e,
+    long v[48] = { p->tstate, p->err, p->n, p->peer_j, p->jp, p->peer_mp, p->peer_mpp, p->peer_e,
                    p->mp_sent, p->mpp_sent, p->rate_tx, p->rate_rx, p->up_on, p->p4_at, p->e_at, p->b1_at,
                    p->data_at, p->c16, p->rx.state, (long)(p->snr_rx * 100), (long)(p3rx_snr(&p->rx) * 100),
                    p->up.nout, p->up.nch, p->up.ch_framing, p->up.nerr_frames, p->peer.trellis, p->peer.nonlin,
                    p->peer.shaping, p->peer.type, p->mp.c2a, p->mp.a2c, p->peer.c2a << 8 | p->peer.a2c,
-                   p->sidx_tx, p->sidx_rx, lround(p->tx.fc * 10), lround(p->rx.fc * 10), p->rtd, -1, p->sbar_wait, p->rx.n_s };
+                   p->sidx_tx, p->sidx_rx, lround(p->tx.fc * 10), lround(p->rx.fc * 10), p->rtd, -1, p->sbar_wait, p->rx.n_s,
+                   p->renegs, p->reneg, (long)(p->snr_data * 100), p->auto_up, p->auto_done, p->clear, p->rx.dropouts,
+                   lround(p->acq_scale * 10000) };
     memcpy(o, v, sizeof v);
 }
+int sv_v34p_reneg(void *h) { return v34p_reneg(h); }
+void sv_v34p_force_rx(void *h, int k) { ((v34p *)h)->force_rx = k; }
+void sv_v34p_test_dgain(void *h, double g) { ((v34p *)h)->test_dgain = g; }
+int sv_v34p_cleardown(void *h) { return v34p_cleardown(h); }
+void sv_v34p_auto_up(void *h, int on, int max) { v34p *p = h; p->auto_up = on; if (max >= 0) p->auto_max = max; }
 void sv_v34p_limits(void *h, int max_tx, int max_rx, int c1664) { v34p *p = h; p->max_tx = max_tx; p->max_rx = max_rx; p->c1664 = c1664; }
 void sv_v34p_set_trn(void *h, int trn3, int trn4) { v34p *p = h; if (trn3 >= 512) p->trn3_len = trn3; if (trn4 >= 512) p->trn4_len = trn4; }
 void sv_v34p_enable_v42(void *h, int comp) { v34p_enable_v42(h, comp); }

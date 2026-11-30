@@ -252,3 +252,121 @@ def test_answer_sends_16_point_trn_and_mp_when_asked():
     n, f = N.v34mp_parse(mpb)
     assert n == 85 and f["type"] == 0 and f["ack"] == 0 and f["trellis"] == 0 and f["asym"] == 1
     assert 1 <= f["c2a"] <= 14 and 1 <= f["a2c"] <= 14
+
+
+# ------------------------------------------------------------------ rate renegotiation (11.6) / cleardown (11.7)
+class Act:
+    """runs a v34p, calls do(obj) once when its transmitter has been in data mode for `after` seconds,
+    feeds / collects data if given; records the transmit state per block"""
+    def __init__(s, o, after=None, do=None, msg=b""):
+        s.o, s.after, s.do, s.msg, s.sent, s.got = o, after, do, msg, 0, b""
+        s.n, s.states, s.done, s.data_n = 0, [], None, None
+
+    def process(s, rx):
+        i = s.o.info()
+        if i["state"] == "DATA" and s.data_n is None:
+            s.data_n = s.n
+        if s.do and s.done is None and s.data_n is not None and s.n - s.data_n >= s.after * FS:
+            s.done = s.do(s.o)
+        if i["state"] == "DATA" and s.sent < len(s.msg):
+            s.sent += s.o.write(s.msg[s.sent:])
+        y = s.o.process(rx)
+        s.got += s.o.read()
+        s.n += len(rx)
+        s.states.append(s.o.info()["state"])
+        return y
+
+
+def reneg_pair(name="pstn_good", secs=7.0, a_do=None, c_do=None, after=1.5, v42=False, msgs=(b"", b""), delay=80):
+    cfg = getattr(ChannelConfig, name)()
+    cfg.delay = delay
+    rtd = 2 * delay + 20
+    a = N.V34P(N.V34P_ANSWER, rtd=rtd)
+    c = N.V34P(N.V34P_CALL, rtd=rtd)
+    if v42:
+        a.enable_v42()
+        c.enable_v42()
+    fa, fc = Act(a, after, a_do, msgs[0]), Act(c, after, c_do, msgs[1])
+    run_duplex(fa, fc, cfg, int(secs * FS))
+    return a, c, fa, fc
+
+
+@pytest.mark.parametrize("who", ["answer", "call"])
+def test_reneg_either_side_back_to_data(who):
+    do = lambda o: o.reneg()
+    a, c, fa, fc = reneg_pair(a_do=do if who == "answer" else None, c_do=do if who == "call" else None)
+    assert (fa if who == "answer" else fc).done is True
+    ia, ic = a.info(), c.info()
+    for i in (ia, ic):
+        assert i["state"] == "DATA" and i["err"] == 0 and i["up_on"], i
+        assert i["renegs"] == 1 and i["reneg"] == 0, i
+        assert i["up_bad_frames"] == 0, i
+        assert i["snr_data"] > 20, i                         # our MP used the data-mode SNR
+    assert ia["rate_tx"] == ic["rate_rx"] > 0 and ia["rate_rx"] == ic["rate_tx"] > 0
+    # 11.6: data -> S -> S-bar -> TRN -> MP -> E -> B1 -> data, in both transmitters
+    for f in (fa, fc):
+        seq = [s for k, s in enumerate(f.states) if k == 0 or f.states[k - 1] != s]
+        d = seq.index("DATA")
+        assert [s for s in seq[d:] if s in ("DATA", "S4", "TRN4", "MP", "B1")] == ["DATA", "S4", "TRN4", "MP", "B1", "DATA"], seq
+    for o in (a, c):                                         # idle ones after the new B1
+        b = o.bits(4000)
+        assert len(b) == 4000 and b.mean() == 1.0
+
+
+def test_reneg_carries_v42_across():
+    down, up = bytes(range(256)) * 12, b"33.6k client keeps talking " * 100
+    do = lambda o: o.reneg()
+    a, c, fa, fc = reneg_pair(secs=11.0, a_do=do, after=1.0, v42=True, msgs=(down, up))
+    assert a.info()["renegs"] == 1 and c.info()["renegs"] == 1
+    assert fc.got == down and fa.got == up
+
+
+def test_auto_up_raises_the_receive_rate():
+    """pi_direct: the call modem's phase 4 SNR is well under its data-mode SNR, so its MP asked for less
+    than the line carries; auto_up renegotiates once data mode shows the real SNR"""
+    before = {}
+
+    def arm(o):
+        before.update(o.info())
+        o.auto_up(True)
+        return True
+    a, c, fa, fc = reneg_pair("pi_direct", secs=12.0, c_do=arm, after=0.1)
+    ic, ia = c.info(), a.info()
+    assert before["rate_rx"] < 31200, before                # the phase 4 estimate held it back
+    assert ic["auto_done"] == 1 and ic["renegs"] == 1 and ia["renegs"] == 1, ic
+    assert ic["state"] == "DATA" and ia["state"] == "DATA" and ic["err"] == 0
+    assert ic["rate_rx"] > before["rate_rx"], (before["rate_rx"], ic["rate_rx"])
+    assert ic["rate_rx"] == ia["rate_tx"] and ic["up_bad_frames"] == 0 and ia["up_bad_frames"] == 0
+
+
+def test_auto_up_leaves_a_well_estimated_rate_alone():
+    a, c, fa, fc = reneg_pair("pstn_good", secs=10.0, a_do=lambda o: o.auto_up(True) or True, after=0.1)
+    ia = a.info()
+    assert ia["state"] == "DATA" and ia["renegs"] == 0 and ia["auto_done"] == 0, ia
+
+
+@pytest.mark.parametrize("who", ["answer", "call"])
+def test_cleardown_ends_both_sides(who):
+    do = lambda o: o.cleardown()
+    a, c, fa, fc = reneg_pair(secs=5.0, a_do=do if who == "answer" else None, c_do=do if who == "call" else None)
+    for i in (a.info(), c.info()):
+        assert i["state"] == "FAILED" and i["err"] == 7 and i["clear"] == 1, i
+
+
+@pytest.mark.parametrize("gain", [1.03, 0.97])
+def test_data_start_fits_a_peer_with_another_power_model(gain):
+    """live Lenovo 2026-11-30: its 33 600 data (3429 baud, q = 5) came 3 % larger than our power model;
+    with +-1 grid unit of margin at the outer rings every decision was wrong and the equaliser followed.
+    The receiver now fits scale / rotation to the lattice on the first symbols before deciding."""
+    cfg = ChannelConfig.ideal()
+    cfg.delay = 80
+    a = N.V34P(N.V34P_ANSWER, 5, 1959.0, 5, 1959.0, rtd=180)
+    c = N.V34P(N.V34P_CALL, 5, 1959.0, 5, 1959.0, rtd=180)
+    N.lib.sv_v34p_test_dgain(c.core, gain)
+    run_duplex(a, c, cfg, 5 * FS)
+    i = a.info()
+    assert i["state"] == "DATA" and i["rate_rx"] == 33600, i
+    assert abs(i["acq_scale"] - 1.0 / gain) < 0.006, i
+    assert i["snr_now"] > 38 and i["up_bad_frames"] == 0, i
+    b = a.bits(20000)
+    assert len(b) == 20000 and b.mean() == 1.0
