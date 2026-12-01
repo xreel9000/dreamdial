@@ -101,7 +101,7 @@ static unsigned g_level_min = ~0u, g_level_max;
 typedef struct {
     long info[11], p3[9]; double p3d[1];
     long p4[19]; int cp_ok, cp[21]; uint8_t masks[12 * 128];
-    double up[17]; long v42[32], txq[2], n;
+    double up[18]; long v42[32], txq[2], n;
     long v34[48];                            /* stage 5: sv_v34p_info */
 } snap_t;
 static snap_t g_snap; static unsigned g_snap_seq; static long g_n, g_snap_n;

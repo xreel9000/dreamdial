@@ -216,6 +216,22 @@ def test_trellis_corrects_errors_hard_decisions_would_make():
     assert np.mean(out != data[:len(out)]) < 1e-4    # the 16-state code removes them
 
 
+def test_viterbi_decides_early_where_survivors_merge():
+    """Latency: decisions leave where all 16 survivors meet (~4 4D symbols = 2.5 ms at 3200 baud on a
+    clean line), not after the full V34RX_TB traceback (24 = 15 ms), and still decode cleanly."""
+    import ctypes
+    N.lib.sv_v34rx_delay.restype = ctypes.c_double
+    N.lib.sv_v34rx_delay.argtypes = [ctypes.c_void_p]
+    rx, p, data, pts = encode(31200, 4, 300, seed=4)
+    rng = np.random.default_rng(2)
+    sigma = np.sqrt(p["e_avg"] / 10 ** (36 / 10) / 2)
+    rx.run((pts + sigma * (rng.standard_normal(len(pts)) + 1j * rng.standard_normal(len(pts)))) / p["g"])
+    out = rx.bits()
+    assert np.array_equal(out, data[:len(out)])
+    assert len(out) >= len(data) - 31200 * 0.005      # held back: merge + one mapping frame (was 17.5 ms)
+    assert 3.9 < N.lib.sv_v34rx_delay(rx.h) < 4.6
+
+
 def test_bit_inversions_are_required():
     """With V0 removed from the encoder the Viterbi path metric is worse at every inversion, so a
     noiseless stream with wrong inversions decodes with errors: the inversion pattern is exercised."""

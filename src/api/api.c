@@ -959,15 +959,16 @@ long sv_p3rx_ylog(void *h, double *reim, long max, long *out)
     return n;
 }
 
+double sv_v34rx_delay(void *h);
 /* ---- upstream V.34 data receiver (p4d) ----
  * out: [on, rate, snr dB, 2D symbols, bits, chars, framing (deleted stop bits), bad frames, b, K, M, L,
- *       starts, gain, timing shifts, receive SNR at MP, drn that SNR supports] (17) */
+ *       starts, gain, timing shifts, receive SNR at MP, drn that SNR supports, mean Viterbi decision delay ms] (18) */
 void sv_p4d_up_info(void *h, double *out)
 {
     p4d *d = h; v34rx *v = &d->up;
-    double o[17] = { d->up_on, d->up_rate, d->up_on ? v34rx_snr(v) : 0, v->n, v->nout, v->nch, v->ch_framing,
+    double o[18] = { d->up_on, d->up_rate, d->up_on ? v34rx_snr(v) : 0, v->n, v->nout, v->nch, v->ch_framing,
                      v->nerr_frames, v->b, v->K, v->M, v->L, d->up_starts, v->g, d->rx->t_shifts,
-                     d->up_snr_db, d->up_snr_cap };
+                     d->up_snr_db, d->up_snr_cap, d->up_on ? 2000.0 * sv_v34rx_delay(v) / v->S : 0 };
     memcpy(out, o, sizeof o);
 }
 int sv_p4d_read(void *h, uint8_t *buf, int max) { return p4d_read(h, buf, max); }
@@ -1007,6 +1008,10 @@ void sv_v34rx_run(void *h, const double *reim, int n, double *ref)
         if (ref) { ref[2 * i] = creal(r); ref[2 * i + 1] = cimag(r); }
     }
 }
+/* mean Viterbi decision delay in 4D symbols (early decisions where the survivors merge) */
+double sv_v34rx_delay(void *h) { v34rx *v = h; return v->dly_n ? (double)v->dly_sum / v->dly_n : 0; }
+double sv_p4d_up_delay(void *h) { return sv_v34rx_delay(&((p4d *)h)->up); }
+double sv_v34p_up_delay(void *h) { return sv_v34rx_delay(&((v34p *)h)->up); }
 long sv_v34rx_bits(void *h, uint8_t *out, long max) { v34rx *v = h; long n = v->nout < max ? v->nout : max; for (long i = 0; i < n; i++) out[i] = v->out[i & (V34RX_OUT - 1)]; return n; }
 /* params: [R, J, P, N, b, r, K, M, q, L, swp, g x1000, e_avg x1000] */
 void sv_v34rx_params(void *h, long *o)

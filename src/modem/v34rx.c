@@ -382,10 +382,36 @@ static void viterbi(v34rx *v, cplx z0, cplx z1)
     double mn = npm[best];
     for (int s = 0; s < 16; s++) v->pm[s] = npm[s] - mn;
     v->m++;
-    if (m >= V34RX_TB) {
+    /* Early decisions (latency): walk all 16 survivors back together; where they meet in one state
+     * at 4D symbol t, every later traceback passes through it too, so symbols dec_m..t are final and
+     * leave now, not V34RX_TB symbols later (~15 ms at 3200 baud). On a clean line they meet a few
+     * symbols back. If they have not met within V34RX_TB, the oldest symbol is forced from the best
+     * state as before. Same decisions as a traceback of unlimited depth wherever they merge. */
+    unsigned cur = 0xFFFF;
+    for (long t = m; t >= v->dec_m; t--) {
+        if (!(cur & (cur - 1))) {                    /* one state left at the end of symbol t */
+            int st = __builtin_ctz(cur);
+            const int16_t *path[V34RX_TB + 1];
+            int k = 0;
+            for (long u = t; u >= v->dec_m; u--) {
+                int sl = (int)(u % (V34RX_TB + 1));
+                path[k++] = v->pt[sl][st];
+                st = v->prev[sl][st];
+            }
+            v->dly_sum += (m - t) * k; v->dly_n += k;
+            while (k > 0) demap_4d(v, path[--k]);
+            return;
+        }
+        unsigned nx = 0;
+        int sl = (int)(t % (V34RX_TB + 1));
+        for (unsigned c = cur; c; c &= c - 1) nx |= 1u << v->prev[sl][__builtin_ctz(c)];
+        cur = nx;
+    }
+    if (m - v->dec_m >= V34RX_TB) {
         int st = best;
-        for (long t = m; t > m - V34RX_TB; t--) st = v->prev[t % (V34RX_TB + 1)][st];
-        demap_4d(v, v->pt[(m - V34RX_TB) % (V34RX_TB + 1)][st]);
+        for (long t = m; t > v->dec_m; t--) st = v->prev[t % (V34RX_TB + 1)][st];
+        v->dly_sum += m - v->dec_m; v->dly_n++;
+        demap_4d(v, v->pt[v->dec_m % (V34RX_TB + 1)][st]);
     }
 }
 

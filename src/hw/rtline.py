@@ -51,7 +51,7 @@ class _Snap:
     def __init__(self):
         self.info = (C.c_long * 11)(); self.p3 = (C.c_long * 9)(); self.p3d = (C.c_double * 1)()
         self.p4 = (C.c_long * 19)(); self.cp = (C.c_int * 21)(); self.masks = (C.c_uint8 * (12 * 128))()
-        self.up = (C.c_double * 17)(); self.v42 = (C.c_long * 32)(); self.txq = (C.c_long * 2)(); self.n = C.c_long()
+        self.up = (C.c_double * 18)(); self.v42 = (C.c_long * 32)(); self.txq = (C.c_long * 2)(); self.n = C.c_long()
         self.cp_ok = rtlib().rt_snap(self.info, self.p3, self.p3d, self.p4, self.cp, self.masks, self.up,
                                      self.v42, self.txq, C.byref(self.n))
 
@@ -80,7 +80,7 @@ class _P4View:
             raise ValueError("the live snapshot only holds the latest CP")
         return _cp_out(self.s.cp, self.s.masks) if self.s.cp_ok > 0 else None
     def up_info(self):
-        return dict(zip(UP_KEYS, [float(v) if k in ("snr", "gain", "mp_snr") else int(v) for k, v in zip(UP_KEYS, self.s.up)]))
+        return dict(zip(UP_KEYS, [float(v) if k in ("snr", "gain", "mp_snr", "delay_ms") else int(v) for k, v in zip(UP_KEYS, self.s.up)]))
 
 
 class SnapSession:

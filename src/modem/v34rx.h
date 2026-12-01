@@ -54,6 +54,7 @@ typedef struct {
     uint8_t prev[V34RX_TB + 1][16];
     int16_t pt[V34RX_TB + 1][16][4];   /* x0, y0, x1, y1 of the survivor branch */
     long    dec_m;               /* 4D symbols handed to the demapper */
+    long    dly_sum, dly_n;      /* decision delay (4D symbols) summed over decisions, for the log */
     /* demapper */
     int     zprev;
     int     fp[8][2];            /* points of the current mapping frame */

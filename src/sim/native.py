@@ -1217,7 +1217,7 @@ class P4D:
         """Upstream V.34 data receiver: rate, decision SNR, counters, mapping parameters."""
         d = np.zeros(len(UP_KEYS))
         lib.sv_p4d_up_info(self.h, _ptr(d))
-        return dict(zip(UP_KEYS, [float(v) if k in ("snr", "gain", "mp_snr") else int(v) for k, v in zip(UP_KEYS, d)]))
+        return dict(zip(UP_KEYS, [float(v) if k in ("snr", "gain", "mp_snr", "delay_ms") else int(v) for k, v in zip(UP_KEYS, d)]))
 
     def read(self, max_bytes=65536):
         """Async (V.14) characters decoded from the upstream data since the last read."""
@@ -1244,7 +1244,7 @@ class P4D:
 
 
 UP_KEYS = ["on", "rate", "snr", "symbols", "bits", "chars", "framing", "bad_frames", "b", "K", "M", "L",
-           "starts", "gain", "t_shifts", "mp_snr", "snr_cap"]
+           "starts", "gain", "t_shifts", "mp_snr", "snr_cap", "delay_ms"]
 
 
 class V34Rx:

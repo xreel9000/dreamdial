@@ -189,7 +189,9 @@ class PtyBridge:
             else:
                 u = eng.link.sess.p4().up_info()
             log(f"upstream {u['rate']} bit/s: SNR {u['snr']:.1f} dB, shell errors {u['bad_frames']}, {u['chars']} chars "
-                f"(no stop bit {u['framing']}), PPP frames ok {self.up.good} / bad {self.up.bad}; "
+                f"(no stop bit {u['framing']}), "
+                + (f"Viterbi delay {u['delay_ms']:.1f} ms, " if u.get('delay_ms') else "")
+                + f"PPP frames ok {self.up.good} / bad {self.up.bad}; "
                 f"downstream {eng.link.down_bytes} B")
             v = eng.link.sess.v42_info()
             if v:
