@@ -571,7 +571,7 @@ void v34p_enable_v42(v34p *p, int comp)
 
 void v34p_run(v34p *p, const double *rx, double *tx, int n)
 {
-    if (p->ec && p->tstate == V34T_DATA) v42_set_time(&p->lapm, p->n / 8000.0);
+    if (p->ec && p->tstate == V34T_DATA) v42_set_time(&p->lapm, (p->n + p->v42_n0) / 8000.0);
     for (int i = 0; i < n; i++, p->n++) {
         if (p->rx_on) p3rx_push(&p->rx, rx[i]);
         int st = p->tstate;
@@ -668,7 +668,7 @@ int v34p_reneg(v34p *p)
 
 int v34p_cleardown(v34p *p)
 {
-    if (!v34p_reneg(p)) return 0;
-    p->clear_req = p->clear = 1;
-    return 1;
+    if (!v34p_data(p) || p->reneg) return 0;
+    p->clear_req = p->clear = 1;                   /* before the renegotiation flags: another thread runs us */
+    return v34p_reneg(p);
 }

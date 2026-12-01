@@ -148,6 +148,8 @@ def _load():
     lib.sv_sess_set_rtrn2d.argtypes = [C.c_void_p, C.c_int]
     lib.sv_sess_reneg.argtypes = [C.c_void_p]
     lib.sv_sess_reneg.restype = C.c_int
+    lib.sv_sess_cleardown.argtypes = [C.c_void_p]
+    lib.sv_sess_cleardown.restype = C.c_int
     lib.sv_sess_set_max_retrains.argtypes = [C.c_void_p, C.c_int]
     lib.sv_sess_retrain.argtypes = [C.c_void_p]
     lib.sv_sess_retrain.restype = C.c_int
@@ -843,6 +845,10 @@ class Session:
     def reneg(self):
         """start a rate renegotiation from our side (data mode only); True if requested"""
         return bool(lib.sv_sess_reneg(self.h))
+
+    def cleardown(self):
+        """V.34 data mode: clear the call down from our side (V.34 11.7); True if started"""
+        return bool(lib.sv_sess_cleardown(self.h))
 
     def set_max_retrains(self, n):
         """retrains in a row without reaching data mode before giving up (0 = never retrain; default 4)"""

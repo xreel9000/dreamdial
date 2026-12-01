@@ -58,7 +58,7 @@ int v34mp_parse(const uint8_t *bits, int avail, v34mp_t *m);     /* length if va
 #define V34P_SBAR_TMO  24000
 #define V34P_SNR_OFFSET 8.5     /* dB: receive SNR -> rate (see mp_build) */
 /* 11.6.2: no E within 2500 ms + 2 (initiating) / 3 (responding) round trips after our S -> S-bar: retrain.
- * We have no retrain, so the call fails (err 8). Counted from the start of the renegotiation. */
+ * v34p fails with err 8 and the session retrains (11.5). Counted from the start of the renegotiation. */
 #define V34P_RENEG_TMO 24000
 /* auto up-shift: data mode this long before measuring (live Lenovo 2026-11-30: data-mode SNR climbed
  * 34 -> 44 dB over the first ~4 s as the decision-directed equaliser converged) */
@@ -170,6 +170,7 @@ typedef struct {
     int     ec;                 /* V.42 between the bit streams and read / write */
     v42     lapm;
     long    up_fed, up_read;
+    long    v42_n0;             /* samples to add to n for V.42's clock (a link carried over a retrain) */
     cplx    acq[V34P_ACQ];      /* first data symbols, held for the scale / rotation fit */
     int     acq_n, acq_on;
     double  acq_scale, acq_rot, acq_mse;   /* last fit: scale applied to g, rotation (deg), lattice MSE */

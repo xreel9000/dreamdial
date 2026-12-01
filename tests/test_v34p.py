@@ -192,6 +192,79 @@ def test_session_v34_client_reaches_data_and_carries_v42():
     assert a.got == up and b.got == down
 
 
+# ------------------------------------------------------------------ retrain (11.5) inside the Session
+class _Talker:
+    """a Session that writes msg once in V.34 data mode, collects what it reads, and calls do(session)
+    once, `after` seconds into its first data mode"""
+    def __init__(s, o, msg, do=None, after=1.0):
+        s.o, s.msg, s.sent, s.got, s.do, s.after = o, msg, 0, b"", do, after
+        s.n, s.data_n, s.done = 0, None, None
+
+    def process(s, rx):
+        data = s.o.info()["stage"] == 5 and s.o.v34().info()["state"] == "DATA"
+        if data and s.data_n is None:
+            s.data_n = s.n
+        if s.do and s.done is None and s.data_n is not None and s.n - s.data_n >= s.after * FS:
+            s.done = s.do(s.o)
+        if data and s.sent < len(s.msg):
+            rest = s.msg[s.sent:]
+            s.sent += N.lib.sv_sess_write(s.o.h, (N.C.c_uint8 * len(rest)).from_buffer_copy(rest), len(rest))
+        y = s.o.process(rx)
+        s.got += s.o.read()
+        s.n += len(rx)
+        return y
+
+
+@pytest.mark.parametrize("who", ["server", "client"])
+def test_session_v34_retrain_back_to_data_keeps_v42(who):
+    """V.34 11.5: either side retrains in data mode (answer: silence + Tone A, call: silence + Tone B), the
+    other responds; phase 2 again, phases 3 / 4, data - and the V.42 link carries on across it"""
+    srv, cli = Session(True, V90_SERVER), Session(False, V34_CLIENT)
+    N.lib.sv_sess_set_v42(srv.h, 1)
+    N.lib.sv_sess_set_v42(cli.h, 1)
+    down, up = bytes(range(256)) * 24, b"the 33.6k client keeps talking " * 200
+    do = lambda o: o.retrain()
+    a = _Talker(srv, down, do if who == "server" else None)
+    b = _Talker(cli, up, do if who == "client" else None)
+    cfg = ChannelConfig.pstn_good()
+    cfg.delay = 80
+    run_duplex(a, b, cfg, 30 * FS)
+    assert (a if who == "server" else b).done is True
+    s, c = srv.info(), cli.info()
+    assert s["retrains"] == 1 and c["retrains"] == 1, (s, c)
+    init, resp = (s, c) if who == "server" else (c, s)
+    assert init["retrain_cause"] == 2 and resp["retrain_cause"] == 1, (init, resp)   # ours / the peer's tone
+    assert s["stage"] == 5 and c["stage"] == 5
+    vs, vc = srv.v34().info(), cli.v34().info()
+    assert vs["state"] == "DATA" and vc["state"] == "DATA", (vs, vc)
+    assert a.got == up and b.got == down
+
+
+def test_session_v34_reneg_timeout_retrains():
+    """11.6.2: no E after our renegotiation -> retrain, not a dropped call (the peer here never answers
+    the renegotiation: its receiver is held off for a moment)"""
+    srv, cli = Session(True, V90_SERVER), Session(False, V34_CLIENT)
+
+    class Deaf(_Talker):
+        """the client ignores the line for 1.5 s once the server's renegotiation starts"""
+        def process(s, rx):
+            if srv.info()["stage"] == 5 and srv.v34().info()["reneg"] == 1 and not hasattr(s, "deaf_at"):
+                s.deaf_at = s.n
+            if hasattr(s, "deaf_at") and s.n - s.deaf_at < 1.5 * FS:
+                rx = np.zeros(len(rx))
+            return super().process(rx)
+
+    a = _Talker(srv, b"", lambda o: o.reneg())
+    b = Deaf(cli, b"")
+    cfg = ChannelConfig.pstn_good()
+    cfg.delay = 80
+    run_duplex(a, b, cfg, 30 * FS)
+    s = srv.info()
+    assert s["retrains"] >= 1 and s["retrain_cause"] == 2 and s["retrain_err"] == -108, s
+    assert s["stage"] == 5 and srv.v34().info()["state"] == "DATA"
+    assert cli.info()["stage"] == 5 and cli.v34().info()["state"] == "DATA"
+
+
 # ------------------------------------------------------------------ 16-point phase 4 (the peer's J asks for it)
 QUARTER = {}
 for _x in (-3, 1):

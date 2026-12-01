@@ -319,24 +319,35 @@ typedef struct {
     v42 *lapm_kept;                     /* the V.42 link of the last data mode, carried over the retrain */
     long p4_first;                      /* absolute sample of the first phase 4 (V.42 clock base) */
     v34p v34;                           /* stage 5 */
-    long v34_start;
+    long v34_start, v34_first;          /* this / the first stage 5 start (V.42 clock base) */
 } sv_sess;
 
 #define SESS_MAX_RETRAINS 4
 #define SESS_TONEA_AMP 200.0
 
+/* V.90: as the digital modem (phase 2 call role). V.34: either role (11.5: the call modem with Tone B,
+ * the answer modem with Tone A). */
 static int can_retrain(const sv_sess *s)
 {
     return s->max_retrains > 0 && s->rt_run < s->max_retrains &&
-           s->p2.role == P2_CALL && s->p2.v90 && s->p2.peer_frames > 0;
+           (s->p2.v90 ? s->p2.role == P2_CALL : 1) && s->p2.peer_frames > 0;
 }
 
-/* cause 1: the client's Tone A (9.5.1.2); 2: ours (9.5.1.1) after a failure err (or a request, err 0) */
+/* the peer's retrain tone in phases 3 / 4 and data mode: Tone A from a V.90 analogue modem or a V.34
+ * answer modem, Tone B from a V.34 call modem */
+static void retrain_det_init(sv_sess *s)
+{
+    tone_det_init(&s->ta, SESS_TONEA_AMP, s->p2.role == P2_ANSWER ? 1200.0 : 2400.0);
+}
+
+/* cause 1: the peer's Tone A / B (V.90 9.5.1.2, V.34 11.5.x.2); 2: ours (9.5.1.1, 11.5.x.1) after a
+ * failure err (or a request, err 0) */
 static void start_retrain(sv_sess *s, int cause, int err)
 {
-    if (s->stage == 4 && s->p4.ec) {    /* keep the error-corrected link: PPP rides through the retrain */
+    const v42 *keep = s->stage == 4 && s->p4.ec ? &s->p4.lapm : s->stage == 5 && s->v34.ec ? &s->v34.lapm : NULL;
+    if (keep) {                         /* keep the error-corrected link: PPP rides through the retrain */
         if (!s->lapm_kept) s->lapm_kept = malloc(sizeof *s->lapm_kept);
-        if (s->lapm_kept) *s->lapm_kept = s->p4.lapm;
+        if (s->lapm_kept) *s->lapm_kept = *keep;
     }
     phase2_retrain(&s->p2);
     ec_init(&s->ec);                    /* the echo path may have changed (plug, extension phone); Jd retrains it */
@@ -413,6 +424,7 @@ void *sv_sess_new(int server, const int *menu, const int *info0p, const int *d0p
     else v8_call_init(&s->c, &m, te, 4000.0);
     s->p2_start = -1;
     s->p4_first = -1;
+    s->v34_first = -1;
     s->max_retrains = SESS_MAX_RETRAINS;
     tonea_init(&s->ta, SESS_TONEA_AMP);
     s->up_max = 14;                     /* manual ceiling only; the probe measurement caps it per call */
@@ -441,7 +453,15 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
             if (s->retrain_request) s->retrain_request = 0;      /* already training */
             phase2_run(&s->p2, rx + i, tx + i, 1);
             if (s->p2.status == P2_DONE && start_phase3(s)) { s->stage = 3; s->p3_start = s->n + 1; tonea_init(&s->ta, SESS_TONEA_AMP); }
-            else if (s->p2.status == P2_DONE && start_v34(s)) { s->stage = 5; s->v34_start = s->n + 1; ec_init(&s->ec); }
+            else if (s->p2.status == P2_DONE && start_v34(s)) {
+                s->stage = 5; s->v34_start = s->n + 1; ec_init(&s->ec);
+                if (s->v34_first < 0) s->v34_first = s->v34_start;
+                if (s->lapm_kept && s->v34.ec) {   /* after a retrain: the same V.42 link, its clock running on */
+                    s->v34.lapm = *s->lapm_kept;
+                    s->v34.v42_n0 = s->v34_start - s->v34_first;
+                }
+                retrain_det_init(s);
+            }
             else if (s->p2.status == P2_FAILED && can_retrain(s)) start_retrain(s, 2, -2);
         } else if (s->stage == 3) {
             double rc = s->use_ec ? ec_process(&s->ec, rx[i], ec_train_now(&s->p3)) : rx[i];
@@ -482,6 +502,12 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
             double rc = s->use_ec ? ec_process(&s->ec, rx[i], s->v34.ec_train) : rx[i];
             s->v34.rx.rawzero = rx[i] == 0.0;
             v34p_run(&s->v34, &rc, tx + i, 1);
+            tonea_push(&s->ta, rc);
+            if (v34p_data(&s->v34) && !s->v34.reneg) s->rt_run = 0;
+            /* 11.5 / 11.6.2: the peer's retrain tone, our request, or a failure other than a cleardown */
+            if (s->retrain_request) { s->retrain_request = 0; if (can_retrain(s)) start_retrain(s, 2, 0); }
+            else if (s->ta.present && can_retrain(s)) start_retrain(s, 1, 0);
+            else if (v34p_failed(&s->v34) && s->v34.err != 7 && can_retrain(s)) start_retrain(s, 2, -100 - s->v34.err);
         } else {
             tx[i] = 0.0;
         }
@@ -510,7 +536,7 @@ void sv_sess_info(void *h, long *out)
 /* retrains in a row without reaching data mode before giving up (0 = never retrain; default 4) */
 void sv_sess_set_max_retrains(void *h, int n) { ((sv_sess *)h)->max_retrains = n < 0 ? 0 : n; }
 /* initiate a retrain from our side (safe while another thread runs the session); 0 = not possible now */
-int sv_sess_retrain(void *h) { sv_sess *s = h; if ((s->stage != 3 && s->stage != 4) || !can_retrain(s)) return 0; s->retrain_request = 1; return 1; }
+int sv_sess_retrain(void *h) { sv_sess *s = h; if (s->stage < 3 || s->stage > 5 || !can_retrain(s)) return 0; s->retrain_request = 1; return 1; }
 void sv_sess_free(void *h) { sv_sess *s = h; if (s) free(s->lapm_kept); free(s); }
 
 void *sv_sess_p2(void *h) { return &((sv_sess *)h)->p2; }
@@ -834,6 +860,13 @@ int sv_sess_reneg(void *h)
     if (s->stage != 4 || s->p4.state != P4D_DATA) return 0;
     s->p4.reneg_request = 1;
     return 1;
+}
+/* V.34 data mode (stage 5): clear the call down from our side (11.7; safe while another thread runs the
+ * session); 1 if started. The V.90 server cannot initiate one yet. */
+int sv_sess_cleardown(void *h)
+{
+    sv_sess *s = h;
+    return s->stage == 5 ? v34p_cleardown(&s->v34) : 0;
 }
 /* replays: V.42 takes the client's I frames without checking acknowledgements (see v42.monitor) */
 void sv_sess_set_v42_monitor(void *h, int on) { ((sv_sess *)h)->v42_monitor = on; }

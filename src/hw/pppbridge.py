@@ -572,6 +572,8 @@ def main():
     ap.add_argument("--slip-test", default="", metavar="SECS:N[:UNDO_MS]",
                     help="test: SECS into data mode insert N zero samples into the downstream (like the Apple "
                          "modem's 9-sample zero packets), optionally removing them again UNDO_MS later")
+    ap.add_argument("--our-retrain-test", type=float, default=0.0, metavar="SECS",
+                    help="test: start a retrain from our side SECS into data mode (back to phase 2)")
     ap.add_argument("--reneg-test", type=float, default=0.0, metavar="SECS",
                     help="test: start a rate renegotiation from our side SECS into data mode")
     ap.add_argument("--caller", choices=("dreamcast", "lenovo"), default="dreamcast",
@@ -622,7 +624,7 @@ def main():
 
     if not a.v42:
         a.v42bis = False                               # --no-v42 also turns compression off
-    cfg = LineConfig(trn1d=a.trn1d, trn2d=a.trn2d, rtrn2d=a.reneg_trn2d, reneg_test=a.reneg_test, slip_test=a.slip_test,
+    cfg = LineConfig(trn1d=a.trn1d, trn2d=a.trn2d, rtrn2d=a.reneg_trn2d, reneg_test=a.reneg_test, retrain_test=a.our_retrain_test, slip_test=a.slip_test,
                      glitch_test=a.glitch_test, glitch_comp=a.glitch_comp, auto_reneg=a.auto_reneg, v34_auto_up=a.v34_auto_up, win_back=a.win_back, v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
                      dial_tone=not a.no_dial_tone, am_args=a.am_arg, out=a.out, rt=a.rt)
     peer = shlex.split(a.peer_cmd) if a.peer_cmd else pppd_argv(a)

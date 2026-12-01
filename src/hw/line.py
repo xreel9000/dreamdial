@@ -108,6 +108,7 @@ class LineConfig:
     trn2d: int = 0               # experiment: TRN2d symbols at start-up (0 = 4080, max 15996)
     rtrn2d: int = 0              # TRN2d symbols in a rate renegotiation (0 = 2040, max 15996 = 2 s)
     reneg_test: float = 0.0      # test: start a rate renegotiation from our side this many s into data mode
+    retrain_test: float = 0.0    # test: start a retrain from our side this many s into data mode (V.90 / V.34)
     glitch_test: str = ""        # test "SECS[:nofix]": SECS into data mode fake the modem's 9 x 9-zero-sample glitch
     v34_auto_up: bool = True     # V.34 client: renegotiate once data mode shows the real SNR (v34p auto_up)
     auto_reneg: bool = True      # data mode: upstream SNR > 6 dB under its usual level for 3 s -> we renegotiate
@@ -436,9 +437,11 @@ class SoftV90Link:
         rt = i.get("retrains", 0)
         if rt != getattr(self, "_retrains", 0):
             self._retrains = rt
-            why = ("the client asked (Tone A)" if i["retrain_cause"] == 1 else
-                   "requested from our side" if i["retrain_err"] == 0 else
-                   f"ours, after {self.RETRAIN_ERR.get(i['retrain_err'], 'error %d' % i['retrain_err'])}")
+            e = i["retrain_err"]
+            err = (f"V.34 {self.V34_ERR.get(-100 - e, 'error %d' % (-100 - e))}" if e <= -100 else
+                   self.RETRAIN_ERR.get(e, f"error {e}"))
+            why = (f"the client asked (Tone {'B' if st == 1 and getattr(self, '_was_v34', False) else 'A'})"
+                   if i["retrain_cause"] == 1 else "requested from our side" if e == 0 else f"ours, after {err}")
             log(f"SoftV90: RETRAIN #{rt} ({why}): back to phase 2 on the same call"
                 + (", V.42 link kept" if self.data else ""))
         if st == 1 and rt and i["recoveries"] != getattr(self, "_p2_rec", i["recoveries"]):
@@ -451,6 +454,7 @@ class SoftV90Link:
         elif st == 3 and self.sess.p3().info()["state"] == 9:
             self._end("phase 3 failed")
         if st == 5:
+            self._was_v34 = True
             self._check_v34()
         if st == 3:                                      # phase 3 step by step (where its ~8.6 s go)
             q = self.sess.p3().info()
@@ -517,7 +521,9 @@ class SoftV90Link:
             log("SoftV90: V.34: " + ", ".join(what))
         rn = (v["renegs"], v["reneg"])
         last_rn, self._v34_rn = getattr(self, "_v34_rn", (0, 0)), rn
-        if rn[1] and not last_rn[1]:
+        if rn[1] and not last_rn[1] and v["clear"] and rn[1] == 1:
+            log("SoftV90: V.34 CLEARDOWN started by us (renegotiation with zero rates, 11.7)")
+        elif rn[1] and not last_rn[1]:
             log(f"SoftV90: V.34 RATE RENEGOTIATION #{rn[0] + 1} started by "
                 + ("us" + (" (auto: data-mode SNR allows another upstream rate)" if v["auto_done"] else "") if rn[1] == 1 else "the client")
                 + f", upstream {v['rate_rx']} bit/s, downstream {v['rate_tx']} bit/s before")
@@ -527,7 +533,12 @@ class SoftV90Link:
                 f"{v['mp_c2a'] * 2400} up; client MP max {v['peer_c2a'] * 2400} up / {v['peer_a2c'] * 2400} down)")
         if v["state"] == "FAILED":
             self._end("V.34 " + self.V34_ERR.get(v["err"], f"error {v['err']}"))
+        elif v["state"] == "DATA" and v["up_on"] and self.data and getattr(self, "_data_rt", 0) != getattr(self, "_retrains", 0):
+            self._data_rt = self._retrains
+            log(f"SoftV90: back in V.34 DATA MODE after retrain #{self._retrains}: downstream {v['rate_tx']} bit/s, "
+                f"upstream {v['rate_rx']} bit/s")
         elif v["state"] == "DATA" and v["up_on"] and not self.data:
+            self._data_rt = getattr(self, "_retrains", 0)
             self.data = True
             log(f"SoftV90: DATA MODE, downstream {v['rate_tx']} bit/s, upstream {v['rate_rx']} bit/s (V.34, "
                 f"receive SNR at MP {v['snr_mp']:.1f} dB, our MP offered up to {v['mp_c2a'] * 2400} up / "
@@ -883,6 +894,8 @@ class LineEngine:
         self.link, self.n, self.answer_n = None, 0, None
         self.record, self.rx_all, self.tx_all = record, [], []
         self._stop = None
+        self._end_why = None              # we are ending the call (V.34: clearing down first, see _ending)
+        self._end_n, self._clearing, self._clear_started = 0, False, False
         self.rt = None                    # the line's RtModem once the C DSP thread runs the session
         self.rt_down = b""                # live (rt): downstream bytes the DSP thread took from the pty this block
         self.on_audio = None              # on_audio(engine, rx, tx) every block (e.g. the handshake speaker)
@@ -895,6 +908,30 @@ class LineEngine:
         if self._stop is None:
             self._stop = why
 
+    CLEAR_TMO = 4 * FS                    # V.34 cleardown from our side: S, S-bar, MP, MP' (~0.5 s + round trips)
+
+    def _ending(self, why):
+        """We end the call (stop(), call limit). In V.34 data mode clear it down first (V.34 11.7: a
+        renegotiation whose MP asks for zero rates) so the client hangs up cleanly - without it the
+        Lenovo saw our carrier vanish and logged RETRAIN FAILURE at every hang-up. Returns the reason to
+        end with now, or None while the cleardown runs (the link then ends with err 7)."""
+        if self._end_why is None:
+            self._end_why, self._end_n = why, self.n
+            lk = self.link
+            if not (lk and lk.data and not lk.ended and lk.sess.info()["stage"] == 5):
+                return why
+            self._clearing = True
+        if not self._clearing:
+            return self._end_why
+        if not self._clear_started:          # not while a renegotiation runs: ask again every block
+            self._clear_started = self.link._sess.cleardown()
+            if self._clear_started:
+                log(f"ending the call ({self._end_why}): V.34 cleardown to the client")
+        if self.n - self._end_n > self.CLEAR_TMO:
+            log("V.34 cleardown not acknowledged in time: hanging up anyway")
+            return self._end_why
+        return None
+
     def run(self):
         try:
             return self._run()
@@ -905,7 +942,7 @@ class LineEngine:
 
     def _run(self):
         ans, data_seen, end_at = self.line.answer, False, None
-        data_n, reneg_asked = 0, False
+        data_n, reneg_asked, retrain_asked = 0, False, False
         slip = [float(x) for x in self.cfg.slip_test.split(":")] if self.cfg.slip_test else None
         slip_done, slip_undo_at = False, None
         ar_base, ar_low, ar_last, ar_next, ar_renegs = None, 0, -10**9, 0, 0
@@ -958,7 +995,8 @@ class LineEngine:
             if self.link is None and ans.state == "wait" and self.n > self.cfg.wait * FS:
                 return "Dreamcast never picked up"
             if self.answer_n is not None and self.n - self.answer_n > self.secs * FS:
-                return f"{self.secs:.0f} s call limit reached"
+                r = self._ending(f"{self.secs:.0f} s call limit reached")
+                if r: return r
             if self.link:
                 if self.link.data and not data_seen:
                     data_seen = True
@@ -1040,15 +1078,23 @@ class LineEngine:
                     reneg_asked = True
                     ok = self.link._sess.reneg()
                     log(f"TEST: asking for a rate renegotiation from our side ({'requested' if ok else 'not in data mode'})")
+                if (self.cfg.retrain_test and data_seen and not retrain_asked
+                        and self.n - data_n > self.cfg.retrain_test * FS):
+                    retrain_asked = True
+                    ok = self.link._sess.retrain()
+                    log(f"TEST: asking for a retrain from our side ({'requested' if ok else 'not possible now'})")
                 up = self.link.read()
                 if up and self.on_upstream: self.on_upstream(self, up)
                 if self.link.ended and end_at is None:
                     end_at = self.n                       # let the last tones out (~0.5 s), then go
                 if end_at is not None and self.n - end_at > FS // 2:
-                    return self.link.end_reason
+                    if self._clearing:
+                        log(f"V.34 cleardown complete after {(self.n - self._end_n) / FS:.2f} s")
+                    return self._end_why or self.link.end_reason
             if self.on_block: self.on_block(self)
             if self._stop:
-                return self._stop
+                r = self._ending(self._stop)
+                if r: return r
 
     def save_ring(self, prefix=None):
         """Write the rolling buffer (the last seconds of the call) like save() writes a full recording."""
