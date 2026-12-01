@@ -411,7 +411,7 @@ class SoftV90Link:
         self._check()
         return out * self.cfg.gain
 
-    RETRAIN_ERR = {-2: "phase 2 failed", -3: "phase 3 failed", 1: "bad CPt", 2: "phase 4 timeout", 3: "bad CP",
+    RETRAIN_ERR = {-2: "phase 2 failed", -3: "phase 3 failed", -4: "V.34 INFOMARKS recovery got no INFO1c", 1: "bad CPt", 2: "phase 4 timeout", 3: "bad CP",
                    5: "renegotiation timeout"}
     STAGE_NAMES = {0: "V.8", 1: "phase 2 (probing / ranging)", 3: "phase 3 (training)", 4: "phase 4 (rates, then data)",
                    5: "V.34 phases 3-4 (33.6k client: training, rates, then data)"}
@@ -444,6 +444,11 @@ class SoftV90Link:
                    if i["retrain_cause"] == 1 else "requested from our side" if e == 0 else f"ours, after {err}")
             log(f"SoftV90: RETRAIN #{rt} ({why}): back to phase 2 on the same call"
                 + (", V.42 link kept" if self.data else ""))
+        mk = i.get("marks", 0)
+        if mk != getattr(self, "_marks", 0):
+            self._marks = mk
+            log(f"SoftV90: V.34 PHASE 3 RECOVERY #{mk} (INFOMARKS, 11.3.2): the client did not answer our phase 3, "
+                f"asking for its INFO1c again")
         if st == 1 and rt and i["recoveries"] != getattr(self, "_p2_rec", i["recoveries"]):
             log(f"SoftV90: retrain phase 2 recovery #{i['recoveries']} (resent INFO0d / restarted Tone B)")
         self._p2_rec = i["recoveries"]

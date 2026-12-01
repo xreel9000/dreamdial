@@ -665,7 +665,7 @@ P2_STATUS = {0: "running", 1: "ranged", 2: "FAILED", 3: "DONE"}
 # sv_sess_info: retrain_cause 1 = the client sent Tone A (we respond, V.90 9.5.1.2), 2 = we initiated one
 # (9.5.1.1) after phase 2/3/4 failed with retrain_err (phase 4 error code, or -2 / -3 for phase 2 / 3)
 SESS_INFO_KEYS = ["stage", "role", "v90", "status", "rtd", "p2_start", "recoveries",
-                  "retrains", "retrain_cause", "retrain_err"]
+                  "retrains", "retrain_cause", "retrain_err", "marks"]
 
 
 def _p2_info(h):
@@ -772,7 +772,7 @@ class Session:
         return out
 
     def info(self):
-        out = (C.c_long * 10)()
+        out = (C.c_long * 11)()
         lib.sv_sess_info(self.h, out)
         d = dict(zip(SESS_INFO_KEYS, list(out)))
         d["ranged"] = d["stage"] in (1, 3, 4, 5) and d["rtd"] >= 0 and d["status"] in (P2_RANGED, P2_DONE)

@@ -299,3 +299,27 @@ def test_dreamcast_recording_gets_tone_b_in_time():
     m = int(17.95 * 8000) - start
     tone_b = (start + m + np.nonzero(np.abs(out[m:]) > 0)[0][0]) / 8000
     assert 18.3 < tone_b < 18.6, tone_b
+
+
+def test_info1a_continues_tone_a_without_a_seam():
+    """INFO1a must start as the continuation of Tone A (same carrier phase, pulse shaper pre-filled). It
+    used to start from an empty shaper at an arbitrary phase: a ~10 ms hole after Tone A (envelope down to
+    ~7 %), a 90 deg step, weak first fill bits."""
+    c, a = Phase2(P2_CALL), Phase2(P2_ANSWER)
+    out = []
+
+    class Cap:
+        def __init__(s, o): s.o = o
+        def info(s): return s.o.info()
+        def process(s, rx):
+            y = s.o.process(rx)
+            out.append(np.array(y, float))
+            return y
+
+    run_duplex(c, Cap(a), cfg_with("pstn_good", 100), 8000 * 6)
+    assert c.info()["status"] == P2_DONE and a.info()["status"] == P2_DONE
+    tx = np.concatenate(out)
+    end = np.nonzero(np.abs(tx) > 1)[0][-1]                 # INFO1a is the answer modem's last signal
+    env = np.sqrt(np.convolve(tx ** 2, np.ones(40) / 40, "same"))
+    seam = env[end - 933 - 400:end - 150]                   # Tone A, the switch, most of INFO1a
+    assert seam.min() > 0.5 * np.median(seam), (seam.min(), np.median(seam))

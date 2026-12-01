@@ -17,7 +17,8 @@ enum { ST_INFO, ST_TONE_C, ST_C_REV, ST_C_WAIT2, ST_C_WAITA,
        ST_C_PROBE, ST_C_TONEB2, ST_C_REV3, ST_C_L1L2, ST_C_INFO1, ST_C_WAIT1A,
        /* after ranging, answer / analogue side (V.90 9.2.2.1.5-9) */
        ST_A_L1L2, ST_A_TONEA2, ST_A_WAITREVB, ST_A_PROBE, ST_A_WAIT1, ST_A_INFO1A,
-       ST_RT_SIL /* retrain: silence before Tone B */ };
+       ST_RT_SIL /* retrain: silence before Tone B */,
+       ST_A_MARKS, ST_C_MARKS /* V.34 INFOMARKS recovery */ };
 
 /* ---- tone presence, 160-sample sliding DFT. 1200 / 1800 / 2400 Hz are the comb slots that
  * L1/L2 leave out, and 160 samples hold whole comb periods, so L1/L2 (ours echoed or the peer's)
@@ -70,6 +71,7 @@ static void repack(phase2 *p)
 static int info_src(void *ctx)
 {
     phase2 *p = ctx;
+    if (p->marks_mode) return 1;               /* INFOMARKSa: binary ones until stopped */
     if (p->info1_mode) {                       /* INFO1: one frame, sent as built */
         if (p->itx_pos >= p->info1_n) return -1;
         return p->info1_bits[p->itx_pos++];
@@ -92,6 +94,8 @@ static void start_info(phase2 *p, int repeat)
     double a = p->role == P2_CALL ? p->amp : p->amp * LVL_M1DB;
     double g = p->role == P2_CALL ? 0.0 : p->amp * LVL_M7DB;
     info_tx_init(&p->itx, fc, a, g, info_src, p);
+    if (p->tone.on)                            /* INFO after our tone (INFO1a after Tone A): no seam */
+        info_tx_follow_tone(&p->itx, p->tone.car.phase, p->tone.sign, p->tone.guard.phase);
     p->itx_active = 1;
     p->itx_pos = 0;
     p->burst_frames = 0;
@@ -256,6 +260,23 @@ void phase2_retrain(phase2 *p)
     p->rt_mode = 1;
 }
 
+void phase2_infomarks(phase2 *p)
+{
+    p->status = P2_RANGED;
+    p->itx_active = 0;
+    p->info1_mode = p->marks_mode = 0;
+    p->ptx_on = 0;
+    tone_tx_set(&p->tone, 0);
+    p->rev_tx_at = p->stop_at = -1;
+    p->marks++;
+    p->marks_toneb = 0;
+    p->state = p->role == P2_ANSWER ? ST_A_MARKS : ST_C_MARKS;
+    p->t_state = p->n;
+    sd_init(&p->m1, 2100.0);
+    sd_init(&p->m2, 2700.0);
+    p->marks_from = p->n;              /* the overall 15 s guard counts from here now */
+}
+
 void phase2_run(phase2 *p, const double *rx, double *tx, int n)
 {
     int peer_len_ok0 = INFO0_BITS;
@@ -265,6 +286,7 @@ void phase2_run(phase2 *p, const double *rx, double *tx, int n)
         info_rx_push(&p->irx, rx[i]);
         tone_rx_push(&p->trx, rx[i]);
         sd_push(&p->sd, rx[i]);
+        if (p->state == ST_C_MARKS) { sd_push(&p->m1, rx[i]); sd_push(&p->m2, rx[i]); }
         if (p->state == ST_C_PROBE || p->state == ST_A_PROBE) probe_rx_push(&p->prx, rx[i]);
         long now = p->n;
         int need_repeat = 0, new_info1 = 0;
@@ -353,7 +375,7 @@ void phase2_run(phase2 *p, const double *rx, double *tx, int n)
         int  rev_ok = confirmed && p->peer_frames > 0 && crv > p->peer_frame_at + P2_GUARD_AFTER_INFO &&
                       crv > p->t_state;
 
-        if (now > P2_FAIL_TMO && (p->status == P2_RUNNING || p->status == P2_RANGED)) {
+        if (now - p->marks_from > P2_FAIL_TMO && (p->status == P2_RUNNING || p->status == P2_RANGED)) {
             p->status = P2_FAILED;
             p->state = ST_DONE;
             p->itx_active = 0;
@@ -609,6 +631,46 @@ void phase2_run(phase2 *p, const double *rx, double *tx, int n)
             }
             break;
         case ST_A_INFO1A:
+            break;
+        case ST_A_MARKS: {
+            long tmo = P2_MARKS_TMO + 2 * (p->rtd > 0 ? p->rtd : 0);
+            if (!p->itx_active && now - p->t_state >= P2_RT_SIL) {
+                /* 11.3.2.2.1: after 70 ms of silence, INFOMARKSa until INFO1c or Tone B */
+                start_info(p, 0);
+                p->marks_mode = 1;
+                p->state = ST_A_MARKS;
+            }
+            if (new_info1) {
+                /* 11.2.1.2.9 again: INFO1a for the (new) INFO1c, then phase 3 */
+                p->marks_mode = 0;
+                build_info1a(p);
+                p->info1_tries = 1;
+                start_info1(p);
+                p->state = ST_A_INFO1A;
+            } else if (p->trx.present && quiet > P2_STEADY) {
+                p->marks_toneb = 1;            /* 11.5.2.2: the call modem retrains */
+                p->marks_mode = p->itx_active = 0;
+                p->status = P2_FAILED;
+                p->state = ST_DONE;
+            } else if (now - p->t_state > tmo) {
+                p->marks_mode = p->itx_active = 0;
+                p->status = P2_FAILED;
+                p->state = ST_DONE;
+            }
+            break;
+        }
+        case ST_C_MARKS:
+            if (sd_held(&p->m1, now) && sd_held(&p->m2, now) && !sd_held(&p->sd, now)) {
+                /* 11.3.2.1.1: INFOMARKSa -> INFO1c again (as last sent), then 11.2.1.1.8 */
+                start_info1(p);
+                p->state = ST_C_INFO1;
+            } else if (sd_held(&p->sd, now) && now - p->sd.since > P2_STEADY) {
+                p->status = P2_FAILED;         /* steady Tone A: the answer modem retrains */
+                p->state = ST_DONE;
+            } else if (now - p->t_state > P2_MARKS_TMO + 2 * (p->rtd > 0 ? p->rtd : 0)) {
+                p->status = P2_FAILED;
+                p->state = ST_DONE;
+            }
             break;
         default:
             break;

@@ -316,6 +316,7 @@ typedef struct {
     int max_retrains;                   /* in a row without reaching data mode (0 = never retrain) */
     int retrains, rt_run, rt_cause, rt_err;
     volatile int retrain_request;       /* set from another thread: initiate one (9.5.1.1) */
+    int marks, marks_run, in_marks;     /* V.34 INFOMARKS recoveries (11.3.2): total / since data / now */
     v42 *lapm_kept;                     /* the V.42 link of the last data mode, carried over the retrain */
     long p4_first;                      /* absolute sample of the first phase 4 (V.42 clock base) */
     v34p v34;                           /* stage 5 */
@@ -323,6 +324,16 @@ typedef struct {
 } sv_sess;
 
 #define SESS_MAX_RETRAINS 4
+#define SESS_MAX_MARKS 2                /* INFOMARKS recoveries in a row before a full retrain */
+
+/* V.34 phase 3 lost before the peer's answer (11.3.2): INFO1 again instead of a full retrain. Answer: no
+ * S -> S-bar after our J (err 1); call: no J (err 2). */
+static int can_marks(const sv_sess *s)
+{
+    const v34p *v = &s->v34;
+    return s->marks_run < SESS_MAX_MARKS && s->max_retrains > 0 && !v->up_on && !s->p2.v90 &&
+           ((v->role == V34P_ANSWER && v->err == 1) || (v->role == V34P_CALL && v->err == 2));
+}
 #define SESS_TONEA_AMP 200.0
 
 /* V.90: as the digital modem (phase 2 call role). V.34: either role (11.5: the call modem with Tone B,
@@ -452,6 +463,13 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
         } else if (s->stage == 1) {
             if (s->retrain_request) s->retrain_request = 0;      /* already training */
             phase2_run(&s->p2, rx + i, tx + i, 1);
+            if (s->in_marks && s->p2.status != P2_RANGED) {
+                s->in_marks = 0;
+                if (s->p2.status == P2_FAILED && can_retrain(s)) {   /* Tone B / A: the peer retrains */
+                    start_retrain(s, s->p2.marks_toneb ? 1 : 2, -4);
+                    goto next;
+                }
+            }
             if (s->p2.status == P2_DONE && start_phase3(s)) { s->stage = 3; s->p3_start = s->n + 1; tonea_init(&s->ta, SESS_TONEA_AMP); }
             else if (s->p2.status == P2_DONE && start_v34(s)) {
                 s->stage = 5; s->v34_start = s->n + 1; ec_init(&s->ec);
@@ -503,10 +521,16 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
             s->v34.rx.rawzero = rx[i] == 0.0;
             v34p_run(&s->v34, &rc, tx + i, 1);
             tonea_push(&s->ta, rc);
-            if (v34p_data(&s->v34) && !s->v34.reneg) s->rt_run = 0;
+            if (v34p_data(&s->v34) && !s->v34.reneg) s->rt_run = s->marks_run = 0;
             /* 11.5 / 11.6.2: the peer's retrain tone, our request, or a failure other than a cleardown */
             if (s->retrain_request) { s->retrain_request = 0; if (can_retrain(s)) start_retrain(s, 2, 0); }
             else if (s->ta.present && can_retrain(s)) start_retrain(s, 1, 0);
+            else if (v34p_failed(&s->v34) && can_marks(s)) {
+                phase2_infomarks(&s->p2);
+                s->marks++; s->marks_run++; s->in_marks = 1;
+                s->stage = 1;
+                s->p2_start = s->n + 1;
+            }
             else if (v34p_failed(&s->v34) && s->v34.err != 7 && can_retrain(s)) start_retrain(s, 2, -100 - s->v34.err);
         } else {
             tx[i] = 0.0;
@@ -525,13 +549,14 @@ void sv_sess_run_ref(void *h, const double *rx, double *tx, const double *ref, i
     sv_sess_run(h, rx, tx, n);
     s->ec_ref = NULL;
 }
-/* out: [stage, p2 role, p2 v90, p2 status, rtd, p2_start, recoveries, retrains, retrain cause, retrain err] */
+/* out: [stage, p2 role, p2 v90, p2 status, rtd, p2_start, recoveries, retrains, retrain cause, retrain err,
+ *       INFOMARKS recoveries] */
 void sv_sess_info(void *h, long *out)
 {
     sv_sess *s = h;
     out[0] = s->stage; out[1] = s->p2.role; out[2] = s->p2.v90; out[3] = s->p2.status;
     out[4] = s->p2.rtd; out[5] = s->p2_start; out[6] = s->p2.recoveries;
-    out[7] = s->retrains; out[8] = s->rt_cause; out[9] = s->rt_err;
+    out[7] = s->retrains; out[8] = s->rt_cause; out[9] = s->rt_err; out[10] = s->marks;
 }
 /* retrains in a row without reaching data mode before giving up (0 = never retrain; default 4) */
 void sv_sess_set_max_retrains(void *h, int n) { ((sv_sess *)h)->max_retrains = n < 0 ? 0 : n; }

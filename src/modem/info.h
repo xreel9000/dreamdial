@@ -91,11 +91,19 @@ typedef struct {
     void  *ctx;
     int    finished;
     long   end_n;
+    int    pre;           /* symbols before the first: the reference point (continues a tone) */
 } info_tx;
 /* fc: 2400 (answer) or 1200 (call). guard_amp: 1800 Hz guard tone (answer), 0 = none. */
 void   info_tx_init(info_tx *t, double fc, double amp, double guard_amp, info_bit_src src, void *ctx);
 double info_tx_sample(info_tx *t);
 int    info_tx_done(const info_tx *t);
+/* Start as the seamless continuation of a plain tone on the same carrier (Tone A -> INFO1a): carrier and
+ * guard phase taken over, the pulse shaper's history filled with the steady carrier. Without it the
+ * modulator started from an empty filter at an arbitrary phase: a ~10 ms hole after Tone A, a 90 deg
+ * step, and weak first fill symbols. (Not why the Lenovo loses ~45 % of first INFO1a: that stayed the same
+ * with this fix and with a 40 ms marks preamble, 2026-11-30; INFOMARKS recovery covers it.)
+ * tone_phase / guard_phase: the tone's NCO phases (cycles) for the next sample; sign: its +-1 (reversals). */
+void   info_tx_follow_tone(info_tx *t, double tone_phase, double sign, double guard_phase);
 
 #define INFO_NCAND 16
 #define INFO_MFLEN (2 * 107 + 1)

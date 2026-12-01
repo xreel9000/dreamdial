@@ -46,6 +46,7 @@ enum { P2_RUNNING = 0, P2_RANGED = 1, P2_FAILED = 2, P2_DONE = 3 };
 #define P2_SD_N       160    /* sliding DFT for tone presence: orthogonal to the L1/L2 comb */
 #define P2_SD_AMP     300.0  /* tone amplitude threshold (int16 units) */
 #define P2_SD_HOLD    160    /* tone counts as present after 20 ms above threshold */
+#define P2_MARKS_TMO  32000  /* INFOMARKS recovery: give up (-> retrain) after 4 s + 2 RTD */
 #define P2_L2_FRAMES  16     /* receive 320 ms of L2 (<= 500 ms allowed), then answer */
 #define P2_PROBE_TMO  8000   /* 1 s without L1 after ranging: go on without a measurement */
 #define P2_TONEA_PRE  400    /* analogue: Tone A 50 ms before its reversal (9.2.2.1.6) */
@@ -125,6 +126,12 @@ typedef struct {
     int     retrains;          /* phase2_retrain calls (diagnostic) */
     int     rt_mode;           /* in a retrain: no reversal yet (fallbacks armed) */
     int     rt_fallbacks;      /* times a retrain fell back (INFO0d / Tone B restart) */
+    /* V.34 INFOMARKS recovery (11.3.2.2.1 answer / 11.3.2.1.1 call): phase 3 lost, INFO1 again */
+    int     marks_mode;        /* answer: sending INFOMARKSa (DPSK ones) */
+    int     marks;             /* phase2_infomarks calls (diagnostic) */
+    long    marks_from;        /* n of the last phase2_infomarks (0 before) */
+    int     marks_toneb;       /* answer: the call modem answered INFOMARKSa with Tone B (retrain) */
+    p2_sd   m1, m2;            /* call: INFOMARKSa = DPSK ones = 2100 + 2700 Hz, no 2400 */
 } phase2;
 
 /* info0: our INFO0 capabilities (ack bit is managed internally). For role CALL with v90, d0 gives
@@ -135,5 +142,10 @@ void phase2_run(phase2 *p, const double *rx, double *tx, int n);
  * Tone A and its reversal, and continue from 9.2.1.1.3 (ranging, L1/L2, INFO1). The peer's INFO0, our
  * INFO0 and the INFO1d settings of the first training are kept; the sample counter starts again. */
 void phase2_retrain(phase2 *p);
+/* V.34 phase 3 recovery after a V.34 phase 2 that ended P2_DONE. Answer role (11.3.2.2.1): 70 ms of
+ * silence, then INFOMARKSa until the call modem's INFO1c (-> INFO1a again, P2_DONE) or Tone B / a
+ * timeout (P2_FAILED; marks_toneb tells which). Call role (11.3.2.1.1): silent, wait for INFOMARKSa,
+ * then INFO1c again and wait for INFO1a (P2_DONE) - Tone A or a timeout give P2_FAILED. */
+void phase2_infomarks(phase2 *p);
 
 #endif

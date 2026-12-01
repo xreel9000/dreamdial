@@ -250,10 +250,11 @@ double info_tx_sample(info_tx *t)
     long k0 = (long)floor(((double)t->n - INFO_SPAN * t->T) / t->T) - INFO_SPAN;
     long k1 = k0 + 2 * INFO_SPAN + 2;
     for (long k = k0; k <= k1; k++) {
-        if (k < 0 || k >= t->k_next) continue;
+        if ((k < 0 && !t->pre) || k >= t->k_next) continue;
         double x = ((double)t->n - ((double)k + INFO_SPAN) * t->T) / t->T;
         if (fabs(x) > INFO_SPAN) continue;
         double g = dsp_rrc(x, INFO_BETA);
+        if (k < 0) { bre += g; continue; }         /* the tone before: reference point 1 + 0j */
         bre += t->sre[k % NS] * g;
         bim += t->sim[k % NS] * g;
     }
@@ -268,6 +269,16 @@ double info_tx_sample(info_tx *t)
 }
 
 int info_tx_done(const info_tx *t) { return t->finished && t->n > t->end_n; }
+
+void info_tx_follow_tone(info_tx *t, double tone_phase, double sign, double guard_phase)
+{
+    /* tone: sign * sin(2 pi phase); here: Re(b e^{j 2 pi phase}) = cos with b = 1 (the reference point)
+     * -> one quarter cycle back, half a cycle more for a reversed tone */
+    double ph = tone_phase - 0.25 + (sign < 0 ? 0.5 : 0.0);
+    t->car.phase = ph - floor(ph);
+    t->guard.phase = guard_phase;
+    t->pre = 1;
+}
 
 /* ======================= DPSK demodulator ======================= */
 void info_rx_init(info_rx *r, double fc, double min_amp)

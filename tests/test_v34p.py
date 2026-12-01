@@ -443,3 +443,37 @@ def test_data_start_fits_a_peer_with_another_power_model(gain):
     assert i["snr_now"] > 38 and i["up_bad_frames"] == 0, i
     b = a.bits(20000)
     assert len(b) == 20000 and b.mean() == 1.0
+
+
+@pytest.mark.parametrize("late", [0.0, 0.05])
+def test_session_v34_missed_phase3_recovers_with_infomarks(late):
+    """11.3.2: the live Lenovo (~1 call in 3) went silent after our INFO1a. Either it lost INFO1a (late 0:
+    the deaf window clips its tail; the client resends INFO1c, 11.2.2.1.6) or it missed our S (late 50 ms:
+    it waits for J, then for INFOMARKSa, 11.3.2.1.1). Either way: no S -> S-bar 600 ms + RTD after our J
+    -> INFOMARKSa -> the client's INFO1c -> INFO1a -> phase 3 again, without a full retrain"""
+    srv, cli = Session(True, V90_SERVER), Session(False, V34_CLIENT)
+    N.lib.sv_sess_set_v42(srv.h, 1)
+    N.lib.sv_sess_set_v42(cli.h, 1)
+    down, up = bytes(range(256)) * 4, b"the client missed our S " * 20
+    for o in (srv, cli):
+        N.lib.sv_sess_set_v34_auto(o.h, 0)         # no up-shift renegotiation in the middle of the check
+
+    class Deaf(_Talker):
+        """the client hears nothing for 300 ms from `late` after the server's first phase 3 start"""
+        def process(s, rx):
+            if srv.info()["stage"] == 5 and not hasattr(s, "deaf_at"):
+                s.deaf_at = s.n + late * FS
+            if hasattr(s, "deaf_at") and 0 <= s.n - s.deaf_at < 0.3 * FS:
+                rx = np.zeros(len(rx))
+            return super().process(rx)
+
+    a, b = _Talker(srv, down), Deaf(cli, up)
+    cfg = ChannelConfig.pstn_good()
+    cfg.delay = 80
+    run_duplex(a, b, cfg, 16 * FS)
+    s, c = srv.info(), cli.info()
+    assert s["marks"] == 1 and s["retrains"] == 0 and c["retrains"] == 0, (s, c)
+    assert c["marks"] == (1 if late else 0), c     # (B): the client went through its INFOMARKSa wait
+    vs, vc = srv.v34().info(), cli.v34().info()
+    assert vs["state"] == "DATA" and vc["state"] == "DATA", (vs, vc)
+    assert a.got == up and b.got == down

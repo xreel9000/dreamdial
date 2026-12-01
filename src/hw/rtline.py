@@ -49,7 +49,7 @@ STAT_KEYS = ["underrun", "dropped", "trimmed", "held", "armed", "level", "level_
 class _Snap:
     """One consistent copy of the DSP thread's status snapshot."""
     def __init__(self):
-        self.info = (C.c_long * 10)(); self.p3 = (C.c_long * 9)(); self.p3d = (C.c_double * 1)()
+        self.info = (C.c_long * 11)(); self.p3 = (C.c_long * 9)(); self.p3d = (C.c_double * 1)()
         self.p4 = (C.c_long * 19)(); self.cp = (C.c_int * 21)(); self.masks = (C.c_uint8 * (12 * 128))()
         self.up = (C.c_double * 17)(); self.v42 = (C.c_long * 32)(); self.txq = (C.c_long * 2)(); self.n = C.c_long()
         self.cp_ok = rtlib().rt_snap(self.info, self.p3, self.p3d, self.p4, self.cp, self.masks, self.up,

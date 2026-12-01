@@ -53,9 +53,13 @@ int v34mp_parse(const uint8_t *bits, int avail, v34mp_t *m);     /* length if va
 #define V34P_TRN4_MIN  512
 #define V34P_J_WAIT    400      /* samples after the peer's J before we go on (<= 500 ms) */
 #define V34P_DQ        8192
-/* 11.3.2.2.1 says 600 ms + RTD; the real Lenovo had not answered after 800 ms + RTD (2026-11-30), so wait
- * longer (it costs nothing: the call fails either way) */
-#define V34P_SBAR_TMO  24000
+/* 11.3.2.2.1: no S -> S-bar 600 ms + RTD after our J started -> INFOMARKSa (the session's phase 2 then
+ * sends it). The Lenovo answers in 92 ms when it heard our phase 3; when it did not (~1 call in 3,
+ * 2026-11-30: it sits silent in its state 40 whatever we send), waiting longer gains nothing. */
+#define V34P_SBAR_TMO  4800
+/* 11.3.2.1.1: the call modem waits 2800 ms + 2 RTD from the end of INFO1c for J, then for INFOMARKSa or
+ * Tone A. Counted from our phase 3 start (~200 ms after INFO1c). */
+#define V34P_JWAIT_CALL 20800
 #define V34P_SNR_OFFSET 8.5     /* dB: receive SNR -> rate (see mp_build) */
 /* 11.6.2: no E within 2500 ms + 2 (initiating) / 3 (responding) round trips after our S -> S-bar: retrain.
  * v34p fails with err 8 and the session retrains (11.5). Counted from the start of the renegotiation. */

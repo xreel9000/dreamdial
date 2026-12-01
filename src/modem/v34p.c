@@ -588,7 +588,7 @@ void v34p_run(v34p *p, const double *rx, double *tx, int n)
             }
             if (!p->peer_j) {
                 long ref = p->role == V34P_ANSWER ? (p->sbar_seen ? p->j_from : -1) : 0;
-                long lim = p->role == V34P_ANSWER ? 20800 + 2 * p->rtd : 48000 + 2 * p->rtd;
+                long lim = p->role == V34P_ANSWER ? 20800 + 2 * p->rtd : V34P_JWAIT_CALL + 2 * p->rtd;
                 if (ref >= 0 && p->n - ref > lim) fail(p, 2);
             }
             /* phase 3 -> 4, call: the answer modem's S followed by S-bar (11.4.1.1.1) */
