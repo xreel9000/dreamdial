@@ -62,11 +62,11 @@ VMU = _load_vmu()
 VMU_STORE = VMU.VmuStore(VMU.default_dir())
 
 DEFAULTS = {
-    "dcnow": True, "fixes": True, "redirects": True, "port_forwarding": False,
-    "pap": False, "verbose": False, "recorded_tone": False, "theme": "console",
-    "discord": False, "discord_app_id": "", "vmu": True,
+    "dcnow": True, "fixes": True, "port_forwarding": False,
+    "pap": False, "verbose": False, "theme": "console",
+    "discord": False, "discord_app_id": "",
     "device": "", "username": "", "email": "", "modem": "auto", "handshake_sound": True,
-    "listen_always": False, "record_calls": False,
+    "listen_always": False, "record_calls": False, "data_only": False,
 }
 
 
@@ -362,6 +362,13 @@ class HandshakeSpeaker(threading.Thread):
                     chunk = os.read(fd, self.PIPE_SZ)
                     if not chunk:
                         break                                        # data mode (or the call ended)
+                    if player and not self.enabled():
+                        try:
+                            player.stdin.close()
+                        except OSError:
+                            pass
+                        player.kill()
+                        player = None
                     if player is None and self.enabled():
                         try:
                             player = subprocess.Popen(self.cmd, stdin=subprocess.PIPE,
@@ -555,33 +562,30 @@ class Controller:
     def backend_args(self):
         s = self.settings
         args = [sys.executable, "-u", "-I", BACKEND, "--gui"]
-        for key, flag in (("dcnow", "--no-dcnow"), ("fixes", "--no-fixes"),
-                          ("redirects", "--no-redirects")):
-            if not s[key]:
-                args.append(flag)
+        if not s["dcnow"]:
+            args.append("--no-dcnow")
+        if not s["fixes"]:                        # one switch for all of DreamPi's game patches
+            args += ["--no-fixes", "--no-redirects"]
         if s["port_forwarding"]:
             args.append("--port-forwarding")
         if s["pap"]:
             args.append("--pap")
         if s["verbose"]:
             args.append("-v")
-        if s["recorded_tone"]:
-            args += ["--dial-tone", "recording"]
         if s["modem"] in ("at", "softv90"):
             args += ["--modem", s["modem"]]
-        if s["handshake_sound"] and self.speaker.is_alive():
+        if self.speaker.is_alive():               # always fed: the sound button mutes/unmutes live
             args += ["--listen", HANDSHAKE_FIFO]
             if s["listen_always"]:
                 args.append("--listen-always")
         if s["record_calls"]:
             args.append("--record-calls")
+        if s["data_only"] and s["modem"] != "softv90":
+            args.append("--data-only")
         if s["device"]:
             args += ["--device", s["device"]]
-        if s["vmu"]:
-            VMU_STORE.ensure()   # created as you, so the backend's files stay yours
-            args += ["--vmu-dir", VMU_STORE.path]
-        else:
-            args.append("--no-vmu")
+        VMU_STORE.ensure()       # created as you, so the backend's files stay yours
+        args += ["--vmu-dir", VMU_STORE.path]
         return args
 
     def start(self, password=None):
@@ -994,6 +998,13 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
 .sw span{position:absolute;inset:0;background:#c9c6bd;border-radius:999px;cursor:pointer;transition:.2s;box-shadow:inset 0 1px 2px rgba(0,0,0,.2)}
 .sw span::before{content:"";position:absolute;width:18px;height:18px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 2px rgba(0,0,0,.3)}
 .sw input:checked+span{background:var(--orange)}.sw input:checked+span::before{transform:translateX(20px)}
+.stabs{display:flex;flex:none;margin-bottom:10px}.stabs .seg{margin-left:0}
+.spage{display:none}.spage.on{display:grid}.sgrid .wide{grid-column:1/-1}
+.tg.sub{padding-left:16px}.tg.off{opacity:.5}
+.snd{flex:none;align-self:center;width:42px;height:38px;border:1px solid var(--edge);border-radius:10px;background:var(--plastic);color:var(--ink);cursor:pointer;
+  display:grid;place-items:center;box-shadow:0 2px 0 var(--edge)}
+.snd:hover{background:#fff}.snd svg{width:20px;height:20px}.snd .x{display:none}.snd.mute .w{display:none}.snd.mute .x{display:inline}
+.snd.mute{color:var(--muted)}
 .modal{position:fixed;inset:0;background:rgba(40,35,25,.45);display:none;place-items:center;backdrop-filter:blur(2px)}
 .modal.on{display:grid}.modal .panel{width:min(420px,92vw)}
 @media (max-width:760px){.main,.sgrid{grid-template-columns:1fr}}
@@ -1121,6 +1132,7 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
         <div class="tm" id="timer"></div>
         <div class="ic"><i id="ic-modem" title="Modem"></i><i id="ic-call" title="Call"></i><i id="ic-net" title="Online"></i></div>
       </div>
+      <button class="snd" id="snd" title="Hear the handshake" aria-label="Hear the handshake" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" stroke-linejoin="round"/><path class="w" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/><path class="x" d="M17 9l5 6M22 9l-5 6"/></svg></button>
       <button class="go" id="go">Start</button>
     </div>
     <div class="info">
@@ -1172,10 +1184,33 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
 </section>
 
 <section class="view" id="v-settings">
-  <div class="panel" style="flex:none;margin-bottom:10px"><h2>Look</h2><div class="themes" id="themes"></div></div>
-  <div class="sgrid">
+  <div class="stabs"><div class="seg" id="stabs">
+    <button class="on" data-p="general">General</button><button data-p="online">Online profiles</button><button data-p="advanced">Advanced</button>
+  </div></div>
+  <div class="spage sgrid on" id="sp-general">
     <div class="panel">
-      <h2>Dreamcast Now profile</h2>
+      <h2>Sound</h2>
+      <div id="tg-sound"></div>
+    </div>
+    <div class="panel">
+      <h2>Modem</h2>
+      <select id="modemsel" aria-label="Modem">
+        <option value="auto">Auto (Apple USB Modem as a softmodem if it is plugged in)</option>
+        <option value="softv90">Apple USB Modem - softmodem (up to 48k on the Dreamcast)</option>
+        <option value="at">Voice modem (AT commands, like DreamPi)</option>
+      </select>
+      <div id="devrow">
+        <label class="f" for="device">Modem device</label>
+        <input type="text" id="device" placeholder="Auto-detect (e.g. /dev/ttyACM0)">
+      </div>
+      <div class="hint">Modem changes apply the next time you press Start.</div>
+    </div>
+    <div class="panel wide"><h2>Look</h2><div class="themes" id="themes"></div></div>
+  </div>
+  <div class="spage sgrid" id="sp-online">
+    <div class="panel">
+      <h2>Dreamcast Now</h2>
+      <div id="tg-dcnow"></div>
       <label class="f">Your ID</label>
       <div class="idrow"><code id="dcid"></code><button class="btn" id="copy">Copy</button></div>
       <label class="f" for="user">Username</label>
@@ -1186,21 +1221,19 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
       <div class="hint">You only need to do this once. It fills in the same form as dreamcast.online/now/configure, without the network detection step.</div>
     </div>
     <div class="panel">
-      <h2>Features</h2>
-      <div id="toggles"></div>
-      <label class="f" for="discordid">Discord application ID <span style="font-weight:500">(for "Playing …" on Discord)</span></label>
-      <input type="text" id="discordid" placeholder="e.g. 1234567890123456789">
-      <div class="hint" id="discordmsg"></div>
-      <label class="f" for="modemsel">Modem</label>
-      <select id="modemsel">
-        <option value="auto">Auto (Apple USB Modem with SoftV90 if it is plugged in)</option>
-        <option value="softv90">Apple USB Modem - SoftV90 software modem (up to 48k on the Dreamcast)</option>
-        <option value="at">Voice modem (AT commands, like DreamPi)</option>
-      </select>
-      <label class="f" for="device">Modem device <span style="font-weight:500">(voice modems only)</span></label>
-      <input type="text" id="device" placeholder="Auto-detect (e.g. /dev/ttyACM0)">
-      <div class="hint">Changes apply the next time you press Start.</div>
+      <h2>Discord</h2>
+      <div id="tg-discord"></div>
+      <div id="discordrow">
+        <label class="f" for="discordid">Discord application ID <span style="font-weight:500">(for "Playing …" on Discord)</span></label>
+        <input type="text" id="discordid" placeholder="e.g. 1234567890123456789">
+        <div class="hint" id="discordmsg"></div>
+      </div>
     </div>
+  </div>
+  <div class="spage sgrid" id="sp-advanced">
+    <div class="panel wide"><div class="hint" style="margin:0">The defaults suit almost everyone. Change these only to troubleshoot a game or a modem.</div></div>
+    <div class="panel"><h2>Connection</h2><div id="tg-conn"></div></div>
+    <div class="panel"><h2>Diagnosis</h2><div id="tg-diag"></div></div>
   </div>
 </section>
 </div>
@@ -1228,20 +1261,23 @@ const STATES={
   hangup_wait:["Hang up","The Dreamcast is still on the last call. Cancel or hang up on the Dreamcast, then connect again."],
   error:["Error","Check the log below."]
 };
-const TOGGLES=[
-  ["dcnow","Report to Dreamcast Now","Show up on dreamcast.online/now while you play."],
-  ["fixes","Game packet fixes","GameSpy games, NBA 2K2 challenges and Planet Ring voice chat."],
-  ["redirects","Redirect old game servers","Points dead server addresses at their replacements."],
-  ["port_forwarding","Port forwarding","For peer-to-peer games. Uses UPnP on your router if available."],
-  ["pap","Ask for a login (PAP)","Try this if a game fails while logging in."],
-  ["recorded_tone","DreamPi's recorded dial tone","Play DreamPi's recording instead of the standard 350 + 440 Hz tone."],
-  ["handshake_sound","Hear the handshake","Play the dial tone and modem handshake through your speakers, like an old modem (Apple USB Modem / SoftV90)."],
-  ["listen_always","Keep listening during the call","With \"Hear the handshake\": leave the modem sound on for the whole call, so you hear retrains and renegotiations (SoftV90)."],
-  ["record_calls","Record calls (diagnosis)","Save every call's line audio (last 30 min) and logs in the captures folder, to find out why a call dropped (SoftV90)."],
-  ["discord","Show on Discord","Show what you're playing as your Discord status while connected."],
-  ["vmu","VMU saves page","Back up and restore saves from the Dreamcast's web browser at vmu.local while connected."],
-  ["verbose","Verbose log","Show every modem command and pppd's debug output here."]
-];
+const TOGGLES={
+  sound:[
+    ["handshake_sound","Hear the handshake (softmodem only)","Play the dial tone and modem handshake through your PC speakers, like an old modem. Also the speaker button next to Start."],
+    ["listen_always","Keep listening during the call (softmodem only)","Leave the modem sound on for the whole call, so you hear retrains and renegotiations.","handshake_sound"]],
+  dcnow:[
+    ["dcnow","Report to Dreamcast Now","Show up on dreamcast.online/now while you play."]],
+  discord:[
+    ["discord","Show on Discord","Show what you're playing as your Discord status while connected."]],
+  conn:[
+    ["fixes","DreamPi game fixes","DreamPi's patches: packet fixes for GameSpy games, NBA 2K2 and Planet Ring, and redirects from dead game servers to their replacements. Only turn off if you have a reason to, e.g. when you connect something other than a Dreamcast, like an old PC."],
+    ["port_forwarding","Port forwarding","For peer-to-peer games. Uses UPnP on your router if available."],
+    ["pap","Ask for a login (PAP)","Try this if a game fails while logging in."],
+    ["data_only","Data-only answer (blind dial)","No dial tone, the modem just answers. Set the Dreamcast to blind dial. Games that can't blind dial (e.g. Quake III Arena) won't connect. Turns on by itself for modems without voice mode."]],
+  diag:[
+    ["record_calls","Record calls","Save every call's line audio (last 30 min) and logs in the captures folder, to find out why a call dropped (softmodem only)."],
+    ["verbose","Verbose log","Show every modem command and pppd's debug output in the log."]]
+};
 let S={settings:{},running:false,id:""}, since=null, me=new Set(), list="online", PL={online:[],offline:[]};
 
 function setState(st,detail,cf,running){
@@ -1290,16 +1326,38 @@ function renderThemes(){
   document.querySelectorAll(".th").forEach(b=>b.onclick=()=>{applyTheme(b.dataset.t); S.settings.theme=b.dataset.t; api("/api/settings",{theme:b.dataset.t})});
   applyTheme(S.settings.theme);
 }
+function tgRow([k,t,d,parent],s){
+  let on=!!s[k], cls="tg";
+  if(parent){cls+=" sub"; if(!s[parent]) cls+=" off";}
+  return `<div class="${cls}"><div><div class="t">${t}</div><div class="d">${d}</div></div>
+    <label class="sw"><input type="checkbox" data-k="${k}" ${on?"checked":""} ${parent&&!s[parent]?"disabled":""}><span></span></label></div>`;
+}
+function setSetting(patch){
+  Object.assign(S.settings,patch); renderSettings();
+  return api("/api/settings",patch).then(r=>{S.settings=r.settings; renderSettings(); vmuHint()});
+}
 function renderSettings(){
   const s=S.settings; renderThemes();
-  $("toggles").innerHTML=TOGGLES.map(([k,t,d])=>`<div class="tg"><div><div>${t}</div><div class="d">${d}</div></div>
-    <label class="sw"><input type="checkbox" data-k="${k}" ${s[k]?"checked":""}><span></span></label></div>`).join("");
-  document.querySelectorAll("#toggles input").forEach(i=>i.onchange=()=>api("/api/settings",{[i.dataset.k]:i.checked}).then(r=>{S.settings=r.settings; vmuHint()}));
-  $("modemsel").value=s.modem||"auto"; $("device").value=s.device||""; $("user").value=s.username||""; $("email").value=s.email||""; $("discordid").value=s.discord_app_id||"";
+  for(const g in TOGGLES) $("tg-"+g).innerHTML=TOGGLES[g].map(r=>tgRow(r,s)).join("");
+  document.querySelectorAll("#v-settings .tg input").forEach(i=>i.onchange=()=>{
+    setSetting({[i.dataset.k]:i.checked});
+  });
+  const sv=(s.modem||"auto")==="softv90";
+  $("devrow").style.display=sv?"none":""; $("discordrow").style.display=s.discord?"":"none";
+  const snd=$("snd"), on=!!s.handshake_sound; snd.classList.toggle("mute",!on); snd.setAttribute("aria-pressed",on);
+  snd.title=(on?"Handshake sound on (click to mute)":"Handshake sound off (click to hear it)")+" (softmodem only)";
+  if(document.activeElement!==$("modemsel")) $("modemsel").value=s.modem||"auto";
+  for(const [id,k] of [["device","device"],["user","username"],["email","email"],["discordid","discord_app_id"]])
+    if(document.activeElement!==$(id)) $(id).value=s[k]||"";
   me=new Set([(s.username||"").toLowerCase(),("unnamed_"+(S.id||"").slice(0,6))]);
 }
+document.querySelectorAll("#stabs button").forEach(t=>t.onclick=()=>{
+  document.querySelectorAll("#stabs button").forEach(x=>x.classList.toggle("on",x===t));
+  document.querySelectorAll(".spage").forEach(p=>p.classList.toggle("on",p.id==="sp-"+t.dataset.p));
+});
+$("snd").onclick=()=>setSetting({handshake_sound:!S.settings.handshake_sound});
 $("device").onchange=()=>api("/api/settings",{device:$("device").value});
-$("modemsel").onchange=()=>api("/api/settings",{modem:$("modemsel").value}).then(r=>S.settings=r.settings);
+$("modemsel").onchange=()=>setSetting({modem:$("modemsel").value});
 $("discordid").onchange=()=>api("/api/settings",{discord_app_id:$("discordid").value.trim()}).then(r=>S.settings=r.settings);
 
 function connect(){
@@ -1363,8 +1421,8 @@ async function loadPlayers(){
   if(r.error){renderPlayers(true); return}
   PL={online:r.online||[],offline:r.offline||[]}; renderPlayers();
 }
-document.querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{
-  list=b.dataset.l; document.querySelectorAll(".seg button").forEach(x=>x.classList.toggle("on",x===b)); renderPlayers();
+document.querySelectorAll(".seg button[data-l]").forEach(b=>b.onclick=()=>{
+  list=b.dataset.l; document.querySelectorAll(".seg button[data-l]").forEach(x=>x.classList.toggle("on",x===b)); renderPlayers();
 });
 loadPlayers(); setInterval(loadPlayers,60000);
 async function loadSylverant(){
@@ -1379,9 +1437,8 @@ document.querySelectorAll("[data-syl]").forEach(b=>b.onclick=()=>{$("sylframe").
 // ---- VMU saves ----
 let VS={saves:[],dir:""};
 function vmuHint(){
-  const url=S.running&&(S.info||{}).vmu, on=(S.settings||{}).vmu!==false;
-  $("vhint").innerHTML=!on?'The Dreamcast page is off (Settings → Features). You can still manage saves here.'
-    :url?`Dreamcast page is up: open <code>${url.replace(/[<>&]/g,"")}</code> in the Dreamcast's web browser to back up or restore saves.`
+  const url=S.running&&(S.info||{}).vmu;
+  $("vhint").innerHTML=url?`Dreamcast page is up: open <code>${url.replace(/[<>&]/g,"")}</code> in the Dreamcast's web browser to back up or restore saves.`
     :'While the Dreamcast is connected, open <code>http://vmu.local</code> in its web browser to back up or restore saves. Or drop <b>.VMS</b>/<b>.VMI</b>/<b>.DCI</b> files here.';
 }
 async function loadVmu(){
