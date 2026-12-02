@@ -1099,7 +1099,7 @@ header .sub{color:var(--muted);font-size:11.5px}
 .btn:hover{background:#fff}.btn.pri{background:var(--orange);color:#fff;border-color:#cf5714;box-shadow:0 2px 0 #b44610}
 .btn.pri:hover{filter:brightness(1.05)} .btn:disabled{opacity:.55;cursor:default}
 .view{display:none}.view.on{display:flex;flex-direction:column}
-.sgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;overflow:auto;min-height:0;align-items:start}
+.sgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;overflow:auto;min-height:0;align-items:start}
 label.f{display:block;font-size:12px;color:var(--muted);font-weight:650;margin:9px 0 4px}
 input[type=text],input[type=email],input[type=password],select{width:100%;background:#fff;border:1px solid var(--edge);border-radius:10px;padding:9px 11px;font:inherit;color:var(--ink);outline:none}
 input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)}
@@ -1107,6 +1107,9 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
 .row{display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap}
 .msg{font-size:12.5px;color:var(--muted)}.msg.ok{color:var(--green)}.msg.err{color:var(--red)}
 .hint{font-size:12px;color:var(--muted);margin-top:10px}
+.scol{display:flex;flex-direction:column;gap:10px;min-width:0}.gmsg{margin-top:6px;min-height:16px;font-size:12px}
+.idrow input{flex:1;min-width:0}
+.idgrid{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;align-items:center}.idgrid .span{grid-column:1/-1}.idgrid .btn{width:100%}.idrow .btn{flex:none}
 .tg{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:7px 0;border-bottom:1px dashed var(--edge)}
 .tg:last-child{border-bottom:0}.tg .d{font-size:12px;color:var(--muted)}
 .sw{position:relative;width:44px;height:24px;flex:none}.sw input{opacity:0;width:0;height:0}
@@ -1326,29 +1329,32 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
     <div class="panel">
       <h2>Dreamcast Now</h2>
       <div id="tg-dcnow"></div>
-      <label class="f">Your ID</label>
-      <div class="idrow"><code id="dcid"></code><button class="btn" id="copy">Copy</button></div>
-      <div class="hint" id="idwho"></div>
-      <div class="hint">Name on Dreamcast Now: <b id="idname">…</b></div>
-      <label class="f" for="idfrom">Use your DreamPi's ID <span style="font-weight:500">(show up as the same player as your Raspberry Pi DreamPi)</span></label>
-      <input type="text" id="idfrom" placeholder="dreampi.local, the Pi's IP address, its MAC address or its ID">
-      <div class="row"><button class="btn" id="idimport">Use DreamPi's ID</button><button class="btn" id="idreset" style="display:none">Use this PC's own ID</button><span class="msg" id="idmsg"></span></div>
-      <label class="f" for="user">Username</label>
-      <input type="text" id="user" maxlength="500" placeholder="Shown on dreamcast.online/now">
-      <label class="f" for="email">Gravatar email <span style="font-weight:500">(optional, for your avatar - only an MD5 hash is sent)</span></label>
+      <div class="idgrid">
+        <label class="f span" for="idfrom">Use your Raspberry Pi DreamPi's ID <span style="font-weight:500">(same player on both)</span></label>
+        <input type="text" id="idfrom" placeholder="dreampi.local, IP, MAC or ID"><button class="btn" id="idimport">Use DreamPi's ID</button>
+        <div class="msg gmsg span" id="idmsg" style="min-height:0"></div>
+        <label class="f span" for="user">Username</label>
+        <input type="text" id="user" maxlength="500" placeholder="Shown on Dreamcast Now"><button class="btn" id="idreset" style="visibility:hidden" title="Go back to this PC's own ID">Use this PC's ID</button>
+      </div>
+      <label class="f" for="email">Gravatar email <span style="font-weight:500">(optional picture; only a hash is sent)</span></label>
       <input type="email" id="email" placeholder="you@example.com">
-      <div class="row"><button class="btn" id="gcheck">Check Gravatar</button><button class="btn" id="gchange" title="Opens gravatar.com in a new tab; log in with the same email">Change picture on Gravatar</button><span class="msg" id="gmsg"></span></div>
-      <div class="row" id="grow" style="display:none"><img id="gimg" alt="Your Gravatar" width="64" height="64" style="border-radius:8px"></div>
-      <div class="row"><button class="btn pri" id="save">Save profile</button><span class="msg" id="pmsg"></span></div>
-      <div class="hint">You only need to do this once. It fills in the same form as dreamcast.online/now/configure, without the network detection step.</div>
+      <div class="row"><button class="btn pri" id="save">Save profile</button><button class="btn" id="gcheck">Check Gravatar</button><button class="btn" id="gchange" title="Opens gravatar.com in a new tab; log in with the same email">Change picture</button><span id="grow" style="display:none"><img id="gimg" alt="Your Gravatar" width="34" height="34" style="border-radius:6px;display:block"></span></div>
+      <div class="msg gmsg" id="gmsg"></div>
     </div>
-    <div class="panel">
-      <h2>Discord</h2>
-      <div id="tg-discord"></div>
-      <div id="discordrow">
-        <label class="f" for="discordid">Discord application ID <span style="font-weight:500">(for "Playing …" on Discord)</span></label>
-        <input type="text" id="discordid" placeholder="e.g. 1234567890123456789">
-        <div class="hint" id="discordmsg"></div>
+    <div class="scol">
+      <div class="panel">
+        <h2>Your ID</h2>
+        <div class="idrow"><code id="dcid"></code><button class="btn" id="idshow" style="width:72px">Show</button><button class="btn" id="copy">Copy</button></div>
+        <div class="hint"><span id="idwho"></span> · name: <b id="idname">…</b><br>Keep it private: anyone with it can rename you.</div>
+      </div>
+      <div class="panel">
+        <h2>Discord</h2>
+        <div id="tg-discord"></div>
+        <div id="discordrow">
+          <label class="f" for="discordid">Discord application ID <span style="font-weight:500">(for "Playing …")</span></label>
+          <input type="text" id="discordid" placeholder="e.g. 1234567890123456789">
+          <div class="hint" id="discordmsg"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -1390,7 +1396,7 @@ const TOGGLES={
   dcnow:[
     ["dcnow","Report to Dreamcast Now","Show up on dreamcast.online/now while you play."]],
   discord:[
-    ["discord","Show on Discord","Show what you're playing as your Discord status while connected."]],
+    ["discord","Show on Discord","Your game as your Discord status."]],
   conn:[
     ["fixes","DreamPi game fixes","DreamPi's patches: packet fixes for GameSpy games, NBA 2K2 and Planet Ring, and redirects from dead game servers to their replacements. Only turn off if you have a reason to, e.g. when you connect something other than a Dreamcast, like an old PC."],
     ["port_forwarding","Port forwarding","For peer-to-peer games. Uses UPnP on your router if available."],
@@ -1511,10 +1517,12 @@ function askPassword(reason){$("pwreason").textContent=reason||""; $("pwin").val
 $("pwcancel").onclick=()=>$("pw").classList.remove("on");
 $("pwgo").onclick=()=>{const p=$("pwin").value; $("pw").classList.remove("on"); api("/api/start",{password:p})};
 $("pwin").onkeydown=e=>{if(e.key==="Enter")$("pwgo").click(); if(e.key==="Escape")$("pwcancel").click()};
+let idShown=false;
+function idText(){ return idShown?S.id:(S.id||"").slice(0,6)+"••••••••••••" }
 function showId(){
-  $("dcid").textContent=S.id;
-  $("idwho").textContent=S.own_id?"This PC's own ID.":"Your DreamPi's ID - this PC shows up as the same player as your Pi.";
-  $("idreset").style.display=S.own_id?"none":"";
+  $("dcid").textContent=idText();
+  $("idwho").textContent=S.own_id?"This PC's own ID":"Your DreamPi's ID";
+  $("idreset").style.visibility=S.own_id?"hidden":"visible";
   loadSiteName();
 }
 
@@ -1531,39 +1539,40 @@ function showSiteName(r){
   siteName=unnamed?"":n; if(siteName) me.add(siteName.toLowerCase());
 }
 async function setId(body){
-  const m=$("idmsg"); m.className="msg"; m.textContent=body.reset?"":"Looking…";
+  const m=$("idmsg"); m.className="msg gmsg span"; m.textContent=body.reset?"":"Looking…";
   $("idimport").disabled=$("idreset").disabled=true;
   const r=await api("/api/dcnow/id",body).catch(e=>({error:String(e)}));
   $("idimport").disabled=$("idreset").disabled=false;
-  if(r.error){m.className="msg err"; m.textContent=r.error; return}
+  if(r.error){m.className="msg gmsg span err"; m.textContent=r.error; return}
   S.id=r.id; S.own_id=r.own_id; if(r.settings) S.settings=r.settings;
-  siteNameFor=S.id; $("dcid").textContent=S.id; showSiteName(r.profile);
-  $("idwho").textContent=S.own_id?"This PC's own ID.":"Your DreamPi's ID - this PC shows up as the same player as your Pi.";
-  $("idreset").style.display=S.own_id?"none":"";
+  siteNameFor=S.id; $("dcid").textContent=idText(); showSiteName(r.profile);
+  $("idwho").textContent=S.own_id?"This PC's own ID":"Your DreamPi's ID";
+  $("idreset").style.visibility=S.own_id?"hidden":"visible";
   renderSettings(); renderPlayers();
-  m.className="msg ok"; m.textContent=(body.reset?"Back to this PC's ID.":"Using the ID from your "+r.source+".")+(r.running?" Takes effect next time you press Start.":"");
+  m.className="msg gmsg span ok"; m.textContent=(body.reset?"Back to this PC's ID.":"Done, using your DreamPi's ID.")+(r.running?" Applies at next Start.":""); m.title=r.source||"";
   if(!body.reset) $("idfrom").value="";
 }
 $("idimport").onclick=()=>setId({from:$("idfrom").value});
 $("idfrom").onkeydown=e=>{if(e.key==="Enter")$("idimport").click()};
 $("idreset").onclick=()=>setId({reset:true});
+$("idshow").onclick=()=>{idShown=!idShown; $("idshow").textContent=idShown?"Hide":"Show"; $("dcid").textContent=idText()};
 $("copy").onclick=()=>navigator.clipboard.writeText(S.id).then(()=>{$("copy").textContent="Copied";setTimeout(()=>$("copy").textContent="Copy",1500)});
 $("gchange").onclick=()=>window.open("https://gravatar.com/profile/avatars","_blank","noopener");
 $("gcheck").onclick=async()=>{
-  const m=$("gmsg"); m.className="msg"; m.textContent="Checking…"; $("grow").style.display="none"; $("gcheck").disabled=true;
+  const m=$("gmsg"); m.className="msg gmsg"; m.textContent="Checking…"; $("grow").style.display="none"; $("gcheck").disabled=true;
   const r=await api("/api/gravatar",{email:$("email").value}).catch(e=>({error:String(e)}));
   $("gcheck").disabled=false;
-  if(r.error){m.className="msg err"; m.textContent=r.error}
-  else if(r.registered){m.className="msg ok"; m.textContent="Registered - this picture will show on Dreamcast Now."; $("gimg").src=r.image; $("grow").style.display=""}
-  else {m.className="msg err"; m.innerHTML='Not registered. Sign up with this email at <a href="https://gravatar.com" target="_blank" rel="noopener">gravatar.com</a> and add a picture.'}
+  if(r.error){m.className="msg gmsg err"; m.textContent=r.error}
+  else if(r.registered){m.className="msg gmsg ok"; m.textContent="This picture shows on Dreamcast Now."; $("gimg").src=r.image; $("grow").style.display=""}
+  else {m.className="msg gmsg err"; m.innerHTML='No picture for this email yet: add one at <a href="https://gravatar.com" target="_blank" rel="noopener">gravatar.com</a>.'}
 };
 $("save").onclick=async()=>{
-  const m=$("pmsg"); m.className="msg"; m.textContent="Saving…"; $("save").disabled=true;
+  const m=$("gmsg"); m.className="msg gmsg"; m.textContent="Saving…"; $("grow").style.display="none"; $("save").disabled=true;
   const r=await api("/api/profile",{username:$("user").value,email:$("email").value}).catch(e=>({error:String(e)}));
   loadSiteName(true);
   $("save").disabled=false;
-  if(r.ok){m.className="msg ok"; m.textContent="Saved! Your name shows on Dreamcast Now."}
-  else {m.className="msg err"; m.textContent="Couldn't save: "+r.error}
+  if(r.ok){m.className="msg gmsg ok"; m.textContent="Saved! Your name shows on Dreamcast Now."}
+  else {m.className="msg gmsg err"; m.textContent="Couldn't save: "+r.error}
   S.settings.username=$("user").value; renderSettings(); loadPlayers();
 };
 

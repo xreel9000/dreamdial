@@ -1073,7 +1073,9 @@ class DreamcastNow:
         self.latest_domain = None
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
-        log.info("Dreamcast Now: online (id %s...)", self.mac_hash[:12])
+        # only the 6 characters Dreamcast Now shows publicly anyway (Unnamed_xxxxxx):
+        # the full ID is enough to change this profile's name on the site
+        log.info("Dreamcast Now: online (id %s...)", self.mac_hash[:6])
         status("dcnow", "online")
 
     def go_offline(self):
@@ -1684,7 +1686,8 @@ def start_services(opts, net, local_ip, dc_ip, dcnow, upnp):
     if fixes:
         public = dns_query_a("myip.opendns.com", "208.67.222.222")
         if public:
-            log.info("Public IP %s (for Planet Ring voice chat)", public)
+            # not the address itself: people share screenshots of the log
+            log.info("Found your public IP (for Planet Ring voice chat)")
         else:
             log.info("Could not find public IP; Planet Ring voice chat runs one-way")
         dc_bytes = socket.inet_aton(dc_ip)
