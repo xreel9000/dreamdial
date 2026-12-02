@@ -109,10 +109,14 @@ def dcnow_save_profile(dc_id, username, email):
         raise RuntimeError("the Dreamcast Now page didn't contain the expected form")
     fields = {"csrfmiddlewaretoken": m.group(1), "username": username, "email_hash": ""}
     if email.strip():
-        fields["email_hash"] = hashlib.md5(email.strip().encode()).hexdigest()
+        fields["email_hash"] = hashlib.md5(email.strip().lower().encode()).hexdigest()
+    # Send it the way the site's own page does (jQuery $.ajax from /now/configure/).
     req = urllib.request.Request(url, data=urllib.parse.urlencode(fields).encode(),
-                                 headers={"Referer": url})
-    resp = opener.open(req, timeout=15).read().decode("utf-8", "replace")
+                                 headers={"Referer": DCNOW_SITE + "/now/configure/",
+                                          "Origin": DCNOW_SITE,
+                                          "X-Requested-With": "XMLHttpRequest"})
+    r = opener.open(req, timeout=15)
+    resp = r.read().decode("utf-8", "replace")
     errors = re.findall(r'<ul class="errorlist[^"]*">(.*?)</ul>', resp, re.S)
     if errors:
         raise RuntimeError(html.unescape(re.sub(r"<[^>]+>", " ", " ".join(errors))).strip())
@@ -121,9 +125,24 @@ def dcnow_save_profile(dc_id, username, email):
     m = re.search(r'name="username" value="([^"]*)"', check.read().decode("utf-8", "replace"))
     stored = html.unescape(m.group(1)) if m else None
     if stored != username:
-        raise RuntimeError("Dreamcast Now didn't keep the name (it still shows '%s'). It seems "
-                           "to only save while your Dreamcast is online - it will be sent again "
-                           "automatically the next time you connect." % stored)
+        # The site silently drops a name another DreamPi already uses (no error shown).
+        raise RuntimeError("Dreamcast Now didn't keep the name '%s' (it still shows '%s'). "
+                           "That name is probably already taken by another DreamPi, maybe your "
+                           "own Raspberry Pi DreamPi. Try a different name." % (username, stored))
+
+
+def gravatar_check(email):
+    """Dreamcast Now shows the Gravatar (gravatar.com) picture for the email's MD5 hash.
+    d=404 makes Gravatar answer 404 instead of a default picture when none is registered."""
+    h = hashlib.md5(email.strip().lower().encode()).hexdigest()
+    url = "https://www.gravatar.com/avatar/%s?s=160&d=404" % h
+    try:
+        urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=10).close()
+        return {"registered": True, "image": url}
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return {"registered": False}
+        raise
 
 
 DCNOW_JSON = "https://dreamcast.online/now/api/users.json"
@@ -822,6 +841,14 @@ class Handler(BaseHTTPRequestHandler):
                 subprocess.Popen([opener, VMU_STORE.path], stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL, start_new_session=True)
             return self._send(200, {"ok": bool(opener), "dir": VMU_STORE.path})
+        if path == "/api/gravatar":
+            email = str(body.get("email", "")).strip()
+            if not email:
+                return self._send(200, {"error": "Enter an email first."})
+            try:
+                return self._send(200, gravatar_check(email))
+            except Exception as e:
+                return self._send(200, {"error": "couldn't reach gravatar.com (%s)" % e})
         if path == "/api/profile":
             name = str(body.get("username", "")).strip()
             email = str(body.get("email", "")).strip()
@@ -1217,6 +1244,8 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
       <input type="text" id="user" maxlength="500" placeholder="Shown on dreamcast.online/now">
       <label class="f" for="email">Gravatar email <span style="font-weight:500">(optional, for your avatar - only an MD5 hash is sent)</span></label>
       <input type="email" id="email" placeholder="you@example.com">
+      <div class="row"><button class="btn" id="gcheck">Check Gravatar</button><span class="msg" id="gmsg"></span></div>
+      <div class="row" id="grow" style="display:none"><img id="gimg" alt="Your Gravatar" width="64" height="64" style="border-radius:8px"></div>
       <div class="row"><button class="btn pri" id="save">Save profile</button><span class="msg" id="pmsg"></span></div>
       <div class="hint">You only need to do this once. It fills in the same form as dreamcast.online/now/configure, without the network detection step.</div>
     </div>
@@ -1389,6 +1418,14 @@ $("pwcancel").onclick=()=>$("pw").classList.remove("on");
 $("pwgo").onclick=()=>{const p=$("pwin").value; $("pw").classList.remove("on"); api("/api/start",{password:p})};
 $("pwin").onkeydown=e=>{if(e.key==="Enter")$("pwgo").click(); if(e.key==="Escape")$("pwcancel").click()};
 $("copy").onclick=()=>navigator.clipboard.writeText(S.id).then(()=>{$("copy").textContent="Copied";setTimeout(()=>$("copy").textContent="Copy",1500)});
+$("gcheck").onclick=async()=>{
+  const m=$("gmsg"); m.className="msg"; m.textContent="Checking…"; $("grow").style.display="none"; $("gcheck").disabled=true;
+  const r=await api("/api/gravatar",{email:$("email").value}).catch(e=>({error:String(e)}));
+  $("gcheck").disabled=false;
+  if(r.error){m.className="msg err"; m.textContent=r.error}
+  else if(r.registered){m.className="msg ok"; m.textContent="Registered - this picture will show on Dreamcast Now."; $("gimg").src=r.image; $("grow").style.display=""}
+  else {m.className="msg err"; m.innerHTML='Not registered. Sign up with this email at <a href="https://gravatar.com" target="_blank" rel="noopener">gravatar.com</a> and add a picture.'}
+};
 $("save").onclick=async()=>{
   const m=$("pmsg"); m.className="msg"; m.textContent="Saving…"; $("save").disabled=true;
   const r=await api("/api/profile",{username:$("user").value,email:$("email").value}).catch(e=>({error:String(e)}));

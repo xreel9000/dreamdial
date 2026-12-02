@@ -1665,8 +1665,13 @@ def start_services(opts, net, local_ip, dc_ip, dcnow, upnp):
     # dcgamespy / dc2k2 / dcvoip
     fixes = not opts.no_fixes
     if fixes and not nfqueue_selftest():
-        log.warning("Game packet fixes disabled: this kernel dropped a test packet rewritten "
-                    "via NFQUEUE (GameSpy SYN / NBA 2K2 / Planet Ring voice fixes won't run)")
+        if not os.path.isdir("/lib/modules/" + os.uname().release):
+            log.warning("Game packet fixes disabled: your kernel was updated but the PC wasn't "
+                        "restarted, so the needed kernel modules can't load. Restart the PC "
+                        "to get them back (GameSpy SYN / NBA 2K2 / Planet Ring voice fixes).")
+        else:
+            log.warning("Game packet fixes disabled: this kernel dropped a test packet rewritten "
+                        "via NFQUEUE (GameSpy SYN / NBA 2K2 / Planet Ring voice fixes won't run)")
         status("fixes", "off")
         fixes = False
     if fixes:
@@ -1813,6 +1818,14 @@ def main():
         watch_gui_stdin()
         status("state", "starting")
         status("dcnow_id", DreamcastNow().mac_hash)
+
+    # After a kernel update without a restart the running kernel can't load modules any
+    # more; PPP is usually a module, so every call would connect and then fail in pppd.
+    if not os.path.isdir("/lib/modules/" + os.uname().release) and \
+            not os.path.isdir("/sys/module/ppp_generic"):
+        log.error("Your kernel was updated but the PC wasn't restarted, so PPP (ppp_generic) "
+                  "can't load and the Dreamcast couldn't get online. Restart the PC first.")
+        sys.exit(1)
 
     def on_signal(signum, frame):
         raise Stop()
