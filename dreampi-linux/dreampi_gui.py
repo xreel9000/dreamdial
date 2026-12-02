@@ -67,13 +67,59 @@ DEFAULTS = {
     "discord": False, "discord_app_id": "",
     "device": "", "username": "", "email": "", "modem": "auto", "handshake_sound": True,
     "listen_always": False, "record_calls": False, "data_only": False,
+    "dcnow_id": "",          # empty = this PC's own ID; else e.g. the ID of the user's Raspberry Pi DreamPi
 }
 
 
-def dcnow_id():
-    """Same ID dreampi_linux.py / DreamPi report: sha256 of this PC's MAC."""
-    mac = "%012X" % uuid.getnode()
+def id_from_mac(mac):
+    """DreamPi's Dreamcast Now ID: sha256 of the MAC written as AA:BB:CC:DD:EE:FF."""
+    mac = "%012X" % mac if isinstance(mac, int) else re.sub(r"[^0-9A-Fa-f]", "", mac).upper()
     return hashlib.sha256(":".join(mac[i:i + 2] for i in range(0, 12, 2)).encode()).hexdigest()
+
+
+def own_dcnow_id():
+    """Same ID dreampi_linux.py / DreamPi report by default: from this PC's MAC."""
+    return id_from_mac(uuid.getnode())
+
+
+def valid_dcnow_id(v):
+    return bool(re.fullmatch(r"[0-9a-f]{64}", v or ""))
+
+
+def dcnow_id(settings):
+    v = (settings.get("dcnow_id") or "").lower()
+    return v if valid_dcnow_id(v) else own_dcnow_id()
+
+
+def resolve_dcnow_id(text):
+    """Turn what the user typed into a Dreamcast Now ID: the ID itself, a MAC address
+    (AA:BB:CC:DD:EE:FF), or the address of a DreamPi on the network - DreamPi answers
+    on port 1998 with its ID (that's how dreamcast.online/now/configure finds it)."""
+    t = text.strip()
+    if valid_dcnow_id(t.lower()):
+        return t.lower(), "ID"
+    if re.fullmatch(r"[0-9A-Fa-f]{2}([:-]?[0-9A-Fa-f]{2}){5}", t):
+        return id_from_mac(t), "MAC address"
+    host = t or "dreampi.local"
+    if not re.fullmatch(r"[A-Za-z0-9.-]+", host):
+        raise ValueError("Type the DreamPi's IP address (like 192.168.1.50), dreampi.local, "
+                         "its MAC address or its ID.")
+    # DreamPi's server only listens on IPv4, but dreampi.local often resolves to the Pi's
+    # IPv6 address first (connection refused), so look up the IPv4 address ourselves.
+    try:
+        addr = socket.getaddrinfo(host, 1998, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
+    except OSError:
+        addr = host
+    try:
+        with urllib.request.urlopen("http://%s:1998/" % addr, timeout=6) as r:
+            data = json.loads(r.read().decode("utf-8", "replace"))
+    except (OSError, ValueError) as e:
+        raise ValueError("Couldn't reach a DreamPi at %s (%s). Make sure the Pi is on and "
+                         "connected to your network, or type its IP address." % (host, e))
+    v = str(data.get("mac_address", "")).lower()
+    if not valid_dcnow_id(v):
+        raise ValueError("%s answered, but not like a DreamPi does." % host)
+    return v, "DreamPi at " + (host if addr == host else "%s (%s)" % (host, addr))
 
 
 def load_settings():
@@ -129,6 +175,18 @@ def dcnow_save_profile(dc_id, username, email):
         raise RuntimeError("Dreamcast Now didn't keep the name '%s' (it still shows '%s'). "
                            "That name is probably already taken by another DreamPi, maybe your "
                            "own Raspberry Pi DreamPi. Try a different name." % (username, stored))
+
+
+def dcnow_get_profile(dc_id):
+    """The name and avatar hash Dreamcast Now has for this ID (read from its configure form)."""
+    url = "%s/now/configure/%s/" % (DCNOW_SITE, dc_id)
+    page = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}),
+                                  timeout=15).read().decode("utf-8", "replace")
+    name = re.search(r'name="username" value="([^"]*)"', page)
+    if not name:
+        raise RuntimeError("the Dreamcast Now page didn't contain the expected form")
+    h = re.search(r'name="email_hash" value="([0-9a-f]{32})"', page)
+    return {"username": html.unescape(name.group(1)), "email_hash": h.group(1) if h else ""}
 
 
 def gravatar_check(email):
@@ -418,7 +476,7 @@ class Controller:
     def __init__(self):
         self.lock = threading.Lock()
         self.settings = load_settings()
-        self.id = dcnow_id()
+        self.id = dcnow_id(self.settings)
         self.proc = None
         self.state = "stopped"
         self.detail = ""
@@ -493,7 +551,7 @@ class Controller:
     # ----- broadcasting -----
     def snapshot(self):
         return {"type": "snapshot", "state": self.state, "detail": self.detail,
-                "info": self.info, "settings": self.settings, "id": self.id,
+                "info": self.info, "settings": self.settings, "id": self.id, "own_id": self.id == own_dcnow_id(),
                 "connected_for": self._connected_for(), "log": self.log[-400:],
                 "running": self.running()}
 
@@ -583,6 +641,8 @@ class Controller:
         args = [sys.executable, "-u", "-I", BACKEND, "--gui"]
         if not s["dcnow"]:
             args.append("--no-dcnow")
+        elif self.id != own_dcnow_id():
+            args += ["--dcnow-id", self.id]
         if not s["fixes"]:                        # one switch for all of DreamPi's game patches
             args += ["--no-fixes", "--no-redirects"]
         if s["port_forwarding"]:
@@ -849,6 +909,34 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, gravatar_check(email))
             except Exception as e:
                 return self._send(200, {"error": "couldn't reach gravatar.com (%s)" % e})
+        if path == "/api/dcnow/id":
+            if body.get("reset"):
+                new, src = "", "this PC"
+            else:
+                try:
+                    new, src = resolve_dcnow_id(str(body.get("from", "")))
+                except ValueError as e:
+                    return self._send(200, {"error": str(e)})
+                if new == own_dcnow_id():
+                    new = ""
+            CTRL.update_settings({"dcnow_id": new})
+            CTRL.id = dcnow_id(CTRL.settings)
+            # Take over the name that ID already has, so "Save profile" doesn't overwrite it.
+            prof = None
+            try:
+                prof = dcnow_get_profile(CTRL.id)
+                if not prof["username"].startswith("Unnamed_"):
+                    CTRL.update_settings({"username": prof["username"]})
+            except Exception:
+                pass
+            return self._send(200, {"id": CTRL.id, "own_id": not new, "source": src,
+                                    "running": CTRL.proc is not None, "profile": prof,
+                                    "settings": CTRL.settings})
+        if path == "/api/dcnow/profile":
+            try:
+                return self._send(200, dcnow_get_profile(CTRL.id))
+            except Exception as e:
+                return self._send(200, {"error": "couldn't reach Dreamcast Now (%s)" % e})
         if path == "/api/profile":
             name = str(body.get("username", "")).strip()
             email = str(body.get("email", "")).strip()
@@ -1240,11 +1328,16 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
       <div id="tg-dcnow"></div>
       <label class="f">Your ID</label>
       <div class="idrow"><code id="dcid"></code><button class="btn" id="copy">Copy</button></div>
+      <div class="hint" id="idwho"></div>
+      <div class="hint">Name on Dreamcast Now: <b id="idname">…</b></div>
+      <label class="f" for="idfrom">Use your DreamPi's ID <span style="font-weight:500">(show up as the same player as your Raspberry Pi DreamPi)</span></label>
+      <input type="text" id="idfrom" placeholder="dreampi.local, the Pi's IP address, its MAC address or its ID">
+      <div class="row"><button class="btn" id="idimport">Use DreamPi's ID</button><button class="btn" id="idreset" style="display:none">Use this PC's own ID</button><span class="msg" id="idmsg"></span></div>
       <label class="f" for="user">Username</label>
       <input type="text" id="user" maxlength="500" placeholder="Shown on dreamcast.online/now">
       <label class="f" for="email">Gravatar email <span style="font-weight:500">(optional, for your avatar - only an MD5 hash is sent)</span></label>
       <input type="email" id="email" placeholder="you@example.com">
-      <div class="row"><button class="btn" id="gcheck">Check Gravatar</button><span class="msg" id="gmsg"></span></div>
+      <div class="row"><button class="btn" id="gcheck">Check Gravatar</button><button class="btn" id="gchange" title="Opens gravatar.com in a new tab; log in with the same email">Change picture on Gravatar</button><span class="msg" id="gmsg"></span></div>
       <div class="row" id="grow" style="display:none"><img id="gimg" alt="Your Gravatar" width="64" height="64" style="border-radius:8px"></div>
       <div class="row"><button class="btn pri" id="save">Save profile</button><span class="msg" id="pmsg"></span></div>
       <div class="hint">You only need to do this once. It fills in the same form as dreamcast.online/now/configure, without the network detection step.</div>
@@ -1308,6 +1401,7 @@ const TOGGLES={
     ["verbose","Verbose log","Show every modem command and pppd's debug output in the log."]]
 };
 let S={settings:{},running:false,id:""}, since=null, me=new Set(), list="online", PL={online:[],offline:[]};
+let siteNameFor=null, siteName="";
 
 function setState(st,detail,cf,running){
   const [label,hint]=STATES[st]||[st,""];
@@ -1378,7 +1472,7 @@ function renderSettings(){
   if(document.activeElement!==$("modemsel")) $("modemsel").value=s.modem||"auto";
   for(const [id,k] of [["device","device"],["user","username"],["email","email"],["discordid","discord_app_id"]])
     if(document.activeElement!==$(id)) $(id).value=s[k]||"";
-  me=new Set([(s.username||"").toLowerCase(),("unnamed_"+(S.id||"").slice(0,6))]);
+  me=new Set([(s.username||"").toLowerCase(),("unnamed_"+(S.id||"").slice(0,6)),siteName.toLowerCase()]);
 }
 document.querySelectorAll("#stabs button").forEach(t=>t.onclick=()=>{
   document.querySelectorAll("#stabs button").forEach(x=>x.classList.toggle("on",x===t));
@@ -1394,7 +1488,7 @@ function connect(){
   es.onmessage=e=>{
     const m=JSON.parse(e.data);
     if(m.type==="snapshot"){
-      S=m; $("dcid").textContent=m.id; renderSettings(); renderPlayers();
+      S=m; showId(); renderSettings(); renderPlayers();
       $("log").textContent=""; m.log.forEach(addLog);
       ["game","modem","speed","lookup","dcnow","fixes","discord"].forEach(k=>setInfo(k,m.info[k])); vmuHint();
       setState(m.state,m.detail,m.connected_for,m.running);
@@ -1417,7 +1511,44 @@ function askPassword(reason){$("pwreason").textContent=reason||""; $("pwin").val
 $("pwcancel").onclick=()=>$("pw").classList.remove("on");
 $("pwgo").onclick=()=>{const p=$("pwin").value; $("pw").classList.remove("on"); api("/api/start",{password:p})};
 $("pwin").onkeydown=e=>{if(e.key==="Enter")$("pwgo").click(); if(e.key==="Escape")$("pwcancel").click()};
+function showId(){
+  $("dcid").textContent=S.id;
+  $("idwho").textContent=S.own_id?"This PC's own ID.":"Your DreamPi's ID - this PC shows up as the same player as your Pi.";
+  $("idreset").style.display=S.own_id?"none":"";
+  loadSiteName();
+}
+
+async function loadSiteName(force){
+  if(!S.id||(siteNameFor===S.id&&!force)) return;
+  siteNameFor=S.id; $("idname").textContent="…";
+  const r=await api("/api/dcnow/profile",{}).catch(e=>({error:String(e)}));
+  showSiteName(r);
+}
+function showSiteName(r){
+  if(!r||r.error){$("idname").textContent="(couldn't check)"; return}
+  const n=r.username||"", unnamed=n.startsWith("Unnamed_");
+  $("idname").textContent=unnamed?n+" (no name saved yet)":n;
+  siteName=unnamed?"":n; if(siteName) me.add(siteName.toLowerCase());
+}
+async function setId(body){
+  const m=$("idmsg"); m.className="msg"; m.textContent=body.reset?"":"Looking…";
+  $("idimport").disabled=$("idreset").disabled=true;
+  const r=await api("/api/dcnow/id",body).catch(e=>({error:String(e)}));
+  $("idimport").disabled=$("idreset").disabled=false;
+  if(r.error){m.className="msg err"; m.textContent=r.error; return}
+  S.id=r.id; S.own_id=r.own_id; if(r.settings) S.settings=r.settings;
+  siteNameFor=S.id; $("dcid").textContent=S.id; showSiteName(r.profile);
+  $("idwho").textContent=S.own_id?"This PC's own ID.":"Your DreamPi's ID - this PC shows up as the same player as your Pi.";
+  $("idreset").style.display=S.own_id?"none":"";
+  renderSettings(); renderPlayers();
+  m.className="msg ok"; m.textContent=(body.reset?"Back to this PC's ID.":"Using the ID from your "+r.source+".")+(r.running?" Takes effect next time you press Start.":"");
+  if(!body.reset) $("idfrom").value="";
+}
+$("idimport").onclick=()=>setId({from:$("idfrom").value});
+$("idfrom").onkeydown=e=>{if(e.key==="Enter")$("idimport").click()};
+$("idreset").onclick=()=>setId({reset:true});
 $("copy").onclick=()=>navigator.clipboard.writeText(S.id).then(()=>{$("copy").textContent="Copied";setTimeout(()=>$("copy").textContent="Copy",1500)});
+$("gchange").onclick=()=>window.open("https://gravatar.com/profile/avatars","_blank","noopener");
 $("gcheck").onclick=async()=>{
   const m=$("gmsg"); m.className="msg"; m.textContent="Checking…"; $("grow").style.display="none"; $("gcheck").disabled=true;
   const r=await api("/api/gravatar",{email:$("email").value}).catch(e=>({error:String(e)}));
@@ -1429,6 +1560,7 @@ $("gcheck").onclick=async()=>{
 $("save").onclick=async()=>{
   const m=$("pmsg"); m.className="msg"; m.textContent="Saving…"; $("save").disabled=true;
   const r=await api("/api/profile",{username:$("user").value,email:$("email").value}).catch(e=>({error:String(e)}));
+  loadSiteName(true);
   $("save").disabled=false;
   if(r.ok){m.className="msg ok"; m.textContent="Saved! Your name shows on Dreamcast Now."}
   else {m.className="msg err"; m.textContent="Couldn't save: "+r.error}

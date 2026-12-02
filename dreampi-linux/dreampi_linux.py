@@ -1038,17 +1038,24 @@ class DnsProxy(threading.Thread):
 # Dreamcast Now (https://dreamcast.online/now) - same protocol as DreamPi's dcnow.py
 # --------------------------------------------------------------------------- #
 
+def dcnow_id_arg(v):
+    v = v.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", v):
+        raise argparse.ArgumentTypeError("a Dreamcast Now ID is 64 hex digits")
+    return v
+
+
 class DreamcastNow:
     API = "https://dcnow-2016.appspot.com/api/update/{mac}/"
     INTERVAL = 15
     # Hostnames shared by several games: report once per session (as DreamPi does).
     SHARED_DOMAINS = ("gameloft", "onsen0.overworks.isao.net")
 
-    def __init__(self, enabled=True):
+    def __init__(self, enabled=True, dcnow_id=None):
         self.enabled = enabled
         mac = "%012X" % uuid.getnode()
-        self.mac_hash = hashlib.sha256(":".join(mac[i:i + 2] for i in range(0, 12, 2))
-                                       .encode()).hexdigest()
+        self.mac_hash = dcnow_id or hashlib.sha256(":".join(mac[i:i + 2] for i in range(0, 12, 2))
+                                                   .encode()).hexdigest()
         self.latest_domain = None
         self.sent_shared = set()
         self.stop_event = threading.Event()
@@ -1775,6 +1782,9 @@ def main():
                          "(like DreamPi's --enable-port-forwarding)")
     ap.add_argument("--no-dcnow", action="store_true",
                     help="don't report online status to Dreamcast Now")
+    ap.add_argument("--dcnow-id", metavar="ID", type=dcnow_id_arg,
+                    help="report to Dreamcast Now with this ID instead of this PC's own "
+                         "(e.g. your Raspberry Pi DreamPi's, to show up as the same player)")
     ap.add_argument("--no-fixes", action="store_true",
                     help="disable the GameSpy / NBA 2K2 / Planet Ring packet fixes")
     ap.add_argument("--no-redirects", action="store_true",
@@ -1817,7 +1827,7 @@ def main():
     if GUI_MODE:
         watch_gui_stdin()
         status("state", "starting")
-        status("dcnow_id", DreamcastNow().mac_hash)
+        status("dcnow_id", DreamcastNow(dcnow_id=opts.dcnow_id).mac_hash)
 
     # After a kernel update without a restart the running kernel can't load modules any
     # more; PPP is usually a module, so every call would connect and then fail in pppd.
@@ -1834,7 +1844,7 @@ def main():
 
     local_ip, dc_ip = pick_link(opts.local_ip, opts.dc_ip)
     net = HostNet(dc_ip)
-    dcnow = DreamcastNow(enabled=not opts.no_dcnow)
+    dcnow = DreamcastNow(enabled=not opts.no_dcnow, dcnow_id=opts.dcnow_id)
     upnp = UPnP()
     threads = []
     modem = None
