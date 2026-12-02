@@ -77,6 +77,7 @@ SERIAL_SPEED = 57600         # DreamPi caps at 56k; irrelevant for USB CDC-ACM
 DIGIT_TIMEOUT = 2.0           # seconds of silence that ends a dialled number
 ANSWER_DELAY = 8.0            # DreamPi waits this long after the number before ATA
 POST_CONNECT_DELAY = 5.0      # DreamPi waits this long after CONNECT before pppd
+BLIND_ANSWER_WINDOW = 20      # data-only modems: ATA lasts this long (S7), then answer again
 
 DLE = 0x10
 ETX = 0x03
@@ -399,6 +400,45 @@ class Modem:
             pass
         self.hang_up()
         self.reset()
+
+    def supports_voice(self):
+        """True if AT+FCLASS=? lists class 8 (V.253 voice): needed to play a dial tone and hear the
+        Dreamcast's digits. Without it the modem can only answer blind (data-only mode)."""
+        try:
+            self.reset()
+            self.port.read(0)
+            self.port.write(b"AT+FCLASS=?\r")
+            buf, deadline = b"", time.monotonic() + 3
+            while time.monotonic() < deadline and b"OK" not in buf and b"ERROR" not in buf:
+                buf += self.port.read(0.1)
+        except IOError:
+            return False
+        classes = buf.split(b"OK")[0].decode(errors="replace")
+        log.info("Modem classes (AT+FCLASS=?): %s", " ".join(classes.split()) or "none reported")
+        return bool(re.search(r"(^|[^0-9.])8([^0-9.]|$)", classes))
+
+    def answer_blind(self):
+        """Data-only modems (no voice mode): no dial tone, no digits to hear. Keep answering so the
+        answer tone is on the line whenever the Dreamcast (set to blind dial) picks up and dials;
+        each ATA waits BLIND_ANSWER_WINDOW s for a carrier, then gives up (NO CARRIER) and we answer
+        again. Returns once a call CONNECTs."""
+        status("state", "listening")
+        log.info("Data-only mode: answering every %d s until the Dreamcast calls "
+                 "(it must be set to blind dial)", BLIND_ANSWER_WINDOW)
+        tries = 0
+        while True:
+            self.reset()
+            self.command("ATS7=%d" % BLIND_ANSWER_WINDOW)
+            try:
+                line = self.command("ATA", timeout=BLIND_ANSWER_WINDOW + 15, ignore=(b"OK",))
+                log.info("Modem: %s", line.decode(errors="replace"))
+                return
+            except IOError as e:
+                tries += 1
+                log.log(logging.INFO if tries % 6 == 0 else logging.DEBUG,
+                        "No caller yet (%s), answering again", e)
+                self.hang_up()
+                time.sleep(0.3)
 
     def answer(self):
         self.reset()
@@ -1712,6 +1752,10 @@ def main():
     ap.add_argument("--device", help="modem device (default: auto-detect ttyACM*/ttyUSB*)")
     ap.add_argument("--no-dial-tone", action="store_true",
                     help="send silence instead of a dial tone (Dreamcast set to blind dial)")
+    ap.add_argument("--data-only", action="store_true",
+                    help="at: don't use voice mode even if the modem has it: no dial tone, answer blind "
+                         "every %d s (the Dreamcast must be set to blind dial). Automatic for modems "
+                         "without voice (AT+FCLASS=? has no 8)" % BLIND_ANSWER_WINDOW)
     ap.add_argument("--dial-tone", choices=("standard", "recording"), default="standard",
                     help="the standard 350+440 Hz dial tone (default) or DreamPi's recording")
     ap.add_argument("--tone-level", type=float, default=DIAL_TONE_DBM0, metavar="DBM0",
@@ -1804,20 +1848,29 @@ def main():
 
             modem = Modem(path, dial_tone=not opts.no_dial_tone,
                           tone_source=opts.dial_tone, tone_dbm0=opts.tone_level)
+            modem.open()
+            data_only = opts.data_only
+            if not data_only and not modem.supports_voice():
+                log.warning("This modem has no voice mode: it can't play a dial tone or hear the number. "
+                            "Using data-only mode (set the Dreamcast to blind dial)")
+                data_only = True
             log.info("Ready. Press Ctrl+C to stop.")
             while True:
                 modem.open()
-                number = listen_for_dial(modem)
-                log.info("Dreamcast dialled %s", number)
-                status("state", "answering")
-                modem.stop_dial_tone()
-                time.sleep(ANSWER_DELAY)
-                try:
-                    modem.answer()
-                except IOError as e:
-                    log.warning("Could not answer (%s), back to listening", e)
-                    modem.hang_up()
-                    continue
+                if data_only:
+                    modem.answer_blind()
+                else:
+                    number = listen_for_dial(modem)
+                    log.info("Dreamcast dialled %s", number)
+                    status("state", "answering")
+                    modem.stop_dial_tone()
+                    time.sleep(ANSWER_DELAY)
+                    try:
+                        modem.answer()
+                    except IOError as e:
+                        log.warning("Could not answer (%s), back to listening", e)
+                        modem.hang_up()
+                        continue
                 time.sleep(POST_CONNECT_DELAY)
                 pppd = run_ppp(modem, local_ip, dc_ip, dns, opts.verbose, opts.pap)
                 log.info("Dreamcast connected - have fun!")
