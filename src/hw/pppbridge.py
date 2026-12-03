@@ -534,6 +534,9 @@ def main():
     ap.add_argument("--up3429", dest="up3429", action="store_true", default=True, help=argparse.SUPPRESS)
     ap.add_argument("--no-up3429", dest="up3429", action="store_false",
                     help="do not let the client choose 3429 baud upstream")
+    ap.add_argument("--info1-cap", action="append", default=[], metavar="SR:DRN",
+                    help="experiment: cap the INFO1d projected rate of symbol rate SR (0-5 = 2400 2743 2800 3000 "
+                         "3200 3429) at DRN x 2400, e.g. 3:1 + 4:1 leaves 3429 as the only good upstream choice")
     ap.add_argument("--no-dial-tone", action="store_true")
     ap.add_argument("--am-arg", action="append", default=[])
     ap.add_argument("--out", default=None,
@@ -628,6 +631,7 @@ def main():
         a.v42bis = False                               # --no-v42 also turns compression off
     cfg = LineConfig(trn1d=a.trn1d, trn2d=a.trn2d, rtrn2d=a.reneg_trn2d, reneg_test=a.reneg_test, retrain_test=a.our_retrain_test, slip_test=a.slip_test,
                      glitch_test=a.glitch_test, glitch_comp=a.glitch_comp, auto_reneg=a.auto_reneg, v34_auto_up=a.v34_auto_up, win_back=a.win_back, v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
+                     info1_cap=tuple(tuple(int(x) for x in c.split(":")) for c in a.info1_cap),
                      dial_tone=not a.no_dial_tone, am_args=a.am_arg, out=a.out, rt=a.rt)
     peer = shlex.split(a.peer_cmd) if a.peer_cmd else pppd_argv(a)
     if peer[0] == "pppd" and os.geteuid() != 0:
