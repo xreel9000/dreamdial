@@ -13,6 +13,7 @@ Closing the window stops DreamPi and quits. Standard library only.
 """
 
 import base64
+import datetime
 import fcntl
 import hashlib
 import html
@@ -50,16 +51,17 @@ UA = "Mozilla/5.0 (X11; Linux x86_64) dreampi-linux"
 IDLE_QUIT_SECONDS = 20   # no UI window connected for this long -> stop and quit
 
 
-def _load_vmu():
+def _load(name):
     import importlib.util
-    spec = importlib.util.spec_from_file_location("dreampi_vmu", os.path.join(HERE, "dreampi_vmu.py"))
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + ".py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-VMU = _load_vmu()
+VMU = _load("dreampi_vmu")
 VMU_STORE = VMU.VmuStore(VMU.default_dir())
+GAMES = _load("dreampi_games")
 
 DEFAULTS = {
     "dcnow": True, "fixes": True, "port_forwarding": False,
@@ -227,9 +229,106 @@ def game_for_host(host, learned):
     return None
 
 
-def dcnow_online_json():
-    req = urllib.request.Request(DCNOW_JSON, headers={"User-Agent": UA})
-    return json.loads(urllib.request.urlopen(req, timeout=15).read()).get("users", [])
+_CACHE = {}
+_CACHE_LOCK = threading.Lock()
+
+
+def cached(key, ttl, fetch):
+    """fetch() at most once per ttl seconds; a failed fetch falls back to the last good value."""
+    with _CACHE_LOCK:
+        hit = _CACHE.get(key)
+        if hit and time.time() - hit[0] < ttl:
+            return hit[1]
+    try:
+        val = fetch()
+    except Exception:
+        if hit:
+            return hit[1]
+        raise
+    with _CACHE_LOCK:
+        _CACHE[key] = (time.time(), val)
+    return val
+
+
+def http_text(url, timeout=15):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    return urllib.request.urlopen(req, timeout=timeout).read().decode("utf-8", "replace")
+
+
+def dcnow_online_json(fresh=False):
+    get = lambda: json.loads(http_text(DCNOW_JSON)).get("users", [])
+    return get() if fresh else cached("dcnow_json", 50, get)
+
+
+def dcnow_page():
+    return cached("dcnow_page", 50, lambda: http_text(DCNOW_LIST))
+
+
+HISTORY_FILE = os.path.join(CONFIG_DIR, "popularity.json")
+_HISTORY = {"saved": 0.0}
+
+
+def load_history():
+    try:
+        with open(HISTORY_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def games_list():
+    """Our games list with popularity from Dreamcast Now (if reachable)."""
+    data = GAMES.load_games(os.path.join(CONFIG_DIR, "games.json"), os.path.join(HERE, "games.json"))
+    hist = load_history()
+    try:
+        page = dcnow_page()
+        try:
+            online = dcnow_online_json()
+        except Exception:
+            online = []
+        offline = GAMES.page_players(page)
+        now = datetime.datetime.now()
+        hist = GAMES.record_history(hist, online, offline, now)
+        if time.time() - _HISTORY["saved"] > 600:      # write at most every 10 minutes
+            try:
+                os.makedirs(CONFIG_DIR, exist_ok=True)
+                tmp = HISTORY_FILE + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(hist, f)
+                os.replace(tmp, HISTORY_FILE)
+                _HISTORY["saved"] = time.time()
+            except OSError:
+                pass
+        pop = GAMES.popularity(online, offline, hist, now.date())
+        rows = GAMES.games_with_popularity(data["games"], pop, GAMES.dcnow_names(page))
+        live = True
+    except Exception:
+        rows = GAMES.games_with_popularity(data["games"], {})
+        live = False
+    return {"updated": data["updated"], "games": rows, "popularity": live,
+            "tracking_since": hist.get("since", "")}
+
+
+def events_list(start=None, end=None):
+    """Online events from the Dreamcast Live calendar between start and end
+    (ISO dates; default: the next three weeks), with the game each is about."""
+    ics = cached("events_ics", 3600, lambda: http_text(GAMES.EVENTS_ICS, timeout=20))
+    now = datetime.datetime.now(datetime.timezone.utc)
+
+    def when(v, default):
+        try:
+            d = datetime.datetime.fromisoformat(v.replace("Z", "+00:00"))
+            return d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)
+        except (AttributeError, ValueError):
+            return default
+    a = when(start, now - datetime.timedelta(hours=4))
+    b = when(end, now + datetime.timedelta(days=21))
+    b = min(b, a + datetime.timedelta(days=62))
+    evs = GAMES.parse_events(ics, a, b)
+    games = GAMES.load_games(os.path.join(CONFIG_DIR, "games.json"), os.path.join(HERE, "games.json"))["games"]
+    for e in evs:
+        e["game"] = GAMES.event_game(e["title"], games, e["about"])
+    return {"events": evs, "source": "Dreamcast Live calendar"}
 
 
 def sylverant_status():
@@ -246,8 +345,7 @@ def sylverant_status():
 def dcnow_players():
     """{'online': [...], 'offline': [...]}: online players from the Dreamcast Now JSON
     feed (with their current game), offline ones from the public page."""
-    req = urllib.request.Request(DCNOW_LIST, headers={"User-Agent": UA})
-    page = urllib.request.urlopen(req, timeout=15).read().decode("utf-8", "replace")
+    page = dcnow_page()
 
     def text(pattern, card):
         m = re.search(pattern, card, re.S)
@@ -522,7 +620,7 @@ class Controller:
             if self.state != "connected" or not self.settings.get("dcnow"):
                 continue
             try:
-                me = next((u for u in dcnow_online_json()
+                me = next((u for u in dcnow_online_json(fresh=True)
                            if u.get("username", "").lower() in self.me_names()), None)
             except Exception:
                 continue
@@ -841,6 +939,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, sylverant_status())
             except Exception as e:
                 return self._send(200, {"error": str(e)})
+        if path == "/api/games":
+            return self._send(200, games_list())
+        if path == "/api/events":
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            try:
+                return self._send(200, events_list((q.get("from") or [None])[0], (q.get("to") or [None])[0]))
+            except Exception as e:
+                return self._send(200, {"error": str(e), "events": []})
         if path == "/api/players":
             try:
                 return self._send(200, dcnow_players())
@@ -1124,8 +1230,96 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
 .snd:hover{background:#fff}.snd svg{width:20px;height:20px}.snd .x{display:none}.snd.mute .w{display:none}.snd.mute .x{display:inline}
 .snd.mute{color:var(--muted)}
 .modal{position:fixed;inset:0;background:rgba(40,35,25,.45);display:none;place-items:center;backdrop-filter:blur(2px)}
-.modal.on{display:grid}.modal .panel{width:min(420px,92vw)}
+.modal.on{display:grid}.modal{z-index:50}.modal .panel{width:min(420px,92vw)}
 @media (max-width:760px){.main,.sgrid{grid-template-columns:1fr}}
+/* Games & Events */
+#v-games .stabs{margin-bottom:8px}
+.gpage{display:none;flex:1;min-height:0}.gpage.on{display:flex}#gp-cal.on{display:grid}
+.gpanel{flex:1;min-height:0;display:flex;flex-direction:column}
+.gbar{display:flex;gap:8px;align-items:center;flex:none;margin-bottom:8px}.gbar .seg{margin-left:0;flex:none}
+.gbar input{flex:1;min-width:90px;padding:6px 10px}
+.gscroll{flex:1;min-height:0;overflow:auto;overflow-x:hidden;padding:2px 4px 2px 2px}
+.gsec{display:flex;align-items:center;gap:10px;font-size:12px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:750;margin:2px 0 8px}
+.gsec .seg{margin-left:0;text-transform:none;letter-spacing:0}.gnote{text-transform:none;letter-spacing:0;font-weight:500;font-size:11.5px}
+/* most played: its own tinted band, bigger fixed-size covers at any window size */
+.topband{background:color-mix(in srgb,var(--orange) 9%,transparent);border:1px solid color-mix(in srgb,var(--orange) 35%,transparent);
+  border-radius:14px;padding:10px 12px 8px;margin-bottom:14px}
+.toprow{display:grid;grid-template-columns:repeat(6,minmax(0,170px));justify-content:space-between;gap:12px}
+.toprow .gc .nm{font-size:13.5px}
+.ggrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,114px));justify-content:space-between;gap:14px 10px}
+.ggrid.list{display:flex;flex-direction:column;gap:6px}
+.gc{cursor:pointer;min-width:0;border-radius:12px;padding:4px;transition:background .15s}
+.gc:hover{background:rgba(0,0,0,.05)}
+.gc .cov{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;background:var(--plastic);border:1px solid var(--edge);box-shadow:0 2px 6px rgba(0,0,0,.18)}
+.gc .cov img,.gmh .cov img,.gl-row .cov img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;z-index:1}
+.gc .badge{z-index:2}
+.ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:8px;color:#fff;
+  font-weight:800;font-size:13px;line-height:1.15;text-shadow:0 1px 2px rgba(0,0,0,.35);overflow:hidden;word-break:break-word}
+.gc.off .cov img,.gc.off .ph,.gl-row.off .cov img,.gl-row.off .ph{filter:grayscale(1);opacity:.6}
+.gc .nm{font-weight:700;font-size:12.5px;line-height:1.25;margin-top:6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.gc .gn{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gc .st{font-size:11.5px;color:var(--muted)}
+.badge{position:absolute;font-size:10.5px;font-weight:800;border-radius:6px;padding:1px 6px;box-shadow:0 1px 3px rgba(0,0,0,.3);white-space:nowrap}
+.badge.rank{top:6px;left:6px;background:var(--orange);color:#fff;font-size:15px;padding:1px 8px}
+.badge.live{top:6px;right:6px;background:#1f9d55;color:#fff}
+.badge.ev{bottom:6px;left:6px;background:rgba(20,20,25,.82);color:#ffb37a}
+.badge.offb{bottom:6px;left:6px;background:rgba(20,20,25,.82);color:#ff9a9a}
+/* list view */
+.gl-row{display:flex;gap:10px;align-items:center;background:var(--cellbg,#fff);border:1px solid var(--edge);border-radius:10px;padding:5px 10px 5px 5px;cursor:pointer;min-width:0}
+.gl-row:hover{border-color:var(--orange)}
+.gl-row .cov{position:relative;width:46px;height:46px;flex:none;border-radius:8px;overflow:hidden;background:var(--plastic)}
+.gl-row .ph{font-size:9px;padding:3px}
+.gl-row .bd{flex:1;min-width:0}.gl-row .nm{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gl-row .mt{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gl-row .pop{flex:none;text-align:right;font-size:12px;color:var(--muted);line-height:1.35}.gl-row .pop b{color:var(--green)}
+.pill{font-size:10px;font-weight:750;letter-spacing:.4px;border-radius:5px;padding:0 5px;margin-right:6px;border:1px solid var(--edge);background:var(--plastic);white-space:nowrap}
+.pill.ev{color:var(--orange)}.pill.off{color:var(--red)}
+.gfoot{flex:none;margin-top:8px;padding-top:7px;border-top:1px dashed var(--edge);font-size:12px;color:var(--muted)}
+.gfoot a{color:inherit}
+/* game details */
+.modal .panel.gm{width:min(560px,94vw);position:relative;padding:16px;max-height:90vh;overflow:auto}
+.gx{position:absolute;top:8px;right:10px;border:0;background:none;font-size:22px;line-height:1;color:var(--muted);cursor:pointer}
+.gmh{display:flex;gap:16px}.gmh .cov{width:150px;flex:none;position:relative;aspect-ratio:1;border-radius:12px;overflow:hidden;border:1px solid var(--edge);background:var(--plastic)}
+.gmh h3{margin:0 24px 2px 0;font-size:18px}.gmh .gn{color:var(--muted);margin-bottom:8px}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px}.chips span{font-size:11.5px;border:1px solid var(--edge);background:var(--plastic);border-radius:999px;padding:1px 9px}
+.chips .on{color:var(--green);font-weight:700}.chips .off{color:var(--red);font-weight:700}
+.gstats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:12px 0 4px}
+.gstats div{background:var(--plastic);border:1px solid var(--edge);border-radius:10px;padding:6px;text-align:center;font-size:11px;color:var(--muted)}
+.gstats b{display:block;font-size:18px;color:var(--ink)}
+.gmev{margin-top:10px;font-size:12.5px}.gmev div{padding:5px 0;border-top:1px dashed var(--edge);cursor:pointer}.gmev b{color:var(--orange)}
+/* calendar */
+.calwrap{grid-template-columns:minmax(0,1fr) 236px;gap:10px}
+.calp{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.calbar{display:flex;align-items:center;gap:6px;flex:none;margin-bottom:6px}
+.btn.sm{padding:3px 10px;font-size:13px;border-radius:8px}
+.calt{font-weight:800;font-size:16px;min-width:150px;text-align:center}
+.legend{margin-left:auto;display:flex;gap:3px 10px;flex-wrap:wrap;justify-content:flex-end;font-size:11px;color:var(--muted)}
+.legend span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--c);margin-right:4px}
+.calhead{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;flex:none;font-size:11px;font-weight:750;color:var(--muted);text-transform:uppercase;letter-spacing:1px;padding:0 2px 3px}
+.calgrid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:4px;overflow:hidden}
+.cell{background:var(--cellbg,#fff);border:1px solid var(--edge);border-radius:8px;padding:3px 4px;min-width:0;min-height:0;overflow:hidden;cursor:pointer;display:flex;flex-direction:column;gap:2px}
+.cell.out{opacity:.45}.cell.sel{outline:2px solid var(--orange);outline-offset:-1px}
+.cell .dn{font-size:11.5px;font-weight:700;color:var(--muted);line-height:16px;flex:none}
+.cell.today .dn span{background:var(--orange);color:#fff;border-radius:999px;padding:0 5px}
+.chip{font-size:10.5px;line-height:13px;border-left:3px solid var(--c);background:color-mix(in srgb,var(--c) 16%,transparent);border-radius:3px;padding:1px 3px;
+  overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;flex:none}
+.chip b{font-weight:750}.cell.tight .chip{-webkit-line-clamp:1;display:block;white-space:nowrap;text-overflow:ellipsis}
+.chip.tba,.de.tba{opacity:.55;border-left-style:dashed;background:transparent;font-style:italic}
+.cell .more{font-size:10.5px;color:var(--muted);flex:none;line-height:13px}
+.calday{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.dayev{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;display:flex;flex-direction:column;gap:8px}
+.de{border:1px solid var(--edge);border-left:4px solid var(--c);background:var(--cellbg,#fff);border-radius:8px;padding:7px 9px;min-width:0;flex:none}
+.de .tm{font-size:12px;font-weight:750;color:var(--muted)}.de .t{font-weight:750;margin:1px 0 3px;overflow-wrap:anywhere}
+.de .d{font-size:12px;color:var(--muted);white-space:pre-line;overflow-wrap:anywhere}
+.de .lk{color:var(--blue);overflow-wrap:anywhere;cursor:pointer;text-decoration:underline}
+.de .gl{display:flex;gap:8px;align-items:center;margin-top:6px;cursor:pointer;font-size:12px;font-weight:650}
+.de .gl img{width:44px;height:44px;border-radius:7px;object-fit:cover;border:1px solid var(--edge)}
+.tbakey{opacity:.6;font-style:italic}
+body[data-theme=midnight]{--cellbg:#1d212b} body[data-theme=midnight] .gc:hover{background:rgba(255,255,255,.05)}
+body[data-theme=vmu]{--cellbg:#a9c1a5} body[data-theme=bios]{--cellbg:rgba(255,255,255,.9)}
+body[data-theme=vmu] .gc .cov img,body[data-theme=vmu] .gmh .cov img,body[data-theme=vmu] .de .gl img,body[data-theme=vmu] .gl-row .cov img{filter:grayscale(1) contrast(1.2) sepia(.4) hue-rotate(60deg)}
+body[data-theme=vmu] .ph{filter:grayscale(1)}
+body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme=classic] .de,body[data-theme=classic] .gl-row,body[data-theme=classic] .topband{border-radius:2px}
 /* VMU saves */
 .vbar{display:flex;gap:8px;align-items:center;flex:none;flex-wrap:wrap}
 .vbar .msg{margin-right:auto}
@@ -1239,7 +1433,7 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
     <circle cx="37.4" cy="38.3" r="2.6" fill="#2f6fd0"/>
   </svg>
   <div><h1>Dream<span>Pi</span> for Linux</h1><div class="sub">Dreamcast dial-up from your PC</div></div>
-  <nav class="nav"><button class="on" data-v="home">Home</button><button data-v="vmu">VMU</button><button data-v="sylverant">Sylverant</button><button data-v="settings">Settings</button></nav>
+  <nav class="nav"><button class="on" data-v="home">Home</button><button data-v="games">Games &amp; Events</button><button data-v="vmu">VMU</button><button data-v="sylverant">Sylverant</button><button data-v="settings">Settings</button></nav>
 </header>
 
 <section class="view on" id="v-home" style="gap:10px">
@@ -1272,6 +1466,49 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
       <div class="syl" id="syl" title="Sylverant (PSO server) - includes players Dreamcast Now doesn't see"></div>
     </div>
   </div>
+  </div>
+</section>
+
+<section class="view" id="v-games">
+  <div class="stabs"><div class="seg" id="gtabs">
+    <button class="on" data-p="games">Games</button><button data-p="cal">Calendar</button>
+  </div></div>
+  <div class="gpage on" id="gp-games">
+  <div class="panel gpanel">
+    <div class="gbar">
+      <div class="seg" id="gseg"><button class="on" data-f="online">Online</button><button data-f="wip">Being revived</button><button data-f="offline">Offline</button><button data-f="all">All</button></div>
+      <input type="text" id="gsearch" placeholder="Find a game or genre" aria-label="Find a game">
+      <div class="seg" id="gview" title="How to show the games"><button class="on" data-m="grid" aria-label="Covers">&#9638; Covers</button><button data-m="list" aria-label="List">&#9776; List</button></div>
+    </div>
+    <div class="gscroll" id="gscroll">
+      <div class="topband" id="gtop">
+        <div class="gsec">Most played <div class="seg" id="gper"><button class="on" data-p="week">This week</button><button data-p="month">This month</button></div>
+          <span class="gnote" id="gnote"></span></div>
+        <div class="toprow" id="toprow"></div>
+      </div>
+      <div class="gsec" id="gallt">All online games</div>
+      <div class="ggrid" id="ggrid"><div class="empty">Loading…</div></div>
+    </div>
+    <div class="gfoot" id="gfoot"></div>
+  </div>
+  </div>
+  <div class="gpage calwrap" id="gp-cal">
+    <div class="panel calp">
+      <div class="calbar">
+        <button class="btn sm" id="calprev" aria-label="Previous month">&#8249;</button>
+        <div class="calt" id="caltitle"></div>
+        <button class="btn sm" id="calnext" aria-label="Next month">&#8250;</button>
+        <button class="btn sm" id="caltoday">Today</button>
+        <div class="legend" id="legend"></div>
+      </div>
+      <div class="calhead"><div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div></div>
+      <div class="calgrid" id="calgrid"></div>
+    </div>
+    <div class="panel calday">
+      <h2 id="caldayt">Today</h2>
+      <div class="dayev" id="dayev"></div>
+      <div class="gfoot">From the <a href="https://dreamcastlive.net/" data-ext>Dreamcast Live</a> calendar, in your time zone. <span class="tbakey">Pale</span> = repeats every week, game not announced yet.</div>
+    </div>
   </div>
 </section>
 
@@ -1365,6 +1602,11 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
   </div>
 </section>
 </div>
+
+<div class="modal" id="gmodal"><div class="panel gm">
+  <button class="gx" id="gmx" aria-label="Close">&times;</button>
+  <div id="gmbody"></div>
+</div></div>
 
 <div class="modal" id="pw"><div class="panel">
   <h2>Administrator password</h2>
@@ -1670,11 +1912,195 @@ $("vfolder").onclick=()=>api("/api/vmu/folder",{}).then(r=>{if(!r.ok) alert("Sav
 })();
 loadVmu();
 
+// ---- Games ----
+let GL={games:[]}, EV=[], evAt=0, gfilter="online", gper="week", gmode=localStorage.getItem("gmode")||"grid", gtimer=null;
+const STATUS_RANK={online:0,wip:1,offline:2}, esc=x=>String(x==null?"":x).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const PH_COLORS=["#c0532b","#2f6fd0","#1f8a70","#8e44ad","#b8860b","#c0392b","#16738f","#6d4c41"];
+function phColor(n){let h=0; for(const c of n) h=(h*31+c.charCodeAt(0))>>>0; return `linear-gradient(140deg,${PH_COLORS[h%8]},${PH_COLORS[(h>>3)%8]})`}
+function coverHtml(g){
+  const ph=`<div class="ph" style="background:${phColor(g.name)}">${esc(g.name)}</div>`;
+  return g.cover?`${ph}<img src="${esc(g.cover)}" alt="" onerror="this.remove()">`:ph;
+}
+function openExt(url){ if(/^https?:\/\//.test(url)) window.open(url,"_blank","noopener") }
+document.addEventListener("click",e=>{const a=e.target.closest("a[data-ext]"); if(a){e.preventDefault(); openExt(a.href)}});
+function nextEventFor(id){const now=Date.now(); return EV.find(e=>e.game===id&&!e.tba&&new Date(e.end)>now)}
+function fmtTime(d){return d.toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}
+function fmtDay(d){return d.toLocaleDateString([], {weekday:"short",month:"short",day:"numeric"})}
+function evWhen(e){const d=new Date(e.start), now=new Date();
+  if(d<=now) return "On now";
+  const days=Math.round((new Date(d.toDateString())-new Date(now.toDateString()))/864e5);
+  return (days===0?"Tonight ":days===1?"Tomorrow ":d.toLocaleDateString([], {weekday:"short"})+" ")+fmtTime(d)}
+function trackedDays(){ if(!GL.tracking_since) return 0; return Math.min(30,Math.floor((Date.now()-new Date(GL.tracking_since+"T00:00"))/864e5)+1) }
+function perLabel(){ if(gper==="week") return "this week"; const n=trackedDays(); return n>=30?"this month":n>1?`in ${n} days`:"today" }
+function statText(g){ const n=g[gper]||0; return g.status==="online"?(n?`${n} player${n===1?"":"s"} ${perLabel()}`:""):(g.status==="wip"?"Being revived":"") }
+function card(g,rank){
+  const ev=nextEventFor(g.id), off=g.status==="offline";
+  return `<div class="gc${off?" off":""}" data-id="${esc(g.id)}"><div class="cov">${coverHtml(g)}
+    ${rank?`<span class="badge rank">${rank}</span>`:""}${g.now?`<span class="badge live">● ${g.now} playing</span>`:""}
+    ${off?'<span class="badge offb">OFFLINE</span>':ev?`<span class="badge ev">${esc(evWhen(ev))}</span>`:""}</div>
+    <div class="nm">${esc(g.name)}</div><div class="gn">${esc(g.genre||"")}${g.players?" · "+g.players+"P":""}</div><div class="st">${esc(statText(g))}</div></div>`;
+}
+function row(g){
+  const ev=nextEventFor(g.id), off=g.status==="offline";
+  const meta=[g.genre,g.players?g.players+" players":"",g.net,g.host].filter(Boolean).join(" · ");
+  return `<div class="gl-row${off?" off":""}" data-id="${esc(g.id)}"><div class="cov">${coverHtml(g)}</div>
+    <div class="bd"><div class="nm">${esc(g.name)}</div><div class="mt">${off?'<span class="pill off">OFFLINE</span>':ev?`<span class="pill ev">${esc(evWhen(ev))}</span>`:""}${esc(meta)}</div></div>
+    <div class="pop">${g.now?`<b>● ${g.now} playing</b><br>`:""}${esc(statText(g))}</div></div>`;
+}
+function renderGames(){
+  const q=$("gsearch").value.trim().toLowerCase(), all=GL.games||[];
+  document.querySelectorAll("#gseg button").forEach(b=>{
+    const n=all.filter(g=>b.dataset.f==="all"||g.status===b.dataset.f).length;
+    b.textContent=b.textContent.split(" · ")[0]+" · "+n; b.style.display=(b.dataset.f==="wip"&&!n)?"none":""});
+  document.querySelectorAll("#gview button").forEach(b=>b.classList.toggle("on",b.dataset.m===gmode));
+  const pm=$("gper").querySelector('[data-p="month"]'), td=trackedDays(); pm.textContent=td>=30?"This month":td>1?`Last ${td} days`:"Today";
+  let arr=all.filter(g=>(gfilter==="all"||g.status===gfilter)&&(!q||[g.name,g.genre||"",...(g.aka||[])].some(n=>n.toLowerCase().includes(q))));
+  const byPop=(a,b)=>((a.kind==="app")-(b.kind==="app"))||(b.now-a.now)||(b[gper]-a[gper])||(b.week-a.week)||(STATUS_RANK[a.status]-STATUS_RANK[b.status])||a.name.localeCompare(b.name);
+  arr.sort(gfilter==="online"?byPop:(a,b)=>(STATUS_RANK[a.status]-STATUS_RANK[b.status])||a.name.localeCompare(b.name));
+  const showTop=gfilter==="online"&&!q&&GL.popularity;
+  $("gtop").style.display=$("gallt").style.display=showTop?"":"none";
+  if(showTop){
+    const top=all.filter(g=>g.status==="online"&&g.kind!=="app"&&g[gper]>0).sort((a,b)=>(b[gper]-a[gper])||(b.now-a.now)).slice(0,6);
+    $("toprow").innerHTML=top.map((g,i)=>card(g,i+1)).join("")||'<div class="empty" style="padding:20px">No one played yet</div>';
+    $("gnote").textContent=gper==="month"&&td<30?`This PC has counted ${td} day${td===1?"":"s"} so far; it adds up while DreamPi is open`:"Players seen on Dreamcast Now";
+  }
+  const g=$("ggrid"); g.classList.toggle("list",gmode==="list");
+  g.innerHTML=arr.length?arr.map(x=>gmode==="list"?row(x):card(x)).join(""):`<div class="empty" style="grid-column:1/-1">${q?"No game matches":"No games here"}</div>`;
+  document.querySelectorAll("#gp-games [data-id]").forEach(c=>c.onclick=()=>openGame(c.dataset.id));
+  $("gfoot").textContent=(GL.popularity?"Player counts from Dreamcast Now":"Dreamcast Now unreachable: no player counts")+(GL.updated?" · games list from "+GL.updated:"");
+}
+function openGame(id){
+  const g=(GL.games||[]).find(x=>x.id===id); if(!g) return;
+  const evs=EV.filter(e=>e.game===id&&!e.tba&&new Date(e.end)>new Date()).slice(0,4);
+  const st={online:'<span class="on">Online</span>',wip:'<span>Being revived</span>',offline:'<span class="off">Offline</span>'}[g.status]||"";
+  const td=trackedDays();
+  $("gmbody").innerHTML=`<div class="gmh"><div class="cov">${coverHtml(g)}</div><div style="min-width:0">
+      <h3>${esc(g.name)}</h3><div class="gn">${esc(g.genre||"")}</div>
+      <div class="chips">${st}${g.players?`<span>${g.players} players</span>`:""}${g.net?`<span>${esc(g.net)}</span>`:""}${g.host?`<span>Server: ${esc(g.host)}</span>`:""}</div>
+      ${g.features?`<div class="msg">${esc(g.features)}</div>`:""}${g.note?`<div class="msg" style="margin-top:4px">${esc(g.note)}</div>`:""}</div></div>
+    ${g.status!=="offline"?`<div class="gstats"><div><b>${g.now||0}</b>playing now</div><div><b>${g.day||0}</b>today</div><div><b>${g.week||0}</b>this week</div><div><b>${g.month||0}</b>${td>=30?"this month":td>1?"last "+td+" days":"today"}</div></div>`:""}
+    ${evs.length?`<div class="gmev">${evs.map(e=>`<div data-s="${esc(e.start)}"><b>${esc(new Date(e.start)<=new Date()?"On now":fmtDay(new Date(e.start))+", "+fmtTime(new Date(e.start)))}</b> · ${esc(e.title)}</div>`).join("")}</div>`:""}`;
+  $("gmodal").classList.add("on");
+  $("gmbody").querySelectorAll(".gmev div").forEach(d=>d.onclick=()=>{closeGame(); showCalDay(new Date(d.dataset.s))});
+}
+function closeGame(){$("gmodal").classList.remove("on")}
+$("gmx").onclick=closeGame; $("gmodal").onclick=e=>{if(e.target===$("gmodal")) closeGame()};
+document.addEventListener("keydown",e=>{if(e.key==="Escape") closeGame()});
+async function loadGames(){
+  const r=await api("/api/games").catch(e=>null);
+  if(r&&r.games){GL=r; renderGames()}
+  else $("ggrid").innerHTML='<div class="empty">Couldn\'t load the games list</div>';
+}
+async function loadEvents(){
+  evAt=Date.now();
+  const r=await api("/api/events").catch(e=>({}));
+  EV=r.events||[]; renderGames();
+}
+$("gsearch").oninput=renderGames;
+document.querySelectorAll("#gseg button").forEach(b=>b.onclick=()=>{
+  gfilter=b.dataset.f; document.querySelectorAll("#gseg button").forEach(x=>x.classList.toggle("on",x===b)); renderGames()});
+document.querySelectorAll("#gper button").forEach(b=>b.onclick=()=>{
+  gper=b.dataset.p; document.querySelectorAll("#gper button").forEach(x=>x.classList.toggle("on",x===b)); renderGames()});
+document.querySelectorAll("#gview button").forEach(b=>b.onclick=()=>{gmode=b.dataset.m; localStorage.setItem("gmode",gmode); renderGames()});
+let gpage="games";
+function showGPage(p){
+  gpage=p; document.querySelectorAll("#gtabs button").forEach(x=>x.classList.toggle("on",x.dataset.p===p));
+  document.querySelectorAll(".gpage").forEach(x=>x.classList.toggle("on",x.id==="gp-"+p));
+  if(p==="cal") renderCal();
+}
+document.querySelectorAll("#gtabs button").forEach(b=>b.onclick=()=>showGPage(b.dataset.p));
+
+// ---- Calendar ----
+let calMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1), calSel=new Date(new Date().toDateString()), CAL={}, calList=[];
+const SERIES={"Game Night":"#f0661c","Game Night UK":"#2f6fd0","Fraggin' Friday":"#c0392b","Phantasy Star Online":"#1f8a70"};
+const EXTRA=["#8e44ad","#b8860b","#16738f","#6d4c41"];
+const series=e=>e.title.split(":")[0].trim();
+function seriesColor(name){ if(SERIES[name]) return SERIES[name]; let h=0; for(const c of name) h=(h*31+c.charCodeAt(0))>>>0; return EXTRA[h%EXTRA.length]}
+function evLabel(e){ if(e.tba) return series(e)+" · TBA"; return e.title.includes(":")?e.title.split(":").slice(1).join(":").trim():e.title}
+function gridStart(m){const d=new Date(m); d.setDate(1-d.getDay()); return d}
+function shortTime(d){return fmtTime(d).replace(":00","").replace(/\s?([AP])\.?M\.?/i,(x,p)=>p.toLowerCase())}
+async function loadCal(m){
+  const key=m.toISOString(); if(CAL[key]&&Date.now()-CAL[key].at<600000) return CAL[key].events;
+  const a=gridStart(m), b=new Date(a); b.setDate(a.getDate()+42);
+  const r=await api(`/api/events?from=${encodeURIComponent(a.toISOString())}&to=${encodeURIComponent(b.toISOString())}`).catch(e=>({error:String(e)}));
+  if(r.error&&!(r.events||[]).length) return null;
+  CAL[key]={at:Date.now(),events:r.events||[]}; return CAL[key].events;
+}
+function dayKey(d){return d.getFullYear()+"-"+(d.getMonth()+1)+"-"+d.getDate()}
+function fitCells(){   // hide the chips that don't fit a day box, say "+N more" instead
+  document.querySelectorAll("#calgrid .cell").forEach(c=>{
+    const chips=[...c.querySelectorAll(".chip")]; chips.forEach(x=>x.style.display="");
+    let more=c.querySelector(".more"); if(more) more.remove();
+    c.classList.remove("tight");
+    if(c.scrollHeight>c.clientHeight+1) c.classList.add("tight");   // first: one line per event
+    let hidden=0;
+    while(c.scrollHeight>c.clientHeight+1 && hidden<chips.length){
+      chips[chips.length-1-hidden].style.display="none"; hidden++;
+      more=c.querySelector(".more")||c.appendChild(Object.assign(document.createElement("div"),{className:"more"}));
+      more.textContent=`+${hidden} more`;
+    }
+  });
+}
+async function renderCal(){
+  const m=calMonth; $("caltitle").textContent=m.toLocaleDateString([], {month:"long",year:"numeric"});
+  const evs=await loadCal(m), grid=$("calgrid");
+  if(m!==calMonth) return;
+  if(!evs){grid.innerHTML='<div class="empty" style="grid-column:1/-1">Couldn\'t load the calendar</div>'; return}
+  const now=new Date();
+  calList=evs.filter(e=>!(e.tba&&new Date(e.end)<now));       // past "TBA" repeats: we don't know what happened
+  const byDay={}; calList.forEach(e=>{const k=dayKey(new Date(e.start)); (byDay[k]=byDay[k]||[]).push(e)});
+  const start=gridStart(m), today=dayKey(now), seen=new Set(); let html="";
+  for(let i=0;i<42;i++){
+    const d=new Date(start); d.setDate(start.getDate()+i); const k=dayKey(d), list=byDay[k]||[];
+    list.forEach(e=>seen.add(series(e)));
+    const chips=list.map(e=>`<div class="chip${e.tba?" tba":""}" style="--c:${seriesColor(series(e))}" title="${esc(fmtTime(new Date(e.start))+" "+(e.tba?series(e)+" (game not announced yet)":e.title))}"><b>${esc(shortTime(new Date(e.start)))}</b> ${esc(evLabel(e))}</div>`).join("");
+    html+=`<div class="cell${d.getMonth()!==m.getMonth()?" out":""}${k===today?" today":""}${k===dayKey(calSel)?" sel":""}" data-d="${d.toISOString()}">
+      <div class="dn"><span>${d.getDate()}</span></div>${chips}</div>`;
+  }
+  grid.innerHTML=html; fitCells();
+  $("legend").innerHTML=[...seen].map(n=>`<span style="--c:${seriesColor(n)}">${esc(n)}</span>`).join("");
+  grid.querySelectorAll(".cell").forEach(c=>c.onclick=()=>{
+    calSel=new Date(new Date(c.dataset.d).toDateString());
+    grid.querySelectorAll(".cell.sel").forEach(x=>x.classList.remove("sel")); c.classList.add("sel");
+    renderDay(byDay[dayKey(calSel)]||[])});
+  renderDay(byDay[dayKey(calSel)]||[]);
+}
+function renderDay(list){
+  const d=calSel, days=Math.round((d-new Date(new Date().toDateString()))/864e5);
+  $("caldayt").textContent=(days===0?"Today · ":days===1?"Tomorrow · ":"")+d.toLocaleDateString([], {weekday:"long",month:"long",day:"numeric"});
+  const byId=Object.fromEntries((GL.games||[]).map(g=>[g.id,g]));
+  $("dayev").innerHTML=list.length?list.map(e=>{const s=new Date(e.start), en=new Date(e.end), g=byId[e.game], live=s<=new Date()&&en>new Date();
+    const about=[e.about,e.where].filter(Boolean).join("\n");
+    return `<div class="de${e.tba?" tba":""}" style="--c:${seriesColor(series(e))}"><div class="tm">${e.all_day?"All day":esc(fmtTime(s)+" – "+fmtTime(en))}${live?' · <span style="color:var(--green)">ON NOW</span>':""}</div>
+      <div class="t">${esc(e.tba?series(e):e.title)}</div>
+      ${e.tba?'<div class="d">Every week. The game isn\'t announced yet.</div>':about?`<div class="d">${linkify(about)}</div>`:""}
+      ${g?`<div class="gl" data-g="${esc(g.id)}">${g.cover?`<img src="${esc(g.cover)}" alt="">`:""}<span>${esc(g.name)} →</span></div>`:""}</div>`}).join("")
+    :'<div class="empty">Nothing planned this day</div>';
+  $("dayev").querySelectorAll(".gl").forEach(x=>x.onclick=()=>openGame(x.dataset.g));
+}
+function linkify(text){   // escaped text with web addresses as links that open in the browser
+  return text.split(/(https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)])/).map((part,i)=>i%2
+    ?`<a class="lk" href="${esc(part)}" data-ext title="${esc(part)}">${esc(part.replace(/^https?:\/\/(www\.)?/,""))}</a>`:esc(part)).join("");
+}
+function showCalDay(d){
+  calSel=new Date(d.toDateString()); calMonth=new Date(d.getFullYear(),d.getMonth(),1); showGPage("cal");
+}
+$("calprev").onclick=()=>{calMonth=new Date(calMonth.getFullYear(),calMonth.getMonth()-1,1); renderCal()};
+$("calnext").onclick=()=>{calMonth=new Date(calMonth.getFullYear(),calMonth.getMonth()+1,1); renderCal()};
+$("caltoday").onclick=()=>{const n=new Date(); calMonth=new Date(n.getFullYear(),n.getMonth(),1); calSel=new Date(n.toDateString()); renderCal()};
+let fitT=null; addEventListener("resize",()=>{clearTimeout(fitT); fitT=setTimeout(()=>{if(gpage==="cal") fitCells()},120)});
+
 document.querySelectorAll(".nav button").forEach(t=>t.onclick=()=>{
   document.querySelectorAll(".nav button").forEach(x=>x.classList.toggle("on",x===t));
   document.querySelectorAll(".view").forEach(v=>v.classList.toggle("on",v.id==="v-"+t.dataset.v));
   if(t.dataset.v==="sylverant" && !$("sylframe").src) $("sylframe").src="https://sylverant.net/";
   if(t.dataset.v==="vmu") loadVmu();
+  clearInterval(gtimer);
+  if(t.dataset.v==="games"){
+    const refresh=()=>{loadGames(); if(Date.now()-evAt>600000) loadEvents()};
+    refresh(); gtimer=setInterval(refresh,60000);
+    if(gpage==="cal") renderCal();
+  }
 });
 if(location.hash.length>1){const b=document.querySelector(`.nav button[data-v="${location.hash.slice(1)}"]`); if(b) b.click();}
 </script>
