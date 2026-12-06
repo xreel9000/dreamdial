@@ -90,6 +90,7 @@ class LineConfig:
     down_max: int = 0            # Jd downstream cap, bit/s (0 = up to 56 000)
     up_max: int = 14             # manual upstream ceiling, x 2400 bit/s; per call the line probe decides
     up3429: bool = True          # INFO0d: let the client pick 3429 baud upstream (needed for 33 600)
+    info1_pwr_red: int = 0       # experiment: INFO1d minimum power reduction for the client's transmitter (dB)
     info1_cap: tuple = ()        # experiment: ((sym rate idx 0-5, cap x 2400), ...) on INFO1d projected rates
     reg26: str = "0xC2"          # DAA DC termination before off-hook ('' = leave)
     wait: float = 180.0          # max seconds to wait for the Dreamcast to pick up and dial
@@ -375,6 +376,9 @@ class SoftV90Link:
         self._sess = Session(True, V90_SERVER, d0=dict(tx_pwr=3, max_pwr=mp, up3429=int(cfg.up3429)))
         self.sess.set_up_max(cfg.up_max)
         self.sess.set_down_max(cfg.down_max)
+        if cfg.info1_pwr_red:
+            self.sess.set_info1_pwr_red(cfg.info1_pwr_red)
+            log(f"EXPERIMENT: INFO1d asks the client to lower its transmit power by at least {cfg.info1_pwr_red} dB")
         for sr, drn in cfg.info1_cap:
             self.sess.set_info1_cap(sr, drn if drn > 0 else -1)      # -1: "cannot be used" (0 = no cap in C)
             log(f"EXPERIMENT: INFO1d projected rate for symbol rate #{sr} "

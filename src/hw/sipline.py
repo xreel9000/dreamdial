@@ -496,10 +496,25 @@ class SipLine:
         b = self.rtp.read_ulaw(BLOCK, timeout=2.0)
         return None if b is None else (mulaw.decode(np.frombuffer(b, np.uint8)), None)
 
+    noise_rms = 0.0                          # experiment (--add-noise): white noise added before the mu-law encode
+    _nacc = None
+
     def write(self, tx):
+        if self.noise_rms > 0:
+            if self._nacc is None: self._nacc = [np.random.default_rng(), 0.0, 0.0, 0]
+            rng = self._nacc[0]
+            c = mulaw.encode(tx + rng.normal(0.0, self.noise_rms, len(tx)))
+            err = mulaw.decode(c).astype(float) - tx
+            self._nacc[1] += float(np.sum(err ** 2)); self._nacc[2] += float(np.sum(np.asarray(tx, float) ** 2)); self._nacc[3] += len(tx)
+            self.rtp.write_ulaw(c.tobytes()); return
         self.rtp.write_ulaw(mulaw.encode(tx).tobytes())
 
     def close(self):
+        if self._nacc and self._nacc[3]:
+            _, e2, s2, n = self._nacc
+            log(f"added noise: asked {20*np.log10(self.noise_rms/32124):.1f} dBFS, effective after mu-law "
+                f"{10*np.log10(e2/n/32124**2):.1f} dBFS, our signal {10*np.log10(s2/n/32124**2):.1f} dBFS "
+                f"-> signal/noise {10*np.log10(s2/e2):.1f} dB (whole call)")
         self.server.hang_up("call over")
         s, warn = self.rtp.report()
         log(s)
