@@ -16,6 +16,11 @@ not the problem; if it grows with level, it comes with our signal (DAC, clock, d
 
     sudo python3 src/hw/staircase.py run1                  # record + analyse (/tmp/staircase/run1-*)
     python3 src/hw/staircase.py --analyse run1             # re-analyse saved recordings
+
+ATA mode (Cisco SPA112 etc.): the Lenovo, on the ATA's phone port, goes off-hook in voice mode and dials
+--dial; our SIP server answers and sends the steps as EXACT mu-law codes over RTP (no DAC of ours, no Apple
+modem, no inducer). Same Lenovo ear, so the result compares 1:1 with the Apple-path runs (2026-11-28 run3/run4):
+    python3 src/hw/staircase.py --ata ata1                 # no root needed (SIP port 5060, tty in plugdev)
 """
 import argparse, json, os, select, subprocess, sys, termios, time, tty, wave
 import numpy as np
@@ -27,9 +32,19 @@ ap.add_argument("--reg26", default="0xC2", help="Apple DAA reg 26 (same default 
 ap.add_argument("--gain", type=float, default=2.5, help="main gain (v90call default 2.5)")
 ap.add_argument("--vgr", default=None, help="Lenovo AT+VGR receive gain (default: leave alone)")
 ap.add_argument("--analyse", action="store_true", help="only analyse saved recordings")
-ap.add_argument("--profile", choices=("full", "top"), default="full",
+ap.add_argument("--profile", choices=("full", "top", "ata"), default="full",
                 help="full = staircase; top = coarse set (top Ucode 118) x3 sequences at gains 2.25/2.5/2.75 vs 52k set")
+ap.add_argument("--ata", action="store_true", help="send through a SIP ATA (exact mu-law codes) instead of the Apple modem")
+ap.add_argument("--dial", default="1234", help="--ata: digits dialed into the ATA")
+ap.add_argument("--am-reg", action="append", default=[], metavar="REG=VAL",
+                help="--ata --ear apple: extra Apple DAA register write (repeatable), e.g. 31=0xA0")
+ap.add_argument("--ear", choices=("apple", "lenovo"), default="apple",
+                help="--ata: which modem sits on the ATA phone port and records (Lenovo voice mode is a poor ear)")
 ARGS = ap.parse_args()
+if ARGS.ata:
+    ARGS.profile = "ata"
+    ARGS.gain = 1 / 0.498               # x = Table-1 values exactly (one Table-1 unit = 1 int16 unit)
+    if ARGS.vgr is None: ARGS.vgr = "16"   # run4: no recorder clipping at the Lenovo's ~-7 dBm level
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TOOL = os.path.join(ROOT, "build", "applemodem")
@@ -56,7 +71,16 @@ def table1(u):
     return 4 * (((2 * q + 33) << s) - 33)
 
 
+SET56 = list(range(16, 128, 2)) + [127]          # wide set up to full scale: how far up does the path stay clean?
+SINGLE_ATA = SINGLE + (122, 127)
+
+
 def step_list(g, profile="full"):
+    if profile == "ata":                # one gain only: every sample must stay an exact mu-law level
+        st = [("silence", [], g), ("52k set", SET52, g)]
+        st += [(f"Ucode {u}", [u], g) for u in SINGLE_ATA]
+        return st + [("49k coarse set", SET49, g), ("wide set ..127", SET56, g), ("52k set (repeat)", SET52, g),
+                     ("silence", [], g)]
     if profile == "top":
         st = [("silence", [], g), ("52k set", SET52, g)]
         for gg in (2.25, 2.5, 2.75):
@@ -153,6 +177,149 @@ def record(label):
     with wave.open(f"{OUT}/{label}-lenovo.wav", "wb") as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(FS); w.writeframes(data)
     open(f"{OUT}/{label}-lc.txt", "w").write(" ".join(lcs))
+
+
+def record_ata(label):
+    """Lenovo dials into the ATA in voice mode and records; we answer over SIP and play exact mu-law codes"""
+    import threading
+    sys.path.insert(0, os.path.join(ROOT, "src"))
+    from sim import mulaw
+    from sipline import SipServer
+    os.makedirs(OUT, exist_ok=True)
+    sig = f"{OUT}/{label}-signal.wav"
+    x, steps = make_signal(sig, ARGS.gain, ARGS.profile)
+    xi = np.round(x)
+    codes = mulaw.encode(xi)
+    assert np.array_equal(mulaw.decode(codes), xi), "ATA staircase is not exact mu-law"
+    json.dump(dict(steps=steps, gain=ARGS.gain, reg26=None, vgr=ARGS.vgr, profile=ARGS.profile, path="ata"),
+              open(f"{OUT}/{label}-meta.json", "w"))
+    dur = len(x) / FS
+    print(f"  {len(steps)} steps, {dur:.0f} s, through the ATA")
+    got, box = threading.Event(), {}
+    server = SipServer(on_call=lambda number, call: (box.update(call=call), got.set()))
+    p = Port(ARGS.tty)
+    try:
+        p.cmd("ATZ"); p.cmd("ATE0"); p.cmd("AT+FCLASS=8")
+        if b"OK" not in p.cmd("AT+VSM=133,8000"): sys.exit("Lenovo refused AT+VSM=133,8000")
+        if ARGS.vgr is not None: p.cmd(f"AT+VGR={ARGS.vgr}"); p.cmd("AT+VGR?")
+        # off-hook, then one AT+VTS per digit (a comma list got no reply; ATDT..; dials but AT+VRX then
+        # gives ERROR, 2026-12-05)
+        p.cmd("AT+VLS=1"); p.cmd("AT+VTD=12")              # 120 ms tones
+        time.sleep(1.5)                                   # ATA dial tone
+        for d in ARGS.dial:
+            if b"OK" not in p.cmd(f"AT+VTS={d}", timeout=3.0): sys.exit(f"Lenovo refused AT+VTS={d}")
+            time.sleep(0.1)
+        if not got.wait(20):
+            sys.exit("no INVITE from the ATA in 20 s (Lenovo DTMF stuck? replug it)")
+        rtp = box["call"]["rtp"]
+        for pre in ((), ("AT+VLS=1",), ("AT+VSM=133,8000", "AT+VLS=1")):
+            for c in pre: p.cmd(c)
+            if b"CONNECT" in p.cmd("AT+VRX", wait=b"CONNECT"): break
+        else:
+            sys.exit("no CONNECT after AT+VRX")
+        raw, esc, rx, pos = bytearray(), False, [], 0
+        rtp.flush()
+        while pos < len(codes) + int(1.0 * FS):           # paced by the ATA's own clock (one block in, one out)
+            b = rtp.read_ulaw(80, timeout=2.0)
+            if b is None: print("  RTP stopped (call ended?)"); break
+            rx.append(b)
+            blk = codes[pos:pos + 80]
+            if len(blk) < 80: blk = np.concatenate([blk, np.full(80 - len(blk), 0xFF, np.uint8)])
+            rtp.write_ulaw(blk.tobytes()); pos += 80
+            for c in p.read(0):
+                if esc:
+                    esc = False
+                    if c == DLE: raw.append(DLE)
+                elif c == DLE: esc = True
+                else: raw.append(c)
+        end = time.time() + 1.0
+        while time.time() < end:
+            for c in p.read(0.05):
+                if esc:
+                    esc = False
+                    if c == DLE: raw.append(DLE)
+                elif c == DLE: esc = True
+                else: raw.append(c)
+        os.write(p.fd, bytes([DLE, ord("!")]))
+        time.sleep(0.3); p.read(0.3)
+        s_, warn = rtp.report(); print("  " + s_); [print("  WARNING: " + w) for w in warn]
+    finally:
+        p.cmd("ATH0"); p.cmd("ATZ")
+        server.close()
+    def flags_ok(o):
+        w = np.frombuffer(bytes(raw[o:o + 2 * ((len(raw) - o) // 2)]), "<u2")
+        return np.mean((w & 1) == 1) + np.mean(((w >> 8) & 1) == 0)
+    best = max((0, 1), key=flags_ok)
+    data = bytes(raw[best:best + 2 * ((len(raw) - best) // 2)])
+    with wave.open(f"{OUT}/{label}-lenovo.wav", "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(FS); w.writeframes(data)
+    with wave.open(f"{OUT}/{label}-ata-rx.wav", "wb") as w:        # what the ATA sent us (Lenovo side, echo)
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(FS)
+        w.writeframes(mulaw.decode(np.frombuffer(b"".join(rx), np.uint8)).astype("<i2").tobytes())
+
+
+def record_ata_apple(label):
+    """The Apple modem on the ATA's phone port: off-hook, DTMF, then it only listens (16-bit, no echo of
+    ours on it). We answer over SIP and play the steps as exact mu-law codes, clocked by the ATA."""
+    import threading
+    sys.path.insert(0, os.path.join(ROOT, "src"))
+    from sim import mulaw
+    from sipline import SipServer
+    from line import ROWS, COLS, KEYS
+    os.makedirs(OUT, exist_ok=True)
+    sig = f"{OUT}/{label}-signal.wav"
+    x, steps = make_signal(sig, ARGS.gain, ARGS.profile)
+    xi = np.round(x)
+    codes = mulaw.encode(xi)
+    assert np.array_equal(mulaw.decode(codes), xi), "ATA staircase is not exact mu-law"
+    json.dump(dict(steps=steps, gain=ARGS.gain, reg26=ARGS.reg26, vgr=None, profile=ARGS.profile, path="ata",
+                   ear="apple", am_reg=ARGS.am_reg), open(f"{OUT}/{label}-meta.json", "w"))
+    dur = len(x) / FS
+    total = dur + 30.0                                    # dial tone + digits + ATA digit timer + margin
+    # what the Apple modem plays: 1.5 s quiet (dial tone), the digits, then silence (the file must not loop)
+    parts = [np.zeros(int(1.5 * FS))]
+    t = np.arange(int(0.12 * FS)) / FS
+    for k in ARGS.dial:
+        ri = [i for i, row in enumerate(KEYS) if k in row][0]; ci = KEYS[ri].index(k)
+        parts += [7000 * np.sin(2 * np.pi * ROWS[ri] * t) + 5500 * np.sin(2 * np.pi * COLS[ci] * t),
+                  np.zeros(int(0.12 * FS))]
+    play = np.concatenate(parts); play = np.concatenate([play, np.zeros(int((total + 2) * FS) - len(play))])
+    pw_ = f"{OUT}/{label}-apple-play.wav"
+    with wave.open(pw_, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(FS); w.writeframes(play.astype("<i2").tobytes())
+    got, box = threading.Event(), {}
+    server = SipServer(on_call=lambda number, call: (box.update(call=call), got.set()))
+    raw_out = f"{OUT}/{label}-apple-raw.wav"
+    am = subprocess.Popen([TOOL, "-t", f"{total:.1f}", "-p", pw_, "-o", raw_out, "--reg-write", f"26={ARGS.reg26}",
+                           "--reg-write", "16=0x00", "--lc-poll", "1"]
+                          + [a for r in ARGS.am_reg for a in ("--reg-write", r)], stderr=subprocess.PIPE, text=True)
+    t_am = time.monotonic()
+    try:
+        if not got.wait(25):
+            sys.exit("no INVITE from the ATA in 25 s (Apple modem on Phone 1? digits heard?)")
+        rtp = box["call"]["rtp"]
+        rtp.flush()
+        t_play, pos = None, 0
+        while pos < len(codes) + int(1.0 * FS):
+            b = rtp.read_ulaw(80, timeout=2.0)
+            if b is None: print("  RTP stopped (call ended?)"); break
+            if t_play is None: t_play = time.monotonic()
+            blk = codes[pos:pos + 80]
+            if len(blk) < 80: blk = np.concatenate([blk, np.full(80 - len(blk), 0xFF, np.uint8)])
+            rtp.write_ulaw(blk.tobytes()); pos += 80
+        s_, warn = rtp.report(); print("  " + s_); [print("  WARNING: " + w) for w in warn]
+    finally:
+        server.close()
+        am.send_signal(2)
+        err = am.communicate(timeout=10)[1]
+    lcs = [l.split()[1] for l in err.splitlines() if l.startswith("lc ")]
+    print(f"  apple loop current readings: {' '.join(lcs) or '-'}")
+    open(f"{OUT}/{label}-lc.txt", "w").write(" ".join(lcs))
+    # cut the recording so the steps start about where they were sent (align() searches -0.2 .. +4 s)
+    w = wave.open(raw_out); y = w.readframes(w.getnframes())
+    cut = max(0, int((t_play - t_am - 1.0) * FS)) * 2
+    with wave.open(f"{OUT}/{label}-apple.wav", "wb") as o:
+        o.setnchannels(1); o.setsampwidth(2); o.setframerate(FS); o.writeframes(y[cut:])
 
 
 def load(path, lenovo):
@@ -264,7 +431,7 @@ def code_errors(sc, xp, m, X, taps, g):
     return dict(zip((int(u) for u in us), (float(e) for e in sol[len(taps):])))
 
 
-def analyse_ear(z, x, steps, g, ear):
+def analyse_ear(z, x, steps, g, ear, pure=False):
     st = steps[ANCHOR]["start"]
     Sref = np.fft.rfft(x[st: st + P])
     taps = np.arange(-24, 72)
@@ -277,7 +444,8 @@ def analyse_ear(z, x, steps, g, ear):
         xp = x[s["start"]: s["start"] + P]
         r = dict(name=s["name"], gain=s["gain"], tx_rms=db(np.mean(xp ** 2) / 32768 ** 2),
                  tx_peak=np.max(np.abs(xp)) / 32768, rx_peak=float(np.max(np.abs(blk))),
-                 clip=float(np.mean(np.abs(blk) >= LENOVO_RAIL * 0.98)) if ear == "lenovo" else 0.0)
+                 clip=float(np.mean(np.abs(blk) >= LENOVO_RAIL * 0.98)) if ear == "lenovo"
+                 else float(np.mean(np.abs(blk) >= 0.98)))
         if not s["silent"]:
             X = np.column_stack([np.roll(xp, k) for k in taps])
             h, *_ = np.linalg.lstsq(X, m, rcond=None)
@@ -286,7 +454,7 @@ def analyse_ear(z, x, steps, g, ear):
             if i == ANCHOR: Href = Fit / Sref
             r.update(sig=db(pw(np.abs(Fit) ** 2)), dist=db(pw(np.abs(Dist) ** 2)))
             r["_dist2"] = np.abs(Dist) ** 2
-            if s.get("code") and ear == "lenovo":     # the Apple ear's echo path is not linear enough for this
+            if s.get("code") and (ear == "lenovo" or pure):   # Apple on our own line: its echo path is too nonlinear
                 r["code_err"] = code_errors(np.array(s["code"]), xp, m, X, taps, s["gain"])
         r.update(noise=db(pw(Nsingle)), noise_nohum=db(pw_nohum(Nsingle)),
                  sub=[db(pw(Nsingle, INB & (F >= a) & (F < b))) for a, b in SUBBANDS])
@@ -335,14 +503,14 @@ def analyse(label):
     w = wave.open(f"{OUT}/{label}-signal.wav")
     x = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(float)
     lc = open(f"{OUT}/{label}-lc.txt").read() if os.path.exists(f"{OUT}/{label}-lc.txt") else "-"
-    print(f"\n##### {label}: gain {g}, reg26 {meta['reg26']}, Lenovo VGR {meta['vgr']}, Apple loop current: {lc}")
+    print(f"\n##### {label}: path {meta.get('path', 'apple')}, gain {g}, reg26 {meta['reg26']}, Lenovo VGR {meta['vgr']}, Apple loop current: {lc}")
     summary = {}
     for ear in ("lenovo", "apple"):
         path = f"{OUT}/{label}-{ear}.wav"
         if not os.path.exists(path): continue
         y = load(path, ear == "lenovo")
         z = align(y, x, steps, ear)
-        res = analyse_ear(z, x, steps, g, ear)
+        res = analyse_ear(z, x, steps, g, ear, pure=meta.get("path") == "ata")
         report(ear, res, lc)
         summary[ear] = [{k: v for k, v in r.items() if not k.startswith("_")} for r in res]
     json.dump(summary, open(f"{OUT}/{label}-results.json", "w"), indent=1, default=float)
@@ -354,6 +522,16 @@ def analyse(label):
 def main():
     if ARGS.analyse:
         for l in ARGS.labels: analyse(l)
+        return
+    if ARGS.ata:
+        for l in ARGS.labels:
+            if ARGS.ear == "apple":
+                import hwaccess; hwaccess.require(None, "the Apple modem")
+                record_ata_apple(l)
+            else:
+                if not os.access(ARGS.tty, os.R_OK | os.W_OK): sys.exit(f"no access to {ARGS.tty}")
+                record_ata(l)
+            analyse(l)
         return
     import hwaccess; hwaccess.require(ARGS.tty)
     for l in ARGS.labels:

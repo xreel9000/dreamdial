@@ -724,6 +724,11 @@ int main(int argc, char **argv)
         int r5 = daa_read(5), r6 = daa_read(6);
         fprintf(stderr, "daa: after off-hook: reg 5 = 0x%02x (OH bit0 = %d), reg 6 = 0x%02x\n",
                 r5 & 0xff, r5 >= 0 ? (r5 & 1) : -1, r6 & 0xff);
+        /* did our --reg-write values survive going off-hook? (the firmware may re-init the DAA) */
+        for (int i = 0; i < nwrites; i++) {
+            int reg = (int)strtol(writes[i], NULL, 0), v = daa_read((uint8_t)reg);
+            fprintf(stderr, "daa: after off-hook: reg %d = 0x%02x (wrote %s)\n", reg, v & 0xff, writes[i]);
+        }
     }
 
     if (stream) {
