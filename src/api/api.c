@@ -891,7 +891,16 @@ int sv_sess_reneg(void *h)
 int sv_sess_cleardown(void *h)
 {
     sv_sess *s = h;
-    return s->stage == 5 ? v34p_cleardown(&s->v34) : 0;
+    if (s->stage == 5) return v34p_cleardown(&s->v34);
+    /* V.90 9.7: a renegotiation from our side whose MP carries data rate 0; the client answers with a CP
+     * of rate 0 (p4 err 4) or drops its carrier. Without it the Lenovo logged RETRAIN FAILURE at every
+     * hang-up (it saw the carrier vanish and tried once to retrain). */
+    if (s->stage == 4 && s->p4.state == P4D_DATA && !s->p4.clearing) {
+        s->p4.clearing = 1;
+        s->p4.reneg_request = 1;
+        return 1;
+    }
+    return 0;
 }
 /* replays: V.42 takes the client's I frames without checking acknowledgements (see v42.monitor) */
 void sv_sess_set_v42_monitor(void *h, int on) { ((sv_sess *)h)->v42_monitor = on; }

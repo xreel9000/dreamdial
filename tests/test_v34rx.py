@@ -314,13 +314,18 @@ def test_real_dreamcast_upstream_ppp():
     assert all((b - a) & 0xFF == 1 for a, b in zip(ids, ids[1:]))     # retransmissions count up
 
 
+# Offset 7.75 dB (2026-12-05): since the phase 3 / 4 carrier loop the MP SNR reads 0-2 dB above the
+# data-mode SNR (it read below before, which the old 7 dB offset was calibrated on); 8.5 was too cautious.
 @pytest.mark.parametrize("snr, sym, drn", [
-    (32.25, 3200.0, 11),   # Lenovo 2026-11-28: 31 200 offered at this SNR collapsed; 26 400 instead
+    (36.0, 3200.0, 12),    # Lenovo through the SPA112 ATA: MP 34.8-36.3, data 33.5-35.5 -> 28 800
+    (34.8, 3200.0, 12),    # ... from MP 34.75: 28 800 (data ~34, runs clean)
+    (34.6, 3200.0, 11),    # ... just under: 26 400
+    (36.9, 3200.0, 12),    # ... 31 200 needs MP 37.0
+    (37.2, 3200.0, 13),    # 31 200 (mu-law limit of the ATA line)
+    (38.5, 3200.0, 13),    # 31 200
+    (44.8, 3200.0, 14),    # Lenovo via the Apple modem: MP 44.8, data 39.6 (p4d caps 14 -> 13 at 3200 baud)
     (31.4, 3200.0, 10),
-    (37.0, 3200.0, 13),
-    (38.5, 3200.0, 14),    # Dreamcast: 31 200 decodes cleanly (p4d caps 14 -> 13 at 3200 baud)
-    (44.0, 3200.0, 14),    # (p4d still caps by the symbol rate: 13 at 3200 baud)
-    (36.5, 3429.0, 14),
+    (36.5, 3429.0, 13),
     (0.0, 3200.0, 14),     # no measurement: no cap
 ])
 def test_upstream_rate_from_receive_snr(snr, sym, drn):

@@ -68,6 +68,8 @@ typedef struct {
     double  al_best;
     qam_eq  al_beq;
     int     frozen;                       /* 1 while the input is too weak to adapt on (peer silent) */
+    double  qpll_a, qpll_b;               /* 4-point (phase 3 / 4) carrier loop gains, 0 = off (the NLMS
+                                           * alone then has to rotate the taps after the peer's carrier) */
     double  mse_all;                      /* decision MSE updated even while frozen (diagnostics) */
     cplx    yr[64];                       /* recent equaliser outputs (phase re-acquisition) */
     uint8_t zr[1 << 16];                  /* diagnostics: decided Z (0..3) per symbol, ring by m */

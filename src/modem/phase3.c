@@ -278,7 +278,10 @@ static void symbol(p3rx *r)
     cplx x[P3_EQ_TAPS];
     vec(r, r->st, r->m, x);
     cplx y = qam_eq_out(&r->eq, x);
-    r->yr[r->yri++ & 63] = y;
+    /* with the 4-point carrier loop on, the loop's rotation is part of the output everywhere (slicer,
+     * p3rx_rephase), so the hand-over to data mode and back needs no phase bookkeeping */
+    cplx q_rot = r->qpll_a > 0 ? cexp(-I * r->d_ph) : 1.0;
+    r->yr[r->yri++ & 63] = y * q_rot;
     long m = r->m;
     if (r->ylog && r->ylog_n < r->ylog_cap) {
         if (r->ylog_n == 0) r->ylog_m0 = m;
@@ -318,16 +321,22 @@ static void symbol(p3rx *r)
             int b1 = v34_scramble(&r->ref_scr, 1), b2 = v34_scramble(&r->ref_scr, 1);
             z = b1 + 2 * b2;
         } else {
-            z = qam4_decide(y);
+            z = qam4_decide(y * q_rot);
             if (r->state == P3RX_TRN) r->state = P3RX_JA;
         }
-        cplx e = qam4_point(z) - y;
+        cplx e = (qam4_point(z) - y * q_rot) * conj(q_rot);
         /* the peer goes silent for seconds (during Jd / DIL): adapting on noise would wreck the
          * equaliser, so freeze it while the input power is well below the PP level */
         double pw = r->pow_long / LONG_W;
         r->frozen = r->hold || pw < 0.25 * r->pp_pow;
         r->mse_all += 0.01 * (creal(e * conj(e)) - r->mse_all);
         if (!r->frozen) {
+            if (r->qpll_a > 0) {                 /* decision-directed, as in data mode */
+                cplx d = qam4_point(z), yq = y * q_rot;
+                double pe = cimag(yq * conj(d)) / (creal(d * conj(d)) + 1e-12);
+                r->d_fr += r->qpll_b * pe;
+                r->d_ph += r->qpll_a * pe + r->d_fr;
+            }
             qam_eq_update(&r->eq, x, e);
             if (m >= r->trn0 + 64) r->mse += 0.01 * (creal(e * conj(e)) - r->mse);
         }
@@ -603,6 +612,13 @@ void p3d_init(p3d *d, double S, double fc, int uinfo, long rtd, double amp)
 {
     memset(d, 0, sizeof *d);
     p3rx_init(&d->rx, S, fc, 1e4);
+    /* 4-point carrier loop (same gains as data mode). Without it the NLMS has to rotate the taps after
+     * the peer's carrier offset: through a SIP ATA the Lenovo runs +32.5 ppm against the line clock
+     * (~21 deg/s), which held the phase 3 / 4 SNR at 26-31 dB on a 37 dB line (2026-12-05: the MP SNR
+     * 28.2 -> 36.0 dB; Apple-modem recordings: Lenovo 34.8 -> 44.8, Dreamcast 43.4 -> 47.7; data mode
+     * unchanged). */
+    d->rx.qpll_a = 0.02;
+    d->rx.qpll_b = 0.0002;
     d->uinfo = uinfo;
     d->rtd = rtd > 0 ? rtd : 0;
     d->scale = amp / P3_NOM_PEAK;

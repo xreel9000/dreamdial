@@ -11,6 +11,9 @@ the pty is a plain 8-bit byte pipe, pppd does the async HDLC framing itself.
   Scripted test with the Lenovo USB modem as the client (its own pppd in a network namespace, so the
   traffic really crosses the phone line), measuring throughput and ping with pppspeed.py:
       sudo python3 src/hw/pppbridge.py --caller lenovo --test
+  Same through a SIP ATA (Cisco SPA112, set up by ataprov.py) instead of the inducer + Apple modem:
+  the Lenovo on the ATA's Phone 1 dials, the ATA calls our SIP server, SoftV90 answers over RTP:
+      sudo python3 src/hw/pppbridge.py --line ata --caller lenovo --test
   Retrain test with the Lenovo (no pppd, no root): it escapes (+++) and retrains (ATO1) on a timer
   while a test pattern is echoed end to end (ptyecho.py on our side) to check V.42 survives:
       python3 src/hw/pppbridge.py --caller lenovo --retrain-test 20:30:5
@@ -27,6 +30,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from line import (FS, AppleLine, LenovoLine, LenovoModem, LineConfig, LineEngine, ReplayLine,  # noqa: E402
                   dtmf_selftest, log, start_call_log)
 from captures import run_prefix  # noqa: E402
+from sipline import SipLine, SipServer  # noqa: E402
+import sipline as _sipline  # noqa: E402
+_sipline.log = log                                     # SIP / RTP lines go to the call log too
 import numpy as np  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -503,6 +509,50 @@ def pppd_argv(a):
     return argv + a.pppd_opt
 
 
+def ata_line_status(ata="10.0.0.241"):
+    """Read-only look at the SPA's Phone 1 state (admin/status.xml) to say why no call came."""
+    try:
+        import ataprov, re as _re, urllib.request as _u
+        ataprov.spa_login(ata)
+        t = _u.urlopen(f"http://{ata}/admin/status.xml", timeout=5).read().decode("latin1")
+        d = dict(_re.findall(r"<(\w+)[^>]*>([^<]*)<", t))
+        hook, st, tone = d.get("Hook_State_1_"), d.get("Call_1_State_1_"), d.get("Call_1_Tone_1_")
+        why = ""
+        if hook == "Off" and tone in ("Dial", "Reorder") or st == "Invalid":
+            why = " -> the ATA got no dialed digits: the Lenovo's tones are stuck, unplug and replug it"
+        elif hook == "On":
+            why = " -> the ATA never saw the line go off-hook (cord in Phone 1?)"
+        return f"hook {hook}, call {st}, tone {tone}{why}"
+    except Exception as e:
+        return f"unavailable ({e})"
+
+
+def ata_call(a, lenovo_mode, eng_ref):
+    """Start our SIP server and wait for the ATA's INVITE. Lenovo: it dials into the ATA's Phone 1
+    first (the ATA gives dial tone, collects the DTMF digits, then calls us). -> (server, call or None)"""
+    got, box = threading.Event(), {}
+
+    def on_call(number, call):
+        box["call"] = call; got.set()
+    server = SipServer(port=a.sip_port, rtp_port=a.rtp_port, on_call=on_call)
+    server.client = None
+    log(f"SIP server on UDP {a.sip_port} (RTP {a.rtp_port}), waiting for the ATA to call")
+    wait = a.wait
+    if lenovo_mode:
+        server.client = LenovoClient(a, eng_ref)
+        server.client.modem.dial(a.dial)
+        wait = 30.0
+    else:
+        log("Pick up / start a dial-up on the phone port of the ATA now")
+    if not got.wait(wait):
+        log(f"no INVITE from the ATA in {wait:.0f} s (registered? dial plan? cable on Phone 1?)")
+        log("ATA line status: " + ata_line_status())
+        return server, None
+    c = box["call"]
+    log(f"ATA call for number {c['number']!r}: SoftV90 answers in {a.answer_at:.1f} s")
+    return server, c
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--replay", help="recording directory (line-rx.wav + softv90-tx.wav) instead of the live line")
@@ -536,7 +586,8 @@ def main():
                     help="do not let the client choose 3429 baud upstream")
     ap.add_argument("--info1-cap", action="append", default=[], metavar="SR:DRN",
                     help="experiment: cap the INFO1d projected rate of symbol rate SR (0-5 = 2400 2743 2800 3000 "
-                         "3200 3429) at DRN x 2400, e.g. 3:1 + 4:1 leaves 3429 as the only good upstream choice")
+                         "3200 3429) at DRN x 2400; DRN 0 marks the rate unusable (Table 9/V.90), e.g. 3:0 + 4:0 "
+                         "leaves 3429 as the only upstream choice the client may make")
     ap.add_argument("--no-dial-tone", action="store_true")
     ap.add_argument("--am-arg", action="append", default=[])
     ap.add_argument("--out", default=None,
@@ -584,7 +635,13 @@ def main():
     ap.add_argument("--caller", choices=("dreamcast", "lenovo"), default="dreamcast",
                     help="lenovo: the Lenovo USB modem dials in and runs its own pppd (no Dreamcast needed)")
     ap.add_argument("--tty", default="/dev/ttyACM0", help="Lenovo serial port")
-    ap.add_argument("--answer-at", type=float, default=2.5, help="lenovo: seconds after dialing to answer")
+    ap.add_argument("--line", choices=("apple", "ata"), default="apple",
+                    help="ata: the caller is on a SIP ATA's phone port (sipline.py) instead of the inducer + Apple modem")
+    ap.add_argument("--dial", default=None, help="lenovo: number to dial (default 1; ata: 1234)")
+    ap.add_argument("--sip-port", type=int, default=5060, help="ata: our SIP server port")
+    ap.add_argument("--rtp-port", type=int, default=40000, help="ata: our RTP port")
+    ap.add_argument("--answer-at", type=float, default=2.5,
+                    help="lenovo: seconds after dialing to answer (ata: seconds after the SIP answer)")
     ap.add_argument("--lenovo-plain", dest="lenovo_ec", action="store_false",
                     help="lenovo: plain async, no V.42 / V.42bis (default: ask for both)")
     ap.add_argument("--lenovo-ec", action="store_true", default=True, help=argparse.SUPPRESS)  # old flag, now the default
@@ -603,12 +660,22 @@ def main():
         a.peer_cmd = a.peer_cmd or shlex.join([sys.executable, os.path.join(HERE, "ptyecho.py"), "{tty}"])
         a.start_timeout = 0
     lenovo_mode = a.caller == "lenovo" and not a.replay
+    ata = a.line == "ata" and not a.replay
+    if a.dial is None:
+        a.dial = "1234" if ata else "1"          # ATA dial plan (xx.): any digits, sent after the short timer
     if a.out is None:
         a.out = "/tmp/pppbridge-replay" if a.replay else \
-            run_prefix("pppbridge", ("lenovo" if lenovo_mode else "dreamcast") + ("" if a.rt else "-oldloop"))
+            run_prefix("pppbridge", ("lenovo" if lenovo_mode else "dreamcast")
+                       + ("-ata" if ata else "" if a.rt else "-oldloop"))
     if not a.replay:
         start_call_log(a.out + ".log")
         log(f"recording + logs: {os.path.dirname(os.path.abspath(a.out))}/")
+    if ata and a.gain is None:
+        # digital µ-law path: the session puts out ucode_linear(u) x amp / P3_NOM_PEAK = x 4000 / 8031, so
+        # gain 8031 / 4000 makes every PCM sample an exact µ-law level and SipLine's encode sends the very
+        # Ucode the client trained on. (Gain 1.0 until 2026-12-06 re-quantized the downstream ~6 dB lower:
+        # 52k set Ucodes 16..102 went out as 8..86, quiet end squeezed - the ~48k ATA ceiling suspect.)
+        a.gain = 8031.0 / 4000.0
     if a.caller == "lenovo" and a.gain is None:
         a.gain = 2.5                                   # the Lenovo's best (52 000) setting, see linesweep
     # Dreamcast: less analog gain + a higher digital power cap gave the cleanest signal at the DC's 48k
@@ -637,10 +704,12 @@ def main():
     if peer[0] == "pppd" and os.geteuid() != 0:
         sys.exit("pppd needs root (/dev/ppp): run with sudo, or use --peer-cmd for a dry run")
     if not a.replay:
-        import hwaccess; hwaccess.require(what="the live line")
+        import hwaccess
+        if not ata:
+            hwaccess.require(what="the live line")
         if lenovo_mode:
             hwaccess.require(a.tty)
-        if not lenovo_mode and not dtmf_selftest():
+        if not lenovo_mode and not ata and not dtmf_selftest():
             sys.exit("DTMF self-test failed")
 
     if a.replay:
@@ -649,9 +718,24 @@ def main():
         if a.down_max == 0 and "10-dreamcast" in a.replay:
             cfg.down_max = 40000                       # recording 10 was made with a 40 000 cap
     br = PtyBridge(peer, a.max_queue, a.start_timeout)
-    client, st_server, eng_ref = None, None, [None]
+    client, st_server, eng_ref, sip = None, None, [None], None
     on_block = br.on_block
-    if lenovo_mode:
+    if ata:
+        if lenovo_mode and a.test:
+            st_server = ensure_speedtest()        # before dialing: its 1 s start-up wait must not stall the call
+        sip, call = ata_call(a, lenovo_mode, eng_ref)
+        if lenovo_mode:
+            client = sip.client
+        if call is None:
+            if client: client.close()
+            sip.close()
+            sys.exit("no call from the ATA")
+        line = SipLine(call, sip, a.answer_at)
+        if lenovo_mode:
+            def both(eng):
+                br.on_block(eng); client.on_block(eng)
+            on_block = both
+    elif lenovo_mode:
         if a.test:
             st_server = ensure_speedtest()
         client = LenovoClient(a, eng_ref)
@@ -685,6 +769,8 @@ def main():
         if client:
             client.close()                # client pppd, Lenovo hang-up + its AT#UD report, namespace
         br.close()
+        if sip:
+            sip.close()
         if st_server:
             st_server.terminate()
         if hostnet:

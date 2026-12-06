@@ -114,7 +114,13 @@ static const int up_sym_max[6] = { 9, 11, 11, 12, 13, 14 };
  * 2026-11-28: 31.4-32.2 dB, offered 31 200, data SNR 29.7 dB -> decisions collapsed within 0.15 s; the
  * Dreamcast measures 38-44 dB and decodes 31 200 cleanly at 38.5 dB. */
 #define UP_SNR_DB_PER_BIT 3.0
-#define UP_SNR_OFFSET_DB  7.0
+#define UP_SNR_OFFSET_DB  7.75         /* 7.0 before the 4-point carrier loop (phase3.c p3d init) made
+                                         * the MP SNR read above the data-mode SNR instead of below (ATA:
+                                         * MP 35.2-36.3 / data 34.4-35.0, 28 800 error-free; Apple Lenovo
+                                         * 44.8 / 39.6); 8.5 from 2026-12-05 21:00 left 3 of 5 ATA calls at
+                                         * 26 400 with MP 34.8-35.2 / data 34.2-35.5, where 28 800 runs clean
+                                         * (212544: data 34.3, 0 errors; speed test at data 33.5: 0.4 % bad
+                                         * frames). 28 800 from MP 34.75, 31 200 from MP 37.0 */
 int p4d_snr_rate(double snr_db, double sym_rate)
 {
     if (!(snr_db > 0) || sym_rate < 2000) return 14;          /* no measurement: no cap */
@@ -139,6 +145,7 @@ static void mp_measure(p4d *d)
 }
 static void mp_clamp(p4d *d)
 {
+    if (d->clearing) { d->mp.drn = 0; d->mp.rates = 0; return; }   /* 9.7: MP with data rate 0 = cleardown */
     int cap = up_rate_cap(d);
     d->mp.drn = cap;
     d->mp.rates = (1 << (cap - 1)) - 1;     /* 4800 .. cap * 2400 */
@@ -415,10 +422,12 @@ static int next_bit(p4d *d)
                 mp_clamp(d);
                 d->mp_len = mp_pack(&d->mp, d->mp_bits, pcm_enc_D(&d->enc));
             } else if (!d->mp.ack) {
-                /* still waiting for CP: the receiver is still converging on the client's phase 4 signal
-                 * (Lenovo live: 26.7 dB at the first MP, 30 dB by CP 1.7 s later), so re-measure every
-                 * repetition; MP' then freezes the last value */
-                mp_measure(d);
+                /* still waiting for CP: repeat the same MP. Every repetition must offer the same rate:
+                 * re-measuring here (as until 2026-12-05) let the offer flip 28 800 <-> 26 400 when the SNR
+                 * sat on a rate boundary, the Lenovo kept another repetition's offer than the one we
+                 * decoded with, and the upstream was undecodable for the whole call (SNR 25 dB, points on
+                 * no grid, V.42 never came up). The SNR is measured once, when the first MP is built; the
+                 * 4-point carrier loop (phase3.c) has the receiver converged by then. */
                 mp_clamp(d);
                 d->mp_len = mp_pack(&d->mp, d->mp_bits, pcm_enc_D(&d->enc));
             } else if (d->mp.ack && d->mpp_sent >= 1) {
@@ -590,7 +599,7 @@ static void up_start(p4d *d)
     r->data_ctx = d;
     r->data_mu = d->up_mu > 0 ? d->up_mu : 0.3;
     r->data_leak = d->up_leak >= 0 ? d->up_leak : 3e-5;
-    r->d_ph = r->d_fr = 0;
+    if (!(r->qpll_a > 0)) r->d_ph = r->d_fr = 0;     /* with the 4-point loop on, keep tracking */
     r->pll_a = d->up_pll_a >= 0 ? d->up_pll_a : 0.02;
     r->pll_b = d->up_pll_b >= 0 ? d->up_pll_b : 0.0002;
     r->t_kp = d->up_tkp >= 0 ? d->up_tkp : 0.003;    /* 0.01 oscillated on rec 10 (off-centre, two-peak response) */

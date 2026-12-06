@@ -156,6 +156,7 @@ static void build_info1c(phase2 *p)
     else probe_fill_info1_le(&p->probe, &peer, &v);      /* V.34: v34p's linear-equaliser receiver */
     for (int i = 0; i < 6; i++)
         if (p->info1_cap[i] > 0 && v.r[i].max_rate > p->info1_cap[i]) v.r[i].max_rate = p->info1_cap[i];
+        else if (p->info1_cap[i] < 0) v.r[i].max_rate = 0;    /* Table 9/V.90: 0 = "cannot be used" */
     if (p->info1_pwr_red > 0) v.min_pwr_red = p->info1_pwr_red > 7 ? 7 : p->info1_pwr_red;
     p->info1_n = info1c_pack(&v, p->info1_bits);
 }

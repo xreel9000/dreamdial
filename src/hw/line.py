@@ -376,8 +376,9 @@ class SoftV90Link:
         self.sess.set_up_max(cfg.up_max)
         self.sess.set_down_max(cfg.down_max)
         for sr, drn in cfg.info1_cap:
-            self.sess.set_info1_cap(sr, drn)
-            log(f"EXPERIMENT: INFO1d projected rate for symbol rate #{sr} capped at {drn * 2400} bit/s")
+            self.sess.set_info1_cap(sr, drn if drn > 0 else -1)      # -1: "cannot be used" (0 = no cap in C)
+            log(f"EXPERIMENT: INFO1d projected rate for symbol rate #{sr} "
+                + (f"capped at {drn * 2400} bit/s" if drn > 0 else "marked unusable (0)"))
         if cfg.trn1d:
             self.sess.set_trn1d(cfg.trn1d)
         if cfg.trn2d:
@@ -432,6 +433,8 @@ class SoftV90Link:
             self._stage = st
             if st in (1, 3, 4):
                 log(f"SoftV90: phase {2 if st == 1 else st}: {self.STAGE_NAMES[st]}")
+            if st == 3:
+                self._log_info1()
             elif st == 5:
                 v = self.sess.v34().info()
                 log(f"SoftV90: {self.STAGE_NAMES[5]}: we send {self.V34_SYM[v['sidx_tx']]} baud on {v['fc_tx']:.0f} Hz, "
@@ -585,6 +588,23 @@ class SoftV90Link:
             self._cp_logged = 0
         for m in msgs:
             log("SoftV90: " + m)
+
+    def _log_info1(self):
+        """The upstream symbol rate the client picked (its INFO1a) next to what our INFO1d projected per rate.
+        Phase 2 is over, so its bits are fixed: safe to read while the DSP thread runs the session."""
+        try:
+            from sim import native as N
+            p2 = N.lib.sv_sess_p2(self._sess.h)
+            ours, theirs = N._p2_bits(p2, 1), N._p2_bits(p2, 2)
+            if len(theirs) < 40 or len(ours) < 100:
+                return
+            a, d = N.info1av_unpack(theirs), N.info1c_unpack(ours)
+            sr = a["sr_a2c"]
+            proj = ", ".join(f"{b}: {r[2] * 2400}" for b, r in zip(self.V34_SYM, d["rates"]))
+            log(f"SoftV90: client picked upstream {self.V34_SYM[sr] if 0 <= sr < 6 else sr} baud "
+                f"(our INFO1d projected {proj})")
+        except Exception as e:                       # diagnostics only
+            log(f"INFO1 log failed: {e}")
 
     def _log_dil(self):
         """The client's Ja / DIL request (what it asked us to send in phase 3). Replays only for now: in a
@@ -806,10 +826,10 @@ class LenovoModem:
             self.p.cmd(c)
         self.p.cmd("AT+MS?")
 
-    def dial(self):
+    def dial(self, number="1"):
         time.sleep(0.5)
-        log("Lenovo dialing (ATX3DT1, blind dial)")
-        self.p.write("ATX3DT1\r")
+        log(f"Lenovo dialing (ATX3DT{number}, blind dial)")
+        self.p.write(f"ATX3DT{number}\r")
         threading.Thread(target=self.p.monitor, kwargs=dict(handoff=True), daemon=True).start()
 
     @property
@@ -927,7 +947,7 @@ class LineEngine:
         if self._end_why is None:
             self._end_why, self._end_n = why, self.n
             lk = self.link
-            if not (lk and lk.data and not lk.ended and lk.sess.info()["stage"] == 5):
+            if not (lk and lk.data and not lk.ended and lk.sess.info()["stage"] in (4, 5)):
                 return why
             self._clearing = True
         if not self._clearing:
@@ -935,9 +955,9 @@ class LineEngine:
         if not self._clear_started:          # not while a renegotiation runs: ask again every block
             self._clear_started = self.link._sess.cleardown()
             if self._clear_started:
-                log(f"ending the call ({self._end_why}): V.34 cleardown to the client")
+                log(f"ending the call ({self._end_why}): cleardown to the client")
         if self.n - self._end_n > self.CLEAR_TMO:
-            log("V.34 cleardown not acknowledged in time: hanging up anyway")
+            log("cleardown not acknowledged in time: hanging up anyway")
             return self._end_why
         return None
 
@@ -975,7 +995,8 @@ class LineEngine:
             else:
                 got = self.line.read()
                 if got is None:
-                    return self._stop or "line stream ended"
+                    return self._stop or (getattr(ans, "hangup_why", None) if ans.hung_up() else None) \
+                        or "line stream ended"
                 rx, ref = got
                 if self.link is None and ans.ready(self.n):
                     self.link, self.answer_n = SoftV90Link(self.cfg), self.n
@@ -1000,7 +1021,7 @@ class LineEngine:
             self.n += BLOCK
             ans.poll(self.n)
             if ans.hung_up():
-                return "Dreamcast hung up (no loop current)"
+                return getattr(ans, "hangup_why", "Dreamcast hung up (no loop current)")
             if self.link is None and ans.state == "wait" and self.n > self.cfg.wait * FS:
                 return "Dreamcast never picked up"
             if self.answer_n is not None and self.n - self.answer_n > self.secs * FS:
@@ -1098,7 +1119,7 @@ class LineEngine:
                     end_at = self.n                       # let the last tones out (~0.5 s), then go
                 if end_at is not None and self.n - end_at > FS // 2:
                     if self._clearing:
-                        log(f"V.34 cleardown complete after {(self.n - self._end_n) / FS:.2f} s")
+                        log(f"cleardown complete after {(self.n - self._end_n) / FS:.2f} s")
                     return self._end_why or self.link.end_reason
             if self.on_block: self.on_block(self)
             if self._stop:
