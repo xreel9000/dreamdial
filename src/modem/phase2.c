@@ -168,7 +168,7 @@ static void build_info1a(phase2 *p)
     info1c_unpack(&d, p->peer1_bits);
     int fo = (int)lround(p->probe.freq_off / 0.02);
     if (!p->probe.ok || fo < -511 || fo > 511) fo = -512;
-    if (p->v90) {
+    if (p->v90 && !p->v34_info1a) {
         info1av_t a = { 0, p->uinfo, best_rate(d.r, 3, 5), fo };  /* upstream 3000/3200/3429 */
         p->info1_n = info1av_pack(&a, p->info1_bits);
     } else {
@@ -182,6 +182,7 @@ static void build_info1a(phase2 *p)
         a.sr_a2c = best_rate(d.r, 0, 5);
         a.sr_c2a = best_rate(mine.r, 0, 5);
         a.r = mine.r[a.sr_c2a];
+        if (p->v34_info1a == 2) a.sr_c2a = 7;  /* test only: bits 37:39 = 7, a mode nobody can run */
         a.freq_offset = fo;
         p->info1_n = info1a_pack(&a, p->info1_bits);
     }
@@ -251,6 +252,7 @@ void phase2_retrain(phase2 *p)
     memcpy(p->info1_cap, k->info1_cap, sizeof p->info1_cap);
     p->info1_pwr_red = k->info1_pwr_red;
     p->uinfo = k->uinfo;
+    p->v34_info1a = k->v34_info1a;
     p->recoveries = k->recoveries;
     p->retrains = k->retrains + 1;
     free(k);

@@ -249,6 +249,7 @@ def _load():
     lib.sv_v34p_cleardown.restype = C.c_int
     lib.sv_v34p_auto_up.argtypes = [C.c_void_p, C.c_int, C.c_int]
     lib.sv_sess_set_v34_auto.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_sess_set_client_v34.argtypes = [C.c_void_p, C.c_int]
     lib.sv_v34p_test_dgain.argtypes = [C.c_void_p, C.c_double]
     lib.sv_v34p_set_trn.argtypes = [C.c_void_p, C.c_int, C.c_int]
     lib.sv_v34p_enable_v42.argtypes = [C.c_void_p, C.c_int]
@@ -849,6 +850,11 @@ class Session:
     def cleardown(self):
         """V.34 data mode: clear the call down from our side (V.34 11.7); True if started"""
         return bool(lib.sv_sess_cleardown(self.h))
+
+    def set_client_v34(self, mode=1):
+        """client (V.90 analogue modem): answer INFO1d with a V.34 INFO1a = fall back to V.34 (9.2.2.1.9).
+        mode 2 = test only: an invalid INFO1a (bits 37:39 = 7)"""
+        lib.sv_sess_set_client_v34(self.h, int(mode))
 
     def set_max_retrains(self, n):
         """retrains in a row without reaching data mode before giving up (0 = never retrain; default 4)"""

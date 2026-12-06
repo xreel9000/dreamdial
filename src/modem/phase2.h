@@ -123,6 +123,8 @@ typedef struct {
     uint8_t peer1_bits[INFO_MAX_BITS];  /* INFO1 received (c/d at the answer side, a at the call side) */
     int     peer1_n, peer1_frames;
     int     uinfo;             /* answer role, V.90: UINFO to request */
+    int     v34_info1a;        /* answer role, V.90: 1 = choose V.34 in INFO1a (bits 37:39 = 0-5, 9.2.2.1.9);
+                                * 2 = test only, bits 37:39 = 7 (invalid) */
     int     retrains;          /* phase2_retrain calls (diagnostic) */
     int     rt_mode;           /* in a retrain: no reversal yet (fallbacks armed) */
     int     rt_fallbacks;      /* times a retrain fell back (INFO0d / Tone B restart) */

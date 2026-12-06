@@ -416,10 +416,11 @@ class SoftV90Link:
         self._check()
         return out * self.cfg.gain
 
-    RETRAIN_ERR = {-2: "phase 2 failed", -3: "phase 3 failed", -4: "V.34 INFOMARKS recovery got no INFO1c", 1: "bad CPt", 2: "phase 4 timeout", 3: "bad CP",
+    RETRAIN_ERR = {-2: "phase 2 failed", -3: "phase 3 failed", -4: "V.34 INFOMARKS recovery got no INFO1c",
+                   -5: "INFO1a asked for a mode / symbol rate we cannot run", 1: "bad CPt", 2: "phase 4 timeout", 3: "bad CP",
                    5: "renegotiation timeout"}
     STAGE_NAMES = {0: "V.8", 1: "phase 2 (probing / ranging)", 3: "phase 3 (training)", 4: "phase 4 (rates, then data)",
-                   5: "V.34 phases 3-4 (33.6k client: training, rates, then data)"}
+                   5: "V.34 phases 3-4 (training, rates, then data)"}
     V34_ERR = {1: "no S -> S-bar from the client after our J (phase 3)", 2: "no J from the client (phase 3)",
                3: "no S / S-bar (call role)", 4: "phase 4 timeout (no E from the client)",
                5: "no usable data rate / transmitter parameters", 6: "no usable upstream data rate",

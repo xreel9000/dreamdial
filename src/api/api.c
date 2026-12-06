@@ -307,6 +307,7 @@ typedef struct {
     p4d p4; long p4_start; int up_max, up_meas, cidx_rev, rd_ucode, v42, v42_monitor, trn1d_len, trn2d_len, rtrn2d_len;
     int info1_cap[6];                   /* INFO1d projected-rate caps (experiment), copied into p2 */
     int v34_auto;                       /* V.34 data mode: renegotiate to the data-mode SNR (v34p.auto_up) */
+    int client_v34;                     /* V.90 analogue side: choose V.34 in INFO1a (9.2.2.1.9) */
     int info1_pwr_red;                  /* INFO1d minimum power reduction for the client (experiment) */
     uint32_t jd_rates;          /* downstream rates enabled in Jd (0 = all) */
     echo_c ec; int use_ec;
@@ -396,11 +397,16 @@ static int start_phase3(sv_sess *s)
     return 1;
 }
 /* After a V.34 phase 2 (either role): phases 3 and 4 at the symbol rates / carriers of INFO1a, the
- * carriers per direction from the INFO1 of the receiving side (INFO1c for answer -> call). */
+ * carriers per direction from the INFO1 of the receiving side (INFO1c for answer -> call).
+ * Also after a V.90 phase 2 whose INFO1a asks for V.34 (bits 37:39 = 0-5): V.90 9.2.1.1.8 / 9.2.2.1.9,
+ * the digital modem (phase 2 call role) goes on as the V.34 call modem (11.3.1.1), the analogue modem
+ * as the answer modem (11.3.1.2). INFO1d has the INFO1c layout, so the same lookups apply. Known limit:
+ * INFO1d projects for the V.90 upstream receiver, so the client may choose 3429 baud upstream where our
+ * V.34 linear-equaliser receiver is slow on a narrow line (sim pstn_good: 4800 up, 26400 down). */
 static int start_v34(sv_sess *s)
 {
     phase2 *p = &s->p2;
-    if (p->v90 || p->status != P2_DONE) return 0;
+    if (p->status != P2_DONE) return 0;
     int ans = p->role == P2_ANSWER;
     const uint8_t *ab = ans ? p->info1_bits : p->peer1_bits, *cb = ans ? p->peer1_bits : p->info1_bits;
     if ((ans ? p->info1_n : p->peer1_n) != INFO1A_BITS || info1a_mode(ab) > 5) return 0;
@@ -420,7 +426,9 @@ static int start_v34(sv_sess *s)
     s->v34.max_tx = ans ? c.r[sa].max_rate : a.r.max_rate;
     s->v34.max_rx = ans ? a.r.max_rate : c.r[sa].max_rate;
     info0_t peer; info0_unpack(&peer, p->peer_bits);
-    s->v34.c1664 = s->i0.c1664 && peer.c1664;
+    /* the INFO0 we really sent: INFO0d when the call started as V.90 (its bits 12-28 are INFO0's) */
+    int my1664 = p->v90 && p->role == P2_CALL ? s->d0.base.c1664 : s->i0.c1664;
+    s->v34.c1664 = my1664 && peer.c1664;
     if (s->v42) v34p_enable_v42(&s->v34, s->v42 >= 2);
     s->v34.auto_up = s->v34_auto;
     return 1;
@@ -457,6 +465,7 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
                 phase2_init(&s->p2, role, pcm, &s->i0, &s->d0, s->amp);
                 memcpy(s->p2.info1_cap, s->info1_cap, sizeof s->info1_cap);
                 s->p2.info1_pwr_red = s->info1_pwr_red;
+                s->p2.v34_info1a = s->client_v34;
                 s->stage = 1;
                 s->p2_start = s->n + 1;
             }
@@ -479,6 +488,14 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
                     s->v34.v42_n0 = s->v34_start - s->v34_first;
                 }
                 retrain_det_init(s);
+            }
+            else if (s->p2.status == P2_DONE &&
+                     !(s->p2.role == P2_ANSWER && s->p2.v90 && info1a_mode(s->p2.info1_bits) == INFO1A_V90_CODE)) {
+                /* an INFO1a neither path can use (mode 7, a symbol rate out of range): fail like phase 2
+                 * instead of waiting here for ever - retrain, or end as "phase 2 failed". (Our own V.90
+                 * analogue side after a mode-6 INFO1a stays here: its phase 3 is not implemented.) */
+                s->p2.status = P2_FAILED;
+                if (can_retrain(s)) start_retrain(s, 2, -5);
             }
             else if (s->p2.status == P2_FAILED && can_retrain(s)) start_retrain(s, 2, -2);
         } else if (s->stage == 3) {
@@ -704,6 +721,8 @@ void *sv_sess_p4(void *h) { return &((sv_sess *)h)->p4; }
 long sv_sess_p4_start(void *h) { return ((sv_sess *)h)->p4_start; }
 void sv_sess_set_up_max(void *h, int drn) { ((sv_sess *)h)->up_max = drn; }
 void sv_sess_set_v34_auto(void *h, int on) { ((sv_sess *)h)->v34_auto = on; }
+/* client (V.90 analogue modem): answer INFO1d with a V.34 INFO1a, i.e. fall back to V.34 (9.2.2.1.9) */
+void sv_sess_set_client_v34(void *h, int on) { ((sv_sess *)h)->client_v34 = on; ((sv_sess *)h)->p2.v34_info1a = on; }
 /* experiment: ask the client to transmit dB quieter (INFO1d minimum power reduction, 0-7) */
 void sv_sess_set_info1_pwr_red(void *h, int db) { sv_sess *s = h; s->info1_pwr_red = s->p2.info1_pwr_red = db; }
 /* experiment: cap the INFO1d projected rate for symbol rate sidx (0..5) at drn x 2400 (0 = no cap) */
