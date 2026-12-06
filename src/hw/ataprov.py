@@ -62,6 +62,7 @@ def spa_params(i: LineIntent):
         # global on this model (both ports share them)
         "FXS_Port_Input_Gain": f"{i.gain_db:g}",
         "FXS_Port_Output_Gain": f"{i.gain_db:g}",
+        "FXS_Port_Impedance": "600",    # factory value; 270+750||150nF made the Lenovo pick V.34 (2026-12-06)
         "RTP_Packet_Size": f"{i.packet_ms / 1000:.3f}",
     }
 
@@ -145,6 +146,9 @@ def main():
                     help="call our server on off-hook (we do dial tone + digits, incl. pulse experiments)")
     ap.add_argument("--output-gain", type=float, default=None,
                     help="phone-port output gain in dB (ATA -> phone, our downstream); default = same as input (0)")
+    ap.add_argument("--impedance", default=None,
+                    help="FXS port impedance, exactly as the ATA lists it: 600 (default), 900, 600+2.16uF, "
+                         "900+2.16uF, 270+750||150nF, 220+820||120nF, 220+820||115nF, 370+620||310nF")
     ap.add_argument("--dry-run", action="store_true", help="print the profile, change nothing")
     ap.add_argument("--check", action="store_true", help="only read the ATA back and compare")
     a = ap.parse_args()
@@ -154,6 +158,8 @@ def main():
     params = spa_params(intent)
     if a.output_gain is not None:
         params["FXS_Port_Output_Gain"] = f"{a.output_gain:g}"
+    if a.impedance is not None:
+        params["FXS_Port_Impedance"] = a.impedance
     xml = spa_xml(params)
     if a.dry_run:
         print(xml); return
