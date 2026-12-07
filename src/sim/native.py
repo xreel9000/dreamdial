@@ -231,6 +231,7 @@ def _load():
     lib.sv_v34_subset.argtypes = [C.c_int, C.c_int]
     lib.sv_sess_run_ref.argtypes = [C.c_void_p, dp, dp, dp, C.c_int]
     lib.sv_p3rx_ylog_enable.argtypes = [C.c_void_p, C.c_long]
+    lib.sv_p4d_set_up_snr_floor.argtypes = [C.c_void_p, C.c_double]
     lib.sv_p3rx_ylog.argtypes = [C.c_void_p, dp, C.c_long, lp]
     lib.sv_p3rx_ylog.restype = C.c_long
     # V.34 phases 3-4 / data (v34p)
@@ -1218,6 +1219,10 @@ class P4D:
         o = (C.c_int * 10)()
         lib.sv_p4d_enc(self.h, o)
         return dict(K=o[0], S=o[1], Sr=o[2], ld=o[3], M=list(o)[4:])
+
+    def set_up_snr_floor(self, db):
+        """the next renegotiation's MP measurement reads at least db (cleared when data mode resumes)"""
+        lib.sv_p4d_set_up_snr_floor(self.h, float(db))
 
     def up_info(self):
         """Upstream V.34 data receiver: rate, decision SNR, counters, mapping parameters."""

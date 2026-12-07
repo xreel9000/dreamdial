@@ -141,6 +141,7 @@ static void mp_measure(p4d *d)
 {
     if (!d->rx) return;
     d->up_snr_db = p3rx_snr(d->rx);
+    if (d->up_snr_floor > d->up_snr_db) d->up_snr_db = d->up_snr_floor;
     d->up_snr_cap = p4d_snr_rate(d->up_snr_db, d->rx->S);
 }
 static void mp_clamp(p4d *d)
@@ -706,7 +707,7 @@ void p4d_run(p4d *d, const double *rx, double *tx, int n)
                     if (tag == P4D_MP) d->mp_at = d->n;
                     else if (tag == P4D_ED) d->ed_at = d->n;
                     else if (tag == P4D_B1D) d->b1d_at = d->n;
-                    else if (tag == P4D_DATA) { d->data_at = d->n; d->rev_base = d->rx->n_rev; }
+                    else if (tag == P4D_DATA) { d->data_at = d->n; d->rev_base = d->rx->n_rev; d->up_snr_floor = 0; }
                 }
             }
             u = d->frame[d->fpos]; sg = d->fsign[d->fpos];

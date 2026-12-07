@@ -1101,6 +1101,7 @@ int sv_p3rx_eq_taps(void *h, double *reim, int max)
 }
 void sv_p4d_set_up_mu(void *h, double mu) { ((p4d *)h)->up_mu = mu; }
 void sv_p4d_set_up_leak(void *h, double leak) { ((p4d *)h)->up_leak = leak; }
+void sv_p4d_set_up_snr_floor(void *h, double db) { ((p4d *)h)->up_snr_floor = db; }
 void sv_p4d_set_up_timing(void *h, double kp, double ki) { ((p4d *)h)->up_tkp = kp; ((p4d *)h)->up_tki = ki; }
 /* fractional timing state: [total phase moved (T/2), clock correction (ppm of the T/2 rate)] */
 void sv_p3rx_timing(void *h, double *out) { p3rx *r = h; out[0] = r->t_adj; out[1] = -r->t_fr / 16.0 / 2.0 * 1e6; }

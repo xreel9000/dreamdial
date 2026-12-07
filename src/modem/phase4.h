@@ -120,6 +120,11 @@ typedef struct {
     int     up_max;                  /* our max upstream drn (rate / 2400) */
     double  up_snr_db;               /* p3rx SNR when the current MP sequence started */
     int     up_snr_cap;              /* drn that SNR supports (p4d_snr_rate), 0 = not measured */
+    double  up_snr_floor;            /* > 0: the next MP measurement reads at least this (one renegotiation;
+                                      * cleared when data mode resumes). Set by the owner when it renegotiates
+                                      * because the upstream receiver collapsed: the measurement during that
+                                      * renegotiation comes from the upset receiver (2026-12-06 204952: data
+                                      * SNR 34.4 before, MP read ~14 dB -> 7200 bit/s, 34.5 dB after). */
     cp_t    cpt, cp;                 /* first CPt, latest CP */
     int     cpt_ok, cp_ok;           /* cp_ok counts CP / CP' received */
     pcm_enc enc;

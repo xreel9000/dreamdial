@@ -507,6 +507,8 @@ class SoftV90Link:
                     cs = " ".join(f"{len(u)}pt U{u[0]}..{u[-1]}" if u else "0pt" for u in c["consts"])
                     log(f"SoftV90: client CP: drn {c['drn']}, {c['nconst']} constellation(s): {cs}, "
                         f"cidx {c['cidx']}, rates 0x{c['rates']:x}, codec {'A-law' if c['alaw'] else 'u-law'}")
+                    for i, u in enumerate(c["consts"]):
+                        log(f"SoftV90: client CP constellation {i} Ucodes: {list(u)}")
 
     def _check_v34(self):
         """V.34 answer mode (stage 5): one line per step, then data mode"""
@@ -1051,6 +1053,8 @@ class LineEngine:
                         ar_next = self.n + 5 * FS
                     elif pi["state"] == 6:
                         snr = p4.up_info()["snr"]
+                        if os.environ.get("LINE_SNR_TRACE"):    # debug: per-second upstream SNR
+                            log(f"snr-trace {snr:.2f} base {ar_base}")
                         if ar_base is None:
                             ar_base = snr
                         elif snr > ar_base - 3:
@@ -1058,6 +1062,13 @@ class LineEngine:
                         elif snr < ar_base - 6:
                             ar_low += 1
                             if ar_low >= 3 and self.n - ar_last > 15 * FS:
+                                # first collapse since the last one: assume the receiver got upset (the
+                                # line is usually fine, 2026-12-06 204952), so the renegotiation keeps the
+                                # clean SNR; a second collapse within 60 s trusts the fresh measurement.
+                                # +0.5: the MP measurement reads ~1 dB above the data-mode SNR (phase4.c
+                                # UP_SNR_OFFSET_DB), so this gives back the rate the call had
+                                if self.n - ar_last > 60 * FS:
+                                    p4.set_up_snr_floor(ar_base + 0.5)
                                 ar_last, ar_low = self.n, 0
                                 ok = self.link._sess.reneg()
                                 log(f"upstream collapsed (SNR {snr:.1f} dB, usually {ar_base:.1f}): asking for a "

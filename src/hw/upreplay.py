@@ -5,6 +5,7 @@ every STEP seconds, then PPP frame counts (good/bad FCS) of the decoded upstream
 
     python3 src/hw/upreplay.py recordings/17-dreamcast-ppp-carrier-loop-150s [STEP] 
     TKP=0 python3 src/hw/upreplay.py ...               # old whole-T/2 shifts (default: fractional timing)
+    NOEC=1 python3 src/hw/upreplay.py ...             # turn the echo canceller off once data mode starts
     MU=0.3 LEAK=3e-5 python3 src/hw/upreplay.py ...   # override data-mode NLMS step / tap leakage
     UPMAX=13 [UP3429=1] python3 src/hw/upreplay.py ... # must match the call's --up-max / --up3429
                                                        # (default 12/0 = recordings 10-19; from 22 on: UPMAX=14 UP3429=1)
@@ -35,6 +36,7 @@ eng = LineEngine(ReplayLine(rec), LineConfig(up_max=int(os.environ.get("UPMAX", 
                                              up3429=bool(int(os.environ.get("UP3429", 0)))), record=False)
 S = int(8000 * step)
 rows = []
+ec_off = False
 
 
 def on_block(e):
@@ -49,6 +51,10 @@ def on_block(e):
         except Exception:
             pass
         return
+    global ec_off
+    if os.environ.get("NOEC") and not ec_off:          # data mode without the (frozen) echo canceller
+        lib.sv_sess_use_ec.argtypes = [C.c_void_p, C.c_int]
+        lib.sv_sess_use_ec(e.link.sess.h, 0); ec_off = True
     if e.n % S:
         return
     p4 = e.link.sess.p4(); u = p4.up_info()
