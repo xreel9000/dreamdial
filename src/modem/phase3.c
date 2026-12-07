@@ -264,11 +264,36 @@ static void track_timing(p3rx *r)
 static void track_timing_frac(p3rx *r)
 {
     double c = eq_delay(&r->eq);
-    if (r->tc0 < 0) { r->tc0 = c; return; }
-    double e = c - r->tc0;
-    if (e > 1.5 || e < -1.5) { track_timing(r); return; }   /* fallback: lost the loop, jump */
-    r->t_fr += r->t_ki * e;
-    double dt = r->t_kp * e + r->t_fr;                     /* T/2 samples, + = sample earlier */
+    if (r->tc0 < 0) { r->tc0 = c; r->t_ref = r->mse; r->t_hold = 0; r->t_jump_m = -1; r->t_m0 = r->m; return; }
+    /* collapse guard (see p3rx.t_ref); called every 16 symbols. The first second of data mode only
+     * learns the baseline (the MSE carried over from training is not the data-mode level). */
+    if (r->m - r->t_m0 < (long)r->S) {
+        r->t_ref += (r->mse - r->t_ref) * (16.0 / (0.2 * r->S));
+    } else if (r->mse > P3_TG_COLLAPSE * r->t_ref) {
+        if (r->t_hold == 0) r->t_freezes++;
+        r->t_hold = (long)(P3_TG_HOLD_S * r->S);
+        r->t_ref += (r->mse - r->t_ref) * (16.0 / (20.0 * r->S));   /* a lasting new level becomes the baseline in ~10 s */
+    } else {
+        if (r->t_hold > 0) r->t_hold = r->t_hold > 16 ? r->t_hold - 16 : 0;
+        else r->t_ref += (r->mse - r->t_ref) * (16.0 / r->S);      /* ~1 s baseline */
+    }
+    double e = c - r->tc0, dt;
+    if (r->t_hold > 0) {
+        dt = r->t_fr;                                      /* frozen: keep the clock rate only */
+    } else {
+        if (e > 1.5 || e < -1.5) {                         /* fallback: lost the loop, jump (rate limited) */
+            if (r->t_jump_m < 0 || r->m - r->t_jump_m >= (long)(P3_TG_JUMP_S * r->S)) {
+                long sh = r->t_shifts;
+                track_timing(r);
+                if (r->t_shifts != sh) r->t_jump_m = r->m;
+                return;
+            }
+            dt = r->t_fr;                                  /* too soon: clock rate only */
+        } else {
+            r->t_fr += r->t_ki * e;
+            dt = r->t_kp * e + r->t_fr;                    /* T/2 samples, + = sample earlier */
+        }
+    }
     r->fe.t_next -= dt * r->fe.step;
     r->t_adj -= dt;
 }
@@ -293,7 +318,24 @@ static void symbol(p3rx *r)
         cplx rot = cexp(-I * r->d_ph);
         cplx yr = y * rot, d;
         int gated = r->gate > 0;
-        if (r->data_hook(r->data_ctx, m, yr, &d) && !gated) {
+        double ph0 = r->d_ph;
+        int acc = r->data_hook(r->data_ctx, m, yr, &d);
+        if (r->dt && r->dt_n < r->dt_cap) {
+            /* m, yr, d, phase error, carrier phase/freq (before this update), |e|^2, group delay drift,
+             * resampling phase moved, peak tap, |peak|, input power, flags (1 accepted, 2 gated) */
+            if (r->dtx) memcpy(r->dtx + (size_t)r->dt_n * P3_EQ_TAPS, x, sizeof(cplx) * (size_t)r->eq.n);
+            double *o = r->dt + P3_DT * r->dt_n++;
+            int pk = 0;
+            for (int i = 1; i < r->eq.n; i++) if (cabs(r->eq.w[i]) > cabs(r->eq.w[pk])) pk = i;
+            cplx ee = d - yr;
+            o[0] = (double)m; o[1] = creal(yr); o[2] = cimag(yr); o[3] = creal(d); o[4] = cimag(d);
+            o[5] = acc ? cimag(yr * conj(d)) / (creal(d * conj(d)) + 1e-12) : 0;
+            o[6] = ph0; o[7] = r->d_fr; o[8] = acc ? creal(ee * conj(ee)) : -1;
+            o[9] = r->tc0 >= 0 ? eq_delay(&r->eq) - r->tc0 : 0; o[10] = r->t_adj;
+            o[11] = pk; o[12] = cabs(r->eq.w[pk]); o[13] = r->pow_long / LONG_W;
+            o[14] = (acc ? 1 : 0) + (gated ? 2 : 0);
+        }
+        if (acc && !gated) {
             double pe = cimag(yr * conj(d)) / (creal(d * conj(d)) + 1e-12);   /* phase error, rad */
             r->d_fr += r->pll_b * pe;
             r->d_ph += r->pll_a * pe + r->d_fr;

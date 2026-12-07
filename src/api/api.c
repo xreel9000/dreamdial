@@ -987,6 +987,35 @@ long sv_p3rx_ylog(void *h, double *reim, long max, long *out)
     return n;
 }
 
+/* per-symbol data-mode loop trace (P3_DT doubles per symbol, layout in phase3.c symbol()) */
+void sv_p3rx_dt_enable(void *h, long cap, int withx)
+{
+    p3rx *r = h;
+    free(r->dt);
+    r->dt = cap > 0 ? calloc((size_t)cap * P3_DT, sizeof(double)) : NULL;
+    free(r->dtx);
+    r->dtx = cap > 0 && withx ? calloc((size_t)cap * P3_EQ_TAPS, sizeof(cplx)) : NULL;
+    r->dt_cap = cap; r->dt_n = 0;
+}
+long sv_p3rx_dt(void *h, double *out, long max)
+{
+    p3rx *r = h;
+    long n = r->dt_n < max ? r->dt_n : max;
+    memcpy(out, r->dt, (size_t)n * P3_DT * sizeof(double));
+    return n;
+}
+/* the logged input vectors as re/im, P3_EQ_TAPS per symbol (first eq.n used); returns eq.n */
+int sv_p3rx_dtx(void *h, double *reim, long max)
+{
+    p3rx *r = h;
+    long n = r->dt_n < max ? r->dt_n : max;
+    if (r->dtx) memcpy(reim, r->dtx, (size_t)n * P3_EQ_TAPS * sizeof(cplx));
+    return r->eq.n;
+}
+int sv_p3rx_eq_maxtaps(void) { return P3_EQ_TAPS; }
+/* data-mode timing loop: [whole-tap shifts, collapse freezes, symbols still frozen] */
+void sv_p3rx_tguard(void *h, long *out) { p3rx *r = h; out[0] = r->t_shifts; out[1] = r->t_freezes; out[2] = r->t_hold; }
+
 double sv_v34rx_delay(void *h);
 /* ---- upstream V.34 data receiver (p4d) ----
  * out: [on, rate, snr dB, 2D symbols, bits, chars, framing (deleted stop bits), bad frames, b, K, M, L,

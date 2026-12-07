@@ -119,6 +119,16 @@ typedef struct {
     double  t_kp, t_ki;                   /* loop gains per update (0 = whole-tap shifts only) */
     double  t_fr;                         /* clock correction, T/2 samples per update */
     double  t_adj;                        /* total resampling phase moved, T/2 samples (+ later) */
+    /* collapse guard (2026-12-06, call 204952): a 4 s burst of in-band noise distorted the equaliser,
+     * its group delay read as clock drift and the whole-tap fallback fired 10 times in 1.7 s (main tap
+     * 38 -> 31); the receiver never recovered. While the decision MSE is well above its slow baseline the
+     * loop only applies its clock-rate term (t_fr), no error updates and no jumps; it resumes
+     * P3_TG_HOLD symbols after the MSE is back. Whole-tap jumps are also at least P3_TG_JUMP_GAP apart. */
+    double  t_ref;                        /* slow baseline of mse (< 0 = unset) */
+    long    t_hold;                       /* symbols left frozen */
+    long    t_jump_m;                     /* symbol of the last whole-tap jump (-1 = none) */
+    long    t_freezes;                    /* collapse episodes seen */
+    long    t_m0;                         /* symbol where data-mode timing started */
     /* data mode only: the Apple modem now and then delivers ~9 ms of exact zeros. Adapting across that
      * hole wrecked the equaliser for good (live + offline 2026-11-29: SNR 40 -> 29.7 dB, every frame bad).
      * While gate > 0 (input samples) nothing adapts: equaliser, carrier loop, timing. */
@@ -128,9 +138,17 @@ typedef struct {
     /* optional log of data-mode equaliser outputs (diagnostics / offline decoding) */
     cplx   *ylog;
     long    ylog_n, ylog_cap, ylog_m0;
+    /* optional per-symbol data-mode loop trace (diagnostics): P3_DT doubles per symbol, see symbol() */
+    double *dt;
+    long    dt_n, dt_cap;
+    cplx   *dtx;                          /* with dt: the equaliser input vector (eq.n) of each traced symbol */
     cplx   *xlog;                         /* optional: T/2 equaliser input samples, from xlog_h0 on */
     long    xlog_n, xlog_cap, xlog_h0;
 } p3rx;
+#define P3_DT 15
+#define P3_TG_COLLAPSE 2.5     /* mse / baseline that freezes the timing loop (~4 dB) */
+#define P3_TG_HOLD_S   0.3     /* s of good MSE before the loop resumes */
+#define P3_TG_JUMP_S   1.0     /* s between whole-tap jumps at least (30 ppm drifts a T/2 in ~5 s) */
 void p3rx_init(p3rx *r, double S, double fc, double min_pow);
 void p3rx_push(p3rx *r, double x);
 /* the peer scrambles with GPC (a V.34 call modem): Ja / J / MP descrambler and TRN reference */
