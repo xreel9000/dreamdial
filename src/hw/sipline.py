@@ -139,6 +139,10 @@ class Rtp:
         self.last_transit = None
         self.gap_max_ms = 0.0
         self.last_arrival = None
+        # arrival hiccups, logged with their place in the received stream (= sample time in call-rx.wav /
+        # line-rx.wav, which start where the softmodem's reads start) to line them up with line events
+        self.appended = self.dropped = 0                         # samples queued / flushed so far
+        self.gaps, self.jit_armed, self.events_logged = 0, True, 0
         self.t_first = None
         threading.Thread(target=self._rx_loop, daemon=True).start()
 
@@ -170,7 +174,11 @@ class Rtp:
         if self.t_first is None:
             self.t_first = now
         if self.last_arrival is not None:
-            self.gap_max_ms = max(self.gap_max_ms, (now - self.last_arrival) * 1000)
+            gap = (now - self.last_arrival) * 1000
+            self.gap_max_ms = max(self.gap_max_ms, gap)
+            if gap > self.GAP_LOG_MS:
+                self.gaps += 1
+                self._event(f"RTP arrival gap {gap:.0f} ms (seq {int.from_bytes(pkt[2:4], 'big')})")
         self.last_arrival = now
         if pt != PCMU:
             return                                               # CN (silence suppression on?) or events
@@ -190,11 +198,31 @@ class Rtp:
             dd = min(dd, 2**31)                                  # timestamp wrap: ignore
             self.jitter += (dd - self.jitter) / 16
             self.max_jitter = max(self.max_jitter, self.jitter)
+            if self.jit_armed and self.jitter > self.JIT_LOG_MS * 8:
+                self.jit_armed = False
+                self._event(f"RTP jitter up to {self.jitter / 8:.1f} ms")
+            elif self.jitter < self.JIT_LOG_MS * 4:
+                self.jit_armed = True
         self.last_transit, self.last_seq, self.last_ts = transit, seq, ts
         with self.lock:
             if fill: self.rx += bytes([SILENCE]) * fill
             self.rx += payload
+            self.appended += fill + len(payload)
             self.lock.notify_all()
+
+    GAP_LOG_MS = 40.0                    # 2 packets: a single late packet is normal
+    JIT_LOG_MS = 3.0                     # logged on the way up, re-armed below half of it
+    MAX_EVENTS = 40
+
+    def _event(self, what):
+        """log an arrival hiccup with its place in the received stream (skips the pre-answer backlog)"""
+        self.events_logged += 1
+        if self.events_logged > self.MAX_EVENTS:
+            if self.events_logged == self.MAX_EVENTS + 1: log("RTP: further arrival hiccups not logged (see the summary)")
+            return
+        with self.lock:
+            pos = self.appended - self.dropped
+        log(f"{what} at rx stream {pos / FS:.2f} s")
 
     def read_ulaw(self, n, timeout=1.0):
         """n µ-law bytes, or None if nothing came for `timeout` s (or closed)"""
@@ -216,6 +244,7 @@ class Rtp:
         """drop what is waiting in rx -> samples dropped"""
         with self.lock:
             n = len(self.rx); del self.rx[:]
+            self.dropped += n
             return n
 
     def write_ulaw(self, data):
@@ -237,7 +266,8 @@ class Rtp:
     def report(self):
         secs = (self.last_arrival - self.t_first) if self.t_first and self.last_arrival else 0
         s = (f"RTP rx {self.st['pkts']} pkts in {secs:.1f} s, lost {self.st['lost']}, late {self.st['late']}, "
-             f"jitter {self.jitter / 8:.2f} ms (max {self.max_jitter / 8:.2f}), longest gap {self.gap_max_ms:.0f} ms, "
+             f"jitter {self.jitter / 8:.2f} ms (max {self.max_jitter / 8:.2f}), longest gap {self.gap_max_ms:.0f} ms "
+             f"({self.gaps} over {self.GAP_LOG_MS:.0f} ms), "
              f"sizes {dict(self.sizes)}, payload types {dict(self.pt)}; tx {self.st['tx']} pkts")
         warn = []
         if self.pt.get(CN): warn.append("comfort-noise packets seen: silence suppression is ON in the ATA")
