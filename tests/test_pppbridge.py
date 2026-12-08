@@ -58,3 +58,52 @@ def test_sniffer_unescapes_and_checks_fcs():
     s.feed(bytes(bad))
     assert s.kinds == {"LCP Conf-Req": 1, "IPCP Conf-Ack": 1} and s.bad == 1
     assert not fcs16_ok(b"\xff\x03\xc0\x21\x01\x01\x00\x04\x00\x00")
+
+
+def test_shaper_pauses_and_empties_pty_while_line_stopped(monkeypatch):
+    """Call 222430: during an 18 s retrain cake kept filling the pty, pings then waited 10 s. While the
+    line is stopped the shaper must hold cake near zero and empty the pty; when it moves again it must
+    empty the pty once more and re-apply the line-rate shaping."""
+    import os
+    br = PtyBridge(["true"], max_queue=512, shape=0.85)
+    br.shape_dev = "ppp0"
+    tc = []
+    monkeypatch.setattr(br, "_cake", lambda bw: tc.append(bw) or True)
+
+    class Link:
+        data, moving = True, True
+        def flowing(self): return self.moving
+
+    class Eng:
+        link = Link()
+    eng = Eng()
+
+    def step():
+        br.pause_t = 0.0
+        br._shape_pause(eng)
+
+    def pty_bytes():
+        os.set_blocking(br.slave, False)
+        os.write(br.slave, b"x" * 3000)
+        n = 0
+        try:
+            while True:
+                n += len(os.read(br.master, 65536))
+        except BlockingIOError:
+            return n
+
+    step()
+    assert tc == []                                   # flowing from the start: nothing to do
+    os.write(br.slave, b"y" * 2000)
+    eng.link.moving = False
+    step()
+    assert tc == [PtyBridge.PAUSE_BW] and br.shape_rate == -1
+    try:
+        left = os.read(br.master, 65536)
+    except BlockingIOError:
+        left = b""
+    assert left == b""                                # stale backlog thrown away
+    eng.link.moving = True
+    step()
+    assert br.shape_rate == 0 and br.shape_t == 0.0   # _shape re-applies at the new rate
+    assert pty_bytes() == 3000                        # the pty itself still works

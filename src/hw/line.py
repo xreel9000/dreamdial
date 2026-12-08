@@ -566,6 +566,22 @@ class SoftV90Link:
     P4_STATES = {0: "Ri", 1: "Ri-bar", 2: "TRN2d", 3: "MP", 4: "Ed", 5: "B1d", 6: "data", 7: "failed",
                  8: "Rd", 9: "Rd-bar", 10: "silence", 11: "Rt", 12: "Rt-bar"}
 
+    def flowing(self):
+        """True while data actually moves on the line: data mode, and not inside a retrain or a rate
+        renegotiation (self.data stays True through those, because the V.42 link is kept)."""
+        if not self.data or getattr(self, "_retrains", 0) != getattr(self, "_data_rt", 0):
+            return False
+        try:
+            st = self.sess.info()["stage"]
+            if st == 4:
+                return self.sess.p4().info()["state"] == 6
+            if st == 5:
+                v = self.sess.v34().info()
+                return v["state"] == "DATA" and bool(v["up_on"]) and not v["reneg"]
+        except Exception:
+            pass
+        return False
+
     def _log_reneg(self, p):
         """rate renegotiation progress, one line per step (they used to show only as the final timeout)"""
         if not p["renegs"]:

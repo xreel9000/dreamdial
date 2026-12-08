@@ -561,7 +561,9 @@ class SoftV90Call:
                  listen_always=False, record_calls=False):
         peer = ["pppd", "{tty}", str(SERIAL_SPEED), "nodetach", "local", "logfd", "2", "unit", "77",
                 "%s:%s" % (local_ip, dc_ip), "noproxyarp", "nodefaultroute", "noccp", "nopersist",
-                "maxfail", "1", "lcp-echo-interval", "0", "noipv6"]
+                "maxfail", "1", "noipv6",
+                # dead-session check (Dreamcast silent ~30-40 s -> hang up); adaptive = no extra traffic in play
+                "lcp-echo-interval", "10", "lcp-echo-failure", "3", "lcp-echo-adaptive"]
         for server in dns:
             peer += ["ms-dns", server]
         peer += ["auth", "require-pap"] if use_pap else ["noauth"]
@@ -1568,7 +1570,8 @@ def run_ppp(modem, local_ip, dc_ip, dns, verbose, use_pap):
     args = ["pppd", modem.path, str(SERIAL_SPEED),
             "nodetach", "modem", "unit", "77",
             "%s:%s" % (local_ip, dc_ip),
-            "noproxyarp", "nodefaultroute", "noccp", "nopersist", "maxfail", "1"]
+            "noproxyarp", "nodefaultroute", "noccp", "nopersist", "maxfail", "1",
+            "lcp-echo-interval", "10", "lcp-echo-failure", "3", "lcp-echo-adaptive"]
     for server in dns:
         args += ["ms-dns", server]
     if use_pap:

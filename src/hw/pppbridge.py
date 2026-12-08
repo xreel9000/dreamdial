@@ -113,7 +113,7 @@ class HdlcSniffer:
 
 class PtyBridge:
     """Owns the pty and the peer process (pppd). Hooked into LineEngine through its callbacks."""
-    def __init__(self, peer_argv, max_queue, start_timeout=5.0):
+    def __init__(self, peer_argv, max_queue, start_timeout=5.0, shape=0.0, local_ip=None):
         self.master, self.slave = os.openpty()
         tty.setraw(self.slave)
         a = termios.tcgetattr(self.slave)
@@ -127,6 +127,112 @@ class PtyBridge:
         self.up, self.down = HdlcSniffer("upstream (Dreamcast -> pppd)"), HdlcSniffer("downstream (pppd -> Dreamcast)")
         self.bl = dict(pty_max=0, q_max=0, pty_sum=0, q_sum=0, n=0)   # downstream backlog, per 5 s window
         self.bl_all = dict(pty_max=0, q_max=0)
+        self.shape, self.local_ip = shape, local_ip        # shaper on ppp0: fraction of the downstream rate
+        self.shape_dev, self.shape_rate, self.shape_t = None, 0, 0.0
+        self.pingload, self.pingload_args, self.pl_t, self.dev_t = -1.0, [], 0.0, 0.0
+        self.dc_ip, self.out = None, None
+
+    @staticmethod
+    def down_rate(eng):
+        """Current downstream line rate, bit/s (0 = not known yet)."""
+        try:
+            if eng.link.sess.info()["stage"] == 5:
+                return int(eng.link.sess.v34().info()["rate_tx"])
+            c = eng.link.sess.p4().cp(1)
+            return int((c["drn"] + (20 if c["is_cp"] else 8)) * 8000 / 6) if c else 0
+        except Exception:
+            return 0
+
+    def _find_dev(self):
+        """The ppp interface pppd brought up for this call (None until IPCP is done)."""
+        if self.shape_dev is None:
+            try:
+                out = subprocess.run(["ip", "-o", "-4", "addr", "show"], capture_output=True, text=True,
+                                     timeout=2).stdout
+            except Exception:
+                return None
+            for ln in out.splitlines():
+                f = ln.split()
+                if len(f) > 3 and f[1].startswith("ppp") and f" {self.local_ip} " in f" {ln} ".replace("/", " "):
+                    self.shape_dev = f[1]
+                    self.dev_t = time.monotonic()
+        return self.shape_dev
+
+    def _pingload(self):
+        """Start pingload.py once, `pingload` s after ppp is up; its lines go to the call log."""
+        now = time.monotonic()
+        if now - self.pl_t < 1.0:
+            return
+        self.pl_t = now
+        if not self._find_dev() or now - self.dev_t < self.pingload:
+            return
+        self.pingload = -1.0                               # once per call
+        argv = [sys.executable, os.path.join(HERE, "pingload.py"), "--host", self.dc_ip, "--json",
+                self.out + "-pingload.json"] + self.pingload_args
+        log(f"pingload: {' '.join(argv[1:])}")
+
+        def run():
+            try:
+                p = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                for ln in p.stdout:
+                    log(ln.rstrip())
+            except Exception as e:
+                log(f"pingload failed: {e}")
+        threading.Thread(target=run, daemon=True).start()
+
+    def _shape(self, eng):
+        """Keep the downstream queue in the kernel, where it can be managed: cake on ppp0 shaped just
+        under the line rate, so the pty (up to ~64 KB, FIFO) and our queue stay nearly empty and a ping
+        or game packet does not wait behind a whole download. Re-shapes after a rate change."""
+        now = time.monotonic()
+        if now - self.shape_t < 2.0:
+            return
+        self.shape_t = now
+        if not self._find_dev():
+            return
+        rate = self.down_rate(eng)
+        if rate <= 0 or rate == self.shape_rate:
+            return
+        bw = int(rate * self.shape)
+        if self._cake(bw):
+            self.shape_rate = rate
+            log(f"shaper: cake on {self.shape_dev} at {bw} bit/s ({self.shape:.2f} x downstream {rate})")
+
+    PAUSE_BW = 1000                                        # bit/s while the line carries no data
+
+    def _cake(self, bw):
+        r = subprocess.run(["tc", "qdisc", "replace", "dev", self.shape_dev, "root", "cake", "bandwidth",
+                            f"{bw}bit", "besteffort", "overhead", "10"], capture_output=True, text=True, timeout=2)
+        if r.returncode != 0:
+            log(f"shaper: tc failed: {r.stderr.strip()}")
+            self.shape = 0.0
+        return r.returncode == 0
+
+    def _shape_pause(self, eng):
+        """During a retrain or rate renegotiation the line moves nothing, but cake would keep feeding
+        pppd's output into the pty at the old rate; after an 18 s retrain the pty held ~27 KB and every
+        packet waited 10 s behind it (call 222430). So: throttle cake to almost nothing while the line is
+        stopped (it drops the excess, as a full router queue would), and throw away what is already in
+        the pty when the line stops and again when it moves again; that data is stale by then, and TCP
+        resends what it needs. The normal rate comes back through _shape at the new line rate."""
+        now = time.monotonic()
+        if self.shape_dev is None or now - getattr(self, "pause_t", 0.0) < 0.1:
+            return                                         # _shape finds the device (throttled there)
+        self.pause_t = now
+        flowing = eng.link.flowing()
+        if flowing == getattr(self, "shape_flowing", True):
+            return
+        self.shape_flowing = flowing
+        try:
+            termios.tcflush(self.master, termios.TCIFLUSH)
+        except OSError:
+            pass
+        if flowing:
+            log("shaper: line moving again, pty emptied, back to the line rate")
+            self.shape_rate, self.shape_t = 0, 0.0         # _shape re-applies at the current rate
+        elif self._cake(self.PAUSE_BW):
+            self.shape_rate = -1
+            log(f"shaper: line stopped (retrain / renegotiation): pty emptied, cake held at {self.PAUSE_BW} bit/s")
 
     def _backlog(self, eng):
         """Downstream bytes waiting: in the pty (written by pppd, not yet taken) and in SoftV90's queue."""
@@ -180,6 +286,12 @@ class PtyBridge:
                                               "down": f" - released: {v['released']}"}.get(v["phase"], ""))
         if self.proc is not None:
             self._backlog(eng)
+            if self.shape > 0 and eng.link and eng.link.data:
+                self._shape_pause(eng)
+                if self.shape > 0 and getattr(self, "shape_flowing", True):
+                    self._shape(eng)
+            if self.pingload >= 0:
+                self._pingload()
         if self.data_n is not None and (eng.n - self.data_n) % (5 * FS) == 0 and eng.n > self.data_n:
             d = self.bl
             if d["n"]:
@@ -497,10 +609,16 @@ def ensure_speedtest(port=8000):
     return p
 
 
+# Dead-session check, as an ISP's access server does: if the Dreamcast stops answering LCP echoes for
+# ~30-40 s, pppd ends the session and the call is hung up. Adaptive = only when it sent us nothing, so
+# it adds no traffic during play. 3 x 10 s rides out a retrain (~20 s). Off in a replay (no live peer).
+LCP_ECHO = ["lcp-echo-interval", "10", "lcp-echo-failure", "3", "lcp-echo-adaptive"]
+
+
 def pppd_argv(a):
     argv = ["pppd", "{tty}", "115200", "nodetach", "local", "logfd", "2", "logfile", f"{a.out}-pppd.log",
             f"{a.local_ip}:{a.dc_ip}", "noproxyarp", "nodefaultroute", "noccp", "nopersist", "maxfail", "1",
-            "lcp-echo-interval", "0", "noipv6"]
+            "noipv6"] + (["lcp-echo-interval", "0"] if a.replay else LCP_ECHO)
     for d in a.dns:
         argv += ["ms-dns", d]
     argv += ["noauth"]
@@ -570,6 +688,13 @@ def main():
     ap.add_argument("--no-debug", dest="debug", action="store_false", help="no pppd debug log")
     ap.add_argument("--max-queue", type=int, default=512,
                     help="downstream bytes allowed in SoftV90's queue (latency: 512 B ~ 0.1 s at 48k)")
+    ap.add_argument("--shape", type=float, default=0.0, metavar="FRACTION",
+                    help="latency: shape ppp0 with cake at FRACTION x the downstream line rate (e.g. 0.85), "
+                         "so a download does not queue in the pty in front of pings / game packets; 0 = off")
+    ap.add_argument("--pingload", type=float, default=-1.0, metavar="SECS",
+                    help="latency: run pingload.py (idle + loaded ping to the Dreamcast) SECS after ppp is up, "
+                         "results in the call log and <out>-pingload.json; -1 = off")
+    ap.add_argument("--pingload-arg", action="append", default=[], help="extra pingload.py argument (repeatable)")
     ap.add_argument("--start-timeout", type=float, default=5.0,
                     help="start pppd at the first upstream PPP frame, or after this many s of data mode "
                          "(0 = at once, as the first live call did)")
@@ -721,7 +846,9 @@ def main():
         cfg.v42_monitor = True                         # the recorded client acknowledges the live call's frames
         if a.down_max == 0 and "10-dreamcast" in a.replay:
             cfg.down_max = 40000                       # recording 10 was made with a 40 000 cap
-    br = PtyBridge(peer, a.max_queue, a.start_timeout)
+    br = PtyBridge(peer, a.max_queue, a.start_timeout, 0.0 if a.replay else a.shape, a.local_ip)
+    if not a.replay:
+        br.pingload, br.pingload_args, br.dc_ip, br.out = a.pingload, a.pingload_arg, a.dc_ip, a.out
     client, st_server, eng_ref, sip = None, None, [None], None
     on_block = br.on_block
     if ata:
