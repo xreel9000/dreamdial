@@ -190,3 +190,60 @@ def test_clean_about_links():
     assert text == "Get maps from the downloads page (https://x.net/dl/). Or https://y.org/a."
     assert [l["url"] for l in links] == ["https://x.net/dl/", "https://y.org/a"]
     assert G.clean_about('<a href="javascript:alert(1)">hi</a>') == ("hi", [])
+
+
+CARD = '''<div id="player-list-offline"><div class="player-card group x">
+<img src="//www.gravatar.com/avatar/abc/" alt="" class="h-14" />
+<h3 class="truncate">Sqigley</h3>
+                <span class="shrink-0">🇺🇸</span>
+<p class="player-card__level truncate">
+    Frickin&#x27; Jedi!
+</p>
+<p>Last seen 2 hours, 5 minutes ago</p>
+<img src="/static/img/games/covers/US/SRALLY2.jpg" alt="Sega Rally 2" title="Sega Rally 2" />
+<img src="/static/img/games/covers/US/SRALLY2.jpg" alt="Sega Rally 2" title="Sega Rally 2" />
+<img src="/static/img/games/covers/US/AFO.jpg" alt="Alien Front Online" title="Alien Front Online" />
+</div></div>'''
+
+
+def test_page_cards():
+    [c] = G.page_cards(CARD)
+    assert c["name"] == "Sqigley" and c["flag"] == "🇺🇸" and c["level"] == "Frickin' Jedi!"
+    assert c["seen_min"] == 125 and c["avatar"] == "//www.gravatar.com/avatar/abc/"
+    assert c["recent"] == [{"id": "SRALLY2", "name": "Sega Rally 2"}, {"id": "AFO", "name": "Alien Front Online"}]
+    assert G.level_rank(c["level"]) == 6 and G.level_rank("Newbie") == 1 and G.level_rank("???") == 0
+    assert G.page_players(CARD) == [{"name": "Sqigley", "seen_min": 125, "games": ["SRALLY2", "AFO"]}]
+    assert G.page_cards(CARD, "online") == []
+
+
+def test_flag_emoji():
+    assert G.flag_emoji("ca") == "🇨🇦" and G.flag_emoji("🇺🇸") == "🇺🇸"
+    assert G.flag_emoji("") == "" and G.flag_emoji("usa") == ""
+
+
+def test_player_activity():
+    hist = {"days": {"2026-11-01": {"PSO": ["Old"]},
+                     "2026-11-30": {"PSO": ["Bob"], "AFO": ["bob"]},
+                     "2026-12-02": {"PSO": ["Bob", "Amy"]}}}
+    a = G.player_activity(hist, dt.date(2026, 12, 2))
+    assert a["bob"] == {"days": ["2026-11-30", "2026-12-02"], "games": {"PSO": 2, "AFO": 1}}
+    assert a["amy"]["days"] == ["2026-12-02"] and "old" not in a
+
+
+def test_playtime_summary():
+    day = lambda d, h=20: dt.datetime(2026, 12, d, h).timestamp()
+    ss = [{"start": day(1), "end": day(1) + 3600, "game": "Sega Rally 2", "gid": "SRALLY2", "how": "ended", "speed": "49333 / 31200 bit/s"},
+          {"start": day(2), "end": day(2) + 1800, "game": "Sega Rally 2", "gid": "SRALLY2", "how": "dropped"},
+          {"start": day(2, 21), "end": day(2, 21) + 600, "game": "", "gid": "", "how": "ended"},
+          {"start": day(2, 22), "end": day(2, 22) + 20, "game": "Quake III Arena"},     # too short
+          {"start": dt.datetime(2026, 10, 1).timestamp(), "end": dt.datetime(2026, 10, 1).timestamp() + 7200, "game": "PSO", "gid": "PSO"}]
+    s = G.playtime_summary(ss, now=day(3, 12))
+    assert s["count"] == 4 and s["total"] == 3600 + 1800 + 600 + 7200
+    assert s["week"] == 6000 and s["month"] == 6000
+    assert s["top_speed"] == 49333 and G.playtime_summary([], now=day(3))["top_speed"] == 0
+    assert s["consecutive"] == 2                # Dec 1 + 2; Dec 3 not played yet
+    assert s["longest"] == {"secs": 7200, "game": "PSO", "day": "2026-10-01"}
+    assert [g["game"] for g in s["games"]] == ["PSO", "Sega Rally 2", ""]
+    assert s["games"][1]["secs"] == 5400 and s["games"][1]["sessions"] == 2
+    assert s["days"]["2026-12-02"] == 2400 and s["recent"][0]["secs"] == 600
+    assert G.playtime_summary([], now=day(3))["consecutive"] == 0

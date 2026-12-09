@@ -612,6 +612,9 @@ class SoftV90Call:
                 if hit and hit[1]:
                     if hit[1] == "connected" and not self.connected:
                         self.connected = True
+                        d = re.search(r"downstream (\d+) bit/s(?:, upstream (\d+) bit/s)?", msg)
+                        if d:                      # modem-style result line, easy to spot in the log
+                            log.info("CONNECT %s%s", d.group(1), " / %s" % d.group(2) if d.group(2) else "")
                         m = re.search(r"downstream (\d+) bit/s, upstream (\d+) bit/s", msg)
                         if m:
                             self.last_speed = "downstream %s upstream %s" % (m.group(1), m.group(2))
@@ -623,10 +626,12 @@ class SoftV90Call:
                 if m:                              # the speed shown follows rate renegotiations
                     up = re.search(r"upstream (\d+)", self.last_speed or "")
                     status("speed", "%s / %s bit/s" % (m.group(1), up.group(1) if up else "?"))
+                    log.info("CONNECT %s / %s (after speed change)", m.group(1), up.group(1) if up else "?")
                 m = re.search(r"back in DATA MODE after retrain #\d+, downstream (\d+) bit/s(?:, upstream (\d+) bit/s)?", msg)
                 if m:                              # ... and retrains (both directions can change)
                     up = m.group(2) or (re.search(r"upstream (\d+)", self.last_speed or "") or [None, "?"])[1]
                     self.last_speed = "downstream %s upstream %s" % (m.group(1), up)
+                    log.info("CONNECT %s / %s (after retrain)", m.group(1), up)
                     status("speed", "%s / %s bit/s" % (m.group(1), up))
         except BaseException:
             self.stop()                    # Stop/Ctrl+C: end the call cleanly before cleanup

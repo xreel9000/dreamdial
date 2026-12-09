@@ -69,6 +69,7 @@ DEFAULTS = {
     "discord": False, "discord_app_id": "",
     "device": "", "username": "", "email": "", "modem": "auto", "handshake_sound": True,
     "listen_always": False, "record_calls": False, "data_only": False,
+    "friends": [],           # Dreamcast Now names starred in the player list
     "dcnow_id": "",          # empty = this PC's own ID; else e.g. the ID of the user's Raspberry Pi DreamPi
 }
 
@@ -344,49 +345,41 @@ def sylverant_status():
 
 def dcnow_players():
     """{'online': [...], 'offline': [...]}: online players from the Dreamcast Now JSON
-    feed (with their current game), offline ones from the public page."""
+    feed (with their current game), offline ones from the public page. Each player
+    carries what a player card needs: flag, level (+ rank 1..7), recent games and the
+    days this PC saw them play (from our own popularity history)."""
     page = dcnow_page()
+    absurl = lambda u: ("https:" + u if u.startswith("//") else urllib.parse.urljoin(DCNOW_LIST, u)) if u else ""
+    cover = lambda gid: GAMES.COVER_URL % gid
 
-    def text(pattern, card):
-        m = re.search(pattern, card, re.S)
-        return html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", m.group(1)))).strip() if m else ""
-
-    def url(pattern, card):
-        m = re.search(pattern, card)
-        if not m:
-            return ""
-        u = m.group(1)
-        return "https:" + u if u.startswith("//") else urllib.parse.urljoin(DCNOW_LIST, u)
-
-    def section(name):
-        start = page.find('id="player-list-%s"' % name)
-        if start < 0:
-            return []
-        end = page.find('id="player-list-', start + 10)
-        players = []
-        for card in page[start:end if end > 0 else len(page)].split('class="player-card group')[1:]:
-            players.append({
-                "name": text(r"<h3[^>]*>(.*?)</h3>", card),
-                "activity": text(r'<span class="font-medium text-white">(.*?)</span>', card)
-                            or text(r"(Last seen[^<]*)", card),
-                "cover": url(r'<img src="([^"]*/covers/[^"]*)"', card),
-                "avatar": url(r'<img src="([^"]*gravatar[^"]*)"', card),
-            })
-        return players
+    def finish(p):
+        p["avatar"] = absurl(p.get("avatar") or "")
+        p["rank"] = GAMES.level_rank(p.get("level"))
+        p["recent"] = [dict(r, cover=cover(r["id"])) for r in p.get("recent", [])][:6]
+        p["cover"] = p["recent"][0]["cover"] if p["recent"] else ""
+        return p
 
     online = []
     try:
         for u in dcnow_online_json():
-            av = u.get("avatar") or ""
-            online.append({"name": u.get("username", ""), "activity": ("Playing " + u["current_game_display"])
-                           if u.get("current_game_display") else "Online",
-                           "game": u.get("current_game_display") or "", "flag": u.get("flag") or "",
-                           "cover": urllib.parse.urljoin(DCNOW_LIST, "/static/img/games/covers/US/%s.jpg" % u["current_game"])
-                           if u.get("current_game") else "",
-                           "avatar": "https:" + av if av.startswith("//") else av})
+            recent = [{"id": u["current_game"], "name": u.get("current_game_display") or ""}] if u.get("current_game") else []
+            for g in u.get("recent_games") or []:
+                if isinstance(g, dict) and g.get("id") and g["id"] not in [r["id"] for r in recent]:
+                    recent.append({"id": g["id"], "name": g.get("description") or ""})
+            online.append(finish({
+                "name": u.get("username", ""), "flag": GAMES.flag_emoji(u.get("flag")), "level": u.get("level") or "",
+                "activity": ("Playing " + u["current_game_display"]) if u.get("current_game_display") else "Online",
+                "game": u.get("current_game_display") or "", "avatar": u.get("avatar") or "", "recent": recent}))
     except Exception:
-        online = section("online")
-    return {"online": online, "offline": section("offline")[:150]}
+        online = [finish(p) for p in GAMES.page_cards(page, "online")]
+    offline = [finish(p) for p in GAMES.page_cards(page, "offline")[:150]]
+    hist = load_history()
+    act = GAMES.player_activity(hist)
+    for p in online + offline:
+        a = act.get(p["name"].lower())
+        if a:
+            p["days"], p["games_days"] = a["days"], a["games"]
+    return {"online": online, "offline": offline, "tracking_since": hist.get("since", "")}
 
 
 # --------------------------------------------------------------------------- #
@@ -570,8 +563,82 @@ class HandshakeSpeaker(threading.Thread):
                     player.kill()
 
 
+PLAYTIME_FILE = os.path.join(CONFIG_DIR, "playtime.json")
+
+
+class PlayLog:
+    """Your own play sessions (one per call, split when the game changes), kept in
+    playtime.json. The open session is saved every tick so a crash loses little."""
+
+    def __init__(self, path=PLAYTIME_FILE):
+        self.path, self.lock, self.cur = path, threading.Lock(), None
+        try:
+            with open(path, encoding="utf-8") as f:
+                self.sessions = json.load(f).get("sessions", [])
+        except (OSError, ValueError, AttributeError):
+            self.sessions = []
+
+    def _save(self):
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"sessions": self.sessions}, f)
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
+
+    def start(self, speed=""):
+        with self.lock:
+            now = int(time.time())
+            if self.cur:                     # already counting this call
+                return
+            self.cur = {"start": now, "end": now, "game": "", "gid": "", "speed": speed or "", "how": ""}
+            self.sessions.append(self.cur)
+
+    def game(self, name, gid=""):
+        """The game being played; a different game than before starts a new session."""
+        with self.lock:
+            c = self.cur
+            if not c or not name:
+                return
+            if c["game"] and c["game"] != name:
+                c["end"] = int(time.time())
+                self.cur = c = dict(c, start=c["end"], game="", gid="", how="")
+                self.sessions.append(c)
+            c["game"] = name
+            if gid:
+                c["gid"] = gid
+            self._save()
+
+    def tick(self, speed=""):
+        with self.lock:
+            if self.cur:
+                self.cur["end"] = int(time.time())
+                if speed and not self.cur["speed"]:
+                    self.cur["speed"] = speed
+                self._save()
+
+    def stop(self, how):
+        with self.lock:
+            if not self.cur:
+                return
+            self.cur["end"], self.cur["how"] = int(time.time()), how
+            if self.cur["end"] - self.cur["start"] < 30:     # never really played
+                self.sessions.remove(self.cur)
+            self.cur = None
+            self._save()
+
+    def summary(self):
+        with self.lock:
+            if self.cur:
+                self.cur["end"] = int(time.time())
+            return GAMES.playtime_summary([dict(s) for s in self.sessions])
+
+
 class Controller:
     def __init__(self):
+        self.play = PlayLog()
         self.lock = threading.Lock()
         self.settings = load_settings()
         self.id = dcnow_id(self.settings)
@@ -608,15 +675,18 @@ class Controller:
         self.last_game_host = host
         game = game_for_host(host, self.learned)
         if game:
-            if "Phantasy Star Online" in game:
+            pso = "Phantasy Star Online" in game
+            if pso:
                 self.game_cover = urllib.parse.urljoin(DCNOW_LIST, "/static/img/games/covers/US/PSO.jpg")
             self.set_info("game", game)
+            self.play.game(game, "PSO" if pso else "")
 
     def _dcnow_watch(self):
         """While connected, ask Dreamcast Now what we're playing; remember which
         server address that game used, so next time it's recognised instantly."""
         while True:
             time.sleep(30)
+            self.play.tick(self.info.get("speed", ""))
             if self.state != "connected" or not self.settings.get("dcnow"):
                 continue
             try:
@@ -634,6 +704,8 @@ class Controller:
                     self.update_discord()
             if not self.info.get("game"):
                 self.set_info("game", game)
+            # Dreamcast Now's name wins for the log: it comes with the game's ID
+            self.play.game(self.info.get("game") or game, me.get("current_game") or "")
             host = self.last_game_host
             if host and not game_for_host(host, self.learned):
                 host = host.lower().rstrip(".")
@@ -670,9 +742,11 @@ class Controller:
         self.state, self.detail = state, detail
         if state == "connected":
             self.connected_since = time.time()
+            self.play.start(self.info.get("speed", ""))
             threading.Thread(target=self._push_profile, daemon=True).start()
         elif state in ("listening", "stopped", "ended", "dropped", "error"):
             self.connected_since = None
+            self.play.stop("dropped" if state in ("dropped", "error") else "ended")
             if self.info.get("game"):
                 self.info.pop("game", None)
                 self.emit({"type": "info", "key": "game", "value": ""})
@@ -873,6 +947,8 @@ class Controller:
     def update_settings(self, new):
         for k, v in new.items():
             if k in DEFAULTS and isinstance(v, type(DEFAULTS[k])):
+                if isinstance(v, list):
+                    v = [x.strip()[:64] for x in v if isinstance(x, str) and x.strip()][:500]
                 self.settings[k] = v.strip() if isinstance(v, str) else v
         try:
             save_settings(self.settings)
@@ -947,6 +1023,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, events_list((q.get("from") or [None])[0], (q.get("to") or [None])[0]))
             except Exception as e:
                 return self._send(200, {"error": str(e), "events": []})
+        if path == "/api/playtime":
+            return self._send(200, CTRL.play.summary())
         if path == "/api/players":
             try:
                 return self._send(200, dcnow_players())
@@ -1132,6 +1210,7 @@ PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DreamPi for Linux</title>
+<link rel="icon" href="/logo?t=__TOKEN__">
 <style>
 :root{
   --plastic:#e9e7e1; --plastic2:#f6f5f1; --edge:#cfccc3; --shadow:0 1px 0 #fff inset,0 2px 6px rgba(60,50,30,.12);
@@ -1144,6 +1223,7 @@ html,body{margin:0;height:100%;overflow:hidden;color:var(--ink);background:linea
 .wrap{height:100vh;display:flex;flex-direction:column;gap:10px;padding:10px 12px 12px;max-width:1200px;margin:0 auto}
 header{display:flex;align-items:center;gap:10px;flex:none}
 .logo{width:28px;height:28px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.15))}
+#userlogo{width:34px;height:34px;margin:-3px 0}
 header h1{margin:0;font-size:15px;font-weight:750;letter-spacing:.3px}
 header h1 span{color:var(--orange)}
 header .sub{color:var(--muted);font-size:11.5px}
@@ -1185,7 +1265,7 @@ header .sub{color:var(--muted);font-size:11.5px}
 .main{display:grid;grid-template-columns:1.4fr 1fr;gap:10px;height:100%}
 .main>.panel{display:flex;flex-direction:column;min-height:0}
 .screen{background:#14161b;border-radius:10px;border:4px solid #2b2c30;box-shadow:inset 0 0 0 1px #000,0 1px 0 #fff;
-  flex:1;min-height:0;overflow:auto;padding:8px 10px;font:12px/1.5 ui-monospace,"DejaVu Sans Mono",monospace;color:#cfd6e2;white-space:pre-wrap}
+  flex:1;min-height:0;overflow:auto;padding:8px 10px;font:12px/1.5 ui-monospace,"DejaVu Sans Mono",monospace;color:#cfd6e2;white-space:pre-wrap;overflow-wrap:anywhere}
 .screen .w{color:#f5c542}.screen .e{color:#ff7b7b}.screen .c{color:var(--orange2)}.screen .g{color:#7ee2a0}
 .seg{display:flex;background:var(--plastic);border:1px solid var(--edge);border-radius:999px;padding:3px;margin-left:auto}
 .seg button{border:0;background:none;font:inherit;font-size:12px;font-weight:700;color:var(--muted);padding:4px 12px;border-radius:999px;cursor:pointer}
@@ -1440,7 +1520,7 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
   <div class="panel" style="flex:none">
     <div class="status">
       <div class="lcd" id="lcd" data-tone="off">
-        <div class="txt"><div class="st" id="state">Stopped</div><div class="dt" id="detail"></div></div>
+        <div class="txt"><div class="st" id="state">Offline</div><div class="dt" id="detail"></div></div>
         <div class="tm" id="timer"></div>
         <div class="ic"><i id="ic-modem" title="Modem"></i><i id="ic-call" title="Call"></i><i id="ic-net" title="Online"></i></div>
       </div>
@@ -1471,7 +1551,7 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
 
 <section class="view" id="v-games">
   <div class="stabs"><div class="seg" id="gtabs">
-    <button class="on" data-p="games">Games</button><button data-p="cal">Calendar</button>
+    <button data-p="me">My play</button><button class="on" data-p="games">Games</button><button data-p="cal">Calendar</button>
   </div></div>
   <div class="gpage on" id="gp-games">
   <div class="panel gpanel">
@@ -1491,6 +1571,19 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
     </div>
     <div class="gfoot" id="gfoot"></div>
   </div>
+  </div>
+  <div class="gpage" id="gp-me">
+    <div class="panel mel">
+      <div id="mecard"></div>
+      <div class="lcd melcd" data-tone="off" id="melcd"></div>
+      <div class="psec" style="margin-top:12px">Friends <span id="mefrn"></span></div><div id="mefriends"></div>
+    </div>
+    <div class="panel mer">
+      <div class="merh"><button class="btn sm" id="meprev" aria-label="Previous month">&#8249;</button><b id="metitle"></b>
+        <button class="btn sm" id="menext" aria-label="Next month">&#8250;</button>
+        <div class="seg sm" id="meview"><button data-v="month">Month</button><button data-v="list">List</button></div></div>
+      <div id="mebody"></div>
+    </div>
   </div>
   <div class="gpage calwrap" id="gp-cal">
     <div class="panel calp">
@@ -1603,6 +1696,10 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
 </section>
 </div>
 
+<div class="modal" id="pmodal"><div class="panel pm">
+  <button class="gx" id="pmx" aria-label="Close">&times;</button>
+  <div id="pmbody"></div>
+</div></div>
 <div class="modal" id="gmodal"><div class="panel gm">
   <button class="gx" id="gmx" aria-label="Close">&times;</button>
   <div id="gmbody"></div>
@@ -1621,14 +1718,14 @@ const T="__TOKEN__", $=id=>document.getElementById(id);
 const api=(p,b)=>fetch(p,{method:b===undefined?"GET":"POST",headers:{"X-Token":T,"Content-Type":"application/json"},
   body:b===undefined?undefined:JSON.stringify(b)}).then(r=>r.json());
 const STATES={
-  stopped:["Stopped","Press Start, then connect from the Dreamcast."],
-  starting:["Starting","Getting the modem ready…"],
-  listening:["Ready","Connect from the Dreamcast now - any number works."],
+  stopped:["Offline","Press Start, then connect from the Dreamcast."],
+  starting:["Initializing","Getting the modem ready…"],
+  listening:["Ready","Waiting for call. Connect from the Dreamcast now - any number works."],
   answering:["Connecting","The Dreamcast is calling. Answering…"],
   connected:["Connected","Have fun!"],
-  ended:["Hung up","Resetting the modem…"],
+  ended:["Disconnected","Resetting the modem…"],
   dropped:["Call dropped","The connection was lost."],
-  hangup_wait:["Hang up","The Dreamcast is still on the last call. Cancel or hang up on the Dreamcast, then connect again."],
+  hangup_wait:["Line in use","The Dreamcast is still on the last call. Cancel or hang up on the Dreamcast, then connect again."],
   error:["Error","Check the log below."]
 };
 const TOGGLES={
@@ -1818,28 +1915,86 @@ $("save").onclick=async()=>{
   S.settings.username=$("user").value; renderSettings(); loadPlayers();
 };
 
+const friendSet=()=>new Set((S.settings.friends||[]).map(x=>x.toLowerCase()));
+function toggleFriend(name){
+  const f=(S.settings.friends||[]).filter(x=>x.toLowerCase()!==name.toLowerCase());
+  if(f.length===(S.settings.friends||[]).length) f.push(name);
+  S.settings.friends=f; api("/api/settings",{friends:f}); renderPlayers();
+}
 function renderPlayers(err){
-  const box=$("players"), arr=PL[list]||[];
+  const box=$("players"), fr=friendSet();
+  const arr=[...(PL[list]||[])].sort((a,b)=>fr.has(b.name.toLowerCase())-fr.has(a.name.toLowerCase()));
   $("seg-on").textContent="Online · "+PL.online.length; $("seg-off").textContent="Offline · "+PL.offline.length;
   if(err){box.innerHTML='<div class="empty">Couldn\'t load the list</div>'; return}
   if(!arr.length){box.innerHTML=`<div class="empty">${list==="online"?"Nobody online right now":"No one here"}</div>`; return}
   box.innerHTML="";
   arr.forEach(p=>{
-    const mine=me.has(p.name.toLowerCase()), d=document.createElement("div"); d.className="p"+(mine?" me":"");
+    const mine=me.has(p.name.toLowerCase()), isFr=fr.has(p.name.toLowerCase()), d=document.createElement("div");
+    d.className="p"+(mine?" me":"")+(isFr?" fr":""); d.title="Show "+p.name+"'s player card"; d.onclick=()=>openPlayer(p.name);
     const dot=document.createElement("span"); dot.className="dot"+(list==="online"?" on":"");
     const av=document.createElement("img"); av.className="av"; av.src=p.avatar||""; av.onerror=()=>av.style.visibility="hidden";
     const t=document.createElement("div"); t.style.minWidth="0";
-    const n=document.createElement("div"); n.className="n"; n.textContent=p.name+(mine?"  · you":"");
+    const nr=document.createElement("div"); nr.className="nr";
+    const n=document.createElement("div"); n.className="n"; n.textContent=p.name+(mine?"  · you":""); nr.append(n);
+    if(p.flag){const f=document.createElement("span"); f.className="fl"; f.textContent=p.flag; nr.append(f)}
+    if(isFr){const f=document.createElement("span"); f.className="st"; f.textContent="★"; f.title="Friend"; nr.append(f)}
+    if(p.level){const l=document.createElement("span"); l.className="lv"; l.textContent=p.level; nr.append(l)}
     const a=document.createElement("div"); a.className="a"; a.textContent=p.activity;
-    t.append(n,a); d.append(dot,av,t);
-    if(p.cover){const c=document.createElement("img"); c.className="cv"; c.src=p.cover; c.title=p.activity; d.append(c)}
+    t.append(nr,a); d.append(dot,av,t);
+    if(p.cover){const c=document.createElement("img"); c.className="cv"; c.src=p.cover; c.title=(p.recent&&p.recent[0]&&p.recent[0].name)||""; c.onerror=()=>c.remove(); d.append(c)}
     box.append(d);
   });
+}
+const LEVELS=["Newbie","Occasional Gamer","Enthusiastic Gamer","Addict","Heroic Player","Frickin' Jedi!","Master of the Universe"];
+function findPlayer(name){const k=name.toLowerCase(); for(const l of ["online","offline"]){const p=PL[l].find(x=>x.name.toLowerCase()===k); if(p) return [p,l==="online"]} return [null,false]}
+function gameFor(id){return (GL.games||[]).find(g=>g.id===id||(g.dcnow||[]).includes(id))}
+function bigAvatar(u){return u?u.split("?")[0]+"?s=208":""}
+function isoDay(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
+function openPlayer(name){
+  const [p,on]=findPlayer(name); if(!p) return;
+  if(!(GL.games||[]).length&&!openPlayer.tried){openPlayer.tried=1; loadGames().then(()=>{if($("pmodal").classList.contains("on")) openPlayer(name)})}
+  const mine=me.has(p.name.toLowerCase()), isFr=friendSet().has(p.name.toLowerCase()), rank=p.rank||0;
+  const pips=Array.from({length:7},(_,i)=>`<i class="${i<rank?"f":""}"></i>`).join("");
+  const lvl=p.level?`<div class="lvl" title="Dreamcast Now levels: ${esc(LEVELS.join(" › "))}"><b>${esc(p.level)}</b>${rank?`<span class="pips">${pips}</span><span class="nx">${rank<7?"Next: "+esc(LEVELS[rank]):"Top level!"}</span>`:""}</div>`:"";
+  const recent=(p.recent||[]).map((r,i)=>{const g=gameFor(r.id), nm=(g&&g.name)||r.name||r.id;
+    return `<div data-g="${esc(g?g.id:"")}" title="${esc(nm)}"><div class="cov">${coverHtml({name:nm,cover:r.cover})}${on&&i===0?'<span class="now">NOW</span>':""}</div><div class="nm">${esc(nm)}</div></div>`}).join("");
+  // 30-day strip from this PC's own history
+  const since=PL.tracking_since?new Date(PL.tracking_since+"T00:00"):new Date(), days=new Set(p.days||[]), today=new Date(new Date().toDateString());
+  let cells="", tracked=0;
+  for(let i=29;i>=0;i--){const d=new Date(today); d.setDate(d.getDate()-i); const k=isoDay(d), na=d<since; if(!na) tracked++;
+    cells+=`<i class="${days.has(k)?"on":na?"na":""}${i===0?" td":""}" title="${esc(fmtDay(d))}${na?" (not counted yet)":days.has(k)?": played":""}"></i>`}
+  const gd=p.games_days||{}, fav=Object.keys(gd).sort((a,b)=>gd[b]-gd[a])[0], favName=fav?((gameFor(fav)||{}).name||((p.recent||[]).find(r=>r.id===fav)||{}).name||fav):"";
+  const nd=(p.days||[]).length;
+  const note=nd?`<b>Played on ${nd} of the last ${tracked} day${tracked===1?"":"s"}</b>${favName?` · mostly <b>${esc(favName)}</b>`:""}`
+    :`<span class="m">This PC hasn't seen ${esc(p.name)} play yet.</span>`;
+  $("pmbody").innerHTML=`<div class="pmh"><img class="bav" src="${esc(bigAvatar(p.avatar))}" alt="" onerror="this.style.visibility='hidden'"><div style="min-width:0">
+      <h3>${esc(p.name)}${p.flag?`<span>${esc(p.flag)}</span>`:""}${mine?'<span class="you">You</span>':""}</h3>${lvl}
+      <div class="pst"><span class="dot${on?" on":""}"></span>${esc(on?(p.activity||"Online"):(p.activity||"Offline"))}</div>
+      ${mine?"":`<div class="pact"><button class="btn${isFr?" fr":""}" id="pfr">${isFr?"★ Friend":"☆ Add to friends"}</button></div>`}</div></div>
+    <div class="pmb">${recent?`<div class="psec">Recent games</div><div class="prec">${recent}</div>`:""}
+      <div class="psec">Last 30 days<span>${tracked<30?"counted while DreamPi is open":""}</span></div><div class="strip">${cells}</div>
+      <div class="pnote">${note}</div></div>`;
+  $("pmodal").classList.add("on");
+  if($("pfr")) $("pfr").onclick=()=>{toggleFriend(p.name); openPlayer(p.name)};
+  $("pmbody").querySelectorAll(".prec [data-g]").forEach(d=>d.onclick=()=>{if(d.dataset.g){closePlayer(); openGame(d.dataset.g)}});
+}
+function closePlayer(){$("pmodal").classList.remove("on")}
+$("pmx").onclick=closePlayer; $("pmodal").onclick=e=>{if(e.target===$("pmodal")) closePlayer()};
+document.addEventListener("keydown",e=>{if(e.key==="Escape") closePlayer()});
+function gamePlayers(g){
+  const ids=new Set([g.id,...(g.dcnow||[])]), out=[];
+  for(const [l,on] of [["online",true],["offline",false]]) for(const p of PL[l]||[]){
+    const r=(p.recent||[]).map(x=>x.id);
+    if(on?ids.has(r[0]):(r.some(x=>ids.has(x))||Object.keys(p.games_days||{}).some(x=>ids.has(x)))) out.push([p,on&&ids.has(r[0])]);
+  }
+  const fr=friendSet(), un=n=>/^unnamed_/i.test(n);
+  return out.sort((a,b)=>(b[1]-a[1])||(fr.has(b[0].name.toLowerCase())-fr.has(a[0].name.toLowerCase()))||(un(a[0].name)-un(b[0].name)));
 }
 async function loadPlayers(){
   const r=await api("/api/players").catch(e=>({error:String(e)}));
   if(r.error){renderPlayers(true); return}
-  PL={online:r.online||[],offline:r.offline||[]}; renderPlayers();
+  PL={online:r.online||[],offline:r.offline||[],tracking_since:r.tracking_since||""}; renderPlayers();
+  if(gpage==="me"&&MY) renderMe();
 }
 document.querySelectorAll(".seg button[data-l]").forEach(b=>b.onclick=()=>{
   list=b.dataset.l; document.querySelectorAll(".seg button[data-l]").forEach(x=>x.classList.toggle("on",x===b)); renderPlayers();
@@ -1912,6 +2067,89 @@ $("vfolder").onclick=()=>api("/api/vmu/folder",{}).then(r=>{if(!r.ok) alert("Sav
 })();
 loadVmu();
 
+// ---- My play ----
+let MY=null;
+function fmtDur(s){s=Math.round(s/60); if(s<1) return "<1m"; const h=Math.floor(s/60), m=s%60; return h?`${h}h ${String(m).padStart(2,"0")}m`:`${m}m`}
+const nrm=x=>(x||"").toLowerCase().replace(/&/g,"and").replace(/[^a-z0-9]/g,"");
+function myGame(e){ // a session / game total -> {name, cover, id}
+  const g=(e.gid&&gameFor(e.gid))||(GL.games||[]).find(x=>[x.name,...(x.aka||[])].some(n=>nrm(n)===nrm(e.game)));
+  return {name:e.game||(g&&g.name)||"Unknown game", cover:(g&&g.cover)||(e.gid?GAMES_COVER(e.gid):""), id:g?g.id:""};
+}
+const GAMES_COVER=id=>`https://dreamcast.online/static/img/games/covers/US/${encodeURIComponent(id)}.jpg`;
+function myFor(g){ if(!MY) return null; const ids=new Set([g.id,...(g.dcnow||[])]);
+  const hit=MY.games.filter(x=>(x.gid&&ids.has(x.gid))||[g.name,...(g.aka||[])].some(n=>nrm(n)===nrm(x.game)||nrm(x.game).startsWith(nrm(n))));
+  return hit.length?{secs:hit.reduce((a,x)=>a+x.secs,0),sessions:hit.reduce((a,x)=>a+x.sessions,0),last:Math.max(...hit.map(x=>x.last))}:null}
+async function loadMe(){
+  const r=await api("/api/playtime").catch(e=>null); if(!r) return;
+  MY=r; if(!(GL.games||[]).length) await loadGames(); renderMe();
+}
+let meMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1), meSel=null, meView=localStorage.getItem("meview")||"month";
+const hm=secs=>{const m=Math.round((secs||0)/60); return Math.floor(m/60)+":"+String(m%60).padStart(2,"0")};
+function meSessions(){ // local day -> sessions (oldest first)
+  const by={}; for(const x of (MY&&MY.recent)||[]){const k=isoDay(new Date(x.start*1000)); (by[k]=by[k]||[]).unshift(x)} return by}
+function seRow(x){const m=myGame(x), d=new Date(x.start*1000), sp=parseInt(x.speed)||0;
+  const h=d.getHours()+d.getMinutes()/60, w=Math.max(.8,100*x.secs/86400);
+  return `<div class="se"${m.id?` data-id="${esc(m.id)}"`:""}><img src="${esc(m.cover)}" alt="" onerror="this.style.visibility='hidden'"><div class="nm">${esc(m.name)}
+    <div class="sb">${esc(fmtTime(d))}${sp?" · "+(sp/1000).toFixed(1).replace(/\.0$/,"")+"k":""}${x.how==="dropped"?' · <span class="dr">dropped</span>':""}</div></div>
+    <div class="tl" title="${esc(fmtTime(d))} – ${esc(fmtTime(new Date(x.end*1000)))}"><i class="${x.how==="dropped"?"x":""}" style="left:${(100*h/24).toFixed(2)}%;width:${Math.min(w,100-100*h/24).toFixed(2)}%"></i></div><b class="d">${fmtDur(x.secs)}</b></div>`}
+const AXIS='<div class="axis"><span></span><span></span><div><span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>12a</span></div><span></span></div>';
+function dayBlock(k,ss){const d=new Date(k+"T00:00"), today=isoDay(new Date());
+  return `<div class="dh">${k===today?"Today":esc(fmtDay(d))}<span>${fmtDur(ss.reduce((a,x)=>a+x.secs,0))}</span></div>${ss.map(seRow).join("")}`}
+function monthCells(){const y=meMonth.getFullYear(), mo=meMonth.getMonth(), first=new Date(y,mo,1), start=new Date(first); start.setDate(1-first.getDay());
+  const out=[]; for(let d=new Date(start); out.length<42; d.setDate(d.getDate()+1)){ if(out.length%7===0&&d.getMonth()!==mo&&out.length>=28) break; out.push(new Date(d)) } return out}
+function renderMe(){
+  const r=MY||{games:[],recent:[],days:{},count:0}, lg=r.longest;
+  $("melcd").innerHTML=`<div class="big"><span>ALL TIME</span><b>${hm(r.total)}</b></div>`+
+    [["This week",hm(r.week)],["Last 30 days",hm(r.month)],["Sessions",r.count||0],["Longest",lg?hm(lg.secs):"-"],
+     ["Consecutive days",r.consecutive||0],["Top speed",r.top_speed?(r.top_speed/1000).toFixed(1).replace(/\.0$/,"")+"K":"-"]]
+    .map(([t,v])=>`<div class="lr"><span>${esc(t)}</span><b>${esc(v)}</b></div>`).join("");
+  document.querySelectorAll("#meview button").forEach(b=>b.classList.toggle("on",b.dataset.v===meView));
+  $("metitle").textContent=meMonth.toLocaleDateString([], {month:"long",year:"numeric"});
+  const by=meSessions(), today=isoDay(new Date()), mo=meMonth.getMonth(), cells=monthCells();
+  if(!r.count){
+    $("mebody").innerHTML=`<div class="meempty"><b>No play time yet</b>Start DreamPi and play online. Every session shows up here: which game, how long, and when.</div>`;
+  } else if(meView==="month"){
+    if(!meSel||new Date(meSel+"T00:00").getMonth()!==mo){ // default: today, else the last day played this month
+      const inMo=Object.keys(by).filter(k=>new Date(k+"T00:00").getMonth()===mo&&new Date(k+"T00:00").getFullYear()===meMonth.getFullYear()).sort();
+      meSel=(by[today]&&new Date().getMonth()===mo)?today:(inMo.pop()||null)}
+    const head=["S","M","T","W","T","F","S"].map(x=>`<div class="hd">${x}</div>`).join("");
+    const grid=cells.map(d=>{const k=isoDay(d), v=r.days[k]||0, gs=[...new Map((by[k]||[]).map(x=>{const m=myGame(x); return [m.name,m]})).values()].slice(0,3);
+      return `<div class="d${d.getMonth()!==mo?" o":""}${v?" pl":""}${k===today?" td":""}${k===meSel?" sel":""}" data-k="${k}" title="${esc(fmtDay(d))}${v?": "+fmtDur(v):""}">${d.getDate()}${v?`<small>${fmtDur(v)}</small>`:""}${gs.map((m,i)=>`<img src="${esc(m.cover)}" alt="" style="left:${5+i*24}px" onerror="this.remove()">`).join("")}</div>`}).join("");
+    $("mebody").innerHTML=`<div class="mcal">${head}${grid}</div><div class="meday">${meSel&&by[meSel]?AXIS+dayBlock(meSel,by[meSel]):'<div class="msg" style="padding-top:8px">Pick a day you played to see its sessions.</div>'}</div>`;
+    $("mebody").querySelectorAll(".mcal .d").forEach(c=>c.onclick=()=>{meSel=c.dataset.k; const d=new Date(meSel+"T00:00");
+      if(d.getMonth()!==mo) meMonth=new Date(d.getFullYear(),d.getMonth(),1); renderMe()});
+  } else {
+    const days=Object.keys(by).sort().reverse();
+    const mx=Math.max(1,...Object.values(r.days));
+    const mini=["S","M","T","W","T","F","S"].map(x=>`<span class="hd">${x}</span>`).join("")+cells.map(d=>{const k=isoDay(d), v=r.days[k]||0, l=v?Math.min(4,1+Math.floor(3.999*v/mx)):0;
+      return `<i class="${d.getMonth()!==mo?"o ":""}${l?"l"+l+" ":""}${k===today?"td":""}" data-k="${k}" title="${esc(fmtDay(d))}${v?": "+fmtDur(v):""}">${d.getDate()}</i>`}).join("");
+    const rank=r.games.slice(0,5).map((x,i)=>{const m=myGame(x); return `<div class="rk"${m.id?` data-id="${esc(m.id)}"`:""}><span class="x">${i+1}</span><img src="${esc(m.cover)}" alt="" onerror="this.style.visibility='hidden'"><span class="n">${esc(m.name)}</span><b>${fmtDur(x.secs)}</b></div>`}).join("");
+    $("mebody").innerHTML=`<div class="melist"><div>${AXIS}${days.map(k=>`<div data-day="${k}">${dayBlock(k,by[k])}</div>`).join("")}</div>
+      <div><div class="mmini">${mini}</div><div class="psec" style="margin-top:14px">Most played</div>${rank}</div></div>`;
+    $("mebody").querySelectorAll(".mmini i[data-k]").forEach(c=>c.onclick=()=>{const t=$("mebody").querySelector(`[data-day="${c.dataset.k}"]`); if(t) t.scrollIntoView({block:"start",behavior:"smooth"})});
+  }
+  $("mebody").querySelectorAll("[data-id]").forEach(c=>c.onclick=()=>openGame(c.dataset.id));
+  // you
+  const mine=[...PL.online,...PL.offline].find(p=>me.has(p.name.toLowerCase()));
+  if(mine){const pips=Array.from({length:7},(_,i)=>`<i class="${i<(mine.rank||0)?"f":""}"></i>`).join("");
+    $("mecard").innerHTML=`<div class="mecard" title="Open your player card"><img src="${esc(bigAvatar(mine.avatar))}" alt="" onerror="this.style.visibility='hidden'"><div style="min-width:0">
+      <div class="n">${esc(mine.name)} ${esc(mine.flag||"")}</div>${mine.level?`<div class="lv">${esc(mine.level)}</div><span class="pips">${pips}</span>`:""}</div></div>`;
+    $("mecard").firstChild.onclick=()=>openPlayer(mine.name);
+  } else $("mecard").innerHTML=`<div class="mecard" style="cursor:default"><div class="msg">${S.settings.username?esc(S.settings.username)+" isn't on Dreamcast Now's list right now.":"Set your name in Settings › Online profiles to see your player card here."}</div></div>`;
+  // friends
+  const fr=S.settings.friends||[]; $("mefrn").textContent=fr.length?String(fr.length):"";
+  const box=$("mefriends"); box.innerHTML="";
+  if(!fr.length) box.innerHTML='<div class="msg" style="padding:2px 0 4px">Star players on their card (☆ Add to friends) to keep them here.</div>';
+  fr.map(n=>{const [p,on]=findPlayer(n); return [n,p,on]}).sort((a,b)=>(b[2]-a[2])||(!!b[1]-!!a[1])).forEach(([n,p,on])=>{
+    const d=document.createElement("div"); d.className="p fr";
+    d.innerHTML=`<span class="dot${on?" on":""}"></span><img class="av" src="${esc(p?p.avatar:"")}" alt="" onerror="this.style.visibility='hidden'"><div style="min-width:0"><div class="n">${esc(n)} ${esc(p&&p.flag||"")}</div><div class="a">${esc(p?p.activity:"Not seen this week")}</div></div>`;
+    if(p) d.onclick=()=>openPlayer(n); else d.style.cursor="default";
+    box.append(d);
+  });
+}
+$("meprev").onclick=()=>{meMonth=new Date(meMonth.getFullYear(),meMonth.getMonth()-1,1); renderMe()};
+$("menext").onclick=()=>{meMonth=new Date(meMonth.getFullYear(),meMonth.getMonth()+1,1); renderMe()};
+document.querySelectorAll("#meview button").forEach(b=>b.onclick=()=>{meView=b.dataset.v; localStorage.setItem("meview",meView); renderMe()});
 // ---- Games ----
 let GL={games:[]}, EV=[], evAt=0, gfilter="online", gper="week", gmode=localStorage.getItem("gmode")||"grid", gtimer=null;
 const STATUS_RANK={online:0,wip:1,offline:2}, esc=x=>String(x==null?"":x).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -1979,8 +2217,11 @@ function openGame(id){
       <div class="chips">${st}${g.players?`<span>${g.players} players</span>`:""}${g.net?`<span>${esc(g.net)}</span>`:""}${g.host?`<span>Server: ${esc(g.host)}</span>`:""}</div>
       ${g.features?`<div class="msg">${esc(g.features)}</div>`:""}${g.note?`<div class="msg" style="margin-top:4px">${esc(g.note)}</div>`:""}</div></div>
     ${g.status!=="offline"?`<div class="gstats"><div><b>${g.now||0}</b>playing now</div><div><b>${g.day||0}</b>today</div><div><b>${g.week||0}</b>this week</div><div><b>${g.month||0}</b>${td>=30?"this month":td>1?"last "+td+" days":"today"}</div></div>`:""}
+    ${(()=>{const m=myFor(g); return m?`<div class="myline">You played <b>${fmtDur(m.secs)}</b> over ${m.sessions} session${m.sessions===1?"":"s"} · last on ${esc(fmtDay(new Date(m.last*1000)))}</div>`:""})()}
+    ${(()=>{const gp=gamePlayers(g).slice(0,14); return gp.length?`<div class="psec" style="margin-top:12px">Players seen recently</div><div class="gpl" style="margin-top:0">${gp.map(([p,on])=>`<div data-pl="${esc(p.name)}">${on?'<span class="on"></span>':""}<img src="${esc(p.avatar)}" alt="" onerror="this.style.visibility='hidden'">${esc(p.name)}</div>`).join("")}</div>`:""})()}
     ${evs.length?`<div class="gmev">${evs.map(e=>`<div data-s="${esc(e.start)}"><b>${esc(new Date(e.start)<=new Date()?"On now":fmtDay(new Date(e.start))+", "+fmtTime(new Date(e.start)))}</b> · ${esc(e.title)}</div>`).join("")}</div>`:""}`;
   $("gmodal").classList.add("on");
+  $("gmbody").querySelectorAll("[data-pl]").forEach(d=>d.onclick=()=>{closeGame(); openPlayer(d.dataset.pl)});
   $("gmbody").querySelectorAll(".gmev div").forEach(d=>d.onclick=()=>{closeGame(); showCalDay(new Date(d.dataset.s))});
 }
 function closeGame(){$("gmodal").classList.remove("on")}
@@ -2004,11 +2245,13 @@ document.querySelectorAll("#gper button").forEach(b=>b.onclick=()=>{
 document.querySelectorAll("#gview button").forEach(b=>b.onclick=()=>{gmode=b.dataset.m; localStorage.setItem("gmode",gmode); renderGames()});
 let gpage="games";
 function showGPage(p){
-  gpage=p; document.querySelectorAll("#gtabs button").forEach(x=>x.classList.toggle("on",x.dataset.p===p));
+  gpage=p; localStorage.setItem("gpage",p); document.querySelectorAll("#gtabs button").forEach(x=>x.classList.toggle("on",x.dataset.p===p));
   document.querySelectorAll(".gpage").forEach(x=>x.classList.toggle("on",x.id==="gp-"+p));
   if(p==="cal") renderCal();
+  if(p==="me") loadMe();
 }
 document.querySelectorAll("#gtabs button").forEach(b=>b.onclick=()=>showGPage(b.dataset.p));
+{const p=localStorage.getItem("gpage"); showGPage(p&&$("gp-"+p)?p:"me"); if(gpage!=="me") loadMe()}
 
 // ---- Calendar ----
 let calMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1), calSel=new Date(new Date().toDateString()), CAL={}, calList=[];
@@ -2097,7 +2340,7 @@ document.querySelectorAll(".nav button").forEach(t=>t.onclick=()=>{
   if(t.dataset.v==="vmu") loadVmu();
   clearInterval(gtimer);
   if(t.dataset.v==="games"){
-    const refresh=()=>{loadGames(); if(Date.now()-evAt>600000) loadEvents()};
+    const refresh=()=>{loadGames(); if(Date.now()-evAt>600000) loadEvents(); if(gpage==="me") loadMe()};
     refresh(); gtimer=setInterval(refresh,60000);
     if(gpage==="cal") renderCal();
   }

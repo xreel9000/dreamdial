@@ -70,20 +70,8 @@ def minutes_ago(text):
 def page_players(page):
     """Offline player cards on dreamcast.online/now: [{'name', 'seen_min', 'games': [ids]}].
     games = the last game first, then the 'Recent' covers."""
-    start = page.find('id="player-list-offline"')
-    if start < 0:
-        return []
-    out = []
-    for card in page[start:].split('class="player-card group')[1:]:
-        name = re.search(r"<h3[^>]*>(.*?)</h3>", card, re.S)
-        seen = re.search(r"(Last seen[^<]*)", card)
-        ids = []
-        for gid in re.findall(r"/covers/[A-Z]{2}/([A-Za-z0-9_\-]+)\.jpg", card):
-            if gid not in ids:
-                ids.append(gid)
-        out.append({"name": html.unescape(re.sub(r"<[^>]+>", "", name.group(1))).strip() if name else "",
-                    "seen_min": minutes_ago(seen.group(1)) if seen else None, "games": ids})
-    return out
+    return [{"name": c["name"], "seen_min": c["seen_min"], "games": [r["id"] for r in c["recent"]]}
+            for c in page_cards(page, "offline")]
 
 
 def popularity(online_users, offline_players, history=None, today=None):
@@ -399,3 +387,132 @@ def event_game(title, games, about=""):
     text = norm(about)
     hits = [(len(k), gid) for k, gid in names if len(k) >= 6 and k in text]
     return max(hits)[1] if hits else None
+
+
+# --------------------------------------------------------------------------- #
+# Player cards
+# --------------------------------------------------------------------------- #
+
+# Dreamcast Now's player levels, lowest first.
+LEVELS = ["Newbie", "Occasional Gamer", "Enthusiastic Gamer", "Addict",
+          "Heroic Player", "Frickin' Jedi!", "Master of the Universe"]
+
+
+def level_rank(level):
+    """'Addict' -> 4 (1..7), 0 if unknown."""
+    n = norm(level)
+    for i, name in enumerate(LEVELS):
+        if norm(name) == n:
+            return i + 1
+    return 0
+
+
+def flag_emoji(flag):
+    """'us' / 'US' -> the flag emoji; an emoji passes through; anything else -> ''."""
+    f = (flag or "").strip()
+    if re.fullmatch(r"[A-Za-z]{2}", f):
+        return "".join(chr(0x1F1E6 + ord(c) - ord("A")) for c in f.upper())
+    return f if f and not f.isascii() else ""
+
+
+def _clean(fragment):
+    return html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", fragment))).strip()
+
+
+def page_cards(page, section="offline"):
+    """Player cards in a section of dreamcast.online/now ('online' / 'offline'):
+    [{'name', 'flag', 'level', 'activity', 'seen_min', 'avatar', 'recent': [{'id', 'name'}]}].
+    recent = the last/current game first, then the 'Recent' covers."""
+    start = page.find('id="player-list-%s"' % section)
+    if start < 0:
+        return []
+    end = page.find('id="player-list-', start + 10)
+    out = []
+    for card in page[start:end if end > 0 else len(page)].split('class="player-card group')[1:]:
+        def grab(pattern):
+            m = re.search(pattern, card, re.S)
+            return _clean(m.group(1)) if m else ""
+        recent = []
+        for gid, name in re.findall(r'/covers/[A-Z]{2}/([A-Za-z0-9_\-]+)\.jpg"(?:\s+alt="([^"]*)")?', card):
+            if gid not in [r["id"] for r in recent]:
+                recent.append({"id": gid, "name": html.unescape(name)})
+        seen = grab(r"(Last seen[^<]*)")
+        av = re.search(r'<img src="([^"]*gravatar[^"]*)"', card)
+        out.append({"name": grab(r"<h3[^>]*>(.*?)</h3>"),
+                    "flag": flag_emoji(grab(r"</h3>\s*<span[^>]*>(.*?)</span>")),
+                    "level": grab(r'player-card__level[^>]*>(.*?)</p>'),
+                    "activity": grab(r'<span class="font-medium text-white">(.*?)</span>') or seen,
+                    "seen_min": minutes_ago(seen) if seen else None,
+                    "avatar": av.group(1) if av else "", "recent": recent})
+    return out
+
+
+def player_activity(history, today=None, n_days=30):
+    """{lower-case name: {'days': [iso dates seen, oldest first], 'games': {game_id: days}}}
+    over the last n_days of our own history (Dreamcast Now only shows a week)."""
+    today = today or dt.date.today()
+    cut = (today - dt.timedelta(days=n_days - 1)).isoformat()
+    out = {}
+    for day, games in sorted((history or {}).get("days", {}).items()):
+        if day < cut:
+            continue
+        for gid, players in games.items():
+            for p in players:
+                a = out.setdefault(p.lower(), {"days": [], "games": {}})
+                if not a["days"] or a["days"][-1] != day:
+                    a["days"].append(day)
+                a["games"][gid] = a["games"].get(gid, 0) + 1
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Your own play time
+# --------------------------------------------------------------------------- #
+
+MIN_SESSION = 60        # shorter calls (tests, failed logins) don't count as play
+
+
+def _local_day(ts):
+    return dt.datetime.fromtimestamp(ts).date()
+
+
+def playtime_summary(sessions, now=None, heat_days=370, recent=600):
+    """Totals for the 'My play' page from our own session log.
+    sessions = [{'start', 'end' (epoch s), 'game', 'gid', 'speed', 'how'}].
+    A session that spans midnight counts on the day it started. 'recent' = the newest sessions
+    (newest first) for the journal and calendar; 'days' = seconds per day for the calendar."""
+    now = now or dt.datetime.now().timestamp()
+    today = _local_day(now)
+    ss = sorted((s for s in sessions or [] if s.get("end", 0) - s.get("start", 0) >= MIN_SESSION),
+                key=lambda s: s["start"])
+    dur = lambda s: int(s["end"] - s["start"])
+    out = {"total": 0, "week": 0, "month": 0, "count": len(ss), "longest": None,
+           "consecutive": 0, "top_speed": 0, "games": [], "days": {}, "recent": []}
+    games = {}
+    for s in ss:
+        d, day = dur(s), _local_day(s["start"])
+        age = (today - day).days
+        out["total"] += d
+        out["week"] += d if age < 7 else 0
+        out["month"] += d if age < 30 else 0
+        if age < heat_days:
+            out["days"][day.isoformat()] = out["days"].get(day.isoformat(), 0) + d
+        if not out["longest"] or d > out["longest"]["secs"]:
+            out["longest"] = {"secs": d, "game": s.get("game", ""), "day": day.isoformat()}
+        key = s.get("gid") or norm(s.get("game")) or "?"
+        g = games.setdefault(key, {"game": "", "gid": "", "secs": 0, "sessions": 0, "last": 0})
+        g["game"] = s.get("game") or g["game"]
+        g["gid"] = s.get("gid") or g["gid"]
+        g["secs"] += d
+        g["sessions"] += 1
+        g["last"] = max(g["last"], s["end"])
+        sp = re.match(r"\s*(\d+)", str(s.get("speed") or ""))
+        out["top_speed"] = max(out["top_speed"], int(sp.group(1)) if sp else 0)
+    out["games"] = sorted(games.values(), key=lambda g: (-g["secs"], -g["last"]))
+    played = {_local_day(s["start"]) for s in ss}
+    day = today if today in played else today - dt.timedelta(days=1)   # not played yet today: count up to yesterday
+    while day in played:
+        out["consecutive"] += 1
+        day -= dt.timedelta(days=1)
+    out["recent"] = [dict(s, secs=dur(s)) for s in reversed(ss[-recent:])]
+    return out
