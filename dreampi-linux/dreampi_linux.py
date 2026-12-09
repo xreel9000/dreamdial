@@ -593,6 +593,7 @@ class SoftV90Call:
         self.proc = None
         self.connected = False
         self.end_reason = None            # pppbridge's "call ended: <why>"
+        self.answered = False             # the Dreamcast dialled and we started answering
         self.last_speed = None
 
     def run(self, on_connect, on_disconnect):
@@ -621,6 +622,7 @@ class SoftV90Call:
                             status("speed", "%s / %s bit/s" % (m.group(1), m.group(2)))
                         on_connect()
                     elif hit[1] != "connected":
+                        self.answered = self.answered or hit[1] == "answering"
                         status("state", hit[1])
                 m = re.search(r"renegotiation #\d+ DONE: back in data mode, downstream (\d+) bit/s", msg)
                 if m:                              # the speed shown follows rate renegotiations
@@ -1749,6 +1751,10 @@ def run_softv90(opts, net, local_ip, dc_ip, dcnow, upnp, threads):
             else:
                 log.info("Call ended, ready for the next one")
                 status("state", "ended")
+        elif call.answered and softv90_drop_text(call.end_reason):
+            failed = softv90_drop_text(call.end_reason).replace("Call dropped", "Couldn't connect", 1)
+            log.warning("%s (%s) Ready for the next one.", failed, call.end_reason)
+            status("dropped", failed)
         elif code != 0:
             log.warning("SoftV90 stopped with exit code %d (see the log above)", code)
             if time.monotonic() - t0 < 10:
@@ -1903,6 +1909,7 @@ def main():
                         modem.answer()
                     except IOError as e:
                         log.warning("Could not answer (%s), back to listening", e)
+                        status("dropped", "Couldn't answer the call (%s)." % e)
                         modem.hang_up()
                         continue
                 time.sleep(POST_CONNECT_DELAY)

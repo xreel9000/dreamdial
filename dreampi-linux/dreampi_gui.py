@@ -38,6 +38,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.join(HERE, "dreampi_linux.py")
+# Native windows (native/, built with `make -C native`): the modern interface in a plain
+# WebKitGTK window, and the legacy interface (C + IUP).
+_EXE = ".exe" if os.name == "nt" else ""
+WEB_APP = os.path.join(HERE, "native", "dreampi-web" + _EXE)
+LEGACY_APP = os.path.join(HERE, "native", "dreampi-legacy" + _EXE)
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
                           "dreampi-linux")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "settings.json")
@@ -71,6 +76,7 @@ DEFAULTS = {
     "listen_always": False, "record_calls": False, "data_only": False,
     "friends": [],           # Dreamcast Now names starred in the player list
     "dcnow_id": "",          # empty = this PC's own ID; else e.g. the ID of the user's Raspberry Pi DreamPi
+    "interface": "modern",   # "modern" = this web UI in an app window, "legacy" = the native C window
 }
 
 
@@ -646,6 +652,7 @@ class Controller:
         self.state = "stopped"
         self.detail = ""
         self.last_drop = ""         # "Call dropped: ..." shown while waiting for the next call
+        self.stop_asked = False     # the user pressed Stop (else an error stays on the LCD)
         self.info = {}
         self.connected_since = None
         self.log = []
@@ -723,7 +730,7 @@ class Controller:
         return {"type": "snapshot", "state": self.state, "detail": self.detail,
                 "info": self.info, "settings": self.settings, "id": self.id, "own_id": self.id == own_dcnow_id(),
                 "connected_for": self._connected_for(), "log": self.log[-400:],
-                "running": self.running()}
+                "running": self.running(), "legacy_available": legacy_available()}
 
     def _connected_for(self):
         return int(time.time() - self.connected_since) if self.connected_since else None
@@ -733,6 +740,12 @@ class Controller:
             q.put(event)
 
     def set_state(self, state, detail=""):
+        if state == "stopped" and self.state == "error" and not self.stop_asked:
+            # DreamPi cleans up and reports "stopped" right after an error; keep the error on
+            # the LCD so it doesn't vanish in a fraction of a second.
+            state, detail = "error", self.detail
+        if state == "error" and detail and (state, detail) != (self.state, self.detail):
+            self.add_log("%s ERROR   %s\n" % (time.strftime("%H:%M:%S"), detail))   # LCD text, kept in red
         if state == "dropped":
             self.last_drop = detail
         elif state in ("answering", "connected", "stopped"):
@@ -855,6 +868,7 @@ class Controller:
                 return "need_password"
             self.info = {}
             self.saw_status = False
+            self.stop_asked = False
             self.emit({"type": "info_reset"})
             self.add_log("$ starting dreampi_linux.py as root (%s)\n" % mode)
             try:
@@ -875,6 +889,7 @@ class Controller:
 
     def stop(self):
         if self.running():
+            self.stop_asked = True
             self.detail = "Stopping and cleaning up…"
             self.emit({"type": "state", "state": self.state, "detail": self.detail,
                        "connected_for": self._connected_for(), "running": True})
@@ -1064,6 +1079,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/stop":
             CTRL.stop()
             return self._send(200, {"ok": True})
+        if path == "/api/relaunch":
+            iface = body.get("interface")
+            if iface not in ("modern", "legacy"):
+                return self._send(200, {"error": "unknown interface"})
+            if iface == "legacy" and not legacy_available():
+                return self._send(200, {"error": "The legacy app isn't built yet (run: make -C legacy)."})
+            CTRL.update_settings({"interface": iface})
+            CTRL.last_client_seen = time.monotonic() + 30   # don't quit while the other window starts
+            open_frontend(SERVER_PORT[0])
+            return self._send(200, {"ok": True})
         if path == "/api/settings":
             CTRL.update_settings(body)
             return self._send(200, {"settings": CTRL.settings})
@@ -1157,13 +1182,128 @@ class Handler(BaseHTTPRequestHandler):
             CTRL.last_client_seen = time.monotonic()
 
 
+SERVER_PORT = [0]
+
+
+def _runnable(path):
+    return os.path.isfile(path) and os.access(path, os.X_OK)
+
+
+def legacy_available():
+    return _runnable(LEGACY_APP)
+
+
+def web_window_available():
+    """The plain window needs the system's WebKitGTK (it isn't bundled: too big and fragile)."""
+    import ctypes.util
+    return _runnable(WEB_APP) and any(ctypes.util.find_library(n) for n in ("webkit2gtk-4.1", "webkit2gtk-4.0"))
+
+
+def _launch(cmd, env):
+    # secrets go through the environment, not the command line (other users can read that in ps)
+    proc = subprocess.Popen(cmd, env=dict(os.environ, **env), stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True)
+    threading.Thread(target=proc.wait, daemon=True).start()   # collect it when it closes
+    return proc
+
+
+def _icon():
+    for name in ("logo.svg", "logo.png", "logo-dreamcast.svg"):
+        f = os.path.join(HERE, name)
+        if os.path.isfile(f):
+            return f
+    return None
+
+
+def _desktop_quote(arg):
+    """Quote an Exec argument the way the desktop entry spec wants (double quotes)."""
+    return '"%s"' % re.sub(r'(["`$\\])', r'\\\1', arg)
+
+
+def desktop_entry():
+    """On Wayland a window can't set its own icon: the desktop finds it through a .desktop
+    file named after the window's app ID ("dreampi"). NoDisplay keeps it out of the app menu."""
+    icon = _icon()
+    if not icon:
+        return
+    apps = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "applications")
+    path = os.path.join(apps, "dreampi.desktop")
+    text = ("[Desktop Entry]\nType=Application\nName=DreamPi for Linux\n"
+            "Comment=Dreamcast dial-up from your PC\nIcon=%s\nExec=%s %s\n"
+            "StartupWMClass=dreampi\nNoDisplay=true\n") % (icon, sys.executable, _desktop_quote(os.path.abspath(__file__)))
+    try:
+        with open(path) as f:
+            if f.read() == text:
+                return
+    except OSError:
+        pass
+    try:
+        os.makedirs(apps, exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+    except OSError:
+        pass
+
+
+def open_frontend(port):
+    """Open the interface the user picked. Modern: a plain WebKitGTK window, else the legacy
+    window, and a browser only as the last resort. Legacy: the native C window."""
+    url = "http://127.0.0.1:%d/?t=%s" % (port, TOKEN)
+    icon = _icon()
+    desktop_entry()
+    legacy = lambda: _launch([LEGACY_APP, "--port", str(port)] + (["--icon", icon] if icon else []),
+                             {"DREAMPI_TOKEN": TOKEN})
+    if CTRL.settings.get("interface") == "legacy" and legacy_available():
+        legacy()
+        return
+    if web_window_available():
+        proc = _launch([WEB_APP] + (["--icon", icon] if icon else []), {"DREAMPI_URL": url})
+
+        def fallback():                    # exit code 3 = WebKitGTK couldn't be loaded after all
+            try:
+                if proc.wait(timeout=5) == 3:
+                    legacy() if legacy_available() else open_window(url)
+            except subprocess.TimeoutExpired:
+                pass
+        threading.Thread(target=fallback, daemon=True).start()
+        return
+    if legacy_available():
+        legacy()
+        return
+    open_window(url)
+
+
+WINDOW_PROFILE = os.path.join(CONFIG_DIR, "window")
+
+
+def window_profile():
+    """A browser profile only for DreamPi's window, so it never shows the browser's own
+    bits: no save-password bubble, translate bar, first-run pages or extensions."""
+    prefs = os.path.join(WINDOW_PROFILE, "Default", "Preferences")
+    if not os.path.isfile(prefs):
+        try:
+            os.makedirs(os.path.dirname(prefs), exist_ok=True)
+            with open(prefs, "w") as f:
+                json.dump({"credentials_enable_service": False, "credentials_enable_autosignin": False,
+                           "profile": {"password_manager_enabled": False},
+                           "autofill": {"profile_enabled": False, "credit_card_enabled": False},
+                           "translate": {"enabled": False}, "browser": {"check_default_browser": False},
+                           "search": {"suggest_enabled": False}}, f)
+        except OSError:
+            pass
+    return WINDOW_PROFILE
+
+
 def open_window(url):
     """App-style window if a Chromium-family browser is installed, else a tab."""
     for b in ("chromium", "google-chrome-stable", "google-chrome", "brave", "brave-browser",
               "microsoft-edge-stable", "vivaldi-stable"):
         exe = shutil.which(b)
         if exe:
-            subprocess.Popen([exe, "--app=" + url, "--new-window", "--window-size=960,640"],
+            subprocess.Popen([exe, "--app=" + url, "--new-window", "--window-size=960,640",
+                              "--user-data-dir=" + window_profile(), "--no-first-run",
+                              "--no-default-browser-check", "--disable-extensions", "--disable-sync",
+                              "--disable-features=Translate,PasswordManagerOnboarding,MediaRouter"],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              start_new_session=True)
             return
@@ -1176,11 +1316,12 @@ def main():
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     srv.daemon_threads = True
     url = "http://127.0.0.1:%d/?t=%s" % (srv.server_address[1], TOKEN)
+    SERVER_PORT[0] = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     print("DreamPi UI: %s" % url)
     print("(closing the window stops DreamPi; Ctrl+C here does too)")
     if "--no-browser" not in sys.argv:
-        open_window(url)
+        open_frontend(SERVER_PORT[0])
     CTRL.last_client_seen = time.monotonic() + 30   # give the browser time to start
     try:
         while True:
@@ -1220,7 +1361,7 @@ PAGE = r"""<!doctype html>
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;overflow:hidden;color:var(--ink);background:linear-gradient(#efeee9,#dddbd4) fixed;
   font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif}
-.wrap{height:100vh;display:flex;flex-direction:column;gap:10px;padding:10px 12px 12px;max-width:1200px;margin:0 auto}
+.wrap{height:100vh;display:flex;flex-direction:column;gap:10px;padding:10px 12px 12px;max-width:1200px;margin:0 auto;min-width:0;overflow-x:clip}
 header{display:flex;align-items:center;gap:10px;flex:none}
 .logo{width:28px;height:28px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.15))}
 #userlogo{width:34px;height:34px;margin:-3px 0}
@@ -1262,8 +1403,8 @@ header .sub{color:var(--muted);font-size:11.5px}
 .info{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px;padding:0 2px;font-size:12px;color:var(--muted)}
 .info b{color:var(--ink);font-weight:650}
 .view{flex:1;min-height:0}
-.main{display:grid;grid-template-columns:1.4fr 1fr;gap:10px;height:100%}
-.main>.panel{display:flex;flex-direction:column;min-height:0}
+.main{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:10px;height:100%}
+.main>.panel{display:flex;flex-direction:column;min-height:0;min-width:0}
 .screen{background:#14161b;border-radius:10px;border:4px solid #2b2c30;box-shadow:inset 0 0 0 1px #000,0 1px 0 #fff;
   flex:1;min-height:0;overflow:auto;padding:8px 10px;font:12px/1.5 ui-monospace,"DejaVu Sans Mono",monospace;color:#cfd6e2;white-space:pre-wrap;overflow-wrap:anywhere}
 .screen .w{color:#f5c542}.screen .e{color:#ff7b7b}.screen .c{color:var(--orange2)}.screen .g{color:#7ee2a0}
@@ -1311,7 +1452,90 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
 .snd.mute{color:var(--muted)}
 .modal{position:fixed;inset:0;background:rgba(40,35,25,.45);display:none;place-items:center;backdrop-filter:blur(2px)}
 .modal.on{display:grid}.modal{z-index:50}.modal .panel{width:min(420px,92vw)}
-@media (max-width:760px){.main,.sgrid{grid-template-columns:1fr}}
+@media (max-width:760px){.main,.sgrid{grid-template-columns:minmax(0,1fr)}}
+/* Player cards */
+.p{cursor:pointer;transition:border-color .15s}.p:hover{border-color:var(--orange2)}
+.p .nr{display:flex;align-items:center;gap:5px;min-width:0}.p .nr .n{min-width:0}
+.p .fl{flex:none;font-size:12px}.p .st{flex:none;color:#e5a400;font-size:12px}
+.p .lv{flex:none;font-size:9.5px;font-weight:750;letter-spacing:.6px;text-transform:uppercase;color:var(--orange);opacity:.85}
+.p.fr{background:color-mix(in srgb,#f5b301 8%,var(--cellbg,#fff))}
+.modal .panel.pm{width:min(540px,94vw);position:relative;padding:0;max-height:90vh;overflow:auto}
+.pmh{display:flex;gap:16px;align-items:center;padding:18px 18px 16px;border-bottom:1px solid var(--edge);
+  background:linear-gradient(135deg,color-mix(in srgb,var(--orange) 20%,transparent),transparent 70%)}
+.pmh .bav{width:104px;height:104px;border-radius:18px;object-fit:cover;flex:none;border:3px solid var(--plastic2,#fff);box-shadow:0 4px 12px rgba(0,0,0,.25);background:var(--plastic)}
+.pmh h3{margin:0 26px 0 0;font-size:21px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pmh h3 .you{font-size:10.5px;letter-spacing:.8px;text-transform:uppercase;background:var(--orange);color:#fff;border-radius:999px;padding:2px 8px}
+.lvl{display:flex;align-items:center;gap:9px;margin-top:6px;flex-wrap:wrap}
+.lvl b{font-size:11.5px;letter-spacing:1.1px;text-transform:uppercase;color:var(--orange)}
+.pips{display:flex;gap:3px}.pips i{width:16px;height:7px;border-radius:4px;background:color-mix(in srgb,var(--ink) 14%,transparent)}
+.pips i.f{background:linear-gradient(90deg,var(--orange),var(--orange2))}
+.lvl .nx{font-size:11px;color:var(--muted)}
+.pst{margin-top:9px;font-size:13px;display:flex;align-items:center;gap:7px}
+.pst .dot{width:9px;height:9px;border-radius:50%;background:#b9b6ad;flex:none}.pst .dot.on{background:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 25%,transparent)}
+.pact{margin-top:11px}.pact .btn{padding:5px 12px;font-size:12.5px}.pact .btn.fr{color:#b07d00;border-color:#e5b400}
+.pmb{padding:14px 18px 18px}
+.psec{font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:750;margin:2px 0 8px;display:flex;justify-content:space-between;gap:8px}
+.psec span{text-transform:none;letter-spacing:0;font-weight:500}
+.prec{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:9px;margin-bottom:16px}
+.prec>div{cursor:pointer;min-width:0}.prec>div:hover .cov{box-shadow:0 0 0 2px var(--orange2)}
+.prec .cov{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;border:1px solid var(--edge);background:var(--plastic)}
+.prec .cov img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1}.prec .ph{font-size:9.5px;padding:4px}
+.prec .nm{font-size:11px;line-height:1.2;margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.prec .now{position:absolute;z-index:2;left:4px;top:4px;background:var(--green);color:#fff;font-size:9px;font-weight:800;border-radius:999px;padding:1px 6px}
+.strip{display:grid;grid-template-columns:repeat(30,minmax(0,1fr));gap:3px}
+.strip i{aspect-ratio:1;border-radius:3px;background:color-mix(in srgb,var(--ink) 9%,transparent)}
+.strip i.on{background:var(--green)}.strip i.na{background:none;outline:1px dashed color-mix(in srgb,var(--ink) 18%,transparent);outline-offset:-1px}
+.strip i.td{box-shadow:0 0 0 1.5px var(--orange)}
+.pnote{font-size:12.5px;margin-top:8px}.pnote b{color:var(--ink)}.pnote .m{color:var(--muted)}
+.gpl{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.gpl div{display:flex;align-items:center;gap:6px;border:1px solid var(--edge);background:var(--plastic);border-radius:999px;padding:2px 10px 2px 2px;font-size:12px;cursor:pointer}
+.gpl div:hover{border-color:var(--orange2)}.gpl img{width:22px;height:22px;border-radius:50%;object-fit:cover;background:var(--edge)}
+.gpl .on{width:7px;height:7px;border-radius:50%;background:var(--green)}
+body[data-theme=vmu] .pmh .bav,body[data-theme=vmu] .prec img,body[data-theme=vmu] .gpl img{filter:grayscale(1) contrast(1.2) sepia(.4) hue-rotate(60deg)}
+body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-radius:2px}
+/* My play */
+#gp-me.on{display:grid;grid-template-columns:262px minmax(0,1fr);gap:10px}
+.mel{overflow:auto;min-height:0}.mer{min-height:0;display:flex;flex-direction:column}
+.mel .p{margin-bottom:5px}
+.mecard{display:flex;gap:11px;align-items:center;padding:2px 0 12px;cursor:pointer}
+.mecard img{width:56px;height:56px;border-radius:12px;object-fit:cover;background:var(--plastic);flex:none}
+.mecard .n{font-weight:750;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mecard .pips i{width:11px;height:5px}
+.mecard .lv{font-size:10.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--orange);font-weight:750}
+.melcd{display:block;padding:7px 12px}
+.melcd .big{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px dashed currentColor;padding-bottom:3px;margin-bottom:3px}
+.melcd .big span{font-size:9.5px;letter-spacing:1.5px;font-weight:700;opacity:.8}.melcd .big b{font-size:19px;font-weight:800;letter-spacing:1px}
+.melcd .lr{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;font-weight:700;letter-spacing:.3px;line-height:1.4;text-transform:uppercase}
+.melcd .lr span{opacity:.75}
+.merh{display:flex;align-items:center;gap:6px;margin-bottom:8px;flex:none}.merh b{font-size:14px;min-width:120px;text-align:center}
+.merh .seg{margin-left:auto}
+#mebody{flex:1;min-height:0;display:flex;flex-direction:column}
+.mcal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;flex:none}
+.mcal .hd{font-size:9.5px;color:var(--muted);font-weight:700;text-align:center}
+.mcal .d{height:52px;border:1px solid var(--edge);border-radius:7px;background:var(--cellbg,#fff);position:relative;padding:3px 5px;font-size:11px;font-weight:700;cursor:pointer}
+.mcal .d.o{opacity:.4}.mcal .d.pl{background:color-mix(in srgb,var(--orange) 7%,var(--cellbg,#fff));border-color:color-mix(in srgb,var(--orange) 40%,var(--edge))}
+.mcal .d.td{box-shadow:inset 0 0 0 2px var(--ink)}.mcal .d.sel{box-shadow:0 0 0 2px var(--orange)}
+.mcal .d small{position:absolute;right:5px;top:3px;font-size:10px;color:var(--orange);font-weight:750}
+.mcal .d img{position:absolute;bottom:4px;width:20px;height:20px;border-radius:4px;object-fit:cover}
+.meday{border-top:1px solid var(--edge);margin-top:8px;padding-top:4px;flex:1;min-height:0;overflow:auto}
+.dh{display:flex;justify-content:space-between;font-weight:750;font-size:12px;margin:8px 0 3px}.dh span{color:var(--muted);font-weight:600}
+.se,.axis{display:grid;grid-template-columns:32px minmax(0,1fr) 34% 54px;gap:10px;align-items:center}
+.se{padding:3px 0}.se img{width:32px;height:32px;border-radius:6px;object-fit:cover;background:var(--plastic)}
+.se .nm{font-weight:650;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.se .sb{font-size:11px;color:var(--muted);font-weight:400}.se .dr{color:var(--red);font-weight:700}
+.tl{position:relative;height:12px;border-radius:6px;background:repeating-linear-gradient(90deg,color-mix(in srgb,var(--ink) 9%,transparent) 0 1px,transparent 1px 25%),color-mix(in srgb,var(--ink) 4%,transparent)}
+.tl i{position:absolute;top:2px;bottom:2px;border-radius:4px;background:var(--orange);min-width:3px}.tl i.x{background:var(--red)}.se .d{text-align:right;font-size:12.5px;font-weight:700}
+.axis{font-size:9.5px;color:var(--muted)}.axis div{display:flex;justify-content:space-between}
+.melist{display:grid;grid-template-columns:minmax(0,1fr) 196px;gap:14px;flex:1;min-height:0}.melist>div:first-child{overflow:auto;min-height:0}
+.mmini{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
+.mmini .hd{font-size:9.5px;color:var(--muted);font-weight:700}
+.mmini i{font-style:normal;aspect-ratio:1;border-radius:6px;font-size:10.5px;display:grid;place-items:center;background:color-mix(in srgb,var(--ink) 4%,transparent);cursor:pointer}
+.mmini i.o{opacity:.35}.mmini i.l1{background:#fbd9c4}.mmini i.l2{background:#f8b48a}.mmini i.l3{background:#f48a4c;color:#fff}.mmini i.l4{background:#e0560f;color:#fff;font-weight:700}
+.mmini i.td{box-shadow:inset 0 0 0 2px var(--ink)}
+.rk{display:flex;gap:8px;align-items:center;margin-bottom:6px;font-size:12px;cursor:pointer}.rk img{width:26px;height:26px;border-radius:5px;object-fit:cover;background:var(--plastic)}
+.rk .n{font-weight:650;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rk .x{font-weight:800;color:var(--muted);width:12px}
+.meempty{border:2px dashed var(--edge);border-radius:14px;padding:26px;text-align:center;color:var(--muted);margin-top:10px}
+.meempty b{display:block;color:var(--ink);font-size:15px;margin-bottom:4px}
+.myline{font-size:12.5px;margin-top:10px;padding:7px 10px;border-radius:10px;background:color-mix(in srgb,var(--orange) 10%,transparent)}
+@media (max-width:760px){#gp-me.on{grid-template-columns:minmax(0,1fr)}}
 /* Games & Events */
 #v-games .stabs{margin-bottom:8px}
 .gpage{display:none;flex:1;min-height:0}.gpage.on{display:flex}#gp-cal.on{display:grid}
@@ -1424,29 +1648,65 @@ body[data-theme=vmu] .sv{background:#a9c1a5;border-radius:4px} body[data-theme=v
 body[data-theme=classic] .sv,body[data-theme=classic] .sv .acts button{border-radius:2px}
 body[data-theme=bios] .sv{background:rgba(255,255,255,.9)}
 /* ===================== themes ===================== */
-/* Classic: plain desktop-app look, like the first Tk version */
-body[data-theme=classic]{--plastic:#d9d9d9;--plastic2:#e4e4e4;--edge:#a3a3a3;--shadow:none;--ink:#111;--muted:#555;--orange:#e8641b;
-  background:#d9d9d9;font:12.5px/1.4 "DejaVu Sans","Noto Sans",Arial,sans-serif}
-body[data-theme=classic] .panel{border-radius:3px;background:#e4e4e4}
-body[data-theme=classic] .panel h2{text-transform:none;letter-spacing:0;font-size:13px;color:#111}
+/* Classic: a Windows 98/2000 desktop program - grey 3D bevels, navy title bar, square corners */
+body[data-theme=classic]{--plastic:#c0c0c0;--plastic2:#c0c0c0;--edge:#808080;--shadow:none;--ink:#000;--muted:#404040;
+  --orange:#000080;--orange2:#000080;--cellbg:#fff;
+  --raised:inset -1px -1px #404040,inset 1px 1px #fff,inset -2px -2px #808080,inset 2px 2px #dfdfdf;
+  --sunken:inset 1px 1px #808080,inset -1px -1px #fff,inset 2px 2px #404040,inset -2px -2px #dfdfdf;
+  background:#008080;font:12px/1.35 Tahoma,"MS Sans Serif","Liberation Sans","DejaVu Sans",Arial,sans-serif}
+body[data-theme=classic] *{border-radius:0!important}
+body[data-theme=classic] .wrap{background:#c0c0c0;box-shadow:var(--raised);padding:3px 6px 6px;gap:6px}
+body[data-theme=classic] header{background:linear-gradient(90deg,#000080,#1084d0);color:#fff;margin:0 -3px;padding:3px 4px}
+body[data-theme=classic] header h1,body[data-theme=classic] header h1 span{color:#fff;font-size:12.5px;font-weight:700}
+body[data-theme=classic] header .sub{color:#d8e4ff;font-size:11px}
+body[data-theme=classic] .logo{width:18px;height:18px;filter:none}
+body[data-theme=classic] .nav,body[data-theme=classic] .seg{background:none;border:0;padding:0;gap:2px;box-shadow:none}
+body[data-theme=classic] .nav button,body[data-theme=classic] .seg button,body[data-theme=classic] .go,body[data-theme=classic] .btn,
+body[data-theme=classic] .btn.pri,body[data-theme=classic] .go.stop,body[data-theme=classic] .snd{
+  background:#c0c0c0;color:#000;border:0;box-shadow:var(--raised);font-weight:400;padding:4px 12px;filter:none;transform:none}
+body[data-theme=classic] .nav button.on,body[data-theme=classic] .seg button.on,body[data-theme=classic] .go:active,
+body[data-theme=classic] .btn:active,body[data-theme=classic] .snd:active,body[data-theme=classic] .nav button:active{
+  box-shadow:var(--sunken);background:#c0c0c0;padding:5px 11px 3px 13px}
+body[data-theme=classic] .nav button.on,body[data-theme=classic] .seg button.on{background:#dcdcdc;font-weight:700}
+body[data-theme=classic] .go:hover,body[data-theme=classic] .btn:hover,body[data-theme=classic] .snd:hover{background:#c0c0c0;filter:none}
+body[data-theme=classic] .go{font-weight:700;min-width:88px;padding:6px 14px;outline:1px solid #000}
+body[data-theme=classic] .btn:focus-visible,body[data-theme=classic] .go:focus-visible{outline:1px dotted #000;outline-offset:-5px}
+body[data-theme=classic] .panel{background:#c0c0c0;border:1px solid #808080;box-shadow:1px 1px 0 #fff,inset 1px 1px 0 #fff;padding:8px 9px}
+body[data-theme=classic] .panel h2{text-transform:none;letter-spacing:0;font-size:12px;font-weight:700;color:#000}
 body[data-theme=classic] .panel h2::before{display:none}
-body[data-theme=classic] .nav,body[data-theme=classic] .seg{border-radius:3px;padding:2px;box-shadow:none}
-body[data-theme=classic] .nav button,body[data-theme=classic] .seg button{border-radius:2px}
-body[data-theme=classic] .nav button.on,body[data-theme=classic] .seg button.on{background:#fff;box-shadow:inset 0 0 0 1px #a3a3a3}
-body[data-theme=classic] .lcd{background:#e4e4e4;box-shadow:none;border-radius:2px;color:#111;font-family:inherit;padding:4px 6px}
+body[data-theme=classic] .lcd{background:#fff;color:#000;box-shadow:var(--sunken);font-family:inherit;padding:5px 9px}
 body[data-theme=classic] .lcd::after{display:none}
-body[data-theme=classic] .lcd .st{text-transform:none;letter-spacing:0;font-size:17px}
-body[data-theme=classic] .lcd .ic i{border-radius:50%}
-body[data-theme=classic] .go,body[data-theme=classic] .btn{border-radius:3px;background:#ececec;color:#111;border:1px solid #8c8c8c;box-shadow:inset 1px 1px 0 #fff;font-weight:500}
-body[data-theme=classic] .go:hover,body[data-theme=classic] .btn:hover{background:#f6f6f6;filter:none}
-body[data-theme=classic] .btn.pri{background:#ececec;color:#111;border-color:#8c8c8c}
-body[data-theme=classic] .screen{border-radius:0;border:1px solid #777;background:#111;box-shadow:none}
-body[data-theme=classic] .p{border-radius:2px}
-body[data-theme=classic] .p .av,body[data-theme=classic] .p .cv{border-radius:2px}
-body[data-theme=classic] input[type=text],body[data-theme=classic] input[type=email],body[data-theme=classic] input[type=password],body[data-theme=classic] select,
-body[data-theme=classic] .idrow code{border-radius:2px}
-body[data-theme=classic] .sw span{border-radius:3px}body[data-theme=classic] .sw span::before{border-radius:2px}
-body[data-theme=classic] .sw input:checked+span{background:#3a75c4}
+body[data-theme=classic] .lcd .st{text-transform:none;letter-spacing:0;font-size:16px;font-weight:700}
+body[data-theme=classic] .lcd .tm{font-family:"Courier New",monospace;font-size:15px}
+body[data-theme=classic] .lcd[data-tone=err] .st{color:#c00000} body[data-theme=classic] .lcd[data-tone=on] .st{color:#008000}
+body[data-theme=classic] .lcd[data-tone=busy] .st{color:#806000} body[data-theme=classic] .lcd[data-tone=ready] .st{color:#000080}
+body[data-theme=classic] .lcd .ic i{background:#808080;opacity:1;box-shadow:inset 1px 1px #404040}
+body[data-theme=classic] .lcd .ic i.on{background:#00c000;box-shadow:inset -1px -1px #006000}
+body[data-theme=classic] .lcd[data-tone=err] .ic i.on{background:#e00000}
+body[data-theme=classic] .info,body[data-theme=classic] .info b{color:#000}
+body[data-theme=classic] .screen{background:#fff;color:#000;border:0;box-shadow:var(--sunken);padding:6px 8px;
+  font:12px/1.4 "Lucida Console","Courier New","DejaVu Sans Mono",monospace}
+body[data-theme=classic] .screen .e{color:#c00000;font-weight:700}body[data-theme=classic] .screen .w{color:#806000}
+body[data-theme=classic] .screen .c{color:#000080}body[data-theme=classic] .screen .g{color:#008000}
+body[data-theme=classic] .p{background:#fff;border:0;box-shadow:inset 0 0 0 1px #808080}
+body[data-theme=classic] .p:hover{box-shadow:inset 0 0 0 1px #000080;background:#e8eef8}
+body[data-theme=classic] input[type=text],body[data-theme=classic] input[type=email],body[data-theme=classic] input[type=password],
+body[data-theme=classic] select,body[data-theme=classic] .idrow code{background:#fff;color:#000;border:0;box-shadow:var(--sunken);padding:5px 7px}
+body[data-theme=classic] input:focus{box-shadow:var(--sunken)}
+/* toggle switches become checkboxes */
+body[data-theme=classic] .sw{width:13px;height:13px;align-self:center}
+body[data-theme=classic] .sw span{background:#fff;box-shadow:var(--sunken)}
+body[data-theme=classic] .sw span::before{display:none}
+body[data-theme=classic] .sw input:checked+span{background:#fff}
+body[data-theme=classic] .sw input:checked+span::after{content:"";position:absolute;left:4px;top:1px;width:3px;height:7px;
+  border:solid #000;border-width:0 2px 2px 0;transform:rotate(45deg)}
+body[data-theme=classic] .sw input:disabled+span{background:#c0c0c0}
+body[data-theme=classic] .modal .panel{box-shadow:var(--raised),2px 2px 0 #000;border:0}
+body[data-theme=classic] ::-webkit-scrollbar{width:16px;height:16px}
+body[data-theme=classic] ::-webkit-scrollbar-track{background:repeating-conic-gradient(#c0c0c0 0 25%,#fff 0 50%) 0 0/2px 2px}
+body[data-theme=classic] ::-webkit-scrollbar-thumb{background:#c0c0c0;box-shadow:var(--raised)}
+body[data-theme=classic] ::-webkit-scrollbar-button:single-button{background:#c0c0c0;box-shadow:var(--raised);height:16px;width:16px}
+body[data-theme=classic] ::-webkit-scrollbar-corner{background:#c0c0c0}
 
 /* System Menu: bright blue sky and white panels, like the console's menu screens */
 body[data-theme=bios]{--plastic:#eaf2fc;--plastic2:rgba(255,255,255,.82);--edge:#b9cfe9;--ink:#13315c;--muted:#5874a0;--orange:#f0661c;
@@ -1653,7 +1913,11 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
       </div>
       <div class="hint">Modem changes apply the next time you press Start.</div>
     </div>
-    <div class="panel wide"><h2>Look</h2><div class="themes" id="themes"></div></div>
+    <div class="panel wide"><h2>Look</h2><div class="themes" id="themes"></div>
+      <div id="legacyrow" style="display:none;margin-top:10px;align-items:center;gap:10px">
+        <button class="btn" id="golegacy">Switch to the legacy app</button>
+        <span class="msg">A plain desktop window instead of this one, like old PC programs. A call in progress keeps going.</span>
+      </div></div>
   </div>
   <div class="spage sgrid" id="sp-online">
     <div class="panel">
@@ -1705,10 +1969,18 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
   <div id="gmbody"></div>
 </div></div>
 
+<div class="modal" id="ask"><div class="panel">
+  <h2 id="askt"></h2>
+  <div class="hint" id="askm" style="margin-top:0;white-space:pre-wrap"></div>
+  <div class="row"><button class="btn pri" id="askok">OK</button><button class="btn" id="askno">Cancel</button></div>
+</div></div>
+
 <div class="modal" id="pw"><div class="panel">
   <h2>Administrator password</h2>
   <div class="hint" id="pwreason" style="margin-top:0"></div>
-  <input type="password" id="pwin" placeholder="Your password" style="margin-top:12px" autocomplete="current-password">
+  <!-- a text field drawn as dots: browsers don't offer to save it like a password field -->
+  <input type="text" id="pwin" placeholder="Your password" style="margin-top:12px;-webkit-text-security:disc"
+    autocomplete="off" spellcheck="false" autocapitalize="off" data-lpignore="true" data-1p-ignore>
   <div class="row"><button class="btn pri" id="pwgo">Start</button><button class="btn" id="pwcancel">Cancel</button></div>
 </div></div>
 
@@ -1752,7 +2024,7 @@ function setState(st,detail,cf,running){
   const [label,hint]=STATES[st]||[st,""];
   $("state").textContent=label; $("state").classList.toggle("blink",st==="answering");
   $("detail").textContent=detail||hint; $("detail").title=detail||hint;
-  $("lcd").dataset.tone={connected:"on",listening:(detail&&/^Call dropped/.test(detail))?"err":"ready",starting:"busy",
+  $("lcd").dataset.tone={connected:"on",listening:(detail&&/^(Call dropped|Couldn't)/.test(detail))?"err":"ready",starting:"busy",
     answering:"busy",error:"err",dropped:"err",hangup_wait:"busy"}[st]||"off";
   since=(cf!=null)?Date.now()-cf*1000:null; tick();
   $("ic-modem").classList.toggle("on",["listening","answering","connected","ended"].includes(st));
@@ -1772,17 +2044,29 @@ function setInfo(k,v){const el=$("i-"+k); if(el){el.textContent=v||"-"; el.title
   if(k==="discord") $("discordmsg").textContent=v||"";}
 function showGame(){ const g=(S.info||{}).game;
   if(S.state==="connected"){ $("detail").textContent=g?("Playing "+g):"Have fun!"; $("state").textContent="Connected"; } }
+// Red: error-level lines, tracebacks (the whole block) and anything that says it failed.
+// A word followed by a number is a counter ("shell errors 0", "lost 3"), not an error.
+const ERR_WORDS=/(?<![-\w])(error|errors|failed|failure|fail|could ?n[o']t|can ?n[o']t|unable|not found|no modem|denied|refused|timed? ?out|dropped|lost|exited|exception|abort(ed)?|no carrier|sorry, try again|wrong password)\b(?![\s=:]*\d)(?! control| OK)/i;
+let inTrace=false;
+function isErr(line){
+  if(/^Traceback/.test(line)){inTrace=true; return true}
+  if(inTrace){ if(/^\s/.test(line)) return true; inTrace=false; if(/^\w+(\.\w+)*(Error|Exception|Exit)\b/.test(line)) return true }
+  if(/^\d\d:\d\d:\d\d (ERROR|CRITICAL)/.test(line)) return true;
+  if(/^\d\d:\d\d:\d\d DEBUG/.test(line)) return false;   // verbose chatter, e.g. AT echoes
+  if(/RETRAIN|renegotiation #/.test(line)) return false;   // the modems recovering, not an error
+  return ERR_WORDS.test(line);
+}
 function addLog(line){
   const el=$("log"), atEnd=el.scrollTop+el.clientHeight>=el.scrollHeight-24, sp=document.createElement("span");
   sp.textContent=line;
-  if(/ERROR|Traceback|Error /.test(line)) sp.className="e"; else if(/WARNING/.test(line)) sp.className="w";
+  if(isErr(line)) sp.className="e"; else if(/WARNING/.test(line)) sp.className="w";
   else if(line.startsWith("$")) sp.className="c"; else if(/connected|Hearing digits|dialled/i.test(line)) sp.className="g";
   el.appendChild(sp); while(el.childNodes.length>2000) el.removeChild(el.firstChild);
   if(atEnd) el.scrollTop=el.scrollHeight;
 }
 const THEMES=[
   ["console","Console","linear-gradient(135deg,#f6f5f1 50%,#a9c1a5 50%)"],
-  ["classic","Classic","linear-gradient(135deg,#d9d9d9 50%,#111 50%)"],
+  ["classic","Classic","linear-gradient(135deg,#c0c0c0 50%,#000080 50%)"],
   ["bios","System Menu","linear-gradient(135deg,#3f7fd4 50%,#ffffff 50%)"],
   ["midnight","Midnight","linear-gradient(135deg,#161920 50%,#ffb347 50%)"],
   ["vmu","VMU","linear-gradient(135deg,#a9c1a5 50%,#1e2b1f 50%)"]
@@ -1824,6 +2108,13 @@ document.querySelectorAll("#stabs button").forEach(t=>t.onclick=()=>{
   document.querySelectorAll(".spage").forEach(p=>p.classList.toggle("on",p.id==="sp-"+t.dataset.p));
 });
 $("snd").onclick=()=>setSetting({handshake_sound:!S.settings.handshake_sound});
+$("golegacy").onclick=async()=>{
+  if(!await ask("Switch to the legacy app?","This window closes and the plain desktop window opens. A call in progress keeps going.","Switch","Cancel")) return;
+  const r=await api("/api/relaunch",{interface:"legacy"}).catch(e=>({error:String(e)}));
+  if(!r.ok){tell("Couldn't switch",r.error||"DreamPi couldn't open the legacy app."); return}
+  window.close();   // browsers may refuse; then say so instead
+  setTimeout(()=>{document.body.innerHTML='<p style="padding:40px;font-size:15px">The legacy app is open. You can close this window.</p>'},400);
+};
 $("device").onchange=()=>api("/api/settings",{device:$("device").value});
 $("modemsel").onchange=()=>setSetting({modem:$("modemsel").value});
 $("discordid").onchange=()=>api("/api/settings",{discord_app_id:$("discordid").value.trim()}).then(r=>S.settings=r.settings);
@@ -1833,6 +2124,7 @@ function connect(){
   es.onmessage=e=>{
     const m=JSON.parse(e.data);
     if(m.type==="snapshot"){
+      $("legacyrow").style.display=m.legacy_available?"flex":"none";
       S=m; showId(); renderSettings(); renderPlayers();
       $("log").textContent=""; m.log.forEach(addLog);
       ["game","modem","speed","lookup","dcnow","fixes","discord"].forEach(k=>setInfo(k,m.info[k])); vmuHint();
@@ -1852,6 +2144,21 @@ $("go").onclick=async()=>{
   if(S.running){api("/api/stop",{});return}
   const r=await api("/api/start",{}); if(r.need_password) askPassword("Enter your password to start DreamPi.");
 };
+// In-page replacements for the browser's alert()/confirm(), which show "127.0.0.1 says".
+function ask(title,msg,ok="OK",cancel="Cancel"){
+  return new Promise(res=>{
+    $("askt").textContent=title; $("askm").textContent=msg||"";
+    $("askok").textContent=ok; $("askno").textContent=cancel||""; $("askno").style.display=cancel?"":"none";
+    const done=v=>{$("ask").classList.remove("on"); document.removeEventListener("keydown",key,true); res(v)};
+    const key=e=>{if(e.key==="Escape"){e.preventDefault();done(false)} else if(e.key==="Enter"){e.preventDefault();done(true)}};
+    $("askok").onclick=()=>done(true); $("askno").onclick=()=>done(false);
+    document.addEventListener("keydown",key,true);
+    $("ask").classList.add("on"); setTimeout(()=>$("askok").focus(),30);
+  });
+}
+const tell=(title,msg)=>ask(title,msg,"OK",null);
+// No browser right-click menu (Back, Reload, Inspect...) except where copy/paste is useful.
+document.addEventListener("contextmenu",e=>{if(!e.target.closest("input,textarea,.screen")) e.preventDefault()});
 function askPassword(reason){$("pwreason").textContent=reason||""; $("pwin").value=""; $("pw").classList.add("on"); setTimeout(()=>$("pwin").focus(),50)}
 $("pwcancel").onclick=()=>$("pw").classList.remove("on");
 $("pwgo").onclick=()=>{const p=$("pwin").value; $("pw").classList.remove("on"); api("/api/start",{password:p})};
@@ -2042,7 +2349,7 @@ function renderVmu(){
     const dl=f=>{const l=document.createElement("a"); l.href=`/vmu/file/${s.id}.${f}?t=${T}`; l.download=""; document.body.append(l); l.click(); l.remove()};
     b("DCI","Download as .DCI (DreamShell, emulators)",()=>dl("dci"));
     b("VMS+VMI","Download the .VMS and .VMI pair",()=>{dl("vms"); setTimeout(()=>dl("vmi"),300)});
-    b("Delete","Delete from this PC",async()=>{ if(!confirm(`Delete ${s.vmu_name} (${t.textContent}) from this PC?`)) return;
+    b("Delete","Delete from this PC",async()=>{ if(!await ask("Delete this save?",`${s.vmu_name} (${t.textContent}) will be removed from this PC.`,"Delete","Cancel")) return;
       await api("/api/vmu/delete",{id:s.id}); loadVmu(); },"del");
     bd.append(t,nm,m,a); d.append(img,bd); g.append(d);
   });
@@ -2055,11 +2362,11 @@ async function importFiles(list){
   $("vsum").textContent="Adding…";
   const r=await api("/api/vmu/import",{files}).catch(e=>({errors:[String(e)],added:[]}));
   await loadVmu();
-  if(r.errors&&r.errors.length) alert((r.added.length?`Added ${r.added.length}. `:"")+"Couldn't add:\n"+r.errors.join("\n"));
+  if(r.errors&&r.errors.length) tell("Some files weren't added",(r.added.length?`Added ${r.added.length}. `:"")+"Couldn't add:\n"+r.errors.join("\n"));
 }
 $("vadd").onclick=()=>$("vfile").click();
 $("vfile").onchange=()=>{importFiles($("vfile").files); $("vfile").value=""};
-$("vfolder").onclick=()=>api("/api/vmu/folder",{}).then(r=>{if(!r.ok) alert("Saves folder: "+r.dir)});
+$("vfolder").onclick=()=>api("/api/vmu/folder",{}).then(r=>{if(!r.ok) tell("VMU saves folder",r.dir)});
 (()=>{const g=$("vgrid");
   g.ondragover=e=>{e.preventDefault(); g.classList.add("drop")};
   g.ondragleave=e=>{if(!g.contains(e.relatedTarget)) g.classList.remove("drop")};

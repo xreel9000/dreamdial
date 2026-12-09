@@ -3,3 +3,7 @@ logo.png
 logo.svg
 logo.webp
 logo-dreamcast.svg
+native/dreampi-legacy
+native/third_party/iup/
+native/dreampi-web
+native/compile_flags.txt
