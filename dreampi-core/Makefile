@@ -1,0 +1,144 @@
+# dreampi-core: the portable C core of DreamPi (PPP + NAT + modem control).
+# C99, no outside libraries. Hardening flags are on for every build.
+#
+#   make            build/libdpcore.a + build/liblwip.a
+#   make test       unit tests (also run under AddressSanitizer + UBSan)
+#   make fuzz       libFuzzer targets (clang)
+
+CC      ?= cc
+BUILD   := build
+SRCS    := src/hdlc.c src/nat.c src/plat_posix.c src/log.c src/modem.c src/link.c src/daemon.c src/dnsq.c
+LIBS    := -lpthread -lm
+OBJS    := $(SRCS:src/%.c=$(BUILD)/%.o)
+HDRS    := $(wildcard src/*.h)
+
+WARN    := -Wall -Wextra -Wshadow -Wformat=2 -Wvla -Wpointer-arith -Wstrict-prototypes \
+           -Wmissing-prototypes -Wno-unused-parameter
+HARDEN  := -fstack-protector-strong -D_FORTIFY_SOURCE=3 -fPIE
+CFLAGS  ?= -O2 -g
+CFLAGS  += -std=c99 $(WARN) $(HARDEN)
+LDFLAGS += -pie -Wl,-z,relro,-z,now -Wl,-z,noexecstack
+
+.DEFAULT_GOAL := all
+SAN     := -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
+
+# lwIP (BSD licence, third_party/lwip, patched: third_party/patches/lwip-dreampi.patch)
+LWIPDIR := third_party/lwip/src
+include $(LWIPDIR)/Filelists.mk
+LWIP_SRCS := $(COREFILES) $(CORE4FILES) $(PPPFILES)
+LWIP_OBJS := $(LWIP_SRCS:third_party/lwip/src/%.c=$(BUILD)/lwip/%.o)
+LWIP_INC  := -Iport -I$(LWIPDIR)/include
+LWIP_CFLAGS := -std=c99 -O2 -g $(HARDEN) $(LWIP_INC) -Wall -Wno-address
+
+$(BUILD)/lwip/%.o: third_party/lwip/src/%.c port/lwipopts.h port/dpc_hooks.h port/arch/cc.h
+	@mkdir -p $(dir $@)
+	$(CC) $(LWIP_CFLAGS) -c -o $@ $<
+
+$(BUILD)/liblwip.a: $(LWIP_OBJS)
+	rm -f $@
+	ar rcs $@ $^
+
+$(BUILD)/test_lwip_ppp: tests/test_lwip_ppp.c $(BUILD)/liblwip.a $(BUILD)/libdpcore.a
+	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ $< $(BUILD)/liblwip.a $(BUILD)/libdpcore.a $(LIBS)
+
+$(BUILD)/test_lwip_ppp_san: tests/test_lwip_ppp.c $(LWIP_SRCS) $(SRCS)
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_lwip_ppp.c $(LWIP_SRCS) $(SRCS) $(LIBS)
+
+all: $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/dreampi-core
+
+# the program: main + lwIP glue (real clock)
+$(BUILD)/dreampi-core: src/main.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a
+	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ src/main.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(LIBS)
+
+$(BUILD)/%.o: src/%.c $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(LWIP_INC) -c -o $@ $<
+
+$(BUILD)/libdpcore.a: $(OBJS)
+	rm -f $@
+	ar rcs $@ $^
+
+$(BUILD)/test_nat: tests/test_nat.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a
+	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ $< $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(LIBS)
+
+$(BUILD)/test_nat_san: tests/test_nat.c $(LWIP_SRCS) $(SRCS) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_nat.c $(LWIP_SRCS) $(SRCS) $(LIBS)
+
+$(BUILD)/test_daemon: tests/test_daemon.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a
+	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ tests/test_daemon.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(LIBS)
+
+$(BUILD)/test_daemon_san: tests/test_daemon.c src/glue.c $(LWIP_SRCS) $(SRCS) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_daemon.c src/glue.c $(LWIP_SRCS) $(SRCS) $(LIBS)
+
+$(BUILD)/test_plat: tests/test_plat.c src/plat_posix.c src/plat.h
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_plat.c src/plat_posix.c $(LIBS)
+
+test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUILD)/test_nat_san \
+      $(BUILD)/test_daemon $(BUILD)/test_daemon_san $(BUILD)/test_plat $(BUILD)/dreampi-core
+	$(BUILD)/test_plat
+	$(BUILD)/test_daemon --external - -- $(BUILD)/dreampi-core --gui --pap --no-fixes --dns {dns} --device {dev}
+	$(BUILD)/test_nat
+	$(BUILD)/test_nat_san
+	$(BUILD)/test_lwip_ppp
+	$(BUILD)/test_lwip_ppp_san
+	$(BUILD)/test_daemon
+	$(BUILD)/test_daemon_san
+
+FUZZCC ?= clang
+# fuzz build: fake sockets (fuzz/plat_fake.c), never the real network
+FUZZ_SRCS := src/hdlc.c src/nat.c fuzz/plat_fake.c
+$(BUILD)/fuzz_lwip_ppp: fuzz/fuzz_lwip_ppp.c $(FUZZ_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h
+	@mkdir -p $(BUILD)
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -DLWIP_TESTMODE=1 $(LWIP_INC) -Wno-address -o $@ fuzz/fuzz_lwip_ppp.c $(FUZZ_SRCS) $(LWIP_SRCS)
+
+fuzz: $(BUILD)/fuzz_lwip_ppp
+
+# ---- Windows: MinGW-w64 cross build. Headers at the XP API level, so nothing
+# newer than XP sneaks in; Windows 7+ is the first target.
+WIN64CC ?= x86_64-w64-mingw32-gcc
+WIN32CC ?= i686-w64-mingw32-gcc
+WIN_SRCS := $(filter-out src/plat_posix.c,$(SRCS)) src/plat_win32.c src/main.c src/glue.c
+WIN_CFLAGS := -std=c99 -O2 -mcrtdll=msvcrt-os -fstack-protector-strong -D_FORTIFY_SOURCE=2 -D_WIN32_WINNT=0x0501 \
+              -D__USE_MINGW_ANSI_STDIO=1 $(LWIP_INC) -Wall -Wno-address
+WIN_LDFLAGS := -static -mcrtdll=msvcrt-os -Wl,--dynamicbase,--nxcompat
+WIN_LIBS := -lws2_32 -liphlpapi -lwinmm -ladvapi32 -lssp
+
+build/win64/dreampi-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h
+	@mkdir -p build/win64
+	$(WIN64CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -Wl,--high-entropy-va -o $@ $(WIN_SRCS) $(LWIP_SRCS) $(WIN_LIBS)
+
+build/win32/dreampi-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h
+	@mkdir -p build/win32
+	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_SRCS) $(LWIP_SRCS) $(WIN_LIBS)
+
+build/win64/test_plat.exe: tests/test_plat.c src/plat_win32.c src/plat.h
+	@mkdir -p build/win64
+	$(WIN64CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_plat.c src/plat_win32.c $(WIN_LIBS)
+
+build/win32/test_plat.exe: tests/test_plat.c src/plat_win32.c src/plat.h
+	@mkdir -p build/win32
+	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_plat.c src/plat_win32.c $(WIN_LIBS)
+
+win: build/win64/dreampi-core.exe build/win32/dreampi-core.exe build/win64/test_plat.exe build/win32/test_plat.exe
+
+# Windows checks under Wine, in a private prefix (build/wineprefix): the
+# platform layer, then a whole fake call against each .exe on COM42 (a
+# pseudo-terminal the test plays the modem and the Dreamcast on)
+WINE_ENV := WINEPREFIX="$(CURDIR)/build/wineprefix" WINEDEBUG=-all
+WINE_CALL = $(BUILD)/test_daemon --external "$(CURDIR)/build/wineprefix/dosdevices/com42" -- \
+            wine $(1) --gui --pap --no-fixes --dns {dns} --device COM42
+
+wintest: win $(BUILD)/test_daemon
+	@test -d build/wineprefix || $(WINE_ENV) wineboot -i >/dev/null 2>&1
+	$(WINE_ENV) wine build/win64/test_plat.exe
+	$(WINE_ENV) wine build/win32/test_plat.exe
+	$(WINE_ENV) $(call WINE_CALL,build/win64/dreampi-core.exe)
+	$(WINE_ENV) $(call WINE_CALL,build/win32/dreampi-core.exe)
+
+clean:
+	rm -rf $(BUILD)
+
+.PHONY: all test fuzz clean win wintest

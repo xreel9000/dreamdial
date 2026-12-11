@@ -1,0 +1,90 @@
+# dreampi-core
+
+The portable C core of DreamPi: it answers the Dreamcast's PPP and shares the PC's
+internet connection, without pppd, iptables or admin rights. One code base for
+Linux and Windows (7/10/11 first, XP later).
+
+C99. The only outside code is lwIP, vendored in `third_party/` (BSD licence; credit
+it in the About tab). Our own parsers read packets through `src/buf.h`.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `third_party/lwip/` | lwIP 2.2.1 (BSD licence): PPP server + TCP/IP stack |
+| `third_party/patches/lwip-dreampi.patch` | our small changes to lwIP, 21 lines (see below) |
+| `port/` | lwIP settings (`lwipopts.h`), compiler glue, hooks into our code |
+| `src/buf.h` | bounds-checked byte reader/writer used by every parser of ours |
+| `src/hdlc.c` | async HDLC framing (test harnesses; packet tools) |
+| `src/nat.c` | user-space NAT: TCP relay via lwIP, UDP flows, ping, DNS, redirects, packet fixes, inbound UDP game ports |
+| `src/plat.h`, `src/plat_posix.c` | clock, non-blocking sockets, serial port, poll, stop requests (Linux) |
+| `src/plat_win32.c` | the same for Windows: Winsock + select(), COM port, ping via IcmpSendEcho worker threads, console Ctrl handler |
+| `tests/test_plat.c` | platform layer checks, one file for both (Windows ones run under Wine) |
+| `src/modem.c` | AT modem control: reset, voice check, dial tone, DTMF digits, answer, blind answer, call report |
+| `src/link.c` | one call: lwIP PPP server over the serial port + the NAT, ends on hang-up / carrier loss / silence |
+| `src/daemon.c` | the call loop: listen, wait 8 s, answer, wait 5 s, PPP, hang up, repeat |
+| `src/main.c`, `src/glue.c` | the `dreampi-core` program: options, `@@status` lines, lwIP glue |
+| `src/dnsq.c` | one DNS lookup (public IP for the Planet Ring voice fix) |
+| `src/log.c` | the shared logger |
+| `tests/test_daemon.c` | the whole program against a fake modem on a pseudo-terminal (voice + data-only modems, stop while listening / in a call) |
+| `tests/test_lwip_ppp.c` | lwIP's PPP server against a scripted Dreamcast |
+| `tests/test_nat.c` | NAT end to end: scripted Dreamcast -> lwIP -> nat.c -> real local sockets |
+| `fuzz/fuzz_lwip_ppp.c` | libFuzzer: Dreamcast-side bytes into lwIP PPP + TCP + nat.c |
+| `fuzz/plat_fake.c` | fake sockets for the fuzzer (it must never touch the real network) |
+
+### lwIP patches
+
+1. `ip4.c`: `LWIP_HOOK_IP4_ACCEPT_ANY`: accept packets for any destination on the
+   Dreamcast's link, so its TCP connections to internet hosts end in lwIP (the NAT).
+2. `auth.c`: `PPP_AUTH_ACCEPT_ANY`: any PAP login works (DreamPi's `* * "" *`).
+3. `lcp.c`, `ipcp.c`: `memcpy` on overlapping ranges -> `memmove` when moving
+   rejected options (found by our fuzzer; the result depended on the C library).
+
+UDP and ICMP from the Dreamcast never reach lwIP: `LWIP_HOOK_IP4_INPUT` hands them to
+our NAT code. lwIP can't listen on every TCP port, so the same hook opens a listener
+for the destination of each new SYN just before lwIP looks for one.
+
+## Plan
+
+1. **PPP** (done, lwIP): matches what dreampi_linux.py asked pppd for:
+   `local:remote`, `ms-dns`, `noccp`, optional `require-pap`, LCP echo 10 s x 3.
+2. **User-space NAT** (first version done; see "NAT: not yet" below): lwIP ends the Dreamcast's TCP connections; our code
+   relays each to an ordinary PC socket (tun2socks style). UDP and ICMP are relayed
+   by our own code. Covers: TCP, UDP (keep the Dreamcast's source port when the
+   PC can bind it), ICMP echo, the DNS proxy on the link address, the dcnat server
+   redirects, the packet fixes (dcgamespy, dc2k2, dcvoip), inbound game ports.
+3. **Platform layer** (POSIX done): serial port, sockets, clock, poll, stop requests.
+4. **Program** `dreampi-core` (first version done): AT modem control (dial tone,
+   DTMF, answer, same 8 s / 5 s timings), PPP + NAT per call, the GUI's `@@status`
+   lines and stdin "stop". Needs no root, only access to the serial port (Linux:
+   the `uucp` or `dialout` group). Not tried on a real modem or Dreamcast yet.
+   Takes dreampi_linux.py's options; the ones it can't do yet are ignored with a
+   note (`--no-dcnow`, `--dcnow-id`, `--listen`, `--vmu-dir`, `--shape` ...).
+5. **Windows** (first version done): `make win` cross-builds 64- and 32-bit
+   `dreampi-core.exe` with MinGW-w64. They link only to DLLs every Windows since
+   XP has (msvcrt, kernel32, ws2_32, iphlpapi, winmm, advapi32), and the headers
+   are at the XP API level. `make wintest` runs the platform checks and a whole
+   fake call against both .exe files under Wine. Not tried on real Windows yet.
+6. The ATA (SIP/RTP) path.
+
+Building: `make` / `make test` (Linux), `make win` / `make wintest` (needs
+`mingw-w64-gcc` and Wine). `make test` also runs the real program through a whole
+fake call (`test_daemon --external`), driven only by its `@@` lines like the GUI.
+
+Windows, not yet: the COM port is checked every 1 ms while waiting (simple, a
+little CPU; overlapped I/O + WaitForMultipleObjects would be better). The first
+game-port bind will bring up a Windows Firewall prompt. The .exe isn't signed
+(SmartScreen warning). XP: build is ready but untested.
+
+Program, not yet: Dreamcast Now reporting, the VMU page, the recorded dial tone
+option, a log file, downloading dcnat.txt (it takes `--redirects FILE`; the data
+pack will supply it), the GUI choosing this program instead of dreampi_linux.py.
+
+NAT, not yet: inbound TCP game ports (Worms 17219, DirectPlay 47624 + 2300-2400),
+ping on Windows (IcmpSendEcho2), the VMU page's local names in DNS, UPnP, shaper,
+holding the Dreamcast's SYN until the PC's connect succeeds (today: accept first,
+reset if the connect fails), a live test with ping (needs network).
+
+Later: VJ header compression (lwIP has it; off until tested, lwIP warns some
+optimisation levels break it), shaper,
+signed updates + data pack.

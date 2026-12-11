@@ -1,0 +1,5 @@
+-std=c99
+-Iport
+-Ithird_party/lwip/src/include
+-Wall
+-Wextra

@@ -1,0 +1,67 @@
+diff --git a/src/core/ipv4/ip4.c b/src/core/ipv4/ip4.c
+index e044bff..9e79d71 100644
+--- a/src/core/ipv4/ip4.c
++++ b/src/core/ipv4/ip4.c
+@@ -625,6 +625,16 @@ ip4_input(struct pbuf *p, struct netif *inp)
+   }
+ #endif /* IP_ACCEPT_LINK_LAYER_ADDRESSING */
+ 
++#ifdef LWIP_HOOK_IP4_ACCEPT_ANY
++  /* dreampi-core patch: on the Dreamcast's PPP link, take packets for any
++   * unicast destination; the NAT code relays them as ordinary PC sockets. */
++  if (netif == NULL && LWIP_HOOK_IP4_ACCEPT_ANY(inp) &&
++      !ip4_addr_isbroadcast(ip4_current_dest_addr(), inp) &&
++      !ip4_addr_ismulticast(ip4_current_dest_addr())) {
++    netif = inp;
++  }
++#endif /* LWIP_HOOK_IP4_ACCEPT_ANY */
++
+   /* broadcast or multicast packet source address? Compliant with RFC 1122: 3.2.1.3 */
+ #if LWIP_IGMP || IP_ACCEPT_LINK_LAYER_ADDRESSING
+   if (check_ip_src
+diff --git a/src/netif/ppp/auth.c b/src/netif/ppp/auth.c
+index 1f27175..a2b81cc 100644
+--- a/src/netif/ppp/auth.c
++++ b/src/netif/ppp/auth.c
+@@ -1007,6 +1007,15 @@ int auth_check_passwd(ppp_pcb *pcb, char *auser, unsigned int userlen, char *apa
+   size_t secretuserlen;
+   size_t secretpasswdlen;
+ 
++#ifdef PPP_AUTH_ACCEPT_ANY
++  /* dreampi-core patch: like DreamPi's pap-secrets "* * \"\" *", any login works */
++  if (PPP_AUTH_ACCEPT_ANY(pcb, auser, userlen)) {
++    *msg = "Login ok";
++    *msglen = sizeof("Login ok")-1;
++    return 1;
++  }
++#endif /* PPP_AUTH_ACCEPT_ANY */
++
+   if (pcb->settings.user && pcb->settings.passwd) {
+     secretuserlen = strlen(pcb->settings.user);
+     secretpasswdlen = strlen(pcb->settings.passwd);
+diff --git a/src/netif/ppp/ipcp.c b/src/netif/ppp/ipcp.c
+index b033cde..9be5db3 100644
+--- a/src/netif/ppp/ipcp.c
++++ b/src/netif/ppp/ipcp.c
+@@ -1763,7 +1763,7 @@ endswitch:
+ 
+ 	/* Need to move CI? */
+ 	if (ucp != cip)
+-	    MEMCPY(ucp, cip, cilen);	/* Move it */
++	    memmove(ucp, cip, cilen);	/* Move it (dreampi-core patch: ranges overlap) */
+ 
+ 	/* Update output pointer */
+ 	INCPTR(cilen, ucp);
+diff --git a/src/netif/ppp/lcp.c b/src/netif/ppp/lcp.c
+index 3bc0092..3e2bd45 100644
+--- a/src/netif/ppp/lcp.c
++++ b/src/netif/ppp/lcp.c
+@@ -2252,7 +2252,7 @@ endswitch:
+ 	if (orc == CONFREJ) {		/* Reject this CI */
+ 	    rc = CONFREJ;
+ 	    if (cip != rejp)		/* Need to move rejected CI? */
+-		MEMCPY(rejp, cip, cilen); /* Move it */
++		memmove(rejp, cip, cilen); /* Move it (dreampi-core patch: ranges overlap) */
+ 	    INCPTR(cilen, rejp);	/* Update output pointer */
+ 	}
+     }

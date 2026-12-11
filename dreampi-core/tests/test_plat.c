@@ -1,0 +1,229 @@
+/* test_plat.c - checks for the platform layer, the same file for
+ * plat_posix.c (Linux) and plat_win32.c (Windows, or Wine on Linux).
+ * Everything stays on 127.0.0.1. */
+#ifdef _WIN32
+#include <winsock2.h>
+#include <windows.h>
+typedef SOCKET native_sock;
+#define close_native closesocket
+#else
+#define _POSIX_C_SOURCE 200809L
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+typedef int native_sock;
+#define close_native close
+#endif
+
+#include <stdio.h>
+#include <string.h>
+
+#include "../src/plat.h"
+
+static int checks, failures, skipped;
+#define CHECK(c) do { checks++; if (!(c)) { failures++; fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+#define LO 0x7F000001u
+
+/* the platform API has no listen(); the test makes its own listener */
+static native_sock listener(uint16_t *port)
+{
+    struct sockaddr_in sa;
+#ifdef _WIN32
+    int len = sizeof sa;
+#else
+    socklen_t len = sizeof sa;
+#endif
+    native_sock s = socket(AF_INET, SOCK_STREAM, 0);
+    memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl(LO);
+    bind(s, (struct sockaddr *)&sa, sizeof sa);
+    listen(s, 4);
+    getsockname(s, (struct sockaddr *)&sa, &len);
+    *port = ntohs(sa.sin_port);
+    return s;
+}
+
+static int wait_for(plat_sock s, int want, int ms)
+{
+    plat_pollent e;
+    e.s = s;
+    e.want = want;
+    e.got = 0;
+    if (plat_poll(&e, 1, ms) <= 0)
+        return 0;
+    return e.got;
+}
+
+static void test_clock(void)
+{
+    uint64_t a = plat_now_ms(), b;
+    plat_sleep_ms(50);
+    b = plat_now_ms();
+    CHECK(b - a >= 45 && b - a < 500);
+    CHECK(plat_random32() != plat_random32() || plat_random32() != plat_random32());
+}
+
+static void test_udp(void)
+{
+    uint16_t pa = 0, pb = 0, fport = 0;
+    uint32_t fip = 0;
+    char buf[64];
+    long n;
+    plat_sock a = plat_udp_open(0, &pa), b = plat_udp_open(0, &pb), c;
+    CHECK(a != PLAT_BADSOCK && b != PLAT_BADSOCK && pa && pb && pa != pb);
+    CHECK(plat_recvfrom(b, buf, sizeof buf, &fip, &fport) == PLAT_AGAIN);   /* non-blocking */
+    CHECK(plat_sendto(a, "ping", 4, LO, pb) == 4);
+    CHECK(wait_for(b, PLAT_READ, 1000) & PLAT_READ);
+    n = plat_recvfrom(b, buf, sizeof buf, &fip, &fport);
+    CHECK(n == 4 && !memcmp(buf, "ping", 4) && fip == LO && fport == pa);
+    /* the same port twice: the second bind must fail (games need the port) */
+    c = plat_udp_open(pb, NULL);
+    CHECK(c == PLAT_BADSOCK);
+    if (c != PLAT_BADSOCK)
+        plat_close(c);
+    /* send to a closed port, then make sure the socket still works */
+    plat_close(b);
+    CHECK(plat_sendto(a, "x", 1, LO, pb) >= PLAT_AGAIN);
+    plat_sleep_ms(50);
+    CHECK(plat_recvfrom(a, buf, sizeof buf, &fip, &fport) == PLAT_AGAIN);
+    b = plat_udp_open(0, &pb);
+    CHECK(plat_sendto(b, "ok", 2, LO, pa) == 2);
+    CHECK(wait_for(a, PLAT_READ, 1000) & PLAT_READ);
+    CHECK(plat_recvfrom(a, buf, sizeof buf, &fip, &fport) == 2);
+    plat_close(a);
+    plat_close(b);
+}
+
+static void test_tcp(void)
+{
+    uint16_t port;
+    native_sock l = listener(&port), acc;
+    plat_sock c = plat_tcp_connect(LO, port);
+    char buf[16384];
+    static char big[16384];
+    long n, total;
+    int i;
+
+    CHECK(c != PLAT_BADSOCK);
+    CHECK(wait_for(c, PLAT_WRITE, 2000) & PLAT_WRITE);
+    CHECK(plat_connect_error(c) == 0);
+    acc = accept(l, NULL, NULL);
+    CHECK(plat_recv(c, buf, sizeof buf) == PLAT_AGAIN);
+    /* both ways, more than one segment */
+    for (i = 0; i < (int)sizeof big; i++)
+        big[i] = (char)(i * 7);
+    total = 0;
+    while (total < (long)sizeof big) {
+        n = plat_send(c, big + total, sizeof big - (size_t)total);
+        if (n > 0)
+            total += n;
+        else if (!(wait_for(c, PLAT_WRITE, 1000) & PLAT_WRITE))
+            break;
+    }
+    CHECK(total == (long)sizeof big);
+    total = 0;
+    while (total < (long)sizeof big) {
+        int r = recv(acc, buf + total, (int)(sizeof buf - (size_t)total), 0);
+        if (r <= 0)
+            break;
+        total += r;
+    }
+    CHECK(total == (long)sizeof big && !memcmp(buf, big, sizeof big));
+    send(acc, "back", 4, 0);
+    CHECK(wait_for(c, PLAT_READ, 1000) & PLAT_READ);
+    CHECK(plat_recv(c, buf, sizeof buf) == 4);
+    /* half close: the far end sees end of stream, and can still send */
+    plat_shutdown_wr(c);
+    CHECK(recv(acc, buf, sizeof buf, 0) == 0);
+    send(acc, "late", 4, 0);
+    CHECK(wait_for(c, PLAT_READ, 1000) & PLAT_READ);
+    CHECK(plat_recv(c, buf, sizeof buf) == 4);
+    close_native(acc);
+    CHECK(wait_for(c, PLAT_READ, 1000) & PLAT_READ);
+    CHECK(plat_recv(c, buf, sizeof buf) == 0);
+    plat_close(c);
+
+    /* refused: the poll wakes up and the error is reported */
+    close_native(l);
+    c = plat_tcp_connect(LO, port);
+    if (c != PLAT_BADSOCK) {
+        int got = wait_for(c, PLAT_WRITE, 3000);
+        CHECK(got != 0);
+        CHECK(plat_connect_error(c) != 0);
+        plat_close(c);
+    }
+}
+
+static void test_icmp(void)
+{
+    plat_sock s = plat_icmp_open();
+    uint8_t req[16] = { 8, 0, 0, 0, 0x12, 0x34, 0, 7, 'd', 'r', 'e', 'a', 'm', 'c', 'a', 's' };
+    uint8_t buf[256];
+    uint32_t ip = 0;
+    uint16_t port;
+    long n = -1;
+    uint64_t end;
+    if (s == PLAT_BADSOCK) {
+        printf("  ping: not available here (Linux: net.ipv4.ping_group_range), skipped\n");
+        skipped++;
+        return;
+    }
+    {
+        /* a ping socket wants the checksum filled in on some systems */
+        uint32_t sum = 0;
+        int i;
+        for (i = 0; i < 16; i += 2)
+            sum += (uint32_t)(req[i] << 8 | req[i + 1]);
+        while (sum >> 16)
+            sum = (sum & 0xFFFF) + (sum >> 16);
+        req[2] = (uint8_t)(~sum >> 8);
+        req[3] = (uint8_t)~sum;
+    }
+    CHECK(plat_sendto(s, req, sizeof req, LO, 0) == (long)sizeof req);
+    end = plat_now_ms() + 3000;
+    while (plat_now_ms() < end) {
+        if (!(wait_for(s, PLAT_READ, 200) & PLAT_READ))
+            continue;
+        n = plat_recvfrom(s, buf, sizeof buf, &ip, &port);
+        if (n >= 8 && buf[0] == 0)
+            break;
+    }
+    CHECK(n == (long)sizeof req && buf[0] == 0 && ip == LO);
+    CHECK(n >= 16 && buf[6] == 0 && buf[7] == 7 && !memcmp(buf + 8, "dreamcas", 8));
+    plat_close(s);
+}
+
+static void test_serial_and_stop(void)
+{
+    char err[160] = "";
+#ifdef _WIN32
+    plat_serial *s = plat_serial_open("COM199", 57600, err, sizeof err);
+#else
+    plat_serial *s = plat_serial_open("/dev/does-not-exist", 57600, err, sizeof err);
+#endif
+    CHECK(s == NULL && err[0]);
+    if (s)
+        plat_serial_close(s);
+
+    plat_stop_watch(0);
+    CHECK(!plat_stop_requested());
+    plat_request_stop();
+    CHECK(plat_stop_requested());
+    plat_stop_clear();
+    CHECK(!plat_stop_requested());
+}
+
+int main(void)
+{
+    CHECK(plat_init() == 0);
+    test_clock();
+    test_udp();
+    test_tcp();
+    test_icmp();
+    test_serial_and_stop();
+    printf("test_plat: %d checks, %d failed%s\n", checks, failures, skipped ? " (ping skipped)" : "");
+    return failures != 0;
+}

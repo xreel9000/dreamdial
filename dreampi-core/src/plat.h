@@ -1,0 +1,80 @@
+/* plat.h - the little the core needs from the OS: clock, non-blocking
+ * sockets, and waiting on them. plat_posix.c (Linux) and plat_win32.c
+ * (Windows 7+, later XP) implement it.
+ *
+ * Addresses and ports are host byte order everywhere in this API. */
+#ifndef DPC_PLAT_H
+#define DPC_PLAT_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef intptr_t plat_sock;
+#define PLAT_BADSOCK ((plat_sock)-1)
+
+int plat_init(void);
+uint64_t plat_now_ms(void);           /* monotonic */
+uint32_t plat_random32(void);
+
+/* TCP client: starts a non-blocking connect. Returns PLAT_BADSOCK on
+ * immediate failure. Completion shows up as writable; check
+ * plat_connect_error() then. */
+plat_sock plat_tcp_connect(uint32_t ip, uint16_t port);
+int plat_connect_error(plat_sock s);  /* 0 = connected */
+
+/* UDP socket bound to port (0 = any). *bound gets the actual port. */
+plat_sock plat_udp_open(uint16_t port, uint16_t *bound);
+
+/* ICMP echo socket (Linux "ping socket", no root needed when the distro
+ * allows it). Returns PLAT_BADSOCK if not available. */
+plat_sock plat_icmp_open(void);
+
+/* All return bytes moved, 0 for orderly close (recv only), PLAT_AGAIN when
+ * it would block, or PLAT_ERR. */
+#define PLAT_AGAIN (-2)
+#define PLAT_ERR (-1)
+long plat_send(plat_sock s, const void *p, size_t n);
+long plat_recv(plat_sock s, void *p, size_t n);
+long plat_sendto(plat_sock s, const void *p, size_t n, uint32_t ip, uint16_t port);
+long plat_recvfrom(plat_sock s, void *p, size_t n, uint32_t *ip, uint16_t *port);
+void plat_shutdown_wr(plat_sock s);
+void plat_close(plat_sock s);
+
+/* Wait for sockets. */
+#define PLAT_READ 1
+#define PLAT_WRITE 2
+typedef struct {
+    plat_sock s;
+    int want;     /* PLAT_READ | PLAT_WRITE */
+    int got;      /* filled in; PLAT_READ also on error/hang-up */
+} plat_pollent;
+/* Returns number of ready entries, 0 on timeout, -1 on error. */
+int plat_poll(plat_pollent *e, size_t n, int timeout_ms);
+
+/* ---- serial port (the modem) ---- */
+typedef struct plat_serial plat_serial;
+/* Raw 8N1, no flow control change (like pppd without crtscts), exclusive.
+ * On failure returns NULL and puts a reason in err. */
+plat_serial *plat_serial_open(const char *path, unsigned baud, char *err, size_t errlen);
+long plat_serial_read(plat_serial *s, void *p, size_t n);        /* non-blocking */
+long plat_serial_write(plat_serial *s, const void *p, size_t n); /* non-blocking, may be partial */
+int plat_serial_carrier(plat_serial *s);    /* DCD: 1 on, 0 off, -1 unknown */
+void plat_serial_flush_input(plat_serial *s);
+void plat_serial_close(plat_serial *s);
+
+/* plat_poll plus the serial port (ser may be NULL). *ser_got gets
+ * PLAT_READ / PLAT_WRITE. */
+int plat_poll_serial(plat_pollent *e, size_t n, plat_serial *ser, int ser_want,
+                     int *ser_got, int timeout_ms);
+
+/* ---- stopping ---- */
+/* Ctrl+C / SIGTERM (console close on Windows) and, if watch_stdin, a
+ * "stop" line or end of stdin (how the GUI stops us) set the stop flag. */
+void plat_stop_watch(int watch_stdin);
+int plat_stop_requested(void);
+void plat_request_stop(void);
+void plat_stop_clear(void);     /* tests */
+
+void plat_sleep_ms(unsigned ms);
+
+#endif

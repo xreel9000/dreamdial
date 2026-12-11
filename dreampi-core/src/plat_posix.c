@@ -1,0 +1,387 @@
+/* plat_posix.c - plat.h for Linux (and other POSIX systems). */
+#define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE 1
+
+#include "plat.h"
+
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <stdlib.h>
+#include <string.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifdef __linux__
+#include <sys/random.h>
+#endif
+
+int plat_init(void)
+{
+    return 0;
+}
+
+uint64_t plat_now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000);
+}
+
+uint32_t plat_random32(void)
+{
+    uint32_t v = 0;
+#ifdef __linux__
+    if (getrandom(&v, sizeof v, 0) == (ssize_t)sizeof v)
+        return v;
+#endif
+    v = (uint32_t)plat_now_ms() * 2654435761u ^ (uint32_t)getpid();
+    return v;
+}
+
+static int set_nonblock(int fd)
+{
+    int fl = fcntl(fd, F_GETFL, 0);
+    if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0)
+        return -1;
+    fcntl(fd, F_SETFD, FD_CLOEXEC);
+    return 0;
+}
+
+static void mkaddr(struct sockaddr_in *sa, uint32_t ip, uint16_t port)
+{
+    memset(sa, 0, sizeof *sa);
+    sa->sin_family = AF_INET;
+    sa->sin_addr.s_addr = htonl(ip);
+    sa->sin_port = htons(port);
+}
+
+plat_sock plat_tcp_connect(uint32_t ip, uint16_t port)
+{
+    struct sockaddr_in sa;
+    int one = 1;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0)
+        return PLAT_BADSOCK;
+    if (set_nonblock(fd) < 0) {
+        close(fd);
+        return PLAT_BADSOCK;
+    }
+    /* small game packets over a modem: don't add Nagle delay on our side too */
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    mkaddr(&sa, ip, port);
+    if (connect(fd, (struct sockaddr *)&sa, sizeof sa) < 0 && errno != EINPROGRESS) {
+        close(fd);
+        return PLAT_BADSOCK;
+    }
+    return fd;
+}
+
+int plat_connect_error(plat_sock s)
+{
+    int err = 0;
+    socklen_t len = sizeof err;
+    if (getsockopt((int)s, SOL_SOCKET, SO_ERROR, &err, &len) < 0)
+        return errno ? errno : -1;
+    return err;
+}
+
+plat_sock plat_udp_open(uint16_t port, uint16_t *bound)
+{
+    struct sockaddr_in sa;
+    socklen_t len = sizeof sa;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0)
+        return PLAT_BADSOCK;
+    if (set_nonblock(fd) < 0) {
+        close(fd);
+        return PLAT_BADSOCK;
+    }
+    mkaddr(&sa, 0, port);
+    if (bind(fd, (struct sockaddr *)&sa, sizeof sa) < 0) {
+        close(fd);
+        return PLAT_BADSOCK;
+    }
+    if (bound) {
+        if (getsockname(fd, (struct sockaddr *)&sa, &len) == 0)
+            *bound = ntohs(sa.sin_port);
+        else
+            *bound = port;
+    }
+    return fd;
+}
+
+plat_sock plat_icmp_open(void)
+{
+#ifdef __linux__
+    int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP);
+    if (fd < 0)
+        return PLAT_BADSOCK;
+    if (set_nonblock(fd) < 0) {
+        close(fd);
+        return PLAT_BADSOCK;
+    }
+    return fd;
+#else
+    return PLAT_BADSOCK;
+#endif
+}
+
+static long ret(ssize_t r)
+{
+    if (r >= 0)
+        return (long)r;
+    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+        return PLAT_AGAIN;
+    return PLAT_ERR;
+}
+
+long plat_send(plat_sock s, const void *p, size_t n)
+{
+#ifdef MSG_NOSIGNAL
+    return ret(send((int)s, p, n, MSG_NOSIGNAL));
+#else
+    return ret(send((int)s, p, n, 0));
+#endif
+}
+
+long plat_recv(plat_sock s, void *p, size_t n)
+{
+    return ret(recv((int)s, p, n, 0));
+}
+
+long plat_sendto(plat_sock s, const void *p, size_t n, uint32_t ip, uint16_t port)
+{
+    struct sockaddr_in sa;
+    mkaddr(&sa, ip, port);
+    return ret(sendto((int)s, p, n, 0, (struct sockaddr *)&sa, sizeof sa));
+}
+
+long plat_recvfrom(plat_sock s, void *p, size_t n, uint32_t *ip, uint16_t *port)
+{
+    struct sockaddr_in sa;
+    socklen_t len = sizeof sa;
+    ssize_t r;
+    memset(&sa, 0, sizeof sa);
+    r = recvfrom((int)s, p, n, 0, (struct sockaddr *)&sa, &len);
+    if (r >= 0) {
+        *ip = ntohl(sa.sin_addr.s_addr);
+        *port = ntohs(sa.sin_port);
+    }
+    return ret(r);
+}
+
+void plat_shutdown_wr(plat_sock s)
+{
+    shutdown((int)s, SHUT_WR);
+}
+
+void plat_close(plat_sock s)
+{
+    if (s != PLAT_BADSOCK)
+        close((int)s);
+}
+
+struct plat_serial {
+    int fd;
+};
+
+static speed_t baud_const(unsigned baud)
+{
+    switch (baud) {
+    case 9600: return B9600;
+    case 19200: return B19200;
+    case 38400: return B38400;
+    case 115200: return B115200;
+    default: return B57600;
+    }
+}
+
+plat_serial *plat_serial_open(const char *path, unsigned baud, char *err, size_t errlen)
+{
+    struct termios t;
+    plat_serial *s;
+    int fd = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        snprintf(err, errlen, "%s", strerror(errno));
+        return NULL;
+    }
+#ifdef TIOCEXCL
+    ioctl(fd, TIOCEXCL);   /* keep other programs off it */
+#endif
+    if (tcgetattr(fd, &t) < 0) {
+        snprintf(err, errlen, "not a serial port (%s)", strerror(errno));
+        close(fd);
+        return NULL;
+    }
+    cfmakeraw(&t);
+    t.c_cflag |= CLOCAL | CREAD | HUPCL;
+    t.c_cc[VMIN] = 0;
+    t.c_cc[VTIME] = 0;
+    cfsetispeed(&t, baud_const(baud));
+    cfsetospeed(&t, baud_const(baud));
+    if (tcsetattr(fd, TCSANOW, &t) < 0) {
+        snprintf(err, errlen, "can't set up the port (%s)", strerror(errno));
+        close(fd);
+        return NULL;
+    }
+    tcflush(fd, TCIOFLUSH);
+    s = calloc(1, sizeof *s);
+    if (!s) {
+        snprintf(err, errlen, "out of memory");
+        close(fd);
+        return NULL;
+    }
+    s->fd = fd;
+    return s;
+}
+
+long plat_serial_read(plat_serial *s, void *p, size_t n)
+{
+    return ret(read(s->fd, p, n));
+}
+
+long plat_serial_write(plat_serial *s, const void *p, size_t n)
+{
+    return ret(write(s->fd, p, n));
+}
+
+int plat_serial_carrier(plat_serial *s)
+{
+    int bits = 0;
+    if (ioctl(s->fd, TIOCMGET, &bits) < 0)
+        return -1;
+    return (bits & TIOCM_CAR) ? 1 : 0;
+}
+
+void plat_serial_flush_input(plat_serial *s)
+{
+    tcflush(s->fd, TCIFLUSH);
+}
+
+void plat_serial_close(plat_serial *s)
+{
+    if (!s)
+        return;
+#ifdef TIOCNXCL
+    ioctl(s->fd, TIOCNXCL);
+#endif
+    close(s->fd);
+    free(s);
+}
+
+int plat_poll_serial(plat_pollent *e, size_t n, plat_serial *ser, int ser_want,
+                     int *ser_got, int timeout_ms)
+{
+    struct pollfd pf[1025];
+    size_t i, k;
+    int r;
+    if (n > 1024)
+        n = 1024;
+    for (i = 0; i < n; i++) {
+        pf[i].fd = (int)e[i].s;
+        pf[i].events = (short)(((e[i].want & PLAT_READ) ? POLLIN : 0) | ((e[i].want & PLAT_WRITE) ? POLLOUT : 0));
+        pf[i].revents = 0;
+        e[i].got = 0;
+    }
+    k = n;
+    if (ser) {
+        pf[k].fd = ser->fd;
+        pf[k].events = (short)(((ser_want & PLAT_READ) ? POLLIN : 0) | ((ser_want & PLAT_WRITE) ? POLLOUT : 0));
+        pf[k].revents = 0;
+        k++;
+    }
+    if (ser_got)
+        *ser_got = 0;
+    r = poll(pf, (nfds_t)k, timeout_ms);
+    if (r <= 0)
+        return r < 0 && errno == EINTR ? 0 : r;
+    for (i = 0; i < n; i++) {
+        if (pf[i].revents & (POLLIN | POLLERR | POLLHUP))
+            e[i].got |= PLAT_READ;
+        if (pf[i].revents & (POLLOUT | POLLERR | POLLHUP))
+            e[i].got |= PLAT_WRITE;
+    }
+    if (ser && ser_got) {
+        if (pf[n].revents & (POLLIN | POLLERR | POLLHUP))
+            *ser_got |= PLAT_READ;
+        if (pf[n].revents & (POLLOUT | POLLERR | POLLHUP))
+            *ser_got |= PLAT_WRITE;
+    }
+    return r;
+}
+
+int plat_poll(plat_pollent *e, size_t n, int timeout_ms)
+{
+    return plat_poll_serial(e, n, NULL, 0, NULL, timeout_ms);
+}
+
+static volatile sig_atomic_t g_stop;
+
+static void on_signal(int sig)
+{
+    (void)sig;
+    g_stop = 1;
+}
+
+static void *stdin_reader(void *arg)
+{
+    char line[256];
+    (void)arg;
+    while (fgets(line, sizeof line, stdin)) {
+        if (strncmp(line, "stop", 4) == 0)
+            break;
+    }
+    g_stop = 1;
+    return NULL;
+}
+
+void plat_stop_watch(int watch_stdin)
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = on_signal;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
+    signal(SIGPIPE, SIG_IGN);
+    if (watch_stdin) {
+        pthread_t th;
+        if (pthread_create(&th, NULL, stdin_reader, NULL) == 0)
+            pthread_detach(th);
+    }
+}
+
+int plat_stop_requested(void)
+{
+    return g_stop != 0;
+}
+
+void plat_request_stop(void)
+{
+    g_stop = 1;
+}
+
+void plat_stop_clear(void)
+{
+    g_stop = 0;
+}
+
+void plat_sleep_ms(unsigned ms)
+{
+    struct timespec ts;
+    ts.tv_sec = ms / 1000;
+    ts.tv_nsec = (long)(ms % 1000) * 1000000L;
+    while (nanosleep(&ts, &ts) < 0 && errno == EINTR)
+        ;
+}

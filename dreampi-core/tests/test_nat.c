@@ -1,0 +1,594 @@
+/* test_nat.c - the NAT relay end to end: scripted Dreamcast <-> lwIP PPP <->
+ * nat.c <-> real sockets on this PC (local echo servers stand in for the
+ * internet, reached through server redirects). Linux only (uses pthreads). */
+#define _DEFAULT_SOURCE 1
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include "lwip/init.h"
+#include "lwip/pbuf.h"
+#include "lwip/tcp.h"
+#include "lwip/timeouts.h"
+#include "netif/ppp/pppos.h"
+
+#include "../src/buf.h"
+#include "../src/hdlc.h"
+#include "../src/nat.h"
+#include "../src/plat.h"
+
+static int failures, checks, verbose;
+#define CHECK(c) do { checks++; if (!(c)) { failures++; \
+    fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+#define LOCAL 0x0AFAFA01u      /* 10.250.250.1 */
+#define DC 0x0AFAFA02u         /* 10.250.250.2 */
+#define FAR 0x5DB8D822u        /* 93.184.216.34: "the internet", redirected to 127.0.0.1 */
+#define FAR2 0x5DB8D823u       /* redirected to a closed port */
+#define LO 0x7F000001u
+
+/* ------------------------------------------------------------ lwIP glue */
+
+static u32_t g_now = 5000;
+u32_t sys_now(void) { return g_now; }
+u32_t sys_jiffies(void) { return g_now; }
+void dpc_lwip_assert(const char *msg, const char *file, int line)
+{
+    fprintf(stderr, "lwIP assert: %s (%s:%d)\n", msg, file, line);
+    abort();
+}
+int dpc_hook_ip4_input(struct pbuf *p, struct netif *inp) { return nat_ip4_input(p, inp); }
+int dpc_hook_accept_any(struct netif *inp) { (void)inp; return 1; }
+int dpc_hook_pap_login(struct ppp_pcb_s *pcb, const char *u, unsigned int n) { (void)pcb; (void)u; (void)n; return 1; }
+uint32_t dpc_rand(void) { return plat_random32(); }
+
+static char last_dns[256];
+static void on_dns(void *ctx, const char *name) { (void)ctx; snprintf(last_dns, sizeof last_dns, "%s", name); }
+static void on_log(void *ctx, int level, const char *msg) { (void)ctx; (void)level; if (verbose) fprintf(stderr, "  [nat] %s\n", msg); }
+
+/* --------------------------------------------- the Dreamcast's receive side */
+
+typedef struct {
+    uint8_t d[1500];
+    size_t n;
+} pkt_t;
+
+static pkt_t rx[512];
+static int nrx;
+static hdlc_rx_t srv_rx;
+static ppp_pcb *pcb;
+static struct netif nif;
+static int link_up;
+static uint8_t last_ipcp_req[64];
+static size_t last_ipcp_len;
+static uint8_t last_ipcp_id;
+
+static void sink_frame(void *ctx, const uint8_t *f, size_t n)
+{
+    rd_t r = rd_init(f, n);
+    uint16_t proto;
+    (void)ctx;
+    if (n >= 2 && f[0] == 0xFF)
+        (void)rd_bytes(&r, 2);
+    proto = rd_u8(&r);
+    if (!(proto & 1))
+        proto = (uint16_t)((proto << 8) | rd_u8(&r));
+    if (proto == 0x0021 && nrx < 512 && rd_left(&r) <= 1500) {
+        rx[nrx].n = rd_left(&r);
+        memcpy(rx[nrx].d, r.p + r.pos, rx[nrx].n);
+        nrx++;
+    } else if (proto == 0x8021 && rd_left(&r) >= 4 && r.p[r.pos] == 1) {
+        last_ipcp_id = r.p[r.pos + 1];
+        last_ipcp_len = rd_left(&r) - 4;
+        if (last_ipcp_len <= sizeof last_ipcp_req)
+            memcpy(last_ipcp_req, r.p + r.pos + 4, last_ipcp_len);
+    }
+}
+
+static void status_cb(ppp_pcb *p, int err, void *ctx) { (void)p; (void)ctx; if (err == PPPERR_NONE) link_up = 1; }
+
+static void dc_frame(uint16_t proto, const uint8_t *info, size_t n)
+{
+    uint8_t frame[1600], out[HDLC_ENCODED_MAX(1600)];
+    wr_t w = wr_init(frame, sizeof frame);
+    size_t len;
+    wr_u8(&w, 0xFF); wr_u8(&w, 0x03); wr_u16(&w, proto); wr_bytes(&w, info, n);
+    len = hdlc_encode(frame, w.len, 0xFFFFFFFFu, out, sizeof out);
+    pppos_input(pcb, out, (int)len);
+}
+
+static void dc_ctl(uint16_t proto, uint8_t code, uint8_t id, const uint8_t *data, size_t n)
+{
+    uint8_t pkt[256];
+    wr_t w = wr_init(pkt, sizeof pkt);
+    wr_u8(&w, code); wr_u8(&w, id); wr_u16(&w, (uint16_t)(n + 4)); wr_bytes(&w, data, n);
+    dc_frame(proto, pkt, w.len);
+}
+
+/* run the whole loop: PC sockets, lwIP timers, NAT housekeeping */
+static void pump(int ms)
+{
+    int i;
+    for (i = 0; i < ms; i += 5) {
+        plat_pollent e[1024];
+        size_t n = nat_poll_fill(e, 1024);
+        if (n) {
+            plat_poll(e, n, 1);
+            nat_poll_done(e, n);
+        } else {
+            usleep(1000);
+        }
+        g_now += 5;
+        sys_check_timeouts();
+        nat_tick(g_now);
+    }
+}
+
+static uint32_t csum_add(const uint8_t *p, size_t n, uint32_t s)
+{
+    size_t i;
+    for (i = 0; i + 1 < n; i += 2) s += (uint32_t)(p[i] << 8 | p[i + 1]);
+    if (n & 1) s += (uint32_t)(p[n - 1] << 8);
+    return s;
+}
+static uint16_t csum_fold(uint32_t s) { while (s >> 16) s = (s & 0xFFFF) + (s >> 16); return (uint16_t)~s; }
+
+static void dc_ip(uint8_t proto, uint32_t src, uint32_t dst, uint8_t *l4, size_t n, int csum_off)
+{
+    uint8_t b[1500];
+    wr_t w = wr_init(b, sizeof b);
+    uint16_t c;
+    if (csum_off >= 0) {
+        uint8_t ph[12];
+        wr_t pw = wr_init(ph, sizeof ph);
+        uint32_t s = 0;
+        l4[csum_off] = l4[csum_off + 1] = 0;
+        if (proto != 1) {
+            wr_u32(&pw, src); wr_u32(&pw, dst); wr_u8(&pw, 0); wr_u8(&pw, proto); wr_u16(&pw, (uint16_t)n);
+            s = csum_add(ph, 12, 0);
+        }
+        c = csum_fold(csum_add(l4, n, s));
+        l4[csum_off] = (uint8_t)(c >> 8); l4[csum_off + 1] = (uint8_t)c;
+    }
+    wr_u8(&w, 0x45); wr_u8(&w, 0); wr_u16(&w, (uint16_t)(20 + n)); wr_u16(&w, 7); wr_u16(&w, 0);
+    wr_u8(&w, 64); wr_u8(&w, proto); wr_u16(&w, 0); wr_u32(&w, src); wr_u32(&w, dst);
+    c = csum_fold(csum_add(b, 20, 0));
+    b[10] = (uint8_t)(c >> 8); b[11] = (uint8_t)c;
+    wr_bytes(&w, l4, n);
+    dc_frame(0x0021, b, w.len);
+}
+
+static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+static uint16_t be16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
+
+/* ----------------------------------------------------- mini TCP client */
+
+typedef struct {
+    uint32_t dst;
+    uint16_t sport, dport;
+    uint32_t snd_nxt, rcv_nxt;
+    uint8_t got[8192];
+    size_t ngot;
+    int fin, rst, synack;
+    int seen;     /* rx[] index already processed */
+} dctcp;
+
+static void tcp_send(dctcp *t, uint8_t flags, const void *data, size_t n)
+{
+    uint8_t seg[1500];
+    wr_t w = wr_init(seg, sizeof seg);
+    wr_u16(&w, t->sport); wr_u16(&w, t->dport); wr_u32(&w, t->snd_nxt); wr_u32(&w, t->rcv_nxt);
+    wr_u8(&w, 5 << 4); wr_u8(&w, flags); wr_u16(&w, 8192); wr_u16(&w, 0); wr_u16(&w, 0);
+    wr_bytes(&w, data, n);
+    dc_ip(6, DC, t->dst, seg, w.len, 16);
+    t->snd_nxt += (uint32_t)n + ((flags & 0x03) ? 1u : 0u);
+}
+
+/* read everything the server sent on this connection; ACK data */
+static void tcp_take(dctcp *t)
+{
+    for (; t->seen < nrx; t->seen++) {
+        const uint8_t *ip = rx[t->seen].d;
+        size_t ihl = (size_t)(ip[0] & 15) * 4, tot = be16(ip + 2), thl, dlen;
+        const uint8_t *tcp = ip + ihl;
+        uint8_t flags;
+        if (ip[9] != 6 || be32(ip + 12) != t->dst || be16(tcp) != t->dport || be16(tcp + 2) != t->sport)
+            continue;
+        flags = tcp[13];
+        thl = (size_t)(tcp[12] >> 4) * 4;
+        dlen = tot - ihl - thl;
+        if (flags & 0x04) { t->rst = 1; continue; }
+        if ((flags & 0x12) == 0x12) {
+            t->synack = 1;
+            t->rcv_nxt = be32(tcp + 4) + 1;
+            continue;
+        }
+        if (dlen && be32(tcp + 4) == t->rcv_nxt && t->ngot + dlen <= sizeof t->got) {
+            memcpy(t->got + t->ngot, tcp + thl, dlen);
+            t->ngot += dlen;
+            t->rcv_nxt += (uint32_t)dlen;
+        }
+        if (flags & 0x01) {
+            t->fin = 1;
+            t->rcv_nxt++;
+        }
+        if (dlen || (flags & 0x01))
+            tcp_send(t, 0x10, NULL, 0);
+    }
+}
+
+static void tcp_open(dctcp *t, uint32_t dst, uint16_t sport, uint16_t dport)
+{
+    memset(t, 0, sizeof *t);
+    t->dst = dst; t->sport = sport; t->dport = dport;
+    t->snd_nxt = 7000; t->seen = nrx;
+    tcp_send(t, 0x02, NULL, 0);
+    pump(20);
+    tcp_take(t);
+    if (t->synack)
+        tcp_send(t, 0x10, NULL, 0);
+}
+
+/* --------------------------------------------- local "internet" servers */
+
+static int tcp_echo_port, udp_echo_port, dns_port;
+static uint16_t udp_echo_seen_port;
+static uint8_t udp_echo_seen[64];
+
+static int listen_tcp(int *port)
+{
+    struct sockaddr_in sa;
+    socklen_t l = sizeof sa;
+    int fd = socket(AF_INET, SOCK_STREAM, 0), one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET; sa.sin_addr.s_addr = htonl(LO);
+    bind(fd, (struct sockaddr *)&sa, sizeof sa);
+    listen(fd, 8);
+    getsockname(fd, (struct sockaddr *)&sa, &l);
+    *port = ntohs(sa.sin_port);
+    return fd;
+}
+
+static int bind_udp(int *port)
+{
+    struct sockaddr_in sa;
+    socklen_t l = sizeof sa;
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    memset(&sa, 0, sizeof sa);
+    sa.sin_family = AF_INET; sa.sin_addr.s_addr = htonl(LO); sa.sin_port = htons((uint16_t)*port);
+    if (bind(fd, (struct sockaddr *)&sa, sizeof sa) < 0) { close(fd); return -1; }
+    getsockname(fd, (struct sockaddr *)&sa, &l);
+    *port = ntohs(sa.sin_port);
+    return fd;
+}
+
+static void *tcp_echo(void *arg)
+{
+    int lfd = *(int *)arg;
+    for (;;) {
+        char buf[4096];
+        ssize_t n;
+        int c = accept(lfd, NULL, NULL);
+        if (c < 0)
+            return NULL;
+        while ((n = read(c, buf, sizeof buf)) > 0)
+            if (write(c, buf, (size_t)n) != n)
+                break;
+        close(c);
+    }
+}
+
+static void *udp_echo(void *arg)
+{
+    int fd = *(int *)arg;
+    for (;;) {
+        uint8_t buf[2048];
+        struct sockaddr_in from;
+        socklen_t l = sizeof from;
+        ssize_t n = recvfrom(fd, buf, sizeof buf, 0, (struct sockaddr *)&from, &l);
+        if (n < 0)
+            return NULL;
+        udp_echo_seen_port = ntohs(from.sin_port);
+        memcpy(udp_echo_seen, buf, n < 64 ? (size_t)n : 64);
+        sendto(fd, buf, (size_t)n, 0, (struct sockaddr *)&from, l);
+    }
+}
+
+/* fake DNS server: answers anything with the query echoed and QR set */
+static void *dns_srv(void *arg)
+{
+    int fd = *(int *)arg;
+    for (;;) {
+        uint8_t buf[512];
+        struct sockaddr_in from;
+        socklen_t l = sizeof from;
+        ssize_t n = recvfrom(fd, buf, sizeof buf, 0, (struct sockaddr *)&from, &l);
+        if (n < 12)
+            return NULL;
+        buf[2] |= 0x80;
+        sendto(fd, buf, (size_t)n, 0, (struct sockaddr *)&from, l);
+    }
+}
+
+static const pkt_t *find_udp(int from, uint32_t src, uint16_t sport, uint16_t dport)
+{
+    int i;
+    for (i = from; i < nrx; i++) {
+        const uint8_t *ip = rx[i].d;
+        if (ip[9] == 17 && be32(ip + 12) == src && be32(ip + 16) == DC &&
+            be16(ip + 20) == sport && be16(ip + 22) == dport)
+            return &rx[i];
+    }
+    return NULL;
+}
+
+static void dc_udp(uint32_t dst, uint16_t sport, uint16_t dport, const void *data, size_t n)
+{
+    uint8_t u[1500];
+    wr_t w = wr_init(u, sizeof u);
+    wr_u16(&w, sport); wr_u16(&w, dport); wr_u16(&w, (uint16_t)(8 + n)); wr_u16(&w, 0);
+    wr_bytes(&w, data, n);
+    dc_ip(17, DC, dst, u, w.len, 6);
+}
+
+/* ------------------------------------------------------------- the test */
+
+static void dc_handshake(void);
+
+int main(int argc, char **argv)
+{
+    pthread_t th;
+    int tfd, ufd, dfd, closed_port = 0, zfd;
+    static nat_redirect_t redirs[4];
+    static const nat_portrange_t fwd[] = { { 47000, 47001 } };
+    static nat_config_t cfg;
+    uint16_t local_port_allowed;
+
+    verbose = argc > 1 && strcmp(argv[1], "-v") == 0;
+    plat_init();
+
+    /* the stand-in internet */
+    tfd = listen_tcp(&tcp_echo_port);
+    pthread_create(&th, NULL, tcp_echo, &tfd);
+    udp_echo_port = 0;
+    ufd = bind_udp(&udp_echo_port);
+    pthread_create(&th, NULL, udp_echo, &ufd);
+    dns_port = 0;
+    dfd = bind_udp(&dns_port);
+    pthread_create(&th, NULL, dns_srv, &dfd);
+    zfd = listen_tcp(&closed_port);
+    close(zfd);                              /* nothing listens there now */
+    local_port_allowed = (uint16_t)tcp_echo_port;
+
+    redirs[0].from_ip = FAR; redirs[0].to_ip = LO; redirs[0].proto = 6;
+    redirs[1].from_ip = FAR; redirs[1].to_ip = LO; redirs[1].proto = 17;
+    redirs[2].from_ip = FAR2; redirs[2].to_ip = LO; redirs[2].proto = 6;
+    cfg.local_ip = LOCAL;
+    cfg.dc_ip = DC;
+    cfg.dns[0] = LO;
+    cfg.dns_port = (uint16_t)dns_port;
+    cfg.public_ip = 0xC0A80A0Au;             /* 192.168.10.10 */
+    cfg.fixes = 1;
+    cfg.redirects = redirs;
+    cfg.nredirects = 3;
+    cfg.udp_fwd = fwd;
+    cfg.nudp_fwd = 1;
+    cfg.local_tcp_ports = &local_port_allowed;
+    cfg.nlocal_tcp_ports = 1;
+    cfg.log = on_log;
+    cfg.dns_query = on_dns;
+
+    /* PPP up: LCP and IPCP both ways */
+    dc_handshake();
+    CHECK(link_up);
+    nat_init(&cfg, &nif, g_now);
+
+    /* --- TCP through a server redirect: echo comes back from the old address */
+    {
+        dctcp t;
+        const char msg[] = "hello from the dreamcast";
+        tcp_open(&t, FAR, 1030, (uint16_t)tcp_echo_port);
+        CHECK(t.synack);
+        tcp_send(&t, 0x18, msg, sizeof msg - 1);
+        pump(100);
+        tcp_take(&t);
+        CHECK(t.ngot == sizeof msg - 1 && memcmp(t.got, msg, sizeof msg - 1) == 0);
+        /* big transfer both ways (more than lwIP's window and our buffers) */
+        {
+            static uint8_t big[6000];
+            size_t i, sent = 0;
+            for (i = 0; i < sizeof big; i++)
+                big[i] = (uint8_t)(i * 13);
+            t.ngot = 0;
+            while (sent < sizeof big) {
+                size_t c = sizeof big - sent > 1000 ? 1000 : sizeof big - sent;
+                tcp_send(&t, 0x18, big + sent, c);
+                sent += c;
+                pump(10);
+                tcp_take(&t);
+            }
+            pump(200);
+            tcp_take(&t);
+            CHECK(t.ngot == sizeof big && memcmp(t.got, big, sizeof big) == 0);
+        }
+        /* Dreamcast closes; echo server closes; FIN comes back */
+        tcp_send(&t, 0x11, NULL, 0);
+        pump(200);
+        tcp_take(&t);
+        CHECK(t.fin);
+        pump(100);
+        {
+            nat_stats_t st;
+            nat_get_stats(&st);
+            CHECK(st.tcp_open == 0);
+        }
+    }
+
+    /* --- connection refused -> the Dreamcast gets a reset */
+    {
+        dctcp t;
+        tcp_open(&t, FAR2, 1031, (uint16_t)closed_port);
+        pump(100);
+        tcp_take(&t);
+        CHECK(t.rst);
+    }
+
+    /* --- PC services: only the allowed port on the link address */
+    {
+        dctcp t, u;
+        tcp_open(&t, LOCAL, 1032, (uint16_t)tcp_echo_port);
+        tcp_send(&t, 0x18, "vmu", 3);
+        pump(100);
+        tcp_take(&t);
+        CHECK(t.ngot == 3 && memcmp(t.got, "vmu", 3) == 0);
+        tcp_open(&u, LOCAL, 1033, (uint16_t)(tcp_echo_port + 1));
+        pump(50);
+        tcp_take(&u);
+        CHECK(u.rst);
+    }
+
+    /* --- UDP: same source port on the PC, reply comes from the old address */
+    {
+        int mark = nrx;
+        const pkt_t *r;
+        dc_udp(FAR, 40000, (uint16_t)udp_echo_port, "ping?", 5);
+        pump(50);
+        r = find_udp(mark, FAR, (uint16_t)udp_echo_port, 40000);
+        CHECK(r != NULL);
+        CHECK(r && r->n == 20 + 8 + 5 && memcmp(r->d + 28, "ping?", 5) == 0);
+        CHECK(udp_echo_seen_port == 40000);
+    }
+
+    /* --- DNS on the link address: name reported, answer from 10.250.250.1:53 */
+    {
+        static const uint8_t q[] = { 0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+                                     4, 'g', 'a', 'm', 'e', 9, 'd', 'r', 'e', 'a', 'm', 'c', 'a', 's', 't',
+                                     3, 'c', 'o', 'm', 0, 0, 1, 0, 1 };
+        int mark = nrx;
+        const pkt_t *r;
+        dc_udp(LOCAL, 40001, 53, q, sizeof q);
+        pump(50);
+        CHECK(strcmp(last_dns, "game.dreamcast.com") == 0);
+        r = find_udp(mark, LOCAL, 53, 40001);
+        CHECK(r && (r->d[28 + 2] & 0x80));
+    }
+
+    /* --- dcvoip (1285 <-> 1285): public address written out, the sender's
+     *     address (as the Dreamcast knows it) written in */
+    {
+        int vport = 1285, vfd = bind_udp(&vport);
+        if (vfd < 0) {
+            printf("port 1285 busy here; skipping the voice-chat fix check\n");
+        } else {
+            uint8_t v[24];
+            int mark = nrx;
+            const pkt_t *r;
+            pthread_create(&th, NULL, udp_echo, &vfd);
+            memset(v, 0xAA, sizeof v);
+            dc_udp(FAR, 1285, 1285, v, sizeof v);
+            pump(50);
+            CHECK(memcmp(udp_echo_seen + 14, "\xc0\xa8\x0a\x0a", 4) == 0);   /* public IP out */
+            r = find_udp(mark, FAR, 1285, 1285);
+            CHECK(r != NULL);
+            CHECK(r && memcmp(r->d + 28 + 14, "\x5d\xb8\xd8\x22", 4) == 0);  /* FAR in */
+            CHECK(r && r->d[28] == 0xAA && r->d[28 + 23] == 0xAA);              /* rest untouched */
+        }
+    }
+
+    /* --- inbound game port: a stranger sends to PC:47000 -> Dreamcast:47000 */
+    {
+        int fd = socket(AF_INET, SOCK_DGRAM, 0), mark = nrx, i, found = 0;
+        struct sockaddr_in sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sin_family = AF_INET; sa.sin_addr.s_addr = htonl(LO); sa.sin_port = htons(47000);
+        sendto(fd, "join", 4, 0, (struct sockaddr *)&sa, sizeof sa);
+        pump(50);
+        for (i = mark; i < nrx; i++) {
+            const uint8_t *ip = rx[i].d;
+            if (ip[9] == 17 && be16(ip + 22) == 47000 && be32(ip + 12) == LO && memcmp(ip + 28, "join", 4) == 0)
+                found = 1;
+        }
+        CHECK(found);
+        close(fd);
+    }
+
+    /* --- spoofed source and loopback destination are dropped */
+    {
+        nat_stats_t a, b;
+        nat_get_stats(&a);
+        {
+            uint8_t u[12] = { 0, 1, 0, 2, 0, 12, 0, 0, 'x', 'x', 'x', 'x' };
+            dc_ip(17, 0x01020304u, FAR, u, sizeof u, 6);
+            dc_ip(17, DC, LO, u, sizeof u, 6);
+        }
+        pump(10);
+        nat_get_stats(&b);
+        CHECK(b.dropped == a.dropped + 2);
+    }
+
+    nat_shutdown();
+    printf("test_nat: %d checks, %d failed\n", checks, failures);
+    return failures ? 1 : 0;
+}
+
+/* LCP + IPCP the way a Dreamcast does it, acking lwIP's own requests */
+static uint8_t lcp_req[64];
+static size_t lcp_req_len;
+static uint8_t lcp_req_id;
+static int have_lcp_req;
+
+static void ctl_sniff(void *ctx, const uint8_t *f, size_t n)
+{
+    (void)ctx;
+    if (n >= 8 && f[0] == 0xFF && f[2] == 0xC0 && f[3] == 0x21 && f[4] == 1) {
+        lcp_req_id = f[5];
+        lcp_req_len = (size_t)(f[6] << 8 | f[7]) - 4;
+        if (lcp_req_len <= sizeof lcp_req && 8 + lcp_req_len <= n) {
+            memcpy(lcp_req, f + 8, lcp_req_len);
+            have_lcp_req = 1;
+        }
+    }
+    sink_frame(ctx, f, n);
+}
+
+static u32_t out_cb2(ppp_pcb *p, const void *data, u32_t len, void *ctx)
+{
+    (void)p; (void)ctx;
+    hdlc_rx_feed(&srv_rx, (const uint8_t *)data, len, ctl_sniff, NULL);
+    return len;
+}
+
+static void dc_handshake(void)
+{
+    static const uint8_t ipcp[] = { 3, 6, 10, 250, 250, 2, 129, 6, 10, 250, 250, 1 };
+    hdlc_rx_init(&srv_rx);
+    lwip_init();
+    pcb = pppos_create(&nif, out_cb2, status_cb, NULL);
+    {
+        ip4_addr_t a;
+        IP4_ADDR(&a, 10, 250, 250, 1); ppp_set_ipcp_ouraddr(pcb, &a);
+        IP4_ADDR(&a, 10, 250, 250, 2); ppp_set_ipcp_hisaddr(pcb, &a);
+        IP4_ADDR(&a, 10, 250, 250, 1); ppp_set_ipcp_dnsaddr(pcb, 0, &a);
+    }
+    netif_set_default(&nif);
+    ppp_listen(pcb);
+    {
+        static const uint8_t lcp[] = { 1, 4, 5, 0xDC, 2, 6, 0, 0, 0, 0, 5, 6, 1, 2, 3, 4 };
+        dc_ctl(0xC021, 1, 1, lcp, sizeof lcp);
+    }
+    pump(20);
+    if (have_lcp_req)
+        dc_ctl(0xC021, 2, lcp_req_id, lcp_req, lcp_req_len);
+    pump(20);
+    dc_ctl(0x8021, 1, 1, ipcp, sizeof ipcp);
+    pump(20);
+    if (last_ipcp_len)
+        dc_ctl(0x8021, 2, last_ipcp_id, last_ipcp_req, last_ipcp_len);
+    pump(20);
+}
