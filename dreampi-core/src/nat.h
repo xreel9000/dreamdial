@@ -39,6 +39,18 @@ typedef struct {
     uint16_t lo, hi;    /* inbound game ports (UDP) */
 } nat_portrange_t;
 
+/* A service of ours on the PC's link address (the VMU page), answered in
+ * this process: the Dreamcast's connection never touches a PC socket. One
+ * request per connection. handle() gets everything the Dreamcast sent so far
+ * (eof = it sent FIN) and returns 0 = need more, 1 = *reply (malloc'd, the
+ * NAT frees it) is the whole answer, send it and close, -1 = drop. */
+typedef struct {
+    uint16_t port;
+    size_t max_request;         /* bigger requests are dropped */
+    void *ctx;
+    int (*handle)(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, size_t *reply_len);
+} nat_service_t;
+
 typedef struct {
     uint32_t local_ip;          /* PC end of the PPP link */
     uint32_t dc_ip;             /* the Dreamcast */
@@ -52,6 +64,10 @@ typedef struct {
     size_t nudp_fwd;
     const uint16_t *local_tcp_ports;  /* PC services the Dreamcast may reach on local_ip */
     size_t nlocal_tcp_ports;
+    const nat_service_t *services;    /* answered in-process on local_ip */
+    size_t nservices;
+    const char *const *local_names;   /* DNS names answered with local_ip (vmu.local) */
+    size_t nlocal_names;
 
     void *ctx;
     void (*log)(void *ctx, int level, const char *msg);   /* 0 debug, 1 info, 2 warn */

@@ -22,14 +22,34 @@ static const char *const FINAL[] = {
     "OK", "ERROR", "CONNECT", "VCON", "NO CARRIER", "BUSY", "NO DIALTONE", "NO DIAL TONE", "NO ANSWER",
 };
 
-void modem_make_dial_tone(uint8_t *out, size_t n, double dbm0)
+const modem_tone_region MODEM_TONE_REGIONS[] = {
+    { "north-america", "North America (350 + 440 Hz)", 350.0, 440.0 },
+    { "uk", "United Kingdom (350 + 450 Hz)", 350.0, 450.0 },
+    { "europe", "Europe (425 Hz)", 425.0, 0.0 },
+    { "france", "France (440 Hz)", 440.0, 0.0 },
+    { "japan", "Japan (400 Hz)", 400.0, 0.0 },
+    { NULL, NULL, 0.0, 0.0 },
+};
+
+const modem_tone_region *modem_find_tone_region(const char *name)
+{
+    size_t i;
+    if (!strcmp(name, "standard"))
+        name = "north-america";
+    for (i = 0; MODEM_TONE_REGIONS[i].name; i++)
+        if (!strcmp(name, MODEM_TONE_REGIONS[i].name))
+            return &MODEM_TONE_REGIONS[i];
+    return NULL;
+}
+
+void modem_make_tone(uint8_t *out, size_t n, double f1, double f2, double dbm0)
 {
     const double pi = 3.14159265358979323846;
     double amp = 127.5 * DBM0_FULL_SCALE * pow(10.0, dbm0 / 20.0);
     size_t i;
     for (i = 0; i < n; i++) {
         double t = (double)i / 8000.0;
-        double v = 128.0 + amp * (sin(2 * pi * 350.0 * t) + sin(2 * pi * 440.0 * t));
+        double v = 128.0 + amp * (sin(2 * pi * f1 * t) + (f2 > 0 ? sin(2 * pi * f2 * t) : 0.0));
         long r = lround(v);
         if (r < 0)
             r = 0;
@@ -38,6 +58,17 @@ void modem_make_dial_tone(uint8_t *out, size_t n, double dbm0)
         /* a DLE byte would start a voice-mode command; nudge it */
         out[i] = (uint8_t)(r == DLE ? DLE + 1 : r);
     }
+}
+
+void modem_make_dial_tone(uint8_t *out, size_t n, double dbm0)
+{
+    modem_make_tone(out, n, 350.0, 440.0, dbm0);
+}
+
+void modem_set_tone_region(modem_t *m, const modem_tone_region *r, double dbm0)
+{
+    modem_make_tone(m->tone, sizeof m->tone, r->f1, r->f2, dbm0);
+    m->tone_pos = 0;
 }
 
 void modem_init(modem_t *m, const char *path, int dial_tone, double dbm0)

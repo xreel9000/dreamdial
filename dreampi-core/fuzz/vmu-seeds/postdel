@@ -1,0 +1,4 @@
+POST /delete HTTP/1.0
+Content-Length: 10
+
+f=ANIMSAVE

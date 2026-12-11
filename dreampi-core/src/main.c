@@ -11,6 +11,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <io.h>
+#else
+#include <sys/stat.h>
+#include <sys/types.h>
+#endif
 
 #include "lwip/init.h"
 
@@ -19,11 +26,13 @@
 #include "log.h"
 #include "modem.h"
 #include "plat.h"
+#include "vmu.h"
 
 #define VERSION "0.1"
 #define MAX_REDIRECTS 512
 
 static int g_gui, g_verbose;
+static FILE *g_logf;   /* full debug log of this run (always DEBUG level) */
 
 static void status(void *ctx, const char *key, const char *value)
 {
@@ -40,17 +49,102 @@ static void log_sink(void *ctx, int level, const char *msg)
     char ts[16] = "";
     time_t t = time(NULL);
     struct tm tmv;
+    const char *name = names[level < 0 ? 0 : level > 3 ? 3 : level];
     (void)ctx;
-    if (level == LOG_DEBUG && !g_verbose)
-        return;
 #ifdef _WIN32
     if (localtime_s(&tmv, &t) == 0)
 #else
     if (localtime_r(&t, &tmv))
 #endif
         strftime(ts, sizeof ts, "%H:%M:%S", &tmv);
-    printf("%s %-7s %s\n", ts, names[level < 0 ? 0 : level > 3 ? 3 : level], msg);
+    if (g_logf) {
+        fprintf(g_logf, "%s %-7s %s\n", ts, name, msg);
+        fflush(g_logf);
+    }
+    if (level == LOG_DEBUG && !g_verbose)
+        return;
+    printf("%s %-7s %s\n", ts, name, msg);
     fflush(stdout);
+}
+
+static void make_dir(const char *path)
+{
+#ifdef _WIN32
+    _mkdir(path);
+#else
+    mkdir(path, 0700);
+#endif
+}
+
+/* Default log file: Linux ~/.local/state/dreampi/dreampi-core.log
+ * ($XDG_STATE_HOME), Windows %LOCALAPPDATA%\DreamPi\dreampi-core.log
+ * (XP has no LOCALAPPDATA: %APPDATA%, then %TEMP%). Never a shared /tmp
+ * name: the program runs as an ordinary user. */
+static int default_log_path(char *out, size_t cap)
+{
+    char dir[400];
+    const char *base;
+#ifdef _WIN32
+    if (!(base = getenv("LOCALAPPDATA")) && !(base = getenv("APPDATA")) && !(base = getenv("TEMP")))
+        return -1;
+    snprintf(dir, sizeof dir, "%s\\DreamPi", base);
+    make_dir(dir);
+    snprintf(out, cap, "%s\\dreampi-core.log", dir);
+#else
+    if ((base = getenv("XDG_STATE_HOME")) && base[0] == '/') {
+        snprintf(dir, sizeof dir, "%s", base);
+    } else if ((base = getenv("HOME")) && base[0] == '/') {
+        snprintf(dir, sizeof dir, "%s/.local", base);
+        make_dir(dir);
+        snprintf(dir, sizeof dir, "%s/.local/state", base);
+    } else {
+        return -1;
+    }
+    make_dir(dir);
+    snprintf(dir + strlen(dir), sizeof dir - strlen(dir), "/dreampi");
+    make_dir(dir);
+    snprintf(out, cap, "%s/dreampi-core.log", dir);
+#endif
+    return 0;
+}
+
+/* The previous run's log is kept as NAME.1 (a crash report often comes
+ * after the program was started again). */
+static void open_log_file(const char *path)
+{
+    char old[530];
+    snprintf(old, sizeof old, "%s.1", path);
+    remove(old);
+    rename(path, old);
+    if (!(g_logf = fopen(path, "w")))
+        fprintf(stderr, "Note: can't write the log file %s\n", path);
+}
+
+static void on_vmu_change(void *ctx, const char *what)
+{
+    (void)ctx;
+    status(NULL, "vmu", what);
+}
+
+/* Same folder as dreampi_linux.py / the GUI on Linux
+ * ($XDG_DATA_HOME or ~/.local/share/dreampi-linux/vmu), so saves are shared.
+ * Windows: %LOCALAPPDATA%\DreamPi\vmu (XP: %APPDATA%). */
+static int default_vmu_dir(char *out, size_t cap)
+{
+    const char *base;
+#ifdef _WIN32
+    if (!(base = getenv("LOCALAPPDATA")) && !(base = getenv("APPDATA")))
+        return -1;
+    snprintf(out, cap, "%s\\DreamPi\\vmu", base);
+#else
+    if ((base = getenv("XDG_DATA_HOME")) && base[0] == '/')
+        snprintf(out, cap, "%s/dreampi-linux/vmu", base);
+    else if ((base = getenv("HOME")) && base[0] == '/')
+        snprintf(out, cap, "%s/.local/share/dreampi-linux/vmu", base);
+    else
+        return -1;
+#endif
+    return 0;
 }
 
 static void nat_log(void *ctx, int level, const char *msg)
@@ -168,7 +262,9 @@ static void usage(void)
            "  --device PATH        modem (default: find one)\n"
            "  --no-dial-tone       play silence instead (Dreamcast set to blind dial)\n"
            "  --data-only          modem without voice mode: answer blind\n"
-           "  --tone-level DBM0    dial tone level per tone (default -13)\n"
+           "  --dial-tone REGION   north-america (default; also \"standard\"), uk, europe,\n"
+           "                       france or japan\n"
+           "  --tone-level DBM0    dial tone level per tone (default -13; -10 for one-tone regions)\n"
            "  --dns IP[:PORT]      upstream DNS server (up to 2)\n"
            "  --local-ip IP        PC end of the link (default 10.250.250.1)\n"
            "  --dc-ip IP           Dreamcast end (default 10.250.250.2)\n"
@@ -177,15 +273,20 @@ static void usage(void)
            "  --no-fixes           no game packet fixes\n"
            "  --redirects FILE     server redirect list (dcnat.txt)\n"
            "  --no-redirects       ignore the redirect list\n"
-           "  -v, --verbose        debug log\n", VERSION);
+           "  --vmu-dir DIR        folder for VMU saves (default: shared with dreampi-linux)\n"
+           "  --no-vmu             no VMU saves page (http://vmu.local) for the Dreamcast\n"
+           "  --log-file PATH      full debug log of this run (default: per-user folder;\n"
+           "                       the run before is kept as PATH.1)\n"
+           "  --no-log-file        don't write one\n"
+           "  -v, --verbose        debug log on the console too\n", VERSION);
 }
 
 /* Options dreampi_gui.py may pass that this version doesn't do yet. */
 static int ignored_option(const char *a, int *takes_value)
 {
-    static const char *const flags[] = { "--no-dcnow", "--listen-always", "--record-calls", "--no-vmu",
+    static const char *const flags[] = { "--no-dcnow", "--listen-always", "--record-calls",
                                          "--no-dns-proxy" };
-    static const char *const valued[] = { "--dcnow-id", "--listen", "--vmu-dir", "--shape", "--dial-tone" };
+    static const char *const valued[] = { "--dcnow-id", "--listen", "--shape" };
     size_t i;
     for (i = 0; i < sizeof flags / sizeof flags[0]; i++)
         if (!strcmp(a, flags[i])) {
@@ -206,8 +307,12 @@ int main(int argc, char **argv)
     daemon_config_t dc;
     nat_config_t *nc = &dc.link.nat;
     char devbuf[64];
-    const char *redirect_file = NULL;
-    int i, ndns = 0, fixes = 1, use_redirects = 1, port_fwd = 0, ret;
+    static vmu_store vmu;
+    static nat_service_t vmu_svc;
+    static const char *const vmu_names[] = { "vmu.local", "vmu.dreampi", "dreampi.vmu" };
+    const char *redirect_file = NULL, *log_file = NULL, *vmu_dir = NULL;
+    char logbuf[520], vmubuf[480];
+    int i, no_log_file = 0, no_vmu = 0, level_set = 0, ndns = 0, fixes = 1, use_redirects = 1, port_fwd = 0, ret;
 
     memset(&dc, 0, sizeof dc);
     dc.dial_tone = 1;
@@ -227,9 +332,30 @@ int main(int argc, char **argv)
             dc.dial_tone = 0;
         } else if (!strcmp(a, "--data-only")) {
             dc.data_only = 1;
+        } else if (!strcmp(a, "--dial-tone")) {
+            NEED_VALUE();
+            if (!strcmp(v, "recording")) {
+                /* the Python app's DreamPi-recording option: this program only makes its own */
+                fprintf(stderr, "Note: --dial-tone recording is not in dreampi-core; using the standard tone\n");
+                dc.tone_region = NULL;
+            } else if (!(dc.tone_region = modem_find_tone_region(v))) {
+                fprintf(stderr, "--dial-tone: north-america, uk, europe, france or japan\n");
+                return 2;
+            }
+        } else if (!strcmp(a, "--log-file")) {
+            NEED_VALUE();
+            log_file = v;
+        } else if (!strcmp(a, "--vmu-dir")) {
+            NEED_VALUE();
+            vmu_dir = v;
+        } else if (!strcmp(a, "--no-vmu")) {
+            no_vmu = 1;
+        } else if (!strcmp(a, "--no-log-file")) {
+            no_log_file = 1;
         } else if (!strcmp(a, "--tone-level")) {
             NEED_VALUE();
             dc.tone_dbm0 = atof(v);
+            level_set = 1;
             if (dc.tone_dbm0 < -40 || dc.tone_dbm0 > -3) {
                 fprintf(stderr, "--tone-level: use -40 to -3\n");
                 return 2;
@@ -303,6 +429,12 @@ int main(int argc, char **argv)
         parse_ip("209.50.50.129", &nc->dns[1]);
     }
 
+    if (!no_log_file) {
+        if (!log_file && default_log_path(logbuf, sizeof logbuf) == 0)
+            log_file = logbuf;
+        if (log_file)
+            open_log_file(log_file);
+    }
     dpc_log_set_sink(log_sink, NULL);
     if (plat_init() != 0) {
         dpc_log(LOG_ERROR, "Network start-up failed");
@@ -321,6 +453,14 @@ int main(int argc, char **argv)
         }
     }
     dpc_log(LOG_INFO, "Using modem %s", dc.device);
+    if (g_logf)
+        dpc_log(LOG_DEBUG, "Log file: %s", log_file);
+    if (dc.dial_tone) {
+        const modem_tone_region *r = dc.tone_region ? dc.tone_region : &MODEM_TONE_REGIONS[0];
+        if (r->f2 <= 0 && !level_set)
+            dc.tone_dbm0 += 3.0;          /* one tone: same total power as two */
+        dpc_log(LOG_INFO, "Dial tone: %s at %.1f dBm0%s", r->label, dc.tone_dbm0, r->f2 > 0 ? " per tone" : "");
+    }
 
     nc->fixes = fixes;
     if (fixes) {
@@ -346,6 +486,27 @@ int main(int argc, char **argv)
         dpc_log(LOG_INFO, "Port forwarding: UDP game ports go to the Dreamcast "
                 "(forward them on your router too; TCP game ports and UPnP are not done yet)");
     }
+    if (!no_vmu) {
+        if (!vmu_dir && default_vmu_dir(vmubuf, sizeof vmubuf) == 0)
+            vmu_dir = vmubuf;
+        if (vmu_dir) {
+            /* served in this process on the PC's end of the link: no port to open */
+            vmu_init(&vmu, vmu_dir);
+            vmu.on_change = on_vmu_change;
+            vmu_svc.port = 80;
+            vmu_svc.max_request = VMU_MAX_REQUEST;
+            vmu_svc.ctx = &vmu;
+            vmu_svc.handle = vmu_http;
+            nc->services = &vmu_svc;
+            nc->nservices = 1;
+            nc->local_names = vmu_names;
+            nc->nlocal_names = sizeof vmu_names / sizeof vmu_names[0];
+            dpc_log(LOG_INFO, "VMU saves page: http://vmu.local/ in the Dreamcast's browser (saves in %s)", vmu_dir);
+            status(NULL, "vmu_url", "http://vmu.local/");
+        } else {
+            dpc_log(LOG_WARN, "VMU saves page off: no folder for the saves (pass --vmu-dir)");
+        }
+    }
     nc->log = nat_log;
     nc->dns_query = on_dns;
     {
@@ -359,5 +520,7 @@ int main(int argc, char **argv)
     ret = daemon_run(&dc);
     dpc_log(LOG_INFO, "Cleaned up. Bye!");
     status(NULL, "state", "stopped");
+    if (g_logf)
+        fclose(g_logf);
     return ret;
 }

@@ -1,0 +1,5 @@
+POST /upload.php HTTP/1.0
+Content-Type: application/x-www-form-urlencoded
+Content-Length: 40
+
+vmFile=filename%3DX%0Afs%3D9%0A%0AAZOLYN

@@ -681,7 +681,12 @@ static int run_external(char **argv, int argc)
     CHECK(daemon_done && child_status == 0);
     CHECK(status_order(order, sizeof order / sizeof order[0]));
     CHECK(F.voice_bytes >= 4000 && !F.voice_bad);
-    CHECK(F.tone_min >= 90 && F.tone_max <= 166 && F.tone_max > 150);
+    if (has_log("Dial tone: Japan (400 Hz) at -10.0 dBm0"))   /* one tone, 3 dB up */
+        CHECK(F.tone_min >= 102 && F.tone_min <= 105 && F.tone_max >= 151 && F.tone_max <= 154);
+    else if (has_log("Dial tone: United Kingdom (350 + 450 Hz) at -13.0 dBm0 per tone"))
+        CHECK(F.tone_min >= 90 && F.tone_max <= 166 && F.tone_max > 150);
+    else
+        CHECK(F.tone_min >= 90 && F.tone_max <= 166 && F.tone_max > 150);
     CHECK(has_log("Dreamcast dialled"));
     CHECK(F.need_pap && F.pap_ok);
     CHECK(has_log("logged in as \"dream\""));
@@ -766,6 +771,26 @@ static void unit_checks(void)
     CHECK(hi >= 160 && hi <= 166);
     CHECK(lo >= 90 && lo <= 96);
     CHECK(tone[0] == 128);
+
+    /* regions: each tone's level and loop; unknown names refused */
+    {
+        const modem_tone_region *r;
+        CHECK(modem_find_tone_region("standard") == &MODEM_TONE_REGIONS[0]);
+        CHECK(modem_find_tone_region("mars") == NULL);
+        r = modem_find_tone_region("europe");
+        CHECK(r && r->f1 == 425.0 && r->f2 == 0.0);
+        modem_make_tone(tone, sizeof tone, r->f1, r->f2, -10.0);
+        lo = 255; hi = 0; dle = 0;
+        for (i = 0; i < sizeof tone; i++) {
+            if (tone[i] < lo) lo = tone[i];
+            if (tone[i] > hi) hi = tone[i];
+            if (tone[i] == 0x10) dle = 1;
+        }
+        /* one tone at -10 dBm0: peak ~ 127.5 * 0.6134 * 0.316 = 24.7 */
+        CHECK(!dle && hi >= 151 && hi <= 154 && lo >= 102 && lo <= 105);
+        /* 425 Hz: 425 whole cycles in a second, so the loop joins cleanly */
+        CHECK(abs((int)tone[sizeof tone - 1] - 128) <= 25 && tone[0] == 128);
+    }
 
     /* DNS: build a query, answer it, parse the answer */
     {
@@ -891,15 +916,18 @@ int main(int argc, char **argv)
         CHECK(!has_status("speed="));            /* CONNECT 115200 is the port speed */
     }
 
-    /* --- 3: stop while the dial tone plays */
+    /* --- 3: stop while the dial tone plays (Japan's tone at -10 dBm0) */
     reset_fake(1, 0);
     setup_config(0);
     DC.max_calls = 0;
+    DC.tone_region = modem_find_tone_region("japan");
+    DC.tone_dbm0 = -10.0;
     t0 = plat_now_ms();
     run_scenario(10000, stop_when_listening);
     CHECK(daemon_done && daemon_ret == 0);
     CHECK(plat_now_ms() - t0 < 6000);
     CHECK(F.mode == M_CMD);                      /* voice mode ended with DLE ETX */
+    CHECK(F.voice_bytes >= 400 && F.tone_min >= 102 && F.tone_min <= 105 && F.tone_max >= 151 && F.tone_max <= 154);
     {
         size_t n = strlen(F.cmds);
         CHECK(n >= 5 && !strcmp(F.cmds + n - 5, "ATH0;"));

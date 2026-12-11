@@ -11,6 +11,7 @@ typedef struct {
     const char *device;
     int dial_tone;              /* 0 = silence (Dreamcast set to blind dial) */
     double tone_dbm0;
+    const modem_tone_region *tone_region;   /* NULL = North America */
     int data_only;              /* force data-only (no voice mode) */
     link_config_t link;
     unsigned answer_delay_ms;   /* 0 = 8000 */

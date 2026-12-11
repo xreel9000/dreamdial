@@ -650,3 +650,47 @@ void plat_stop_clear(void)
 {
     InterlockedExchange(&g_stop, 0);
 }
+
+/* ---- files (ANSI names: save files are plain ASCII names) ---- */
+
+int plat_mkdir(const char *path)
+{
+    DWORD a;
+    if (CreateDirectoryA(path, NULL))
+        return 0;
+    a = GetFileAttributesA(path);
+    return (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) ? 0 : -1;
+}
+
+int plat_list_dir(const char *dir, void (*fn)(void *ctx, const char *name), void *ctx)
+{
+    char pat[MAX_PATH + 4];
+    WIN32_FIND_DATAA fd;
+    HANDLE h;
+    if (snprintf(pat, sizeof pat, "%s\\*", dir) >= (int)sizeof pat)
+        return -1;
+    h = FindFirstFileA(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_FILE_NOT_FOUND ? 0 : -1;
+    do {
+        if (strcmp(fd.cFileName, ".") && strcmp(fd.cFileName, ".."))
+            fn(ctx, fd.cFileName);
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+    return 0;
+}
+
+int plat_replace_file(const char *from, const char *to)
+{
+    return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
+}
+
+int64_t plat_file_mtime(const char *path)
+{
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    uint64_t t;
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &a))
+        return -1;
+    t = (uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime;
+    return (int64_t)(t / 10000000u) - 11644473600LL;   /* 1601 -> 1970 */
+}

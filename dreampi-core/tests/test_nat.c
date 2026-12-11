@@ -341,6 +341,28 @@ static void dc_udp(uint32_t dst, uint16_t sport, uint16_t dport, const void *dat
 
 static void dc_handshake(void);
 
+/* an in-process service (like the VMU page): waits for a blank line, answers
+ * 5000 bytes (several segments), closes */
+static int svc_calls;
+static int svc_handle(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, size_t *reply_len)
+{
+    size_t i;
+    (void)ctx; (void)eof;
+    svc_calls++;
+    for (i = 0; i + 3 < n; i++)
+        if (!memcmp(req + i, "\r\n\r\n", 4)) {
+            uint8_t *r = malloc(5000);
+            if (!r)
+                return -1;
+            for (i = 0; i < 5000; i++)
+                r[i] = (uint8_t)('a' + i % 26);
+            *reply = r;
+            *reply_len = 5000;
+            return 1;
+        }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     pthread_t th;
@@ -383,6 +405,17 @@ int main(int argc, char **argv)
     cfg.nlocal_tcp_ports = 1;
     cfg.log = on_log;
     cfg.dns_query = on_dns;
+    {
+        static nat_service_t svc;
+        static const char *const names[] = { "vmu.local", "dreampi.vmu" };
+        svc.port = 80;
+        svc.max_request = 4096;
+        svc.handle = svc_handle;
+        cfg.services = &svc;
+        cfg.nservices = 1;
+        cfg.local_names = names;
+        cfg.nlocal_names = 2;
+    }
 
     /* PPP up: LCP and IPCP both ways */
     dc_handshake();
@@ -451,6 +484,70 @@ int main(int argc, char **argv)
         pump(50);
         tcp_take(&u);
         CHECK(u.rst);
+    }
+
+    /* --- in-process service on the link address: request in two parts, long answer, FIN */
+    {
+        dctcp t;
+        int i;
+        nat_stats_t st, st0;
+        nat_get_stats(&st0);
+        tcp_open(&t, LOCAL, 1034, 80);
+        CHECK(t.synack);
+        tcp_send(&t, 0x18, "GET / HTTP/1.0\r\n", 16);
+        pump(20);
+        tcp_take(&t);
+        CHECK(t.ngot == 0 && svc_calls == 1);
+        tcp_send(&t, 0x18, "\r\n", 2);
+        for (i = 0; i < 20 && !t.fin; i++) {
+            pump(20);
+            tcp_take(&t);
+        }
+        CHECK(t.ngot == 5000 && t.got[0] == 'a' && t.got[4999] == 'a' + 4999 % 26);
+        CHECK(t.fin && !t.rst);
+        tcp_send(&t, 0x11, NULL, 0);
+        pump(50);
+        nat_get_stats(&st);
+        CHECK(st.tcp_open == st0.tcp_open && st.tcp_total == st0.tcp_total);   /* never became a relay */
+        /* too large a request: dropped with a reset */
+        {
+            static uint8_t junk[1000];
+            dctcp u;
+            memset(junk, 'x', sizeof junk);
+            tcp_open(&u, LOCAL, 1035, 80);
+            for (i = 0; i < 6 && !u.rst; i++) {
+                tcp_send(&u, 0x18, junk, sizeof junk);
+                pump(20);
+                tcp_take(&u);
+            }
+            CHECK(u.rst);
+        }
+    }
+
+    /* --- our own DNS names: answered here, A = the link address, AAAA = no records */
+    {
+        static uint8_t q[] = { 0x55, 0x66, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+                               3, 'V', 'M', 'U', 5, 'l', 'o', 'c', 'a', 'l', 0, 0, 1, 0, 1 };
+        int mark = nrx;
+        const pkt_t *r;
+        last_dns[0] = 0;
+        dc_udp(LOCAL, 40002, 53, q, sizeof q);
+        pump(20);
+        r = find_udp(mark, LOCAL, 53, 40002);
+        CHECK(r != NULL);
+        if (r) {
+            const uint8_t *d = r->d + 28;
+            size_t dn = r->n - 28;
+            CHECK(d[0] == 0x55 && d[1] == 0x66 && d[2] == 0x85 && d[3] == 0x80);
+            CHECK(d[7] == 1 && dn == sizeof q + 16);
+            CHECK(dn >= 4 && be32(d + dn - 4) == LOCAL);
+        }
+        q[sizeof q - 3] = 28;                    /* AAAA */
+        mark = nrx;
+        dc_udp(LOCAL, 40003, 53, q, sizeof q);
+        pump(20);
+        r = find_udp(mark, LOCAL, 53, 40003);
+        CHECK(r && r->d[28 + 7] == 0 && r->n == 28 + sizeof q);
     }
 
     /* --- UDP: same source port on the PC, reply comes from the old address */

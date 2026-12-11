@@ -7,7 +7,7 @@
 
 CC      ?= cc
 BUILD   := build
-SRCS    := src/hdlc.c src/nat.c src/plat_posix.c src/log.c src/modem.c src/link.c src/daemon.c src/dnsq.c
+SRCS    := src/hdlc.c src/nat.c src/plat_posix.c src/log.c src/modem.c src/link.c src/daemon.c src/dnsq.c src/vmu.c
 LIBS    := -lpthread -lm
 OBJS    := $(SRCS:src/%.c=$(BUILD)/%.o)
 HDRS    := $(wildcard src/*.h)
@@ -73,13 +73,24 @@ $(BUILD)/test_daemon_san: tests/test_daemon.c src/glue.c $(LWIP_SRCS) $(SRCS) $(
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_daemon.c src/glue.c $(LWIP_SRCS) $(SRCS) $(LIBS)
 
+$(BUILD)/test_vmu: tests/test_vmu.c $(BUILD)/libdpcore.a
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(BUILD)/libdpcore.a $(LIBS)
+
+$(BUILD)/test_vmu_san: tests/test_vmu.c src/vmu.c src/log.c src/plat_posix.c $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_vmu.c src/vmu.c src/log.c src/plat_posix.c $(LIBS)
+
 $(BUILD)/test_plat: tests/test_plat.c src/plat_posix.c src/plat.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_plat.c src/plat_posix.c $(LIBS)
 
 test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUILD)/test_nat_san \
-      $(BUILD)/test_daemon $(BUILD)/test_daemon_san $(BUILD)/test_plat $(BUILD)/dreampi-core
+      $(BUILD)/test_daemon $(BUILD)/test_daemon_san $(BUILD)/test_plat $(BUILD)/dreampi-core \
+      $(BUILD)/test_vmu $(BUILD)/test_vmu_san
 	$(BUILD)/test_plat
-	$(BUILD)/test_daemon --external - -- $(BUILD)/dreampi-core --gui --pap --no-fixes --dns {dns} --device {dev}
+	$(BUILD)/test_vmu
+	$(BUILD)/test_vmu_san
+	python3 -I tests/vmu_crosscheck.py $(BUILD)/test_vmu
+	$(BUILD)/test_daemon --external - -- $(BUILD)/dreampi-core --gui --pap --no-fixes --dial-tone uk --vmu-dir $(BUILD)/vmu-test/nested/vmu --log-file $(BUILD)/test-core.log --dns {dns} --device {dev}
 	$(BUILD)/test_nat
 	$(BUILD)/test_nat_san
 	$(BUILD)/test_lwip_ppp
@@ -94,7 +105,20 @@ $(BUILD)/fuzz_lwip_ppp: fuzz/fuzz_lwip_ppp.c $(FUZZ_SRCS) $(HDRS) $(LWIP_SRCS) p
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -DLWIP_TESTMODE=1 $(LWIP_INC) -Wno-address -o $@ fuzz/fuzz_lwip_ppp.c $(FUZZ_SRCS) $(LWIP_SRCS)
 
-fuzz: $(BUILD)/fuzz_lwip_ppp
+$(BUILD)/fuzz_vmu: fuzz/fuzz_vmu.c src/vmu.c src/log.c src/plat_posix.c $(HDRS)
+	@mkdir -p $(BUILD)
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_vmu.c src/vmu.c src/log.c src/plat_posix.c
+
+fuzz: $(BUILD)/fuzz_lwip_ppp $(BUILD)/fuzz_vmu
+
+# fuzz_vmu with a read-only save folder holding a few saves (uploads can't write)
+FUZZ_SECS ?= 60
+fuzz-vmu-run: $(BUILD)/fuzz_vmu
+	mkdir -p $(BUILD)/fuzz-vmu $(BUILD)/fuzz-vmu-corpus
+	chmod 755 $(BUILD)/fuzz-vmu
+	cp tests/vmu-saves/*.VM? $(BUILD)/fuzz-vmu/
+	chmod 555 $(BUILD)/fuzz-vmu
+	$(BUILD)/fuzz_vmu -max_total_time=$(FUZZ_SECS) -max_len=8192 $(BUILD)/fuzz-vmu-corpus fuzz/vmu-seeds
 
 # ---- Windows: MinGW-w64 cross build. Headers at the XP API level, so nothing
 # newer than XP sneaks in; Windows 7+ is the first target.
@@ -122,23 +146,34 @@ build/win32/test_plat.exe: tests/test_plat.c src/plat_win32.c src/plat.h
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_plat.c src/plat_win32.c $(WIN_LIBS)
 
-win: build/win64/dreampi-core.exe build/win32/dreampi-core.exe build/win64/test_plat.exe build/win32/test_plat.exe
+build/win64/test_vmu.exe: tests/test_vmu.c src/vmu.c src/log.c src/plat_win32.c $(HDRS)
+	@mkdir -p build/win64
+	$(WIN64CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_vmu.c src/vmu.c src/log.c src/plat_win32.c $(WIN_LIBS)
+
+build/win32/test_vmu.exe: tests/test_vmu.c src/vmu.c src/log.c src/plat_win32.c $(HDRS)
+	@mkdir -p build/win32
+	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_vmu.c src/vmu.c src/log.c src/plat_win32.c $(WIN_LIBS)
+
+win: build/win64/dreampi-core.exe build/win32/dreampi-core.exe build/win64/test_plat.exe build/win32/test_plat.exe \
+     build/win64/test_vmu.exe build/win32/test_vmu.exe
 
 # Windows checks under Wine, in a private prefix (build/wineprefix): the
 # platform layer, then a whole fake call against each .exe on COM42 (a
 # pseudo-terminal the test plays the modem and the Dreamcast on)
 WINE_ENV := WINEPREFIX="$(CURDIR)/build/wineprefix" WINEDEBUG=-all
 WINE_CALL = $(BUILD)/test_daemon --external "$(CURDIR)/build/wineprefix/dosdevices/com42" -- \
-            wine $(1) --gui --pap --no-fixes --dns {dns} --device COM42
+            wine $(1) --gui --pap --no-fixes --dial-tone japan --log-file build/test-core-win.log --dns {dns} --device COM42
 
 wintest: win $(BUILD)/test_daemon
 	@test -d build/wineprefix || $(WINE_ENV) wineboot -i >/dev/null 2>&1
 	$(WINE_ENV) wine build/win64/test_plat.exe
 	$(WINE_ENV) wine build/win32/test_plat.exe
+	$(WINE_ENV) wine build/win64/test_vmu.exe
+	$(WINE_ENV) wine build/win32/test_vmu.exe
 	$(WINE_ENV) $(call WINE_CALL,build/win64/dreampi-core.exe)
 	$(WINE_ENV) $(call WINE_CALL,build/win32/dreampi-core.exe)
 
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all test fuzz clean win wintest
+.PHONY: all test fuzz fuzz-vmu-run clean win wintest

@@ -1,0 +1,14 @@
+POST /upload HTTP/1.0
+Content-Type: multipart/form-data; boundary=XyZ
+Content-Length: 121
+
+XyZ
+Content-Disposition: form-data; name="vmFile"
+
+filename=A
+fs=600
+tm=20261210213045
+tp=1
+
+AZOLYNdnETmP6ci3
+XyZ--

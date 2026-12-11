@@ -22,6 +22,22 @@
 #include "../src/nat.h"
 
 static u32_t g_now;
+
+/* in-process service (like the VMU page): replies once it has 8+ bytes or FIN */
+static int fz_service(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, size_t *reply_len)
+{
+    (void)ctx; (void)req;
+    if (n < 8 && !eof)
+        return 0;
+    if (n == 13)
+        return -1;
+    *reply = malloc(3000);
+    if (!*reply)
+        return -1;
+    memset(*reply, 'r', 3000);
+    *reply_len = 1 + n * 7 % 3000;
+    return 1;
+}
 u32_t sys_now(void) { return g_now; }
 u32_t sys_jiffies(void) { return g_now; }
 void dpc_lwip_assert(const char *msg, const char *file, int line)
@@ -99,6 +115,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         cfg.nudp_fwd = 1;
         cfg.local_tcp_ports = lports;
         cfg.nlocal_tcp_ports = 1;
+        {
+            static nat_service_t svc;
+            static const char *const names[] = { "vmu.local" };
+            svc.port = 8056;
+            svc.max_request = 600;
+            svc.handle = fz_service;
+            cfg.services = &svc;
+            cfg.nservices = 1;
+            cfg.local_names = names;
+            cfg.nlocal_names = 1;
+        }
         nat_init(&cfg, &nif, nat_clock);
     }
 

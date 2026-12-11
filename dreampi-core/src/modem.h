@@ -17,7 +17,19 @@
 #define MODEM_STOPPED (-3)
 
 #define MODEM_TONE_LEN 8000          /* one second of 8 kHz audio; loops cleanly */
-#define MODEM_DIAL_TONE_DBM0 (-13.0) /* North American dial tone level */
+#define MODEM_DIAL_TONE_DBM0 (-13.0) /* North American dial tone level, per tone */
+
+/* Dial tones by region (ITU-T E.180 / E.300 Suppl.), all continuous and made
+ * in code. Whole-Hz frequencies, so one second loops seamlessly. A one-tone
+ * region plays 3 dB louder by default so the total power matches two tones. */
+typedef struct {
+    const char *name;     /* --dial-tone value */
+    const char *label;
+    double f1, f2;        /* Hz; f2 = 0 for a single tone */
+} modem_tone_region;
+extern const modem_tone_region MODEM_TONE_REGIONS[];
+/* by name ("standard" = North America); NULL if unknown */
+const modem_tone_region *modem_find_tone_region(const char *name);
 #define MODEM_SERIAL_SPEED 57600
 
 typedef struct {
@@ -41,6 +53,8 @@ typedef struct {
 
 /* dial_tone = 0 plays silence instead (the Dreamcast must be set to blind dial). */
 void modem_init(modem_t *m, const char *path, int dial_tone, double dbm0);
+/* Switch the dial tone to another region's (dbm0 per tone). */
+void modem_set_tone_region(modem_t *m, const modem_tone_region *r, double dbm0);
 int modem_open(modem_t *m);           /* (re)opens the port */
 void modem_close(modem_t *m);
 
@@ -76,6 +90,7 @@ unsigned modem_connect_rate(const char *line);
 
 /* Exposed for tests. */
 void modem_make_dial_tone(uint8_t *out, size_t n, double dbm0);
+void modem_make_tone(uint8_t *out, size_t n, double f1, double f2, double dbm0);
 int modem_classes_have_voice(const char *text);
 
 #endif

@@ -26,6 +26,9 @@ it in the About tab). Our own parsers read packets through `src/buf.h`.
 | `src/main.c`, `src/glue.c` | the `dreampi-core` program: options, `@@status` lines, lwIP glue |
 | `src/dnsq.c` | one DNS lookup (public IP for the Planet Ring voice fix) |
 | `src/log.c` | the shared logger |
+| `src/vmu.c` | the VMU saves page for the Dreamcast's browser (http://vmu.local), a port of dreampi_vmu.py's Dreamcast side; same save folder |
+| `tests/test_vmu.c`, `tests/vmu_crosscheck.py` | page checks, and a byte-for-byte comparison with dreampi_vmu.py (icons, page, downloads, VMI files) |
+| `fuzz/fuzz_vmu.c` | libFuzzer: requests into the page, VMS bytes into the icon maker (`make fuzz-vmu-run`) |
 | `tests/test_daemon.c` | the whole program against a fake modem on a pseudo-terminal (voice + data-only modems, stop while listening / in a call) |
 | `tests/test_lwip_ppp.c` | lwIP's PPP server against a scripted Dreamcast |
 | `tests/test_nat.c` | NAT end to end: scripted Dreamcast -> lwIP -> nat.c -> real local sockets |
@@ -76,12 +79,24 @@ little CPU; overlapped I/O + WaitForMultipleObjects would be better). The first
 game-port bind will bring up a Windows Firewall prompt. The .exe isn't signed
 (SmartScreen warning). XP: build is ready but untested.
 
-Program, not yet: Dreamcast Now reporting, the VMU page, the recorded dial tone
-option, a log file, downloading dcnat.txt (it takes `--redirects FILE`; the data
+Dial tone: made in code, by region (`--dial-tone north-america` (default), `uk`,
+`europe` (425 Hz), `france` (440 Hz), `japan` (400 Hz)). No recordings.
+
+Log file: a full debug log of each run goes to `~/.local/state/dreampi/dreampi-core.log`
+(Windows: `%LOCALAPPDATA%\DreamPi\`, XP: `%APPDATA%`), the run before as `.1`;
+`--log-file PATH` / `--no-log-file`.
+
+VMU page: answered inside the program on the PC's end of the link (port 80), so
+no port is opened on the PC and Windows shows no firewall prompt for it.
+`vmu.local`, `vmu.dreampi` and `dreampi.vmu` are answered by the DNS proxy.
+Saves go to the same folder as dreampi_linux.py (`~/.local/share/dreampi-linux/vmu`;
+Windows `%LOCALAPPDATA%\DreamPi\vmu`); `--vmu-dir`, `--no-vmu`.
+
+Program, not yet: Dreamcast Now reporting, downloading dcnat.txt (it takes `--redirects FILE`; the data
 pack will supply it), the GUI choosing this program instead of dreampi_linux.py.
 
 NAT, not yet: inbound TCP game ports (Worms 17219, DirectPlay 47624 + 2300-2400),
-ping on Windows (IcmpSendEcho2), the VMU page's local names in DNS, UPnP, shaper,
+ping on Windows (IcmpSendEcho2), UPnP, shaper,
 holding the Dreamcast's SYN until the PC's connect succeeds (today: accept first,
 reset if the connect fails), a live test with ping (needs network).
 

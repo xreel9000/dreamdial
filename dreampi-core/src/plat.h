@@ -77,4 +77,16 @@ void plat_stop_clear(void);     /* tests */
 
 void plat_sleep_ms(unsigned ms);
 
+/* ---- files (the VMU save folder) ---- */
+#ifdef _WIN32
+#define PLAT_DIRSEP '\\'
+#else
+#define PLAT_DIRSEP '/'
+#endif
+int plat_mkdir(const char *path);             /* 0 = made or already there */
+/* fn gets each entry name in dir (not "." / ".."); -1 if dir can't be read. */
+int plat_list_dir(const char *dir, void (*fn)(void *ctx, const char *name), void *ctx);
+int plat_replace_file(const char *from, const char *to);   /* rename, over an existing file */
+int64_t plat_file_mtime(const char *path);    /* seconds since 1970; -1 = missing */
+
 #endif

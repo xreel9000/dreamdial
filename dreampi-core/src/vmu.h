@@ -1,0 +1,62 @@
+/* vmu.h - the VMU saves page for the Dreamcast's web browser (http://vmu.local
+ * while dialled in): back saves up from the VMU to a folder on the PC and
+ * write them back. A C port of dreampi-linux/dreampi_vmu.py's Dreamcast side;
+ * the folder layout (NAME.VMS + NAME.VMI) is the same, so the Python GUI,
+ * dreampi_linux.py and this program share saves.
+ *
+ * The page is served in-process through nat.h's service hook (port 80 on the
+ * PC's link address). Text in saves is Shift-JIS and the page is sent as
+ * Shift-JIS, so save names pass through untouched. */
+#ifndef DPC_VMU_H
+#define DPC_VMU_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define VMU_BLOCK 512
+#define VMU_MAX_SAVE (200 * VMU_BLOCK)
+#define VMU_MAX_REQUEST (1024 * 1024 + 16384)   /* body cap 1 MB, like the Python page */
+#define VMU_MAX_STEM 32
+
+typedef struct {
+    char dir[480];
+    void *ctx;
+    /* "uploaded STEM" / "deleted STEM" (the GUI's VMU list refreshes) */
+    void (*on_change)(void *ctx, const char *what);
+} vmu_store;
+
+void vmu_init(vmu_store *st, const char *dir);
+
+/* nat_service_t.handle for the page */
+int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, size_t *reply_len);
+
+/* ---- pieces, exposed for the tests ---- */
+
+typedef struct {
+    int year, month, day, hour, minute, second;
+} vmu_time;
+
+typedef struct {
+    uint8_t *vms;          /* malloc'd */
+    size_t len;
+    char vmu_name[13];
+    vmu_time when;
+    int game, protect;
+} vmu_save;
+
+/* The browser's vmFile field -> save. 0 ok; -1 with a reason in err. */
+int vmu_decode_upload(const uint8_t *text, size_t n, vmu_save *out, char *err, size_t errlen);
+
+/* Store a save; stem gets the file name used. 0 ok, -1 on error. */
+int vmu_add(vmu_store *st, const vmu_save *s, char *stem, size_t stemcap);
+int vmu_delete(vmu_store *st, const char *stem);
+
+/* GIF89a of a save's icon (animated when it has frames), scaled, flattened
+ * onto bg (0xRRGGBB) when bg >= 0. malloc'd, NULL if the save has no icon. */
+uint8_t *vmu_icon_gif(const uint8_t *vms, size_t len, int game, const char *vmu_name,
+                      int scale, long bg, size_t *gif_len);
+
+void vmu_make_vmi(uint8_t out[108], const char *stem, const char *vmu_name, uint32_t size,
+                  const vmu_time *when, int game, int protect, const uint8_t *desc, size_t desc_len);
+
+#endif

@@ -52,6 +52,8 @@ int daemon_run(const daemon_config_t *cfg)
     lc = cfg->link;
     lc.on_up = on_up;
     modem_init(&m, cfg->device, cfg->dial_tone, cfg->tone_dbm0);
+    if (cfg->dial_tone && cfg->tone_region)
+        modem_set_tone_region(&m, cfg->tone_region, cfg->tone_dbm0);
     if (cfg->tune_modem)
         cfg->tune_modem(&m);
     if (modem_open(&m) != MODEM_OK) {

@@ -1,8 +1,10 @@
 /* nat.c - user-space NAT between the Dreamcast (lwIP side) and PC sockets. */
 #include "nat.h"
 
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "buf.h"
@@ -15,6 +17,8 @@
 #define MAX_LISTEN 48
 #define MAX_UDP 256
 #define MAX_PING 32
+#define MAX_SVC 6
+#define SVC_IDLE_MS 60000
 #define MAX_POLL 1024
 #define UDP_MAPS 8
 #define DOWN_BUF 4096
@@ -78,6 +82,18 @@ typedef struct {
 } ping_ent;
 
 typedef struct {
+    int used;
+    struct tcp_pcb *pcb;
+    const nat_service_t *svc;
+    uint8_t *req;                 /* the request so far */
+    size_t n, cap;
+    uint8_t *reply;               /* answer being sent */
+    size_t rlen, roff;
+    int replying;
+    uint64_t last;
+} svc_conn;
+
+typedef struct {
     int kind;                     /* 1 tcp, 2 udp, 3 icmp */
     int idx;
 } poll_owner;
@@ -90,6 +106,7 @@ static struct {
     tcp_listener lis[MAX_LISTEN];
     udp_flow udp[MAX_UDP];
     ping_ent ping[MAX_PING];
+    svc_conn svc[MAX_SVC];
     plat_sock icmp;
     int icmp_warned;
     uint16_t ip_id;
@@ -386,6 +403,190 @@ static tcp_listener *find_listener(uint32_t ip, uint16_t port)
     return NULL;
 }
 
+/* ------------------------------------------- in-process services */
+
+static const nat_service_t *find_service(uint32_t ip, uint16_t port)
+{
+    size_t i;
+    if (ip != N.cfg.local_ip)
+        return NULL;
+    for (i = 0; i < N.cfg.nservices; i++)
+        if (N.cfg.services[i].port == port)
+            return &N.cfg.services[i];
+    return NULL;
+}
+
+static void svc_free(svc_conn *c)
+{
+    free(c->req);
+    free(c->reply);
+    memset(c, 0, sizeof *c);
+}
+
+static void svc_detach(svc_conn *c)
+{
+    tcp_arg(c->pcb, NULL);
+    tcp_recv(c->pcb, NULL);
+    tcp_sent(c->pcb, NULL);
+    tcp_err(c->pcb, NULL);
+}
+
+static void svc_abort(svc_conn *c)
+{
+    if (c->pcb) {
+        svc_detach(c);
+        tcp_abort(c->pcb);
+    }
+    svc_free(c);
+}
+
+/* 0 = still sending, 1 = done and closed, -1 = aborted (callers inside an
+ * lwIP callback must then return ERR_ABRT). */
+static int svc_push(svc_conn *c)
+{
+    while (c->roff < c->rlen) {
+        u16_t room = tcp_sndbuf(c->pcb);
+        size_t chunk = c->rlen - c->roff;
+        if (room == 0 || tcp_sndqueuelen(c->pcb) >= TCP_SND_QUEUELEN - 1)
+            break;
+        if (chunk > room)
+            chunk = room;
+        if (tcp_write(c->pcb, c->reply + c->roff, (u16_t)chunk, 0) != ERR_OK)
+            break;
+        c->roff += chunk;
+    }
+    tcp_output(c->pcb);
+    if (c->roff >= c->rlen && tcp_sndqueuelen(c->pcb) == 0) {
+        /* all acknowledged (the reply buffer was handed to lwIP uncopied) */
+        int r = 1;
+        svc_detach(c);
+        if (tcp_close(c->pcb) != ERR_OK) {
+            tcp_abort(c->pcb);
+            r = -1;
+        }
+        svc_free(c);
+        return r;
+    }
+    return 0;
+}
+
+static int svc_run(svc_conn *c, int eof)
+{
+    uint8_t *reply = NULL;
+    size_t rlen = 0;
+    int r = c->svc->handle(c->svc->ctx, c->req ? c->req : (const uint8_t *)"", c->n, eof, &reply, &rlen);
+    if (r == 0 && !eof)
+        return 0;
+    if (r != 1 || !reply) {
+        free(reply);
+        svc_abort(c);
+        return -1;
+    }
+    c->reply = reply;
+    c->rlen = rlen;
+    c->replying = 1;
+    free(c->req);
+    c->req = NULL;
+    c->n = c->cap = 0;
+    return svc_push(c);
+}
+
+static err_t svc_on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
+{
+    svc_conn *c = arg;
+    (void)err;
+    if (!c) {
+        if (p) {
+            tcp_recved(pcb, p->tot_len);
+            pbuf_free(p);
+        }
+        return ERR_OK;
+    }
+    c->last = N.now;
+    if (!p) {
+        if (c->replying)
+            return ERR_OK;
+        return svc_run(c, 1) < 0 ? ERR_ABRT : ERR_OK;
+    }
+    tcp_recved(pcb, p->tot_len);
+    if (c->replying) {               /* one request per connection: ignore the rest */
+        pbuf_free(p);
+        return ERR_OK;
+    }
+    if (c->n + p->tot_len > c->svc->max_request) {
+        pbuf_free(p);
+        nlog(2, "Request to our port %u too large; dropped", c->svc->port);
+        svc_abort(c);
+        return ERR_ABRT;
+    }
+    if (c->n + p->tot_len > c->cap) {
+        size_t cap = c->cap ? c->cap : 2048;
+        uint8_t *nb;
+        while (cap < c->n + p->tot_len)
+            cap *= 2;
+        if (cap > c->svc->max_request)
+            cap = c->svc->max_request;
+        if (!(nb = realloc(c->req, cap))) {
+            pbuf_free(p);
+            svc_abort(c);
+            return ERR_ABRT;
+        }
+        c->req = nb;
+        c->cap = cap;
+    }
+    c->n += pbuf_copy_partial(p, c->req + c->n, p->tot_len, 0);
+    pbuf_free(p);
+    return svc_run(c, 0) < 0 ? ERR_ABRT : ERR_OK;
+}
+
+static err_t svc_on_sent(void *arg, struct tcp_pcb *pcb, u16_t len)
+{
+    svc_conn *c = arg;
+    (void)pcb; (void)len;
+    if (c && c->replying) {
+        c->last = N.now;
+        if (svc_push(c) < 0)
+            return ERR_ABRT;
+    }
+    return ERR_OK;
+}
+
+static void svc_on_err(void *arg, err_t err)
+{
+    svc_conn *c = arg;
+    (void)err;
+    if (c) {
+        c->pcb = NULL;               /* lwIP freed it */
+        svc_free(c);
+    }
+}
+
+static err_t svc_accept(struct tcp_pcb *pcb, const nat_service_t *svc)
+{
+    svc_conn *c = NULL;
+    int i;
+    for (i = 0; i < MAX_SVC; i++)
+        if (!N.svc[i].used) {
+            c = &N.svc[i];
+            break;
+        }
+    if (!c) {
+        tcp_abort(pcb);
+        return ERR_ABRT;
+    }
+    memset(c, 0, sizeof *c);
+    c->used = 1;
+    c->pcb = pcb;
+    c->svc = svc;
+    c->last = N.now;
+    tcp_arg(pcb, c);
+    tcp_recv(pcb, svc_on_recv);
+    tcp_sent(pcb, svc_on_sent);
+    tcp_err(pcb, svc_on_err);
+    tcp_nagle_disable(pcb);
+    return ERR_OK;
+}
+
 static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
 {
     tcp_relay *r = NULL;
@@ -394,6 +595,14 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
     (void)arg;
     if (err != ERR_OK || !pcb)
         return ERR_VAL;
+    {
+        const nat_service_t *svc = find_service(pcb_ip(&pcb->local_ip), pcb->local_port);
+        tcp_listener *l = find_listener(pcb_ip(&pcb->local_ip), pcb->local_port);
+        if (l)
+            l->last = N.now;
+        if (svc)
+            return svc_accept(pcb, svc);
+    }
     for (i = 0; i < MAX_TCP; i++)
         if (!N.tcp[i].used) {
             r = &N.tcp[i];
@@ -658,6 +867,77 @@ static void put32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)v;
 }
 
+/* A query for one of our own names (vmu.local): answer it here with one A
+ * record (no records for other types), like dreampi_linux.py. 1 = answered. */
+static int dns_local(const uint8_t *q, size_t n, uint16_t dc_port)
+{
+    rd_t r = rd_init(q, n);
+    char name[256];
+    size_t k = 0, qend, i;
+    uint16_t id, flags, qtype;
+    uint8_t out[8 + 512];
+    wr_t w;
+    int labels = 0, match = 0;
+
+    if (!N.cfg.nlocal_names)
+        return 0;
+    id = rd_u16(&r);
+    flags = rd_u16(&r);
+    if (rd_u16(&r) != 1 || (flags & 0x8000))     /* one question, a query */
+        return 0;
+    (void)rd_bytes(&r, 6);
+    for (;;) {
+        uint8_t len = rd_u8(&r);
+        const uint8_t *lab;
+        if (r.err || len > 63 || ++labels > 64)
+            return 0;
+        if (len == 0)
+            break;
+        if (!(lab = rd_bytes(&r, len)) || k + len + 2 > sizeof name)
+            return 0;
+        if (k)
+            name[k++] = '.';
+        for (i = 0; i < len; i++)
+            name[k++] = (char)tolower(lab[i]);
+    }
+    name[k] = 0;
+    qtype = rd_u16(&r);
+    (void)rd_u16(&r);
+    if (r.err)
+        return 0;
+    qend = r.pos;
+    for (i = 0; i < N.cfg.nlocal_names && !match; i++)
+        match = !strcmp(name, N.cfg.local_names[i]);
+    if (!match)
+        return 0;
+    w = wr_init(out, sizeof out);
+    wr_u16(&w, 53);
+    wr_u16(&w, dc_port);
+    wr_u16(&w, 0);                   /* length, below */
+    wr_u16(&w, 0);
+    wr_u16(&w, id);
+    wr_u16(&w, (uint16_t)(0x8480 | (flags & 0x0100)));   /* answer, authoritative, RD copied */
+    wr_u16(&w, 1);
+    wr_u16(&w, (qtype == 1 || qtype == 255) ? 1 : 0);
+    wr_u16(&w, 0);
+    wr_u16(&w, 0);
+    wr_bytes(&w, q + 12, qend - 12);
+    if (qtype == 1 || qtype == 255) {
+        wr_u16(&w, 0xC00C);
+        wr_u16(&w, 1);
+        wr_u16(&w, 1);
+        wr_u32(&w, 60);
+        wr_u16(&w, 4);
+        wr_u32(&w, N.cfg.local_ip);
+    }
+    if (w.err)
+        return 0;
+    out[4] = (uint8_t)(w.len >> 8);
+    out[5] = (uint8_t)w.len;
+    send_to_dc(17, N.cfg.local_ip, out, w.len, 6);
+    return 1;
+}
+
 static void udp_from_dc(const uint8_t *ip, size_t iplen, size_t ihl)
 {
     rd_t r = rd_init(ip + ihl, iplen - ihl);
@@ -678,11 +958,17 @@ static void udp_from_dc(const uint8_t *ip, size_t iplen, size_t ihl)
     memcpy(payload, ip + ihl + 8, plen);
 
     if (dst == N.cfg.local_ip) {
-        if (dport != 53 || !N.cfg.dns[0]) {
+        if (dport != 53 || (!N.cfg.dns[0] && !N.cfg.nlocal_names)) {
             N.st.dropped++;
             return;
         }
         report_dns(payload, plen);
+        if (dns_local(payload, plen, sport))
+            return;
+        if (!N.cfg.dns[0]) {
+            N.st.dropped++;
+            return;
+        }
         real = N.cfg.dns[0];
         real_port = N.cfg.dns_port ? N.cfg.dns_port : 53;   /* answers map back to local_ip:53 */
     } else {
@@ -961,6 +1247,9 @@ void nat_tick(uint64_t now)
             push_down(r);
         }
     }
+    for (i = 0; i < MAX_SVC; i++)
+        if (N.svc[i].used && now - N.svc[i].last > SVC_IDLE_MS)
+            svc_abort(&N.svc[i]);
     for (i = 0; i < MAX_LISTEN; i++) {
         tcp_listener *l = &N.lis[i];
         if (l->used && now - l->last > LISTEN_IDLE_MS) {
@@ -1015,6 +1304,9 @@ void nat_shutdown(void)
     for (i = 0; i < MAX_TCP; i++)
         if (N.tcp[i].used)
             relay_abort(&N.tcp[i]);
+    for (i = 0; i < MAX_SVC; i++)
+        if (N.svc[i].used)
+            svc_abort(&N.svc[i]);
     for (i = 0; i < MAX_LISTEN; i++)
         if (N.lis[i].used)
             tcp_close(N.lis[i].pcb);
