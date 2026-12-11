@@ -7,7 +7,7 @@
 
 CC      ?= cc
 BUILD   := build
-SRCS    := src/hdlc.c src/nat.c src/plat_posix.c src/log.c src/modem.c src/link.c src/daemon.c src/dnsq.c src/vmu.c
+SRCS    := src/hdlc.c src/nat.c src/plat_posix.c src/log.c src/modem.c src/link.c src/daemon.c src/dnsq.c src/vmu.c src/upnp.c
 LIBS    := -lpthread -lm
 OBJS    := $(SRCS:src/%.c=$(BUILD)/%.o)
 HDRS    := $(wildcard src/*.h)
@@ -80,13 +80,22 @@ $(BUILD)/test_vmu_san: tests/test_vmu.c src/vmu.c src/log.c src/plat_posix.c $(H
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_vmu.c src/vmu.c src/log.c src/plat_posix.c $(LIBS)
 
+$(BUILD)/test_upnp: tests/test_upnp.c src/upnp.c src/plat_posix.c src/upnp.h src/plat.h
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_upnp.c src/upnp.c src/plat_posix.c $(LIBS)
+
+$(BUILD)/test_upnp_san: tests/test_upnp.c src/upnp.c src/plat_posix.c src/upnp.h src/plat.h
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_upnp.c src/upnp.c src/plat_posix.c $(LIBS)
+
 $(BUILD)/test_plat: tests/test_plat.c src/plat_posix.c src/plat.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_plat.c src/plat_posix.c $(LIBS)
 
 test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUILD)/test_nat_san \
       $(BUILD)/test_daemon $(BUILD)/test_daemon_san $(BUILD)/test_plat $(BUILD)/dreampi-core \
-      $(BUILD)/test_vmu $(BUILD)/test_vmu_san
+      $(BUILD)/test_vmu $(BUILD)/test_vmu_san $(BUILD)/test_upnp $(BUILD)/test_upnp_san
 	$(BUILD)/test_plat
+	$(BUILD)/test_upnp
+	$(BUILD)/test_upnp_san
 	$(BUILD)/test_vmu
 	$(BUILD)/test_vmu_san
 	python3 -I tests/vmu_crosscheck.py $(BUILD)/test_vmu
@@ -109,7 +118,11 @@ $(BUILD)/fuzz_vmu: fuzz/fuzz_vmu.c src/vmu.c src/log.c src/plat_posix.c $(HDRS)
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_vmu.c src/vmu.c src/log.c src/plat_posix.c
 
-fuzz: $(BUILD)/fuzz_lwip_ppp $(BUILD)/fuzz_vmu
+$(BUILD)/fuzz_upnp: fuzz/fuzz_upnp.c src/upnp.c fuzz/plat_fake.c src/upnp.h
+	@mkdir -p $(BUILD)
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_upnp.c src/upnp.c fuzz/plat_fake.c
+
+fuzz: $(BUILD)/fuzz_lwip_ppp $(BUILD)/fuzz_vmu $(BUILD)/fuzz_upnp
 
 # fuzz_vmu with a read-only save folder holding a few saves (uploads can't write)
 FUZZ_SECS ?= 60

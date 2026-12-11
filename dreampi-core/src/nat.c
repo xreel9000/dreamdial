@@ -17,6 +17,7 @@
 #define MAX_LISTEN 48
 #define MAX_UDP 256
 #define MAX_PING 32
+#define MAX_TCP_FWD 128     /* PC listeners for inbound TCP game ports */
 #define MAX_SVC 6
 #define SVC_IDLE_MS 60000
 #define MAX_POLL 1024
@@ -38,7 +39,9 @@ typedef struct {
     int used;
     struct tcp_pcb *pcb;          /* NULL once the lwIP side is gone */
     plat_sock s;
-    int connecting;
+    int connecting;               /* PC socket's connect still running */
+    int inbound;                  /* a caller reached a game port: lwIP connects to the Dreamcast */
+    int dc_connecting;            /* ... and the Dreamcast hasn't answered yet */
     uint64_t started;
     uint32_t vis_ip, real_ip;     /* as the Dreamcast sees it / where we connect */
     uint16_t vis_port, real_port;
@@ -58,6 +61,11 @@ typedef struct {
     uint16_t port;
     uint64_t last;
 } tcp_listener;
+
+typedef struct {
+    plat_sock s;
+    uint16_t port;
+} tcp_fwd_lis;
 
 typedef struct {
     uint32_t vis_ip, real_ip;
@@ -94,7 +102,7 @@ typedef struct {
 } svc_conn;
 
 typedef struct {
-    int kind;                     /* 1 tcp, 2 udp, 3 icmp */
+    int kind;                     /* 1 tcp, 2 udp, 3 icmp, 4 game-port listener */
     int idx;
 } poll_owner;
 
@@ -107,6 +115,8 @@ static struct {
     udp_flow udp[MAX_UDP];
     ping_ent ping[MAX_PING];
     svc_conn svc[MAX_SVC];
+    tcp_fwd_lis fwd[MAX_TCP_FWD];
+    int nfwd;
     plat_sock icmp;
     int icmp_warned;
     uint16_t ip_id;
@@ -343,7 +353,7 @@ static void push_down(tcp_relay *r)
  * Dreamcast must see the address it connected to. */
 static void fix_dc2k2(tcp_relay *r, uint8_t *p, size_t n)
 {
-    if (N.cfg.fixes && r->dc_port == DC2K2_PORT && n > 5 && p[0] == 1) {
+    if (N.cfg.fixes && !r->inbound && r->dc_port == DC2K2_PORT && n > 5 && p[0] == 1) {
         p[1] = (uint8_t)(r->vis_ip >> 24);
         p[2] = (uint8_t)(r->vis_ip >> 16);
         p[3] = (uint8_t)(r->vis_ip >> 8);
@@ -701,6 +711,83 @@ static void ensure_listener(uint32_t ip, uint16_t port)
     free_l->ip = ip;
     free_l->port = port;
     free_l->last = N.now;
+}
+
+/* ------------------------------------------- inbound TCP game ports */
+
+static err_t on_dc_connected(void *arg, struct tcp_pcb *pcb, err_t err)
+{
+    tcp_relay *r = arg;
+    (void)pcb;
+    if (!r || err != ERR_OK)
+        return ERR_OK;
+    r->dc_connecting = 0;
+    push_down(r);
+    return ERR_OK;
+}
+
+/* A caller reached one of the game ports on the PC: open the same
+ * connection to the Dreamcast, from the caller's address and port, so the
+ * game sees who is really calling (peer-to-peer games check). */
+static void inbound_accept(tcp_fwd_lis *l)
+{
+    int tries;
+    for (tries = 0; tries < 8; tries++) {
+        uint32_t ip = 0, vis;
+        uint16_t port = 0;
+        tcp_relay *r = NULL;
+        struct tcp_pcb *pcb;
+        ip4_addr_t a;
+        char b[16];
+        int i;
+        plat_sock s = plat_tcp_accept(l->s, &ip, &port);
+        if (s == PLAT_BADSOCK)
+            return;
+        for (i = 0; i < MAX_TCP; i++)
+            if (!N.tcp[i].used) {
+                r = &N.tcp[i];
+                break;
+            }
+        /* the Dreamcast's replies to loopback or our own link address would be
+         * dropped as spoofed: a caller on this PC shows as the PC's end */
+        vis = ((ip >> 24) == 127 || ip == N.cfg.dc_ip) ? N.cfg.local_ip : ip;
+        pcb = r ? tcp_new() : NULL;
+        if (!pcb) {
+            nlog(2, "Too many TCP connections; refusing a game connection on port %u", l->port);
+            plat_close(s);
+            continue;
+        }
+        ip4_addr_set_u32(&a, lwip_htonl(vis));
+        if (tcp_bind(pcb, &a, port) != ERR_OK && tcp_bind(pcb, &a, 0) != ERR_OK) {
+            tcp_abort(pcb);
+            plat_close(s);
+            continue;
+        }
+        memset(r, 0, sizeof *r);
+        r->used = 1;
+        r->inbound = 1;
+        r->dc_connecting = 1;
+        r->pcb = pcb;
+        r->s = s;
+        r->vis_ip = r->real_ip = vis;
+        r->vis_port = r->real_port = pcb->local_port;
+        r->dc_port = l->port;
+        r->started = N.now;
+        N.st.tcp_open++;
+        N.st.tcp_total++;
+        N.st.tcp_inbound++;
+        tcp_arg(pcb, r);
+        tcp_recv(pcb, on_recv);
+        tcp_sent(pcb, on_sent);
+        tcp_err(pcb, on_err);
+        tcp_nagle_disable(pcb);
+        ip4_addr_set_u32(&a, lwip_htonl(N.cfg.dc_ip));
+        if (tcp_connect(pcb, &a, l->port, on_dc_connected) != ERR_OK) {
+            relay_abort(r);
+            continue;
+        }
+        nlog(1, "Game connection from %s:%u to the Dreamcast's port %u", ipstr(ip, b), port, l->port);
+    }
 }
 
 static void tcp_poll_done(tcp_relay *r, int got)
@@ -1165,7 +1252,7 @@ size_t nat_poll_fill(plat_pollent *e, size_t max)
     for (i = 0; i < MAX_TCP && n < max; i++) {
         tcp_relay *r = &N.tcp[i];
         int want = 0;
-        if (!r->used)
+        if (!r->used || r->dc_connecting)
             continue;
         if (r->connecting)
             want = PLAT_WRITE;
@@ -1189,6 +1276,13 @@ size_t nat_poll_fill(plat_pollent *e, size_t max)
         e[n].s = N.udp[i].s;
         e[n].want = PLAT_READ;
         N.owner[n].kind = 2;
+        N.owner[n].idx = i;
+        n++;
+    }
+    for (i = 0; i < N.nfwd && n < max; i++) {
+        e[n].s = N.fwd[i].s;
+        e[n].want = PLAT_READ;
+        N.owner[n].kind = 4;
         N.owner[n].idx = i;
         n++;
     }
@@ -1224,6 +1318,10 @@ void nat_poll_done(const plat_pollent *e, size_t n)
         case 3:
             icmp_poll_done();
             break;
+        case 4:
+            if (N.owner[i].idx < N.nfwd && N.fwd[N.owner[i].idx].s == e[i].s)
+                inbound_accept(&N.fwd[N.owner[i].idx]);
+            break;
         default:
             break;
         }
@@ -1240,6 +1338,10 @@ void nat_tick(uint64_t now)
             char a[16];
             N.st.tcp_failed++;
             nlog(1, "Connection to %s:%u timed out", ipstr(r->real_ip, a), r->real_port);
+            relay_abort(r);
+        } else if (r->used && r->dc_connecting && now - r->started > CONNECT_TIMEOUT_MS) {
+            N.st.tcp_failed++;
+            nlog(1, "The Dreamcast did not take the game connection on port %u", r->dc_port);
             relay_abort(r);
         } else if (r->used && r->up && !r->connecting) {
             flush_up(r);
@@ -1293,6 +1395,23 @@ int nat_init(const nat_config_t *cfg, struct netif *dc_netif, uint64_t now_ms)
     }
     if (cfg->nudp_fwd)
         nlog(1, "Game ports: listening on %u UDP ports%s", opened, failed ? " (some were busy)" : "");
+    opened = failed = 0;
+    for (i = 0; i < cfg->ntcp_fwd; i++) {
+        unsigned p;
+        for (p = cfg->tcp_fwd[i].lo; p <= cfg->tcp_fwd[i].hi && p <= 65535; p++) {
+            plat_sock s = N.nfwd < MAX_TCP_FWD ? plat_tcp_listen((uint16_t)p) : PLAT_BADSOCK;
+            if (s == PLAT_BADSOCK) {
+                failed++;
+                continue;
+            }
+            N.fwd[N.nfwd].s = s;
+            N.fwd[N.nfwd].port = (uint16_t)p;
+            N.nfwd++;
+            opened++;
+        }
+    }
+    if (cfg->ntcp_fwd)
+        nlog(1, "Game ports: listening on %u TCP ports%s", opened, failed ? " (some were busy)" : "");
     return 0;
 }
 
@@ -1313,6 +1432,8 @@ void nat_shutdown(void)
     for (i = 0; i < MAX_UDP; i++)
         if (N.udp[i].used)
             plat_close(N.udp[i].s);
+    for (i = 0; i < N.nfwd; i++)
+        plat_close(N.fwd[i].s);
     if (N.icmp != PLAT_BADSOCK)
         plat_close(N.icmp);
     memset(&N, 0, sizeof N);

@@ -16,7 +16,9 @@ it in the About tab). Our own parsers read packets through `src/buf.h`.
 | `port/` | lwIP settings (`lwipopts.h`), compiler glue, hooks into our code |
 | `src/buf.h` | bounds-checked byte reader/writer used by every parser of ours |
 | `src/hdlc.c` | async HDLC framing (test harnesses; packet tools) |
-| `src/nat.c` | user-space NAT: TCP relay via lwIP, UDP flows, ping, DNS, redirects, packet fixes, inbound UDP game ports |
+| `src/nat.c` | user-space NAT: TCP relay via lwIP, UDP flows, ping, DNS, redirects, packet fixes, inbound game ports (UDP and TCP) |
+| `src/upnp.c` | asks the home router (UPnP IGD) to forward the game ports to this PC; removes them on exit |
+| `tests/test_upnp.c`, `fuzz/fuzz_upnp.c` | UPnP against a fake router on loopback; router answers into the parsers |
 | `src/plat.h`, `src/plat_posix.c` | clock, non-blocking sockets, serial port, poll, stop requests (Linux) |
 | `src/plat_win32.c` | the same for Windows: Winsock + select(), COM port, ping via IcmpSendEcho worker threads, console Ctrl handler |
 | `tests/test_plat.c` | platform layer checks, one file for both (Windows ones run under Wine) |
@@ -95,8 +97,16 @@ Windows `%LOCALAPPDATA%\DreamPi\vmu`); `--vmu-dir`, `--no-vmu`.
 Program, not yet: Dreamcast Now reporting, downloading dcnat.txt (it takes `--redirects FILE`; the data
 pack will supply it), the GUI choosing this program instead of dreampi_linux.py.
 
-NAT, not yet: inbound TCP game ports (Worms 17219, DirectPlay 47624 + 2300-2400),
-ping on Windows (IcmpSendEcho2), UPnP, shaper,
+Port forwarding (`--port-forwarding`, same port list as DreamPi): during a call the
+PC listens on the game ports. UDP is relayed as usual; each TCP connection a
+caller makes is opened toward the Dreamcast by lwIP from the caller's own address
+and port (a caller on this PC shows as the PC's end of the link). At start-up the
+router is asked by UPnP to send those ports to this PC (`--no-upnp` to skip), and
+the mappings are removed on exit. Mappings are permanent leases like DreamPi's: after a
+crash they stay on the router; the next run takes them over (same ports, same PC)
+and removes them when it exits.
+
+NAT, not yet: ping on Windows (IcmpSendEcho2), shaper,
 holding the Dreamcast's SYN until the PC's connect succeeds (today: accept first,
 reset if the connect fails), a live test with ping (needs network).
 

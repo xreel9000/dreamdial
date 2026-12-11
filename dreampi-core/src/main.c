@@ -26,6 +26,7 @@
 #include "log.h"
 #include "modem.h"
 #include "plat.h"
+#include "upnp.h"
 #include "vmu.h"
 
 #define VERSION "0.1"
@@ -212,21 +213,66 @@ static size_t load_redirects(const char *path, nat_redirect_t *out, size_t max)
     return n;
 }
 
-/* Inbound UDP game ports (DreamPi's list; the TCP ones are not done yet). */
-static const nat_portrange_t GAME_UDP[] = {
-    { 1028, 1028 },   /* Planet Ring */
-    { 1285, 1285 },   /* Planet Ring */
-    { 3512, 3512 },   /* The Next Tetris: Online Edition */
-    { 6001, 6001 },   /* Ooga Booga */
-    { 6500, 6500 },   /* PBA Tour Bowling 2001 / Starlancer */
-    { 7648, 7648 },   /* Planet Ring */
-    { 7980, 7980 },   /* Alien Front Online */
-    { 9789, 9789 },   /* ChuChu Rocket! */
-    { 13139, 13139 }, /* PBA Tour Bowling 2001 */
-    { 13713, 13713 }, /* World Series Baseball 2K2 */
-    { 37171, 37171 }, /* World Series Baseball 2K2 */
-    { 2300, 2400 },   /* PBA Tour Bowling 2001 / Starlancer */
+/* Inbound game ports (DreamPi's list). */
+typedef struct {
+    uint16_t lo, hi;
+    uint8_t proto;
+    const char *game;
+} game_port_t;
+
+static const game_port_t GAME_PORTS[] = {
+    { 1028, 1028, 17, "Planet Ring" },
+    { 1285, 1285, 17, "Planet Ring" },
+    { 3512, 3512, 6, "The Next Tetris: Online Edition" },
+    { 3512, 3512, 17, "The Next Tetris: Online Edition" },
+    { 6001, 6001, 17, "Ooga Booga" },
+    { 6500, 6500, 17, "PBA Tour Bowling 2001 / Starlancer" },
+    { 7648, 7648, 17, "Planet Ring" },
+    { 7980, 7980, 17, "Alien Front Online" },
+    { 9789, 9789, 17, "ChuChu Rocket!" },
+    { 13139, 13139, 17, "PBA Tour Bowling 2001" },
+    { 13713, 13713, 17, "World Series Baseball 2K2" },
+    { 17219, 17219, 6, "Worms World Party" },
+    { 37171, 37171, 17, "World Series Baseball 2K2" },
+    { 47624, 47624, 6, "PBA Tour Bowling 2001 / Starlancer" },
+    { 2300, 2400, 6, "PBA Tour Bowling 2001 / Starlancer" },
+    { 2300, 2400, 17, "PBA Tour Bowling 2001 / Starlancer" },
 };
+#define NGAME_PORTS (sizeof GAME_PORTS / sizeof GAME_PORTS[0])
+
+/* Ask the router to send the game ports to this PC. Returns 1 if a router
+ * answered (u then holds what to remove on exit). */
+static int upnp_setup(upnp_t *u)
+{
+    unsigned ok = 0, refused = 0;
+    size_t i;
+    char a[16];
+    memset(u, 0, sizeof *u);
+    dpc_log(LOG_INFO, "Port forwarding: looking for a UPnP router...");
+    if (upnp_discover(u, 0, 0, 3000) != 0) {
+        dpc_log(LOG_INFO, "Port forwarding: no UPnP router found; forward the game ports to this PC "
+                "on your router by hand if a game needs them");
+        status(NULL, "upnp", "none");
+        return 0;
+    }
+    for (i = 0; i < NGAME_PORTS && !plat_stop_requested(); i++) {
+        unsigned p;
+        char desc[80];
+        snprintf(desc, sizeof desc, "DreamPi: %s", GAME_PORTS[i].game);
+        for (p = GAME_PORTS[i].lo; p <= GAME_PORTS[i].hi; p++) {
+            if (upnp_add(u, (uint16_t)p, GAME_PORTS[i].proto, desc) == 0)
+                ok++;
+            else
+                refused++;
+        }
+    }
+    snprintf(a, sizeof a, "%u.%u.%u.%u", (unsigned)(u->lan_ip >> 24), (unsigned)(u->lan_ip >> 16 & 255),
+             (unsigned)(u->lan_ip >> 8 & 255), (unsigned)(u->lan_ip & 255));
+    dpc_log(LOG_INFO, "Port forwarding: router accepted %u UPnP mappings to %s (%u refused)", ok, a, refused);
+    status(NULL, "upnp", ok ? "on" : "refused");
+    return 1;
+}
+
 
 static const char *find_modem(char *buf, size_t cap)
 {
@@ -270,6 +316,8 @@ static void usage(void)
            "  --dc-ip IP           Dreamcast end (default 10.250.250.2)\n"
            "  --pap                ask the Dreamcast for a login (any name works)\n"
            "  --port-forwarding    let other players reach the Dreamcast's game ports\n"
+           "                       (asks the router by UPnP)\n"
+           "  --no-upnp            ... but don't ask the router (you forwarded them by hand)\n"
            "  --no-fixes           no game packet fixes\n"
            "  --redirects FILE     server redirect list (dcnat.txt)\n"
            "  --no-redirects       ignore the redirect list\n"
@@ -309,10 +357,12 @@ int main(int argc, char **argv)
     char devbuf[64];
     static vmu_store vmu;
     static nat_service_t vmu_svc;
+    static nat_portrange_t game_udp[NGAME_PORTS], game_tcp[NGAME_PORTS];
+    static upnp_t upnp;
     static const char *const vmu_names[] = { "vmu.local", "vmu.dreampi", "dreampi.vmu" };
     const char *redirect_file = NULL, *log_file = NULL, *vmu_dir = NULL;
     char logbuf[520], vmubuf[480];
-    int i, no_log_file = 0, no_vmu = 0, level_set = 0, ndns = 0, fixes = 1, use_redirects = 1, port_fwd = 0, ret;
+    int i, no_log_file = 0, no_vmu = 0, level_set = 0, ndns = 0, fixes = 1, use_redirects = 1, port_fwd = 0, use_upnp = 1, have_upnp = 0, ret;
 
     memset(&dc, 0, sizeof dc);
     dc.dial_tone = 1;
@@ -390,6 +440,8 @@ int main(int argc, char **argv)
             dc.link.require_pap = 1;
         } else if (!strcmp(a, "--port-forwarding")) {
             port_fwd = 1;
+        } else if (!strcmp(a, "--no-upnp")) {
+            use_upnp = 0;
         } else if (!strcmp(a, "--no-fixes")) {
             fixes = 0;
         } else if (!strcmp(a, "--redirects")) {
@@ -481,10 +533,23 @@ int main(int argc, char **argv)
         nc->nredirects = load_redirects(redirect_file, redirects, MAX_REDIRECTS);
     }
     if (port_fwd) {
-        nc->udp_fwd = GAME_UDP;
-        nc->nudp_fwd = sizeof GAME_UDP / sizeof GAME_UDP[0];
-        dpc_log(LOG_INFO, "Port forwarding: UDP game ports go to the Dreamcast "
-                "(forward them on your router too; TCP game ports and UPnP are not done yet)");
+        size_t nu = 0, nt = 0;
+        for (i = 0; i < (int)NGAME_PORTS; i++) {
+            nat_portrange_t r;
+            r.lo = GAME_PORTS[i].lo;
+            r.hi = GAME_PORTS[i].hi;
+            if (GAME_PORTS[i].proto == 6)
+                game_tcp[nt++] = r;
+            else
+                game_udp[nu++] = r;
+        }
+        nc->udp_fwd = game_udp;
+        nc->nudp_fwd = nu;
+        nc->tcp_fwd = game_tcp;
+        nc->ntcp_fwd = nt;
+        dpc_log(LOG_INFO, "Port forwarding: game ports (UDP and TCP) on this PC go to the Dreamcast during a call");
+        if (use_upnp)
+            have_upnp = upnp_setup(&upnp);
     }
     if (!no_vmu) {
         if (!vmu_dir && default_vmu_dir(vmubuf, sizeof vmubuf) == 0)
@@ -518,6 +583,10 @@ int main(int argc, char **argv)
     lwip_init();
     dc.status = status;
     ret = daemon_run(&dc);
+    if (have_upnp && upnp.nadded) {
+        size_t n = upnp_remove_all(&upnp);
+        dpc_log(LOG_INFO, "Removed %u UPnP port mappings from the router", (unsigned)n);
+    }
     dpc_log(LOG_INFO, "Cleaned up. Bye!");
     status(NULL, "state", "stopped");
     if (g_logf)

@@ -10,8 +10,10 @@
  *        queries go to the upstream servers, names are reported for
  *        Dreamcast Now.
  *  Plus DreamPi's server redirects (dcnat), packet fixes (dc2k2, dcvoip;
- *  dcgamespy needs nothing since lwIP ends the SYN), and inbound UDP game
- *  ports.
+ *  dcgamespy needs nothing since lwIP ends the SYN), and inbound game ports:
+ *  UDP as above; TCP through a PC listener per port, each connection it
+ *  accepts is opened toward the Dreamcast by lwIP, from the caller's
+ *  address and port.
  *
  * One NAT per process (lwIP's hooks are global). Single-threaded: call
  * nat_poll_fill / plat_poll / nat_poll_done / nat_tick from the event loop.
@@ -36,7 +38,7 @@ typedef struct {
 } nat_redirect_t;
 
 typedef struct {
-    uint16_t lo, hi;    /* inbound game ports (UDP) */
+    uint16_t lo, hi;    /* inbound game ports */
 } nat_portrange_t;
 
 /* A service of ours on the PC's link address (the VMU page), answered in
@@ -62,6 +64,8 @@ typedef struct {
     size_t nredirects;
     const nat_portrange_t *udp_fwd;   /* inbound UDP game ports */
     size_t nudp_fwd;
+    const nat_portrange_t *tcp_fwd;   /* inbound TCP game ports */
+    size_t ntcp_fwd;
     const uint16_t *local_tcp_ports;  /* PC services the Dreamcast may reach on local_ip */
     size_t nlocal_tcp_ports;
     const nat_service_t *services;    /* answered in-process on local_ip */
@@ -76,7 +80,7 @@ typedef struct {
 
 typedef struct {
     unsigned tcp_open, udp_open;
-    unsigned long tcp_total, tcp_failed, udp_rx, udp_tx, icmp_tx, icmp_rx, dropped;
+    unsigned long tcp_total, tcp_failed, tcp_inbound, udp_rx, udp_tx, icmp_tx, icmp_rx, dropped;
 } nat_stats_t;
 
 int nat_init(const nat_config_t *cfg, struct netif *dc_netif, uint64_t now_ms);

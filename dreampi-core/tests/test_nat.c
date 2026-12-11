@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 #include "lwip/init.h"
@@ -369,6 +370,7 @@ int main(int argc, char **argv)
     int tfd, ufd, dfd, closed_port = 0, zfd;
     static nat_redirect_t redirs[4];
     static const nat_portrange_t fwd[] = { { 47000, 47001 } };
+    static const nat_portrange_t tfwd[] = { { 47010, 47011 } };
     static nat_config_t cfg;
     uint16_t local_port_allowed;
 
@@ -401,6 +403,8 @@ int main(int argc, char **argv)
     cfg.nredirects = 3;
     cfg.udp_fwd = fwd;
     cfg.nudp_fwd = 1;
+    cfg.tcp_fwd = tfwd;
+    cfg.ntcp_fwd = 1;
     cfg.local_tcp_ports = &local_port_allowed;
     cfg.nlocal_tcp_ports = 1;
     cfg.log = on_log;
@@ -612,6 +616,103 @@ int main(int argc, char **argv)
                 found = 1;
         }
         CHECK(found);
+        close(fd);
+    }
+
+    /* --- inbound TCP game port: a caller on this PC connects to :47010; lwIP
+     * opens it to the Dreamcast from the PC's link address and the caller's port */
+    {
+        int fd = socket(AF_INET, SOCK_STREAM, 0), i, mark = nrx;
+        struct sockaddr_in sa;
+        socklen_t sl = sizeof sa;
+        uint16_t cport;
+        uint32_t peer_seq = 0;
+        int syn = 0;
+        dctcp t;
+        char buf[64];
+        nat_stats_t st0, st;
+        nat_get_stats(&st0);
+        memset(&sa, 0, sizeof sa);
+        sa.sin_family = AF_INET; sa.sin_addr.s_addr = htonl(LO); sa.sin_port = htons(47010);
+        CHECK(connect(fd, (struct sockaddr *)&sa, sizeof sa) == 0);
+        getsockname(fd, (struct sockaddr *)&sa, &sl);
+        cport = ntohs(sa.sin_port);
+        pump(30);
+        for (i = mark; i < nrx; i++) {
+            const uint8_t *ip = rx[i].d, *tcp = ip + 20;
+            if (ip[9] == 6 && be32(ip + 12) == LOCAL && be32(ip + 16) == DC && be16(tcp + 2) == 47010 &&
+                (tcp[13] & 0x12) == 0x02) {
+                syn = 1;
+                CHECK(be16(tcp) == cport);          /* the caller's own port */
+                peer_seq = be32(tcp + 4);
+            }
+        }
+        CHECK(syn);
+        /* the Dreamcast answers as a server would */
+        memset(&t, 0, sizeof t);
+        t.dst = LOCAL; t.sport = 47010; t.dport = cport;
+        t.snd_nxt = 90000; t.rcv_nxt = peer_seq + 1; t.seen = nrx;
+        tcp_send(&t, 0x12, NULL, 0);
+        pump(20);
+        nat_get_stats(&st);
+        CHECK(st.tcp_inbound == st0.tcp_inbound + 1);
+        CHECK(send(fd, "hi dc", 5, 0) == 5);
+        pump(30);
+        tcp_take(&t);
+        CHECK(t.ngot == 5 && memcmp(t.got, "hi dc", 5) == 0);
+        tcp_send(&t, 0x18, "hi caller", 9);
+        pump(30);
+        {
+            struct timeval tv = { 1, 0 };
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        }
+        CHECK(recv(fd, buf, sizeof buf, 0) == 9 && memcmp(buf, "hi caller", 9) == 0);
+        /* caller hangs up: FIN reaches the Dreamcast, it closes too, all freed */
+        close(fd);
+        pump(30);
+        tcp_take(&t);
+        CHECK(t.fin);
+        tcp_send(&t, 0x11, NULL, 0);
+        pump(50);
+        nat_get_stats(&st);
+        CHECK(st.tcp_open == st0.tcp_open);
+    }
+
+    /* --- the Dreamcast refuses (RST): the caller's connection is closed */
+    {
+        int fd = socket(AF_INET, SOCK_STREAM, 0), i, mark = nrx;
+        struct sockaddr_in sa;
+        uint16_t sport = 0;
+        uint32_t seq = 0;
+        char c;
+        nat_stats_t st0, st;
+        nat_get_stats(&st0);
+        memset(&sa, 0, sizeof sa);
+        sa.sin_family = AF_INET; sa.sin_addr.s_addr = htonl(LO); sa.sin_port = htons(47011);
+        CHECK(connect(fd, (struct sockaddr *)&sa, sizeof sa) == 0);
+        pump(30);
+        for (i = mark; i < nrx; i++) {
+            const uint8_t *ip = rx[i].d, *tcp = ip + 20;
+            if (ip[9] == 6 && be16(tcp + 2) == 47011 && (tcp[13] & 0x12) == 0x02) {
+                sport = be16(tcp);
+                seq = be32(tcp + 4);
+            }
+        }
+        CHECK(sport != 0);
+        {
+            dctcp t;
+            memset(&t, 0, sizeof t);
+            t.dst = LOCAL; t.sport = 47011; t.dport = sport; t.rcv_nxt = seq + 1;
+            tcp_send(&t, 0x14, NULL, 0);           /* RST + ACK */
+        }
+        pump(30);
+        {
+            struct timeval tv = { 1, 0 };
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        }
+        CHECK(recv(fd, &c, 1, 0) <= 0);
+        nat_get_stats(&st);
+        CHECK(st.tcp_open == st0.tcp_open);
         close(fd);
     }
 

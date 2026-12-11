@@ -26,7 +26,7 @@ static int checks, failures, skipped;
 
 #define LO 0x7F000001u
 
-/* the platform API has no listen(); the test makes its own listener */
+/* a plain listener of the test's own (the far end for plat_tcp_connect) */
 static native_sock listener(uint16_t *port)
 {
     struct sockaddr_in sa;
@@ -157,6 +157,34 @@ static void test_tcp(void)
     }
 }
 
+/* the server side the inbound game ports use */
+static void test_tcp_listen(void)
+{
+    uint16_t port, cport = 0;
+    uint32_t cip = 0;
+    native_sock tmp = listener(&port);
+    plat_sock l, c, a;
+    char buf[8];
+    close_native(tmp);                       /* a port nobody holds */
+    l = plat_tcp_listen(port);
+    CHECK(l != PLAT_BADSOCK);
+    CHECK(plat_tcp_listen(port) == PLAT_BADSOCK);   /* busy */
+    CHECK(plat_tcp_accept(l, NULL, NULL) == PLAT_BADSOCK);   /* nobody waiting, no block */
+    c = plat_tcp_connect(LO, port);
+    CHECK(wait_for(l, PLAT_READ, 2000) & PLAT_READ);
+    a = plat_tcp_accept(l, &cip, &cport);
+    CHECK(a != PLAT_BADSOCK);
+    CHECK(cip == LO && cport != 0);
+    CHECK(wait_for(c, PLAT_WRITE, 2000) & PLAT_WRITE);
+    CHECK(plat_send(c, "game", 4) == 4);
+    CHECK(wait_for(a, PLAT_READ, 1000) & PLAT_READ);
+    CHECK(plat_recv(a, buf, sizeof buf) == 4 && !memcmp(buf, "game", 4));
+    CHECK(plat_recv(a, buf, sizeof buf) == PLAT_AGAIN);   /* non-blocking */
+    plat_close(c);
+    plat_close(a);
+    plat_close(l);
+}
+
 static void test_icmp(void)
 {
     plat_sock s = plat_icmp_open();
@@ -222,6 +250,7 @@ int main(void)
     test_clock();
     test_udp();
     test_tcp();
+    test_tcp_listen();
     test_icmp();
     test_serial_and_stop();
     printf("test_plat: %d checks, %d failed%s\n", checks, failures, skipped ? " (ping skipped)" : "");

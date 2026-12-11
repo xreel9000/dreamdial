@@ -97,6 +97,52 @@ int plat_connect_error(plat_sock s)
     return err;
 }
 
+plat_sock plat_tcp_listen(uint16_t port)
+{
+    struct sockaddr_in sa;
+    int one = 1;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0)
+        return PLAT_BADSOCK;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    mkaddr(&sa, 0, port);
+    if (set_nonblock(fd) < 0 || bind(fd, (struct sockaddr *)&sa, sizeof sa) < 0 ||
+        listen(fd, 8) < 0) {
+        close(fd);
+        return PLAT_BADSOCK;
+    }
+    return fd;
+}
+
+plat_sock plat_tcp_accept(plat_sock ls, uint32_t *ip, uint16_t *port)
+{
+    struct sockaddr_in sa;
+    socklen_t len = sizeof sa;
+    int one = 1;
+    int fd = accept((int)ls, (struct sockaddr *)&sa, &len);
+    if (fd < 0)
+        return PLAT_BADSOCK;
+    if (set_nonblock(fd) < 0) {
+        close(fd);
+        return PLAT_BADSOCK;
+    }
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    if (ip)
+        *ip = ntohl(sa.sin_addr.s_addr);
+    if (port)
+        *port = ntohs(sa.sin_port);
+    return fd;
+}
+
+uint32_t plat_sock_local_ip(plat_sock s)
+{
+    struct sockaddr_in sa;
+    socklen_t len = sizeof sa;
+    if (getsockname((int)s, (struct sockaddr *)&sa, &len) < 0 || sa.sin_family != AF_INET)
+        return 0;
+    return ntohl(sa.sin_addr.s_addr);
+}
+
 plat_sock plat_udp_open(uint16_t port, uint16_t *bound)
 {
     struct sockaddr_in sa;

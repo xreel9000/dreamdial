@@ -22,6 +22,17 @@ uint32_t plat_random32(void);
 plat_sock plat_tcp_connect(uint32_t ip, uint16_t port);
 int plat_connect_error(plat_sock s);  /* 0 = connected */
 
+/* TCP server on all addresses, port (inbound game ports). Returns
+ * PLAT_BADSOCK if the port is busy. New connections show up as readable. */
+plat_sock plat_tcp_listen(uint16_t port);
+/* Non-blocking accept: the new connected socket (TCP_NODELAY, non-blocking)
+ * and the caller's address, or PLAT_BADSOCK if none is waiting. */
+plat_sock plat_tcp_accept(plat_sock ls, uint32_t *ip, uint16_t *port);
+
+/* This end's address of a connected socket (the PC's LAN address as the
+ * router sees it). 0 if unknown. */
+uint32_t plat_sock_local_ip(plat_sock s);
+
 /* UDP socket bound to port (0 = any). *bound gets the actual port. */
 plat_sock plat_udp_open(uint16_t port, uint16_t *bound);
 
