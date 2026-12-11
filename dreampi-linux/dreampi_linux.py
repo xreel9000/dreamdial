@@ -432,7 +432,7 @@ class Modem:
             try:
                 line = self.command("ATA", timeout=BLIND_ANSWER_WINDOW + 15, ignore=(b"OK",))
                 log.info("Modem: %s", line.decode(errors="replace"))
-                return
+                return line
             except IOError as e:
                 tries += 1
                 log.log(logging.INFO if tries % 6 == 0 else logging.DEBUG,
@@ -445,6 +445,7 @@ class Modem:
         # Some modems say OK before CONNECT; only CONNECT means success.
         line = self.command("ATA", timeout=60, ignore=(b"OK",))
         log.info("Modem: %s", line.decode(errors="replace"))
+        return line
 
 
 def probe_modem(path):
@@ -1573,6 +1574,77 @@ def listen_for_dial(modem):
             return digits
 
 
+# Download shaper for hardware modems. A modem has its own send buffer, and the serial link to it is
+# faster than the phone line, so during a download the queue builds up inside the modem where nothing
+# can manage it, and a game packet waits behind seconds of web page. Cake on the ppp interface, set
+# just under the line rate, keeps that queue in the kernel instead (same idea as pppbridge's --shape).
+# A hardware modem on our side is an analog modem, so the link is V.34 at most: 33.6k each way.
+SHAPE_DEFAULT = 0.85
+SHAPE_MAX_RATE = 33600
+SHAPE_FALLBACK_RATE = 28800   # CONNECT gave no line speed (or the serial port speed instead)
+
+
+def connect_line_rate(line):
+    """Line speed from a CONNECT result ('CONNECT 31200/ARQ/V34/LAPM' -> 31200). None when the
+    modem gave none, or gave a serial port speed (57600, 115200) rather than the line speed."""
+    if isinstance(line, bytes):
+        line = line.decode(errors="replace")
+    m = re.match(r"\s*CONNECT\s+(\d+)", line or "")
+    if not m:
+        return None
+    rate = int(m.group(1))
+    return rate if 1200 <= rate <= SHAPE_MAX_RATE else None
+
+
+def shaper_bandwidth(connect_line, fraction):
+    """bit/s to give cake, and the line rate it was taken from."""
+    rate = connect_line_rate(connect_line) or SHAPE_FALLBACK_RATE
+    return int(rate * fraction), rate
+
+
+def find_ppp_dev(local_ip):
+    """The ppp interface that has our end of the link (None until pppd has set it up)."""
+    try:
+        out = subprocess.run(["ip", "-o", "-4", "addr", "show"], capture_output=True, text=True,
+                             timeout=2).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for ln in out.splitlines():
+        f = ln.split()
+        if len(f) > 3 and f[1].startswith("ppp") and f[3].split("/")[0] == local_ip:
+            return f[1]
+    return None
+
+
+def start_shaper(connect_line, fraction, local_ip, pppd):
+    """Waits (in the background) for pppd to bring the link up, then puts cake on it. The qdisc goes
+    away with the interface when the call ends."""
+    if fraction <= 0:
+        return
+    if not shutil.which("tc"):
+        log.warning("Download shaper off: 'tc' is missing (Arch: pacman -S iproute2)")
+        return
+    bw, rate = shaper_bandwidth(connect_line, fraction)
+    if connect_line_rate(connect_line) is None:
+        log.info("Modem didn't report the line speed, shaping as if %d bit/s", rate)
+
+    def run():
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and pppd.poll() is None:
+            dev = find_ppp_dev(local_ip)
+            if dev:
+                r = subprocess.run(["tc", "qdisc", "replace", "dev", dev, "root", "cake", "bandwidth",
+                                    "%dbit" % bw, "besteffort", "overhead", "10"],
+                                   capture_output=True, text=True, timeout=5)
+                if r.returncode == 0:
+                    log.info("Download shaper on %s: %d bit/s (%.2f x line %d)", dev, bw, fraction, rate)
+                else:
+                    log.warning("Download shaper failed: %s", r.stderr.strip())
+                return
+            time.sleep(0.5)
+    threading.Thread(target=run, daemon=True).start()
+
+
 def run_ppp(modem, local_ip, dc_ip, dns, verbose, use_pap):
     args = ["pppd", modem.path, str(SERIAL_SPEED),
             "nodetach", "modem", "unit", "77",
@@ -1789,6 +1861,9 @@ def main():
                     help="the standard 350+440 Hz dial tone (default) or DreamPi's recording")
     ap.add_argument("--tone-level", type=float, default=DIAL_TONE_DBM0, metavar="DBM0",
                     help="level per tone for --dial-tone standard (default -13, the standard)")
+    ap.add_argument("--shape", type=float, default=SHAPE_DEFAULT, metavar="FRACTION",
+                    help="hardware modems: shape downloads to FRACTION x the line speed so game packets "
+                         "don't wait behind a download (default %(default)s, 0 = off)")
     ap.add_argument("--dns", action="append", help="upstream DNS server (repeatable)")
     ap.add_argument("--local-ip", help="PC side of the PPP link")
     ap.add_argument("--dc-ip", help="Dreamcast side of the PPP link")
@@ -1898,7 +1973,7 @@ def main():
             while True:
                 modem.open()
                 if data_only:
-                    modem.answer_blind()
+                    connect = modem.answer_blind()
                 else:
                     number = listen_for_dial(modem)
                     log.info("Dreamcast dialled %s", number)
@@ -1906,7 +1981,7 @@ def main():
                     modem.stop_dial_tone()
                     time.sleep(ANSWER_DELAY)
                     try:
-                        modem.answer()
+                        connect = modem.answer()
                     except IOError as e:
                         log.warning("Could not answer (%s), back to listening", e)
                         status("dropped", "Couldn't answer the call (%s)." % e)
@@ -1914,6 +1989,7 @@ def main():
                         continue
                 time.sleep(POST_CONNECT_DELAY)
                 pppd = run_ppp(modem, local_ip, dc_ip, dns, opts.verbose, opts.pap)
+                start_shaper(connect, opts.shape, local_ip, pppd)
                 log.info("Dreamcast connected - have fun!")
                 status("state", "connected")
                 dcnow.go_online()
