@@ -24,6 +24,8 @@ it in the About tab). Our own parsers read packets through `src/buf.h`.
 | `tests/test_plat.c` | platform layer checks, one file for both (Windows ones run under Wine) |
 | `src/modem.c` | AT modem control: reset, voice check, dial tone, DTMF digits, answer, blind answer, call report |
 | `src/link.c` | one call: lwIP PPP server over the serial port + the NAT, ends on hang-up / carrier loss / silence |
+| `src/shaper.c` | download shaper (`--shape`, default 0.85 x the CONNECT speed): paces packets to the serial port just under the line rate so the modem's buffer stays empty, with per-flow fair queueing so a game packet goes ahead of a download (fq_codel's scheduler, no CoDel). Sits on lwIP's PPP netif output; lwIP skips retransmitting segments still queued here |
+| `tests/test_shaper.c`, `fuzz/fuzz_shaper.c` | pacing / game-packet / full-queue checks on a simulated line; random push/pump sequences (every packet back exactly once) |
 | `src/daemon.c` | the call loop: listen, wait 8 s, answer, wait 5 s, PPP, hang up, repeat |
 | `src/main.c`, `src/glue.c` | the `dreampi-core` program: options, `@@status` lines, lwIP glue |
 | `src/dnsq.c` | one DNS lookup (public IP for the Planet Ring voice fix) |
@@ -64,7 +66,7 @@ for the destination of each new SYN just before lwIP looks for one.
    lines and stdin "stop". Needs no root, only access to the serial port (Linux:
    the `uucp` or `dialout` group). Not tried on a real modem or Dreamcast yet.
    Takes dreampi_linux.py's options; the ones it can't do yet are ignored with a
-   note (`--no-dcnow`, `--dcnow-id`, `--listen`, `--vmu-dir`, `--shape` ...).
+   note (`--no-dcnow`, `--dcnow-id`, `--listen` ...).
 5. **Windows** (first version done): `make win` cross-builds 64- and 32-bit
    `dreampi-core.exe` with MinGW-w64. They link only to DLLs every Windows since
    XP has (msvcrt, kernel32, ws2_32, iphlpapi, winmm, advapi32), and the headers

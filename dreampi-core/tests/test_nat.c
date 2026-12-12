@@ -20,6 +20,7 @@
 
 #include "../src/buf.h"
 #include "../src/hdlc.h"
+#include "../src/link.h"
 #include "../src/nat.h"
 #include "../src/plat.h"
 
@@ -125,6 +126,7 @@ static void pump(int ms)
             usleep(1000);
         }
         g_now += 5;
+        link_shaper_pump(plat_now_ms());   /* real clock: the shaper paces in real time */
         sys_check_timeouts();
         nat_tick(g_now);
     }
@@ -728,6 +730,43 @@ int main(int argc, char **argv)
         pump(10);
         nat_get_stats(&b);
         CHECK(b.dropped == a.dropped + 2);
+    }
+
+    /* --- download shaper: a 5000-byte answer paced at 19200 bit/s, and a game
+     * packet (UDP echo) sent during it comes back before the download ends */
+    {
+        dctcp t;
+        int i, udp_done_at = -1, mark, fin_at = -1;
+        uint64_t t0;
+        unsigned long sent, dropped;
+        const pkt_t *u;
+        link_shaper_start(&nif, 19200, DC);
+        tcp_open(&t, LOCAL, 1040, 80);
+        CHECK(t.synack);
+        tcp_send(&t, 0x18, "GET / HTTP/1.0\r\n\r\n", 18);
+        t0 = plat_now_ms();
+        mark = nrx;
+        for (i = 0; i < 1000 && fin_at < 0; i++) {
+            if (i == 20)
+                dc_udp(FAR, 3000, (uint16_t)udp_echo_port, "game", 4);
+            pump(5);
+            tcp_take(&t);
+            if (udp_done_at < 0 && (u = find_udp(mark, FAR, (uint16_t)udp_echo_port, 3000)) != NULL)
+                udp_done_at = (int)(plat_now_ms() - t0);
+            if (t.fin)
+                fin_at = (int)(plat_now_ms() - t0);
+            usleep(5000);
+        }
+        CHECK(t.ngot == 5000 && t.got[0] == 'a' && t.got[4999] == 'a' + 4999 % 26 && !t.rst);
+        CHECK(fin_at >= 1800);                       /* 5000+ bytes at 19200 bit/s: >2 s, not a burst */
+        CHECK(udp_done_at >= 0 && udp_done_at < fin_at - 800);
+        if (verbose)
+            fprintf(stderr, "  shaped: download %d ms, game packet back after %d ms\n", fin_at, udp_done_at);
+        tcp_send(&t, 0x11, NULL, 0);
+        pump(50);
+        link_shaper_stop(&sent, &dropped);
+        CHECK(sent > 10 && dropped == 0);
+        CHECK(nif.output != NULL);
     }
 
     nat_shutdown();

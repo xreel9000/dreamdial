@@ -8,6 +8,7 @@
 #define DPC_LINK_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "nat.h"
 #include "plat.h"
@@ -25,11 +26,19 @@ typedef struct {
     nat_config_t nat;           /* addresses, DNS, fixes, redirects ... */
     int require_pap;            /* ask for a PAP login (any name and password work) */
     unsigned up_timeout_ms;     /* PPP must come up within this; 0 = 60 s */
+    unsigned shape_bps;         /* download shaper towards the Dreamcast (shaper.h); 0 = off */
     void *ctx;
     void (*on_up)(void *ctx);   /* PPP is up: the Dreamcast is online */
 } link_config_t;
 
 link_end_t link_run(plat_serial *ser, const link_config_t *cfg);
+
+/* The download shaper on lwIP's PPP netif (link_run does this itself; the
+ * NAT test drives it directly). bps 0 = off. */
+struct netif;
+void link_shaper_start(struct netif *nif, unsigned bps, uint32_t dc_ip);
+int link_shaper_pump(uint64_t now_ms);     /* ms until the next packet, -1 = queue empty */
+void link_shaper_stop(unsigned long *sent, unsigned long *dropped);
 const char *link_end_text(link_end_t why);
 
 #endif

@@ -16,6 +16,7 @@ typedef struct {
     link_config_t link;
     unsigned answer_delay_ms;   /* 0 = 8000 */
     unsigned post_connect_ms;   /* 0 = 5000 */
+    double shape;               /* download shaper: fraction of the line speed; 0 = off */
     unsigned max_calls;         /* tests: return after this many calls; 0 = forever */
 
     void *ctx;

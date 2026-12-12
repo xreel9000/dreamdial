@@ -26,6 +26,7 @@
 #include "log.h"
 #include "modem.h"
 #include "plat.h"
+#include "shaper.h"
 #include "upnp.h"
 #include "vmu.h"
 
@@ -315,6 +316,8 @@ static void usage(void)
            "  --local-ip IP        PC end of the link (default 10.250.250.1)\n"
            "  --dc-ip IP           Dreamcast end (default 10.250.250.2)\n"
            "  --pap                ask the Dreamcast for a login (any name works)\n"
+           "  --shape FRACTION     shape downloads to FRACTION x the line speed so game packets\n"
+           "                       don't wait behind a download (default 0.85, 0 = off)\n"
            "  --port-forwarding    let other players reach the Dreamcast's game ports\n"
            "                       (asks the router by UPnP)\n"
            "  --no-upnp            ... but don't ask the router (you forwarded them by hand)\n"
@@ -334,7 +337,7 @@ static int ignored_option(const char *a, int *takes_value)
 {
     static const char *const flags[] = { "--no-dcnow", "--listen-always", "--record-calls",
                                          "--no-dns-proxy" };
-    static const char *const valued[] = { "--dcnow-id", "--listen", "--shape" };
+    static const char *const valued[] = { "--dcnow-id", "--listen" };
     size_t i;
     for (i = 0; i < sizeof flags / sizeof flags[0]; i++)
         if (!strcmp(a, flags[i])) {
@@ -367,6 +370,7 @@ int main(int argc, char **argv)
     memset(&dc, 0, sizeof dc);
     dc.dial_tone = 1;
     dc.tone_dbm0 = MODEM_DIAL_TONE_DBM0;
+    dc.shape = SHAPER_DEFAULT_FRACTION;
     nc->local_ip = 0x0AFAFA01;   /* 10.250.250.1 */
     nc->dc_ip = 0x0AFAFA02;      /* 10.250.250.2 */
 
@@ -434,6 +438,14 @@ int main(int argc, char **argv)
             NEED_VALUE();
             if (parse_ip(v, a[2] == 'l' ? &nc->local_ip : &nc->dc_ip) < 0) {
                 fprintf(stderr, "%s: not an IPv4 address\n", a);
+                return 2;
+            }
+        } else if (!strcmp(a, "--shape")) {
+            char *end;
+            NEED_VALUE();
+            dc.shape = strtod(v, &end);
+            if (end == v || *end || dc.shape < 0 || dc.shape > 1) {
+                fprintf(stderr, "--shape: a fraction from 0 (off) to 1\n");
                 return 2;
             }
         } else if (!strcmp(a, "--pap")) {

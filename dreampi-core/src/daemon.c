@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "log.h"
+#include "shaper.h"
 
 static const daemon_config_t *C;
 
@@ -118,6 +119,13 @@ int daemon_run(const daemon_config_t *cfg)
             char sp[32];
             snprintf(sp, sizeof sp, "%u bit/s", rate);
             status("speed", sp);
+        }
+        lc.shape_bps = shaper_rate_for(rate, cfg->shape);
+        if (lc.shape_bps) {
+            unsigned line_rate = rate ? rate : SHAPER_FALLBACK_RATE;
+            if (!rate)
+                dpc_log(LOG_INFO, "Modem didn't report the line speed, shaping as if %u bit/s", line_rate);
+            dpc_log(LOG_INFO, "Download shaper: %u bit/s (%.2f x line %u)", lc.shape_bps, cfg->shape, line_rate);
         }
         if (modem_wait(post_connect) != MODEM_OK)
             break;

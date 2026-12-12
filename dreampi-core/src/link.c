@@ -11,9 +11,11 @@
 #include "netif/ppp/pppos.h"
 
 #include "log.h"
+#include "shaper.h"
 
 #define TX_RING (64 * 1024)
 #define MAX_POLL 400
+#define TX_LOW 1024             /* shaper releases packets only while the ring is below this */
 
 typedef struct {
     plat_serial *ser;
@@ -25,6 +27,69 @@ typedef struct {
 } link_t;
 
 static link_t L;
+
+/* download shaper: sits between lwIP's IP output and the PPP framer */
+static shaper_t SH;
+static netif_output_fn ppp_output;
+static struct netif *NIF;
+static uint32_t SH_DC;
+
+static void shaped_send(void *ctx, void *pkt)
+{
+    ip4_addr_t dst;
+    (void)ctx;
+    ip4_addr_set_u32(&dst, lwip_htonl(SH_DC));
+    ppp_output(NIF, pkt, &dst);
+    pbuf_free(pkt);
+}
+
+static void shaped_drop(void *ctx, void *pkt)
+{
+    (void)ctx;
+    pbuf_free(pkt);
+}
+
+/* netif->output: queue instead of sending. lwIP's TCP skips retransmitting
+ * a segment whose pbuf is still referenced here (tcp_output_segment_busy). */
+static err_t shaped_output(struct netif *nif, struct pbuf *p, const ip4_addr_t *dst)
+{
+    uint8_t hdr[24];
+    u16_t got = pbuf_copy_partial(p, hdr, sizeof hdr, 0);
+    (void)nif;
+    (void)dst;
+    pbuf_ref(p);
+    shaper_push(&SH, p, p->tot_len, hdr, got);
+    shaper_pump(&SH, plat_now_ms(), L.len < TX_LOW);
+    return ERR_OK;
+}
+
+void link_shaper_start(struct netif *nif, unsigned bps, uint32_t dc_ip)
+{
+    shaper_init(&SH, bps, NULL, shaped_send, shaped_drop);
+    NIF = nif;
+    SH_DC = dc_ip;
+    ppp_output = nif->output;
+    if (bps)
+        nif->output = shaped_output;
+}
+
+int link_shaper_pump(uint64_t now_ms)
+{
+    return shaper_pump(&SH, now_ms, L.len < TX_LOW);
+}
+
+void link_shaper_stop(unsigned long *sent, unsigned long *dropped)
+{
+    shaper_clear(&SH);
+    if (NIF && ppp_output)
+        NIF->output = ppp_output;
+    if (sent)
+        *sent = SH.sent;
+    if (dropped)
+        *dropped = SH.dropped;
+    NIF = NULL;
+    ppp_output = NULL;
+}
 
 static void tx_flush(void)
 {
@@ -97,8 +162,11 @@ static void step(ppp_pcb *pcb, int timeout_ms)
     size_t n = nat_poll_fill(e, MAX_POLL);
     int got = 0;
     u32_t sleep = sys_timeouts_sleeptime();
+    int due = link_shaper_pump(plat_now_ms());
     if (sleep != SYS_TIMEOUTS_SLEEPTIME_INFINITE && (int)sleep < timeout_ms)
         timeout_ms = (int)sleep;
+    if (due >= 0 && due < timeout_ms)
+        timeout_ms = due;
     plat_poll_serial(e, n, L.ser, PLAT_READ | (L.len ? PLAT_WRITE : 0), &got, timeout_ms);
     if (got & PLAT_READ) {
         uint8_t buf[4096];
@@ -111,6 +179,7 @@ static void step(ppp_pcb *pcb, int timeout_ms)
     }
     if (L.len)
         tx_flush();
+    link_shaper_pump(plat_now_ms());
     nat_poll_done(e, n);
     nat_tick(plat_now_ms());
     sys_check_timeouts();
@@ -126,6 +195,7 @@ link_end_t link_run(plat_serial *ser, const link_config_t *cfg)
     unsigned up_timeout = cfg->up_timeout_ms ? cfg->up_timeout_ms : 60000;
     int use_dcd, closing = 0;
     nat_stats_t st;
+    unsigned long sh_sent, sh_dropped;
 
     memset(&L, 0, sizeof L);
     L.ser = ser;
@@ -137,6 +207,7 @@ link_end_t link_run(plat_serial *ser, const link_config_t *cfg)
         dpc_log(LOG_ERROR, "Could not start PPP (lwIP out of memory)");
         return LINK_END_ERROR;
     }
+    link_shaper_start(&nif, cfg->shape_bps, cfg->nat.dc_ip);
     ip4_addr_set_u32(&a, lwip_htonl(cfg->nat.local_ip));
     ppp_set_ipcp_ouraddr(pcb, &a);
     ip4_addr_set_u32(&a, lwip_htonl(cfg->nat.dc_ip));
@@ -195,6 +266,7 @@ link_end_t link_run(plat_serial *ser, const link_config_t *cfg)
         else
             why = L.up ? LINK_END_HANGUP : LINK_END_NO_PPP;
     }
+    link_shaper_stop(&sh_sent, &sh_dropped);
     nat_get_stats(&st);
     nat_shutdown();
     tx_flush();
@@ -204,5 +276,7 @@ link_end_t link_run(plat_serial *ser, const link_config_t *cfg)
             link_end_text(why), st.tcp_total, st.udp_tx, st.udp_rx);
     if (L.tx_dropped)
         dpc_log(LOG_DEBUG, "Dropped %lu bytes the modem could not take", L.tx_dropped);
+    if (cfg->shape_bps)
+        dpc_log(LOG_DEBUG, "Download shaper: %lu packets sent, %lu dropped (queue full)", sh_sent, sh_dropped);
     return why;
 }
