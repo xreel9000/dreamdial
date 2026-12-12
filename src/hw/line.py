@@ -25,6 +25,7 @@ from sim.native import Session, items, menu  # noqa: E402
 FS = 8000
 BLOCK = 80
 V90_SERVER = menu(modn=items(1, 2), has_pcm=1, pcm_digital=1, has_access=1, acc_digital=1)
+V34_SERVER = menu(modn=items(1, 2))      # no PCM offered in V.8: the call goes V.34 (up to 33 600)
 T0 = time.time()
 
 
@@ -88,6 +89,7 @@ class LineConfig:
     gain: float = 2.0            # SoftV90 output scale before the line (see staircase.py: 2.0 = no overshoot)
     max_pwr: float = -6.5        # INFO0d max transmit power, dBm0
     down_max: int = 0            # Jd downstream cap, bit/s (0 = up to 56 000)
+    v34_only: bool = False       # don't offer V.90 at all: V.34 both ways
     up_max: int = 14             # manual upstream ceiling, x 2400 bit/s; per call the line probe decides
     up3429: bool = True          # INFO0d: let the client pick 3429 baud upstream (needed for 33 600)
     info1_pwr_red: int = 0       # experiment: INFO1d minimum power reduction for the client's transmitter (dB)
@@ -385,7 +387,7 @@ class SoftV90Link:
         mp = max(0, min(31, round((-0.5 - cfg.max_pwr) / 0.5)))
         self.rt = None                                   # RtModem while its DSP thread owns the session
         self._snap = None
-        self._sess = Session(True, V90_SERVER, d0=dict(tx_pwr=3, max_pwr=mp, up3429=int(cfg.up3429)))
+        self._sess = Session(True, V34_SERVER if cfg.v34_only else V90_SERVER, d0=dict(tx_pwr=3, max_pwr=mp, up3429=int(cfg.up3429)))
         self.sess.set_up_max(cfg.up_max)
         self.sess.set_down_max(cfg.down_max)
         if cfg.info1_pwr_red:
@@ -409,7 +411,7 @@ class SoftV90Link:
                 self.sess.set_v42_monitor(True)
         self.data, self.ended, self.end_reason = False, False, None
         self.up_bytes = self.down_bytes = 0
-        log(f"SoftV90 answering: V.90 server, INFO0d max power {-0.5 - 0.5 * mp:.1f} dBm0, gain {cfg.gain}"
+        log(f"SoftV90 answering: {'V.34 only (V.90 not offered)' if cfg.v34_only else 'V.90 server'}, INFO0d max power {-0.5 - 0.5 * mp:.1f} dBm0, gain {cfg.gain}"
             + (f", downstream cap {cfg.down_max}" if cfg.down_max else "") + (", V.42 + V.42bis" if cfg.v42bis else ", V.42 on" if cfg.v42 else ""))
 
     @property

@@ -627,7 +627,7 @@ def pppd_argv(a):
     return argv + a.pppd_opt
 
 
-def ata_line_status(ata="10.0.0.241"):
+def ata_line_status(ata):
     """Read-only look at the SPA's Phone 1 state (admin/status.xml) to say why no call came."""
     try:
         import ataprov, re as _re, urllib.request as _u
@@ -664,7 +664,8 @@ def ata_call(a, lenovo_mode, eng_ref):
         log("Pick up / start a dial-up on the phone port of the ATA now")
     if not got.wait(wait):
         log(f"no INVITE from the ATA in {wait:.0f} s (registered? dial plan? cable on Phone 1?)")
-        log("ATA line status: " + ata_line_status())
+        if a.ata_host:
+            log("ATA line status: " + ata_line_status(a.ata_host))
         return server, None
     c = box["call"]
     log(f"ATA call for number {c['number']!r}: SoftV90 answers in {a.answer_at:.1f} s")
@@ -703,6 +704,7 @@ def main():
     ap.add_argument("--gain", type=float, default=None, help="default 1.4 (Dreamcast), 2.5 (Lenovo)")
     ap.add_argument("--max-pwr", type=float, default=None, help="INFO0d max power, dBm0: default -4.5 (Dreamcast), -6.5 (Lenovo)")
     ap.add_argument("--down-max", type=int, default=0)
+    ap.add_argument("--v34-only", action="store_true", help="don't offer V.90: answer as a V.34 modem (up to 33 600)")
     ap.add_argument("--up-max", type=int, default=14,
                     help="manual upstream ceiling, units of 2400 bit/s (default 14 = 33 600: the line probe "
                          "and the client's symbol rate decide per call)")
@@ -771,6 +773,7 @@ def main():
     ap.add_argument("--line", choices=("apple", "ata"), default="apple",
                     help="ata: the caller is on a SIP ATA's phone port (sipline.py) instead of the inducer + Apple modem")
     ap.add_argument("--dial", default=None, help="lenovo: number to dial (default 1; ata: 1234)")
+    ap.add_argument("--ata-host", default=None, help="ata: the adapter's address (for the 'why no call' check)")
     ap.add_argument("--sip-port", type=int, default=5060, help="ata: our SIP server port")
     ap.add_argument("--rtp-port", type=int, default=40000, help="ata: our RTP port")
     ap.add_argument("--answer-at", type=float, default=2.5,
@@ -830,7 +833,7 @@ def main():
     if not a.v42:
         a.v42bis = False                               # --no-v42 also turns compression off
     cfg = LineConfig(trn1d=a.trn1d, trn2d=a.trn2d, rtrn2d=a.reneg_trn2d, reneg_test=a.reneg_test, retrain_test=a.our_retrain_test, slip_test=a.slip_test,
-                     glitch_test=a.glitch_test, glitch_comp=a.glitch_comp, auto_reneg=a.auto_reneg, v34_auto_up=a.v34_auto_up, win_back=a.win_back, v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
+                     glitch_test=a.glitch_test, glitch_comp=a.glitch_comp, auto_reneg=a.auto_reneg, v34_auto_up=a.v34_auto_up, win_back=a.win_back, v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, v34_only=a.v34_only, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
                      info1_cap=tuple(tuple(int(x) for x in c.split(":")) for c in a.info1_cap), info1_pwr_red=a.info1_pwr_red,
                      dial_tone=not a.no_dial_tone, dt_region=a.dial_tone, dt_dbm0=dial_tone_level(a.dial_tone, a.tone_level),
                      am_args=a.am_arg, out=a.out, rt=a.rt)
