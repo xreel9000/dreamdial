@@ -300,7 +300,9 @@ class Modem:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             buf += self.port.read(0.1)
-            for line in re.split(rb"[\r\n]+", buf):
+            # Only finished lines: the last piece is still arriving (or empty). Matching it
+            # early cut "CONNECT 33600" down to "CONNECT" and lost the line speed.
+            for line in re.split(rb"[\r\n]+", buf)[:-1]:
                 line = line.strip()
                 for word in self.FINAL:
                     if line.startswith(word) and word not in ignore:
@@ -526,6 +528,9 @@ def softv90_available():
 # pppbridge log line -> (GUI state, log level). Everything else goes to the debug log.
 SOFTV90_EVENTS = [
     ("Start a dial-up on the Dreamcast now", "listening"),
+    ("start a dial-up on the phone port of the ATA now", "listening"),
+    ("ATA call for number", "answering"),
+    ("no INVITE from the ATA", None), ("INVITE without PCMU", None),
     ("still off-hook from the last call", "hangup_wait"),
     ("call dropped: saved", None),
     ("renegotiation", None), ("RETRAIN", None), ("after retrain", None), ("upstream collapsed", None), ("glitch compensation", None), ("TEST:", None), ("loop current back", None), ("CAPTURE DROPOUT", None), ("USB capture packets", None),
@@ -569,7 +574,8 @@ class SoftV90Call:
     Now, packet fixes and VMU page keep running around it."""
 
     def __init__(self, local_ip, dc_ip, dns, verbose, use_pap, dial_tone=True, listen=None,
-                 listen_always=False, record_calls=False, tone_region=DIAL_TONE_DEFAULT, tone_dbm0=None):
+                 listen_always=False, record_calls=False, tone_region=DIAL_TONE_DEFAULT, tone_dbm0=None,
+                 ata_host=None, down_max=0):
         peer = ["pppd", "{tty}", str(SERIAL_SPEED), "nodetach", "local", "logfd", "2", "unit", "77",
                 "%s:%s" % (local_ip, dc_ip), "noproxyarp", "nodefaultroute", "noccp", "nopersist",
                 "maxfail", "1", "noipv6",
@@ -587,12 +593,18 @@ class SoftV90Call:
                      "--wait", day, "--secs", day,
                      "--local-ip", local_ip, "--dc-ip", dc_ip,
                      "--peer-cmd", " ".join(shlex_quote(x) for x in peer)]
-        if not dial_tone:
+        if ata_host:                      # phone adapter: it plays the dial tone and collects the digits
+            self.argv += ["--line", "ata", "--ata-host", ata_host]
+        elif not dial_tone:
             self.argv.append("--no-dial-tone")
         else:
             self.argv += ["--dial-tone", tone_region]
             if tone_dbm0 is not None:
                 self.argv += ["--tone-level", str(tone_dbm0)]
+        if down_max and down_max <= 33600:        # V.90's lowest rates are above this: V.34 only
+            self.argv.append("--v34-only")
+        elif down_max:
+            self.argv += ["--down-max", str(down_max)]
         if listen:
             self.argv += ["--listen", listen] + (["--listen-always"] if listen_always else [])
         if record_calls:
@@ -1807,9 +1819,13 @@ def start_services(opts, net, local_ip, dc_ip, dcnow, upnp):
 
 
 def run_softv90(opts, net, local_ip, dc_ip, dcnow, upnp, threads):
-    """The call loop with the Apple USB Modem + SoftV90 (one pppbridge.py run per call)."""
-    log.info("Using the Apple USB Modem with SoftV90 (our V.90 software modem)")
-    status("modem", "Apple USB Modem (SoftV90)")
+    """The softmodem call loop (one pppbridge.py run per call): Apple USB Modem, or a phone adapter (ATA)."""
+    if opts.modem == "ata":
+        log.info("Using the phone adapter at %s with the softmodem", opts.ata_host)
+        status("modem", "Phone adapter (%s)" % opts.ata_host)
+    else:
+        log.info("Using the Apple USB Modem with SoftV90 (our V.90 software modem)")
+        status("modem", "Apple USB Modem (SoftV90)")
     log.info("PPP link: PC %s <-> Dreamcast %s", local_ip, dc_ip)
     net.setup()
     dns, more = start_services(opts, net, local_ip, dc_ip, dcnow, upnp)
@@ -1827,7 +1843,8 @@ def run_softv90(opts, net, local_ip, dc_ip, dcnow, upnp, threads):
     while True:
         call = SoftV90Call(local_ip, dc_ip, dns, opts.verbose, opts.pap, dial_tone=not opts.no_dial_tone,
                            listen=opts.listen, listen_always=opts.listen_always, record_calls=opts.record_calls,
-                           tone_region=opts.dial_tone, tone_dbm0=opts.tone_level)
+                           tone_region=opts.dial_tone, tone_dbm0=opts.tone_level,
+                           ata_host=opts.ata_host if opts.modem == "ata" else None, down_max=opts.down_max)
         t0 = time.monotonic()
         code = call.run(connected, disconnected)
         if call.connected:
@@ -1852,10 +1869,15 @@ def run_softv90(opts, net, local_ip, dc_ip, dcnow, upnp, threads):
 
 def main():
     ap = argparse.ArgumentParser(description="DreamDial engine: DreamPi-style dial-up for a regular Linux PC")
-    ap.add_argument("--modem", choices=("auto", "at", "softv90"), default="auto",
+    ap.add_argument("--modem", choices=("auto", "at", "softv90", "ata"), default="auto",
                     help="at = voice modem with AT commands; softv90 = Apple USB Modem + our own V.90 "
-                         "software modem (up to 48k on the Dreamcast); auto = softv90 if the Apple "
-                         "modem is plugged in, else at")
+                         "software modem (up to 48k on the Dreamcast); ata = phone adapter (SIP ATA, see "
+                         "--ata-host) + the softmodem; auto = softv90 if the Apple modem is plugged in, else at")
+    ap.add_argument("--ata-host", metavar="IP",
+                    help="ata: the phone adapter's address (it must send its calls to this PC, port 5060)")
+    ap.add_argument("--down-max", type=int, default=0, metavar="BPS",
+                    help="softmodem: highest download speed to offer, e.g. 44000 (V.90); 33600 = V.34 only, no V.90 "
+                         "(0 = whatever the line allows)")
     ap.add_argument("--listen", metavar="FIFO",
                     help="softv90: write the call's dial tone + handshake audio (8 kHz mono s16le) to this "
                          "FIFO, like an old modem speaker (the GUI plays it)")
@@ -1963,8 +1985,10 @@ def main():
     modem = None
     pppd = None
 
-    softv90 = opts.modem == "softv90" or (opts.modem == "auto" and not opts.device and softv90_available())
-    if opts.modem == "softv90" and not os.path.exists(PPPBRIDGE):
+    softv90 = opts.modem in ("softv90", "ata") or (opts.modem == "auto" and not opts.device and softv90_available())
+    if opts.modem == "ata" and not opts.ata_host:
+        sys.exit("--modem ata needs --ata-host (the phone adapter's address)")
+    if opts.modem in ("softv90", "ata") and not os.path.exists(PPPBRIDGE):
         sys.exit("SoftV90 needs the rest of the project: %s is missing" % PPPBRIDGE)
 
     with ModemManagerGuard(), PapSecrets(opts.pap):

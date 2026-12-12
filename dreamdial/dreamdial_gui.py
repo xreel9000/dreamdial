@@ -107,6 +107,8 @@ def _load(name):
 VMU = _load("dreamdial_vmu")
 VMU_STORE = VMU.VmuStore(VMU.default_dir())
 GAMES = _load("dreamdial_games")
+ATA = _load("dreamdial_ata")
+ATA_BACKUP_DIR = os.path.join(CONFIG_DIR, "ata")    # adapter settings before DreamDial changed them
 # dial tone regions the backend knows (dreamdial_engine.DIAL_TONE_REGIONS, dreamdial-core's list)
 DIAL_TONE_REGIONS = ("north-america", "uk", "europe", "france", "japan")
 
@@ -120,7 +122,16 @@ DEFAULTS = {
     "friends": [],           # Dreamcast Now names starred in the player list
     "dcnow_id": "",          # empty = this PC's own ID; else e.g. the ID of the user's Raspberry Pi DreamPi
     "interface": "modern",   # "modern" = this web UI in an app window, "legacy" = the native C window
+    # phone adapter (ATA), modem = "ata"
+    "ata_host": "", "ata_model": "", "ata_profile": "",   # address, what it said it is, setup profile ("spa" / "")
+    "ata_user": "admin", "ata_pass": "",
+    "ata_port": 1,            # the adapter's phone port the Dreamcast is on
+    "ata_ports": None,        # how many phone ports it has (None = unknown: let the player type any)
+    "ata_gain": -6,           # volume to the Dreamcast, dB (shared by both ports on the SPA112)
+    "ata_impedance": "600",
+    "ata_down_max": 0,        # highest V.90 download speed to offer (0 = whatever the line allows)
 }
+SECRET_SETTINGS = ("ata_pass",)       # never sent to the page
 
 
 def id_from_mac(mac):
@@ -203,8 +214,16 @@ def load_settings():
 
 def save_settings(s):
     os.makedirs(CONFIG_DIR, exist_ok=True)
-    with open(CONFIG_FILE, "w") as f:
+    fd = os.open(CONFIG_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)   # holds the adapter password
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as f:
         json.dump(s, f, indent=2)
+
+
+def public_settings(s):
+    out = {k: v for k, v in s.items() if k not in SECRET_SETTINGS}
+    out["ata_has_pass"] = bool(s.get("ata_pass"))
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -800,7 +819,7 @@ class Controller:
     # ----- broadcasting -----
     def snapshot(self):
         return {"type": "snapshot", "state": self.state, "detail": self.detail,
-                "info": self.info, "settings": self.settings, "id": self.id, "own_id": self.id == own_dcnow_id(),
+                "info": self.info, "settings": public_settings(self.settings), "id": self.id, "own_id": self.id == own_dcnow_id(),
                 "connected_for": self._connected_for(), "log": self.log[-400:],
                 "running": self.running(), "legacy_available": legacy_available()}
 
@@ -897,7 +916,7 @@ class Controller:
         """Same choice as dreamdial_engine.py's --modem auto: the softmodem when the Apple
         USB Modem is plugged in (and no voice modem port was picked by hand)."""
         s = self.settings
-        if s["modem"] == "softv90":
+        if s["modem"] in ("softv90", "ata"):
             return True
         return s["modem"] == "auto" and not s["device"] and os.path.exists(PPPBRIDGE) and apple_modem_present()
 
@@ -948,15 +967,19 @@ class Controller:
             args.append("--pap")
         if s["verbose"]:
             args.append("-v")
-        if s["modem"] in ("at", "softv90"):
+        if s["modem"] in ("at", "softv90", "ata"):
             args += ["--modem", s["modem"]]
+        if s["modem"] == "ata":
+            args += ["--ata-host", s["ata_host"]]
+            if s["ata_down_max"]:
+                args += ["--down-max", str(s["ata_down_max"])]
         if self.speaker.is_alive():               # always fed: the sound button mutes/unmutes live
             args += ["--listen", HANDSHAKE_FIFO]
             if s["listen_always"]:
                 args.append("--listen-always")
         if s["record_calls"]:
             args.append("--record-calls")
-        if s["data_only"] and s["modem"] != "softv90":
+        if s["data_only"] and s["modem"] not in ("softv90", "ata"):
             args.append("--data-only")
         if s["dial_tone"] in DIAL_TONE_REGIONS:
             args += ["--dial-tone", s["dial_tone"]]
@@ -973,6 +996,9 @@ class Controller:
                 return None
             if not self.uses_softmodem():
                 return self._start_core()
+            if self.settings["modem"] == "ata" and not self.settings["ata_host"]:
+                self.set_state("error", "Set up the phone adapter first (Settings › Phone adapter)")
+                return None
             args = self.backend_args()
             if os.geteuid() == 0:
                 cmd, mode = args, "root"
@@ -1118,6 +1144,71 @@ class Controller:
 
 
 # --------------------------------------------------------------------------- #
+# Phone adapter (ATA): Settings › Phone adapter
+# --------------------------------------------------------------------------- #
+
+ATA_LOCK = threading.Lock()      # one change at a time
+
+
+def ata_api(cmd, body):
+    """POST /api/ata/<cmd>. Always returns a dict; problems come back as {"error": text}."""
+    s = CTRL.settings
+    host = str(body.get("host") or s["ata_host"]).strip()
+    try:
+        if cmd == "find":
+            found = ATA.find([host] if body.get("host") else None,
+                             user=s.get("ata_user") or "admin", password=s.get("ata_pass") or "admin")
+            return {"found": found, "me": ATA.lan_ip(found[0]["host"]) if found else ATA.lan_ip()}
+        if cmd == "save":                 # what the page picked (adapter, login, port, sound, speed)
+            new = {k: body[k] for k in ("ata_host", "ata_model", "ata_profile", "ata_user", "ata_port", "ata_ports",
+                                        "ata_gain", "ata_impedance", "ata_down_max", "modem") if k in body}
+            if body.get("ata_pass") is not None:
+                new["ata_pass"] = str(body["ata_pass"])
+            if "ata_gain" in new and new["ata_gain"] not in ATA.GAINS:
+                return {"error": "unknown volume"}
+            if "ata_impedance" in new and new["ata_impedance"] not in ATA.IMPEDANCES:
+                return {"error": "unknown line type"}
+            okn = lambda v: isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= ATA.MAX_PORTS
+            if "ata_port" in new and not okn(new["ata_port"]):
+                return {"error": "unknown phone port"}
+            if "ata_ports" in new and new["ata_ports"] is not None and not okn(new["ata_ports"]):
+                return {"error": "unknown number of phone ports"}
+            CTRL.update_settings(new)
+            return {"settings": public_settings(CTRL.settings)}
+        if not host:
+            return {"error": "No phone adapter set up yet."}
+        me = ATA.lan_ip(host)
+        if cmd == "steps":
+            return {"steps": ATA.manual_steps(me, s["ata_gain"], s["ata_impedance"]), "me": me}
+        if cmd == "report" and s["ata_profile"] != "spa":
+            found = ATA.find([host], timeout=2)
+            return {"host": host, "manual": True, "reachable": bool(found), "me": me}
+        spa = ATA.Spa(host, s["ata_user"], s["ata_pass"] or "admin")
+        if cmd == "report":
+            r = spa.report(s["ata_port"], me, s["ata_gain"], s["ata_impedance"])
+            r["me"] = me
+            return r
+        if cmd == "uptime":
+            return {"uptime": spa.uptime()}
+        if cmd in ("setup", "undo"):
+            if CTRL.running():
+                return {"error": "Press Stop first: changing the adapter would cut a call."}
+            if not ATA_LOCK.acquire(blocking=False):
+                return {"error": "Already changing the adapter, wait for it to finish."}
+            try:
+                if cmd == "setup":
+                    return spa.setup(s["ata_port"], me, s["ata_gain"], s["ata_impedance"], ATA_BACKUP_DIR)
+                return spa.undo(me, ATA_BACKUP_DIR)
+            finally:
+                ATA_LOCK.release()
+        return {"error": "unknown request"}
+    except ATA.AtaError as e:
+        return {"error": str(e)}
+    except (OSError, ValueError) as e:
+        return {"error": "Can't reach the adapter at %s (%s)." % (host or "?", getattr(e, "reason", None) or e)}
+
+
+# --------------------------------------------------------------------------- #
 # HTTP server
 # --------------------------------------------------------------------------- #
 
@@ -1230,7 +1321,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
         if path == "/api/settings":
             CTRL.update_settings(body)
-            return self._send(200, {"settings": CTRL.settings})
+            return self._send(200, {"settings": public_settings(CTRL.settings)})
+        if path.startswith("/api/ata/"):
+            return self._send(200, ata_api(path[9:], body))
         if path == "/api/vmu/import":
             files = []
             for f in body.get("files") or []:
@@ -1279,7 +1372,7 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             return self._send(200, {"id": CTRL.id, "own_id": not new, "source": src,
                                     "running": CTRL.proc is not None, "profile": prof,
-                                    "settings": CTRL.settings})
+                                    "settings": public_settings(CTRL.settings)})
         if path == "/api/dcnow/profile":
             try:
                 return self._send(200, dcnow_get_profile(CTRL.id))
@@ -1902,6 +1995,31 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
   display:flex;align-items:center;gap:8px}
 .th.on{outline:2px solid var(--orange);outline-offset:1px}
 .th i{width:30px;height:20px;border-radius:5px;display:block;border:1px solid rgba(0,0,0,.2)}
+/* Settings › Phone adapter */
+#sp-ata .ata-a,#sp-ata .ata-b,#sp-ata .ata-h{display:none}
+#sp-ata[data-v=find] .ata-a,#sp-ata[data-v=ready] .ata-b,#sp-ata[data-v=help] .ata-h{display:block}
+#sp-ata[data-v=ready]:not([data-p=spa]) .ata-spa,#sp-ata[data-v=ready][data-p=spa] .ata-man{display:none}
+/* everyday view: login sits under Speed, beside the taller Sound panel; warnings and Undo after */
+#sp-ata[data-v=ready] #ata-login{order:1}#sp-ata[data-v=ready] .ata-man,#sp-ata[data-v=ready] #ata-undo{order:2}
+@media (min-width:761px){#sp-ata[data-v=ready] #ata-sound{grid-row:span 2}#sp-ata[data-v=ready] #ata-login{grid-column:2}}
+.qh{margin-left:auto;padding:7px 16px;font-size:13px;text-transform:none;letter-spacing:0}
+.note{margin-top:10px;font-size:13px}.note a,#sp-ata a{color:var(--blue);cursor:pointer}
+.found{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.fr{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--edge);border-radius:10px;background:var(--plastic2);cursor:pointer}
+.fr>div{flex:1}.fr.on{border-color:var(--orange);box-shadow:0 0 0 1px var(--orange) inset}
+.tag{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--edge);color:var(--muted);white-space:nowrap}.tag.ok{color:var(--green);border-color:var(--green)}.tag.no{color:var(--red);border-color:var(--red)}
+.chg{margin:6px 0;padding-left:20px;font-size:13px}.chg li{margin:3px 0}
+.steps{padding-left:22px;font-size:13.5px}.steps li{margin:7px 0;color:var(--muted)}
+.steps li.done{color:var(--green)}.steps li.done::marker{content:"✓  "}.steps li.now{color:var(--ink)}.steps li.now::marker{content:"▶  ";color:var(--orange)}
+.steps li.bad{color:var(--red)}.steps li.bad::marker{content:"✗  "}
+.adrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.adrow>div:first-child{flex:1;min-width:220px}
+.adst{display:flex;align-items:center;gap:10px}.dot{width:12px;height:12px;border-radius:50%;flex:none;background:var(--muted)}
+.dot.ok{background:var(--green);box-shadow:0 0 0 3px rgba(46,157,79,.2)}.dot.wa{background:var(--yellow)}.dot.bad{background:var(--red)}
+.warn{border-left:4px solid var(--yellow)}
+.hp{font-size:13px;margin:6px 0}ol.hp,ul.hp{padding-left:20px}ol.hp li,ul.hp li{margin:5px 0}
+.cab{display:flex;flex-direction:column;align-items:center;margin:6px 0}.cab .bx{border:2px solid var(--edge);border-radius:10px;padding:6px 14px;text-align:center;background:var(--plastic2);font-weight:600;font-size:13px;min-width:150px}
+.cab .bx span{font-weight:400;color:var(--muted);font-size:11.5px}.cab .bx.or{border-color:var(--orange)}.cab .ln{font-size:11px;color:var(--muted);border-left:2px dashed var(--edge);padding:4px 0 4px 8px;margin:2px 0}
+details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det code{display:block;font-size:11px;line-height:1.6;margin-top:6px;word-break:break-word;color:var(--muted)}
 </style></head>
 <body><div class="wrap">
 <header>
@@ -2037,7 +2155,7 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
 
 <section class="view" id="v-settings">
   <div class="stabs"><div class="seg" id="stabs">
-    <button class="on" data-p="general">General</button><button data-p="online">Online profiles</button><button data-p="advanced">Advanced</button>
+    <button class="on" data-p="general">General</button><button data-p="ata">Phone adapter</button><button data-p="online">Online profiles</button><button data-p="advanced">Advanced</button>
   </div></div>
   <div class="spage sgrid on" id="sp-general">
     <div class="panel">
@@ -2050,19 +2168,21 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
         <option value="auto">Auto (Apple USB Modem as a softmodem if it is plugged in)</option>
         <option value="softv90">Apple USB Modem - softmodem (up to 48k on the Dreamcast)</option>
         <option value="at">Voice modem (AT commands, like DreamPi)</option>
+        <option value="ata">Phone adapter (ATA) - softmodem, the adapter powers the line</option>
       </select>
+      <div class="note" id="atanote" style="display:none"></div>
       <div id="devrow">
         <label class="f" for="device">Modem device</label>
         <input type="text" id="device" placeholder="Auto-detect (e.g. /dev/ttyACM0)">
       </div>
-      <label class="f" for="tonesel">Dial tone</label>
+      <div id="tonerow"><label class="f" for="tonesel">Dial tone</label>
       <select id="tonesel" aria-label="Dial tone">
         <option value="north-america">North America (350 + 440 Hz)</option>
         <option value="uk">United Kingdom (350 + 450 Hz)</option>
         <option value="europe">Europe (425 Hz)</option>
         <option value="france">France (440 Hz)</option>
         <option value="japan">Japan (400 Hz)</option>
-      </select>
+      </select></div>
       <div class="hint">Modem changes apply the next time you press Start. Pick the dial tone of the Dreamcast's region if it won't dial.</div>
     </div>
     <div class="panel wide"><h2>Look</h2><div class="themes" id="themes"></div>
@@ -2070,6 +2190,93 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
         <button class="btn" id="golegacy">Switch to the legacy app</button>
         <span class="msg">A plain desktop window instead of this one, like old PC programs. A call in progress keeps going.</span>
       </div></div>
+  </div>
+  <div class="spage sgrid" id="sp-ata">
+    <!-- not set up yet: find the adapter -->
+    <div class="panel wide ata-a" id="ata-find">
+      <h2>Phone adapter <button class="btn pri qh" data-help>Setup help</button></h2>
+      <div class="hint" style="margin-top:0">A phone adapter (ATA) replaces the inducer: it powers the line and plays the dial tone, and the softmodem talks to it over your home network. Plug the Dreamcast into the adapter's phone port and the adapter into your router, then:</div>
+      <div class="row" style="margin-top:10px"><button class="btn pri" id="atafind">Find my adapter</button><span class="msg" id="atafmsg"></span></div>
+      <div class="found" id="atafound"></div>
+      <div class="idgrid" style="margin-top:8px">
+        <label class="f span" for="atahost">Not in the list? Type its address</label>
+        <input type="text" id="atahost" placeholder="e.g. 192.168.1.20"><button class="btn" id="atalook">Look</button>
+      </div>
+    </div>
+    <div class="panel" id="ata-login">
+      <h2>Adapter login</h2>
+      <label class="f" for="atauser">User</label><input type="text" id="atauser" autocomplete="off">
+      <label class="f" for="atapass">Password</label><input type="password" id="atapass" autocomplete="new-password" placeholder="Often on a sticker underneath">
+      <div class="hint">Only used to change the adapter's settings. Saved on this PC (readable by your user only).</div>
+      <div class="hint" id="atasafe" style="display:none">Still the factory password. Fine on a home network you trust (DreamDial notices if its settings get changed); if other people share your network, change it in the adapter's web page (Administration › Management) and save the new one here.</div>
+      <div class="row" id="atalogr" style="margin-top:10px"><button class="btn" id="atalogsave" disabled>Save login</button><span class="msg" id="atalogmsg"></span></div>
+    </div>
+    <div class="panel ata-a" id="ata-portp">
+      <div class="row"><button class="btn pri" id="atago" disabled>Set it up for the Dreamcast…</button><button class="btn" id="atamanual" disabled>Show the steps instead</button></div>
+    </div>
+    <!-- set up: everyday view -->
+    <div class="panel wide ata-b">
+      <h2>Phone adapter <button class="btn pri qh" data-help>Setup help</button></h2>
+      <div class="adrow">
+        <div class="adst"><i class="dot" id="atadot"></i><div><b>Phone adapter</b> · <span id="atawhere"></span> <span class="msg" id="atamodel"></span><br><span class="msg" id="atastate">…</span></div></div>
+        <button class="btn" id="atacheck">Check settings</button><button class="btn" id="ataweb">Open its web page</button><button class="btn" id="atachange">Change adapter…</button>
+      </div>
+      <div class="msg" id="atafix" style="display:none;margin-top:8px"></div>
+    </div>
+    <div class="panel ata-b ata-spa" id="ata-sound">
+      <h2>Sound to the Dreamcast</h2>
+      <label class="f" for="atagain">Volume</label>
+      <select id="atagain"><option value="0">0 dB</option><option value="-3">-3 dB</option><option value="-6">-6 dB (recommended)</option><option value="-9">-9 dB</option><option value="-12">-12 dB</option></select>
+      <label class="f" for="ataimp">Line type (impedance)</label>
+      <select id="ataimp"><option value="600">600 Ω (North America)</option><option value="900">900 Ω</option><option value="600+2.16uF">600 Ω + 2.16 µF</option><option value="900+2.16uF">900 Ω + 2.16 µF</option><option value="270+750||150nF">270 Ω + 750 Ω ‖ 150 nF (Europe)</option><option value="220+820||120nF">220 Ω + 820 Ω ‖ 120 nF</option><option value="220+820||115nF">220 Ω + 820 Ω ‖ 115 nF</option><option value="370+620||310nF">370 Ω + 620 Ω ‖ 310 nF</option></select>
+      <div class="row" style="margin-top:10px"><button class="btn" id="atasound" disabled>Send to the adapter</button></div>
+      <div class="hint"><span id="atashared">Shared by all phone ports on this adapter. </span>Sending them means restarting the adapter. Lower the volume if calls keep slowing down.</div>
+    </div>
+    <div class="panel ata-b">
+      <h2>Speed</h2>
+      <label class="f" for="ataspeed">Fastest download speed to offer</label>
+      <select id="ataspeed"><option value="0">Highest the line allows (default)</option><option value="52000">52k (V.90)</option><option value="48000">48k (V.90)</option><option value="44000">44k (V.90)</option><option value="40000">40k (V.90)</option><option value="33600">33.6k (V.34)</option></select>
+      <div class="hint">Leave it on the highest unless calls drop or slow down after a minute. A slightly slower call that stays up is better for games. Applies from the next call.</div>
+    </div>
+    <div class="panel ata-b ata-man">
+      <h2>Set it up by hand</h2>
+      <div class="hint" style="margin-top:0">DreamDial can't change this model itself. In the adapter's web page:</div>
+      <ol class="hp" id="atasteps"></ol>
+    </div>
+    <div class="panel wide ata-b ata-spa" id="ata-undo"><div class="adrow"><div class="msg">Want the adapter back the way it was before DreamDial set it up?</div><button class="btn" id="ataundo">Undo DreamDial's changes…</button></div></div>
+    <!-- help -->
+    <div class="ata-h panel wide"><div class="adrow"><b style="flex:1">Setting up a phone adapter</b><button class="btn" id="atahelpx">‹ Back</button></div></div>
+    <div class="panel ata-h"><h2>What is a phone adapter?</h2>
+      <p class="hp">A small box that turns your home network into a phone line. Internet phone companies hand them out; you'll also see them called an <b>ATA</b> or a <b>VoIP adapter</b>. It has a phone jack (often two) and a network jack.</p>
+      <p class="hp">For the Dreamcast it does what the inducer did, but better: it powers the line, plays the dial tone, and sends the modem sounds to this PC over the network. Nothing to power by hand, no USB modem.</p>
+      <p class="hp"><b>Which ones work?</b> Any adapter that supports <b>SIP</b> (almost all of them do). Some models can be set up automatically by DreamDial (Cisco SPA112 and SPA122 so far); the rest you set up yourself with written steps.</p>
+      <p class="hp"><b>Use an adapter of your own</b>, not one your phone company gave you for your home phone. Those are usually locked, the company can change their settings remotely at any time, and changing them could break your home phone, including emergency calls. DreamDial won't set up an adapter that is in use by a phone company.</p>
+    </div>
+    <div class="panel ata-h"><h2>Plugging it in</h2>
+      <div class="cab">
+        <div class="bx">Dreamcast<br><span>modem port</span></div><div class="ln">phone cord</div>
+        <div class="bx or">Phone adapter<br><span>Phone 1</span></div><div class="ln">network cable</div>
+        <div class="bx">Router<br><span>any port</span></div><div class="ln">network / Wi-Fi</div>
+        <div class="bx">This PC<br><span>DreamDial</span></div>
+      </div>
+      <p class="hp">The PC and the adapter must be on the same home network. Wi-Fi on the PC is fine; the adapter is best on a cable.</p>
+    </div>
+    <div class="panel ata-h"><h2>Setting it up</h2>
+      <ol class="hp">
+        <li>Plug everything in as shown and wait a minute for the adapter to start.</li>
+        <li>Settings › Phone adapter › <b>Find my adapter</b>.</li>
+        <li>If it says <b>Automatic setup</b>: enter its login (often on a sticker underneath) and press <b>Set it up for the Dreamcast</b>.</li>
+        <li>If it says <b>Written steps</b>: pick it, press <b>Show the steps instead</b> and copy the settings into the adapter's web page.</li>
+        <li>Restart the adapter when asked. DreamDial switches its modem to <b>Phone adapter</b> for you (Settings › General). Press Start on Home and dial from the Dreamcast as usual.</li>
+      </ol>
+    </div>
+    <div class="panel ata-h"><h2>If it doesn't work</h2>
+      <ul class="hp">
+        <li><b>No dial tone on the Dreamcast:</b> the adapter isn't powered, or the cord is in the wrong jack (use the phone jack, not Line/Internet).</li>
+        <li><b>Dials but nothing answers:</b> DreamDial isn't started, or the adapter's address changed. Press Find my adapter again; reserving its address in your router stops this. A firewall on this PC must let in UDP 5060 and 40000-40001.</li>
+        <li><b>Connects but slow or drops:</b> lower the volume one step, or pick a lower fastest speed.</li>
+      </ul>
+    </div>
   </div>
   <div class="spage sgrid" id="sp-online">
     <div class="panel">
@@ -2121,6 +2328,11 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
   <div id="gmbody"></div>
 </div></div>
 
+<div class="modal" id="atadlg"><div class="panel" style="width:min(620px,94vw)">
+  <h2 id="atadt"></h2>
+  <div id="atadb"></div>
+  <div class="row" style="margin-top:12px" id="atadr"></div>
+</div></div>
 <div class="modal" id="ask"><div class="panel">
   <h2 id="askt"></h2>
   <div class="hint" id="askm" style="margin-top:0;white-space:pre-wrap"></div>
@@ -2246,8 +2458,9 @@ function renderSettings(){
   document.querySelectorAll("#v-settings .tg input").forEach(i=>i.onchange=()=>{
     setSetting({[i.dataset.k]:i.checked});
   });
-  const sv=(s.modem||"auto")==="softv90";
-  $("devrow").style.display=sv?"none":""; $("discordrow").style.display=s.discord?"":"none";
+  const sv=(s.modem||"auto")==="softv90", isAta=(s.modem||"auto")==="ata";
+  $("devrow").style.display=sv||isAta?"none":""; $("tonerow").style.display=isAta?"none":"";
+  ataView(); $("discordrow").style.display=s.discord?"":"none";
   const snd=$("snd"), on=!!s.handshake_sound; snd.classList.toggle("mute",!on); snd.setAttribute("aria-pressed",on);
   snd.title=(on?"Handshake sound on (click to mute)":"Handshake sound off (click to hear it)")+" (softmodem only)";
   if(document.activeElement!==$("modemsel")) $("modemsel").value=s.modem||"auto";
@@ -2272,6 +2485,200 @@ $("device").onchange=()=>api("/api/settings",{device:$("device").value});
 $("modemsel").onchange=()=>setSetting({modem:$("modemsel").value});
 $("tonesel").onchange=()=>setSetting({dial_tone:$("tonesel").value});
 $("discordid").onchange=()=>api("/api/settings",{discord_app_id:$("discordid").value.trim()}).then(r=>S.settings=r.settings);
+
+// ----- Settings › Phone adapter -----
+const AT={view:null,found:[],pick:null,report:null,busy:false,help:false,port:null};
+const fmtUp=sec=>sec==null?"":sec<120?sec+" s":sec<7200?Math.round(sec/60)+" min":sec<172800?Math.round(sec/3600)+" h":Math.round(sec/86400)+" days";
+const ataApi=(cmd,b)=>api("/api/ata/"+cmd,b||{}).catch(e=>({error:"DreamDial didn't answer ("+e+")"}));
+function ataView(){
+  const s=S.settings, pg=$("sp-ata");
+  pg.dataset.v=AT.help?"help":(s.ata_host?"ready":"find"); pg.dataset.p=s.ata_profile||"";
+  if(document.activeElement!==$("atauser")) $("atauser").value=s.ata_user||"admin";
+  $("atapass").placeholder=s.ata_has_pass?"(saved)":"Often on a sticker underneath";
+  $("atago").disabled=!AT.pick||AT.pick.profile!=="spa"; $("atamanual").disabled=!AT.pick;
+  if($("atasound").disabled){$("atagain").value=String(s.ata_gain); $("ataimp").value=s.ata_impedance}
+  if(document.activeElement!==$("ataspeed")) $("ataspeed").value=String(s.ata_down_max||0);
+  // the port only means something for adapters DreamDial set up itself and that have more than one
+  const portTxt=s.ata_profile==="spa"&&s.ata_ports!==1?", Phone "+(s.ata_port||1):"";
+  $("atawhere").textContent=(s.ata_host||"")+portTxt.replace(",", " ·");
+  const v=pg.dataset.v;
+  $("ata-login").style.display=(v==="find"?AT.pick&&AT.pick.profile==="spa":v==="ready"&&s.ata_profile==="spa")?"block":"none";
+  $("atalogr").style.display=v==="ready"?"":"none";
+  $("atashared").style.display=s.ata_ports===1?"none":"";
+  $("atamodel").textContent=s.ata_model?"(detected: "+s.ata_model+")":"";
+  const isAta=(s.modem||"auto")==="ata";
+  $("atanote").style.display=isAta?"":"none";
+  $("atanote").innerHTML=s.ata_host?`Adapter: <b>${esc(s.ata_host+portTxt)}</b> · <a data-goata>Phone adapter tab</a>`:`Adapter: <b>not set up yet</b> · <a data-goata>Set it up in the Phone adapter tab</a>`;
+  document.querySelectorAll("[data-goata]").forEach(a=>a.onclick=()=>document.querySelector('#stabs button[data-p=ata]').click());
+}
+function ataFound(){
+  $("atafound").innerHTML=AT.found.map((f,i)=>`<label class="fr${AT.pick&&AT.pick.host===f.host?" on":""}" data-i="${i}"><input type="radio" name="atafr" ${AT.pick&&AT.pick.host===f.host?"checked":""}>
+    <div><b>${esc(f.model)}</b> · ${esc(f.host)}<br><span class="msg">${f.profile?"Known model: DreamDial can set it up for you":"Works for calls; DreamDial shows you what to type in its web page"}</span></div>
+    <span class="tag${f.profile?" ok":""}">${f.profile?"Automatic setup":"Written steps"}</span></label>`).join("");
+  document.querySelectorAll("#atafound .fr").forEach(el=>el.onclick=()=>{AT.pick=AT.found[+el.dataset.i]; ataFound(); ataView()});
+}
+async function ataFind(host){
+  $("atafmsg").textContent=host?"Asking "+host+"…":"Looking on your home network (takes a few seconds)…";
+  // an adapter that was just plugged in, reset or restarted answers only after a minute or two:
+  // keep looking for up to 2 minutes before saying nothing is there
+  let r, t0=Date.now(); $("atafind").disabled=$("atalook").disabled=true;
+  for(;;){
+    r=await ataApi("find",host?{host}:{});
+    if(r.error||r.found.length||Date.now()-t0>120000) break;
+    $("atafmsg").textContent="Still looking… an adapter that was just plugged in or reset takes a minute or two to start ("+Math.round((Date.now()-t0)/1000)+" s)";
+    await new Promise(z=>setTimeout(z,4000));
+  }
+  $("atafind").disabled=$("atalook").disabled=false;
+  if(r.error){$("atafmsg").textContent=r.error; return}
+  if(host&&!r.found.length) r.found=[{host,model:"Didn't answer, maybe not a SIP adapter",profile:null}];
+  const seen=new Set(AT.found.map(f=>f.host)); r.found.forEach(f=>{if(!seen.has(f.host)) AT.found.push(f)});
+  if(!AT.pick&&AT.found.length) AT.pick=AT.found.find(f=>f.profile)||AT.found[0];
+  $("atafmsg").textContent=host?"":(r.found.length?`Found ${r.found.length}`:"Found nothing. Is it plugged in? You can type its address below.");
+  ataFound(); ataView();
+}
+async function ataSavePick(){
+  const b={ata_host:AT.pick.host,ata_model:AT.pick.profile?AT.pick.model:(AT.pick.model||"").slice(0,60),ata_profile:AT.pick.profile||"",
+           ata_user:$("atauser").value.trim()||"admin",ata_ports:AT.pick.ports||null,
+           ata_port:AT.pick.ports?Math.min(S.settings.ata_port||1,AT.pick.ports):(S.settings.ata_port||1)};
+  if($("atapass").value) b.ata_pass=$("atapass").value;
+  const r=await ataApi("save",b); if(r.settings){S.settings=r.settings; $("atapass").value=""} return r;
+}
+function dlg(title,body,buttons){
+  $("atadt").textContent=title; $("atadb").innerHTML=body;
+  $("atadr").innerHTML=buttons.map((b,i)=>`<button class="btn${b.pri?" pri":""}" data-i="${i}">${esc(b.t)}</button>`).join("");
+  $("atadlg").classList.add("on");
+  return new Promise(res=>$("atadr").querySelectorAll("button").forEach(el=>el.onclick=()=>{const b=buttons[+el.dataset.i]; if(b.keep) return b.keep(); $("atadlg").classList.remove("on"); res(b.v)}));
+}
+function changeList(s,me,n){
+  const one=s.ata_ports===1;
+  return `<div class="hint" style="margin-top:0">On <b>Phone ${n}</b>${one?"":" (the other ports keep their own settings)"}:</div><ul class="chg">
+  <li>Calls from Phone ${n} come to this PC (${esc(me||"")}); no phone company account needed. Any number the Dreamcast dials is accepted.</li>
+  <li>Modem mode on; echo cancelling, silence removal and fax detection off (they break modem sounds).</li>
+  <li>Plain phone-quality sound only (G.711 µ-law), steadier timing.</li></ul>
+  <div class="hint">${one?"For the whole adapter:":"Shared by all ports on this adapter (a phone on another port gets them too):"}</div>
+  <ul class="chg"><li>Volume to the phone <b>${s.ata_gain} dB</b>, line type ${esc(s.ata_impedance)}, 20 ms packets.</li></ul>
+  <details class="det"><summary>Details (20 settings)</summary><code>Modem_Line · Echo_Canc_Enable=No · Silence_Supp_Enable=No · Preferred_Codec=G711u · Use_Pref_Codec_Only=Yes · FAX_Enable_T38=No · FAX_Passthru_Method=None · FAX_CNG_Detect_Enable=No · FAX_V21_Detect_Enable=No · Network_Jitter_Level=very high · Jitter_Buffer_Adjustment=No · Proxy=${esc(me||"")} · Register=No · Make_Call_Without_Reg=Yes · Ans_Call_Without_Reg=Yes · Dial_Plan=(xx.) · FXS_Port_Input_Gain=0 · FXS_Port_Output_Gain=${s.ata_gain} · FXS_Port_Impedance=${esc(s.ata_impedance)} · RTP_Packet_Size=0.020</code></details>
+  <div class="hint">A copy of the adapter's settings is saved on this PC first, so <b>Undo</b> can put them back.</div>`;
+}
+async function ataApply(kind,samePort){
+  // kind: "setup" (first time / again) or "undo"
+  const s=S.settings;
+  if(S.running){tell("Press Stop first","Changing the adapter would cut a call."); return}
+  const rep=await ataApi("report");
+  if(rep.error){tell("Can't change the adapter",rep.error); return}
+  if(rep.provider){tell("DreamDial won't change this adapter","It is in use by a phone company. "+rep.provider+" Use an adapter of your own for the Dreamcast."); return}
+  const ok=kind==="undo"
+    ? await dlg("Undo DreamDial's changes?",`<div class="hint" style="margin-top:0">The settings DreamDial changed go back to how they were the first time it set up this adapter (both ports). The adapter will need a restart.</div>`,[{t:"Undo",v:true,pri:true},{t:"Cancel",v:false}])
+    : await ataAskSetup(s,rep,samePort);
+  if(!ok) return;
+  // the player restarts it (a self-restart after loading settings isn't reliable); if it did restart
+  // by itself anyway, the uptime check below notices and finishes without waiting
+  const steps=(a,b,c,d)=>`<ol class="steps"><li class="${a}">Save a copy of the old settings</li><li class="${b}">Send the new settings and read them back</li><li class="${c}">Restart the adapter${c==="now"?": <b>unplug its power for 5 seconds</b>, then plug it back in":""}<br><span class="msg" id="atawait"></span></li><li class="${d}">Check that it answers again</li></ol>`;
+  const t0=Date.now(), secs=()=>Math.round((Date.now()-t0)/1000)+" s";
+  const busy=()=>`<div class="hint"><b>Please wait, nothing to do yet.</b> This takes up to a minute; the adapter's lights may blink. Keep the Dreamcast hung up. <span id="atatick">${secs()}</span></div>`;
+  dlg("Setting up the adapter…",steps("now","now","","")+busy(),[]);
+  const tick=setInterval(()=>{const e=$("atatick"); if(e) e.textContent=secs()},1000);
+  const r=await ataApi(kind,{});
+  if(r.error){ clearInterval(tick); $("atadb").innerHTML=steps("done","bad","","")+`<div class="msg" style="color:var(--red)">${esc(r.error)}</div>`;
+    $("atadr").innerHTML=`<button class="btn" onclick="document.getElementById('atadlg').classList.remove('on')">Close</button>`; return }
+  const read=r.bad.length?`<span style="color:var(--red)">read back: ${r.total-r.bad.length} of ${r.total} OK (${esc(r.bad.join(", "))})</span>`:`read back: ${r.total} of ${r.total} OK`;
+  let stop=false;
+  const body=c=>steps("done","done",c,"")+`<div class="hint">${read}</div><div class="hint"><b>Your turn:</b> unplug the adapter's power, wait 5 seconds, plug it back in. DreamDial notices when it's back.</div>`;
+  clearInterval(tick); $("atadt").textContent="Almost done"; $("atadb").innerHTML=body("now");
+  $("atadr").innerHTML=`<button class="btn" id="ataskip">Skip, I'll do it later</button>`;
+  $("ataskip").onclick=()=>{stop=true; clearInterval(tick); $("atadlg").classList.remove("on"); ataReport()};
+  let before=r.uptime_before, gone=false;
+  while(!stop){
+    await new Promise(z=>setTimeout(z,3000)); if(stop) break;
+    const u=await ataApi("uptime");
+    if(u.uptime==null){gone=true; $("atawait").textContent="The adapter is off or restarting…"; continue}
+    if(before==null) before=u.uptime;
+    if(gone||u.uptime<before){
+      clearInterval(tick); $("atadt").textContent="Done"; $("atadb").innerHTML=steps("done","done","done","done")+`<div class="hint">${read}. The adapter is back and using the new settings.</div>`;
+      $("atadr").innerHTML=`<button class="btn pri" id="atadone">OK</button>`; $("atadone").onclick=()=>{$("atadlg").classList.remove("on"); ataReport()}; return;
+    }
+    $("atawait").textContent="Waiting for the restart… (on for "+fmtUp(u.uptime)+")"; before=Math.min(before,u.uptime);
+  }
+}
+async function ataReport(){
+  const s=S.settings; if(!s.ata_host) return;
+  $("atastate").textContent="Checking…"; $("atadot").className="dot";
+  if(!s.ata_profile){
+    const st=await ataApi("steps"); $("atasteps").innerHTML=(st.steps||[]).map(x=>`<li>${esc(x)}</li>`).join("");
+  }
+  const r=await ataApi("report"); AT.report=r;
+  const fix=$("atafix"); fix.style.display="none"; $("atasafe").style.display="none";
+  if(r.error){ $("atadot").className="dot bad"; $("atastate").textContent=r.error; return }
+  if(r.manual){ $("atadot").className="dot "+(r.reachable?"ok":"bad");
+    $("atastate").textContent=r.reachable?"Answers on the network · set up by hand (DreamDial can't check its settings)":"Not answering on the network"; return }
+  if(r.provider){ $("atadot").className="dot bad"; $("atastate").textContent="In use by a phone company: DreamDial won't change it";
+    fix.style.display=""; fix.textContent=r.provider+" Use an adapter of your own for the Dreamcast."; return }
+  if(r.ports&&r.ports!==s.ata_ports){            // the adapter's own count beats the model table
+    const sv=await ataApi("save",{ata_ports:r.ports}); if(sv.settings){S.settings=sv.settings; ataView()}
+    if((s.ata_port||1)>r.ports){$("atadot").className="dot bad"; $("atastate").textContent=`This adapter only has ${r.ports} phone port${r.ports>1?"s":""}: press Set it up and pick the one the Dreamcast is plugged into`;
+      fix.style.display=""; fix.innerHTML=`<div class="row"><button class="btn pri" id="atafixgo">Set it up for the Dreamcast…</button></div>`; $("atafixgo").onclick=()=>ataApply("setup"); return}
+  }
+  const ok=!r.bad.length;
+  $("atadot").className="dot "+(ok?"ok":"wa");
+  // never set up (or reset, or set up for another PC): it doesn't send its calls to this PC
+  const fresh=!ok&&r.bad.includes(`Proxy_${s.ata_port}_`);
+  $("atastate").textContent=(ok?"Ready · settings match":fresh?"Not set up for the Dreamcast yet":`${r.bad.length} of ${r.total} settings were changed since it was set up`)+(r.uptime!=null?" · on for "+fmtUp(r.uptime):"")+(r.firmware?" · firmware "+r.firmware:"");
+  if(ok&&s.ata_profile==="spa"){ fix.style.display="";
+    fix.innerHTML=`<div class="row"><button class="btn" id="atafixgo">Set it up again…</button></div>`; $("atafixgo").onclick=()=>ataApply("setup") }
+  if(!ok){ fix.style.display="";
+    fix.innerHTML=`<div class="row"><button class="btn pri" id="atafixgo">${fresh?"Set it up for the Dreamcast…":"Put DreamDial's settings back…"}</button></div>`
+      +`<details class="det"><summary>Which settings (${r.bad.length})</summary><code>${esc(r.bad.map(k=>k.replace(/_\d?_?$/,"")).join(" · "))}</code></details>`;
+    $("atafixgo").onclick=()=>ataApply("setup") }
+  $("atasafe").style.display=r.factory_password?"":"none";
+}
+$("atafind").onclick=()=>ataFind();
+$("atalook").onclick=()=>{const h=$("atahost").value.trim(); if(h) ataFind(h)};
+$("atahost").onkeydown=e=>{if(e.key==="Enter")$("atalook").click()};
+$("atago").onclick=async()=>{const r=await ataSavePick(); if(r.error){tell("Couldn't save",r.error);return}
+  await ataApi("save",{modem:"ata"}).then(x=>{if(x.settings)S.settings=x.settings}); renderSettings(); ataView(); await ataApply("setup"); ataReport()};
+$("atamanual").onclick=async()=>{const r=await ataSavePick(); if(r.error){tell("Couldn't save",r.error);return}
+  await ataApi("save",{modem:"ata"}).then(x=>{if(x.settings)S.settings=x.settings}); renderSettings(); ataView(); ataReport()};
+$("atacheck").onclick=()=>ataReport();
+// the Set up dialog asks which port first (only when the adapter has more than one); the other
+// ports keep their settings, Undo covers all of them
+async function ataAskSetup(s,rep,samePort){
+  const ports=rep.ports||s.ata_ports||1; let n=Math.min(s.ata_port||1,ports);
+  const ask=ports>1&&!samePort;
+  const pr=dlg("Set up your phone adapter for the Dreamcast?","",[{t:"Set it up",v:true,pri:true},{t:"Cancel",v:false}]);
+  const draw=()=>{
+    $("atadb").innerHTML=(ask?`<div class="hint" style="margin-top:0"><b>Which phone port is the Dreamcast plugged into?</b></div>
+      <div class="seg" style="margin:6px 0 12px;width:max-content;flex-wrap:wrap">${Array.from({length:ports},(_,i)=>`<button data-n="${i+1}" class="${i+1===n?"on":""}">Phone ${i+1}</button>`).join("")}</div>`:"")
+      +changeList(s,rep.me,n);
+    $("atadb").querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{n=+b.dataset.n; draw()});
+  };
+  draw();
+  if(!await pr) return false;
+  if(n!==(s.ata_port||1)||ports!==s.ata_ports){
+    const r=await ataApi("save",{ata_port:n,ata_ports:ports}); if(r.error){tell("Couldn't save",r.error); return false}
+    S.settings=r.settings; ataView();
+  }
+  return true;
+}
+$("ataweb").onclick=()=>window.open("http://"+S.settings.ata_host+"/","_blank","noopener");
+$("atachange").onclick=async()=>{ if(!await ask("Change adapter?","You'll pick the adapter again. The current one isn't changed.","Change","Cancel")) return;
+  const r=await ataApi("save",{ata_host:"",ata_model:"",ata_profile:""}); if(r.settings) S.settings=r.settings; AT.pick=null; AT.found=[]; ataFound(); ataView()};
+$("ataundo").onclick=()=>ataApply("undo");
+const atalog=()=>{$("atalogsave").disabled=!$("atapass").value&&$("atauser").value.trim()===(S.settings.ata_user||"admin")};
+$("atauser").oninput=atalog; $("atapass").oninput=atalog;
+$("atalogsave").onclick=async()=>{
+  const b={ata_user:$("atauser").value.trim()||"admin"}; if($("atapass").value) b.ata_pass=$("atapass").value;
+  const r=await ataApi("save",b); if(r.error){tell("Couldn't save",r.error); return}
+  S.settings=r.settings; $("atapass").value=""; $("atalogsave").disabled=true; ataView();
+  $("atalogmsg").textContent="Checking…"; await ataReport();
+  $("atalogmsg").textContent=AT.report&&AT.report.error?"":"Saved, the adapter accepted it."};
+const atasound=()=>{$("atasound").disabled=($("atagain").value===String(S.settings.ata_gain)&&$("ataimp").value===S.settings.ata_impedance)};
+$("atagain").onchange=atasound; $("ataimp").onchange=atasound;
+$("atasound").onclick=async()=>{const r=await ataApi("save",{ata_gain:+$("atagain").value,ata_impedance:$("ataimp").value});
+  if(r.error){tell("Couldn't save",r.error);return} S.settings=r.settings; $("atasound").disabled=true; await ataApply("setup",true); ataReport()};
+$("ataspeed").onchange=()=>ataApi("save",{ata_down_max:+$("ataspeed").value}).then(r=>{if(r.settings)S.settings=r.settings});
+document.querySelectorAll("[data-help]").forEach(b=>b.onclick=()=>{AT.help=true; ataView()});
+$("atahelpx").onclick=()=>{AT.help=false; ataView()};
+document.querySelector('#stabs button[data-p=ata]').addEventListener("click",()=>{ if(S.settings.ata_host&&!AT.report) ataReport() });
 
 function connect(){
   const es=new EventSource("/events?t="+T);

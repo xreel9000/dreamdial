@@ -42,7 +42,8 @@ Vivaldi is installed, otherwise a normal browser tab). Press **Start**.
 With a hardware (voice) modem, Start runs the C engine (`../dreamdial-core`, build it once
 with `make -C dreamdial-core`) as you, with no password. Your user needs access to the
 modem port: if it says "No permission to use the modem", the log names the group to join
-(`uucp` on Arch, `dialout` on Debian/Ubuntu), or install `60-dreampi-modems.rules`.
+(`uucp` on Arch, `dialout` on Debian/Ubuntu), or install `60-dreampi-modems.rules` (it also
+tells ModemManager to leave the modem alone, which the C engine can't do without root).
 With the Apple USB Modem (softmodem), Start still asks for your password and runs the
 Python engine as root; if your desktop's password dialog doesn't work, the window asks
 for it itself and uses sudo. You get:
@@ -94,6 +95,17 @@ In the GUI pick it under Settings → Modem (Auto picks it when the Apple modem 
 It needs the built libraries (`make` in the repository root) and numpy. Each call writes its
 log to `captures/<date>/` in the repository.
 
+## Phone adapter (ATA)
+
+A SIP phone adapter (ATA) can replace the inducer: it powers the line and plays the dial tone,
+and the softmodem talks to it over the home network (SIP + RTP, G.711 µ-law; `../src/hw/sipline.py`).
+Any SIP adapter works for calls. Settings › **Phone adapter** finds it on the network (SIP OPTIONS),
+sets up known models automatically (Cisco SPA112/SPA122 so far, `dreamdial_ata.py`) and shows
+written steps for the rest. Before changing anything it saves the adapter's settings to
+`~/.config/dreamdial/ata/` (Undo puts them back). It refuses adapters that are signed in to a phone
+company or managed remotely by one. Calls run on the Python softmodem as root for now (the C
+engine has no softmodem yet). This PC's firewall must let in UDP 5060 and 40000-40001.
+
 ## DreamPi features included
 
 | DreamPi | Here |
@@ -136,7 +148,8 @@ browser or by the game on another VMU. That's how the Dreamcast works, not a bug
 
 ## What it changes on the PC (all undone on exit)
 
-- Stops ModemManager if it is running (it fights over USB modems), and restarts it on exit
+- Python engine only: stops ModemManager if it is running (it fights over USB modems), and restarts
+  it on exit. The C engine runs without root and relies on `60-dreampi-modems.rules` instead
 - Turns on IPv4 forwarding if it was off, and restores the old value on exit
 - Adds iptables rules that match only the Dreamcast's private IP (NAT, DNS,
   redirects, packet fixes, and with `--port-forwarding` the game ports arriving
