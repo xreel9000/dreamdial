@@ -8,7 +8,7 @@ EXT="basicConstraints=critical,CA:FALSE"
 ec() { openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$1"; }
 
 ec ca.key
-openssl req -x509 -new -key ca.key -subj "/CN=dreampi-core test CA" -days 36500 \
+openssl req -x509 -new -key ca.key -subj "/CN=dreamdial-core test CA" -days 36500 \
     -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign" -out ca.crt
 
 sign() {  # name key san [not_before not_after]

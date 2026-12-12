@@ -626,7 +626,7 @@ ip4_input(struct pbuf *p, struct netif *inp)
 #endif /* IP_ACCEPT_LINK_LAYER_ADDRESSING */
 
 #ifdef LWIP_HOOK_IP4_ACCEPT_ANY
-  /* dreampi-core patch: on the Dreamcast's PPP link, take packets for any
+  /* dreamdial-core patch: on the Dreamcast's PPP link, take packets for any
    * unicast destination; the NAT code relays them as ordinary PC sockets. */
   if (netif == NULL && LWIP_HOOK_IP4_ACCEPT_ANY(inp) &&
       !ip4_addr_isbroadcast(ip4_current_dest_addr(), inp) &&

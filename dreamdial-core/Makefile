@@ -1,4 +1,4 @@
-# dreampi-core: the portable C core of DreamPi (PPP + NAT + modem control).
+# dreamdial-core: the portable C core of DreamPi (PPP + NAT + modem control).
 # C99, no outside libraries. Hardening flags are on for every build.
 #
 #   make            build/libdpcore.a + build/liblwip.a
@@ -22,7 +22,7 @@ LDFLAGS += -pie -Wl,-z,relro,-z,now -Wl,-z,noexecstack
 .DEFAULT_GOAL := all
 SAN     := -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all
 
-# lwIP (BSD licence, third_party/lwip, patched: third_party/patches/lwip-dreampi.patch)
+# lwIP (BSD licence, third_party/lwip, patched: third_party/patches/lwip-dreamdial.patch)
 LWIPDIR := third_party/lwip/src
 include $(LWIPDIR)/Filelists.mk
 LWIP_SRCS := $(COREFILES) $(CORE4FILES) $(PPPFILES)
@@ -91,10 +91,10 @@ $(BUILD)/test_lwip_ppp_san: tests/test_lwip_ppp.c $(LWIP_SRCS) $(SRCS)
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_lwip_ppp.c $(LWIP_SRCS) $(SRCS) $(LIBS)
 
-all: $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/dreampi-core
+all: $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/dreamdial-core
 
 # the program: main + lwIP glue (real clock)
-$(BUILD)/dreampi-core: src/main.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(HTTPS_LIBS)
+$(BUILD)/dreamdial-core: src/main.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(HTTPS_LIBS)
 	$(CC) $(CFLAGS) $(LWIP_INC) $(MBEDTLS_INC) $(LDFLAGS) -o $@ src/main.c src/glue.c $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(LIBS)
 
 $(BUILD)/%.o: src/%.c $(HDRS)
@@ -160,7 +160,7 @@ $(BUILD)/test_plat: tests/test_plat.c src/plat_posix.c src/plat.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_plat.c src/plat_posix.c $(LIBS)
 
 test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUILD)/test_nat_san \
-      $(BUILD)/test_daemon $(BUILD)/test_daemon_san $(BUILD)/test_plat $(BUILD)/dreampi-core \
+      $(BUILD)/test_daemon $(BUILD)/test_daemon_san $(BUILD)/test_plat $(BUILD)/dreamdial-core \
       $(BUILD)/test_vmu $(BUILD)/test_vmu_san $(BUILD)/test_upnp $(BUILD)/test_upnp_san \
       $(BUILD)/test_shaper $(BUILD)/test_shaper_san $(BUILD)/test_http $(BUILD)/test_http_san \
       $(BUILD)/test_https $(BUILD)/test_https_san $(BUILD)/test_dcnat $(BUILD)/test_dcnat_san \
@@ -181,7 +181,7 @@ test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUIL
 	$(BUILD)/test_vmu
 	$(BUILD)/test_vmu_san
 	python3 -I tests/vmu_crosscheck.py $(BUILD)/test_vmu
-	$(BUILD)/test_daemon --external - -- $(BUILD)/dreampi-core --gui --pap --no-fixes --no-dcnow --no-redirects --dial-tone uk --vmu-dir $(BUILD)/vmu-test/nested/vmu --log-file $(BUILD)/test-core.log --dns {dns} --device {dev}
+	$(BUILD)/test_daemon --external - -- $(BUILD)/dreamdial-core --gui --pap --no-fixes --no-dcnow --no-redirects --dial-tone uk --vmu-dir $(BUILD)/vmu-test/nested/vmu --log-file $(BUILD)/test-core.log --dns {dns} --device {dev}
 	$(BUILD)/test_nat
 	$(BUILD)/test_nat_san
 	$(BUILD)/test_lwip_ppp
@@ -237,11 +237,11 @@ WIN_CFLAGS := -std=c99 -O2 -mcrtdll=msvcrt-os -fstack-protector-strong -D_FORTIF
 WIN_LDFLAGS := -static -mcrtdll=msvcrt-os -Wl,--dynamicbase,--nxcompat
 WIN_LIBS := -lws2_32 -liphlpapi -lrpcrt4 -lwinmm -ladvapi32 -lcrypt32 -lssp
 
-build/win64/dreampi-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h build/win64/libmbedtls.a
+build/win64/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h build/win64/libmbedtls.a
 	@mkdir -p build/win64
 	$(WIN64CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(WIN_LDFLAGS) -Wl,--high-entropy-va -o $@ $(WIN_SRCS) $(LWIP_SRCS) build/win64/libmbedtls.a $(WIN_LIBS)
 
-build/win32/dreampi-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h build/win32/libmbedtls.a
+build/win32/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h build/win32/libmbedtls.a
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_SRCS) $(LWIP_SRCS) build/win32/libmbedtls.a $(WIN_LIBS)
 
@@ -281,7 +281,7 @@ endef
 $(eval $(call WIN_TLS,win64,WIN64CC))
 $(eval $(call WIN_TLS,win32,WIN32CC))
 
-win: build/win64/test_https.exe build/win32/test_https.exe build/win64/dreampi-core.exe build/win32/dreampi-core.exe build/win64/test_plat.exe build/win32/test_plat.exe \
+win: build/win64/test_https.exe build/win32/test_https.exe build/win64/dreamdial-core.exe build/win32/dreamdial-core.exe build/win64/test_plat.exe build/win32/test_plat.exe \
      build/win64/test_vmu.exe build/win32/test_vmu.exe
 
 # Windows checks under Wine, in a private prefix (build/wineprefix): the
@@ -299,8 +299,8 @@ wintest: win $(BUILD)/test_daemon
 	$(WINE_ENV) wine build/win32/test_vmu.exe
 	$(WINE_ENV) wine build/win64/test_https.exe
 	$(WINE_ENV) wine build/win32/test_https.exe
-	$(WINE_ENV) $(call WINE_CALL,build/win64/dreampi-core.exe)
-	$(WINE_ENV) $(call WINE_CALL,build/win32/dreampi-core.exe)
+	$(WINE_ENV) $(call WINE_CALL,build/win64/dreamdial-core.exe)
+	$(WINE_ENV) $(call WINE_CALL,build/win32/dreamdial-core.exe)
 
 clean:
 	rm -rf $(BUILD)

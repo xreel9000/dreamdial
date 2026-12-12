@@ -7,7 +7,7 @@ reference/dreampi/
 
 # live runs (src/hw/captures.py): several MB per call; keepers go to recordings/
 captures/
-dreampi-linux/softv90-test-args.txt
+dreamdial/softv90-test-args.txt
 vmu-saves/
 
 # Personal ITU-T reference copies

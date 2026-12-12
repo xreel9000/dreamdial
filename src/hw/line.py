@@ -184,7 +184,7 @@ class Dtmf:
         return None
 
 
-# Dial tones by region (ITU-T E.180 / E.300 Suppl.); same list as dreampi-linux and dreampi-core
+# Dial tones by region (ITU-T E.180 / E.300 Suppl.); same list as dreamdial and dreamdial-core
 DIAL_TONES = {"north-america": (350, 440), "uk": (350, 450), "europe": (425,), "france": (440,), "japan": (400,)}
 
 

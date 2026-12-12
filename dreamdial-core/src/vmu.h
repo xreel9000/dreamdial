@@ -1,8 +1,8 @@
 /* vmu.h - the VMU saves page for the Dreamcast's web browser (http://vmu.local
  * while dialled in): back saves up from the VMU to a folder on the PC and
- * write them back. A C port of dreampi-linux/dreampi_vmu.py's Dreamcast side;
+ * write them back. A C port of dreamdial/dreamdial_vmu.py's Dreamcast side;
  * the folder layout (NAME.VMS + NAME.VMI) is the same, so the Python GUI,
- * dreampi_linux.py and this program share saves.
+ * dreamdial_engine.py and this program share saves.
  *
  * The page is served in-process through nat.h's service hook (port 80 on the
  * PC's link address). Text in saves is Shift-JIS and the page is sent as

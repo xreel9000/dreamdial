@@ -103,7 +103,7 @@ size_t plat_system_dns(uint32_t *out, size_t max);
 int plat_ca_certs(void (*fn)(void *ctx, const uint8_t *data, size_t n), void *ctx);
 
 /* This PC's MAC address for its default Dreamcast Now ID, picked like
- * Python's uuid.getnode() (so dreampi_linux.py and this program report the
+ * Python's uuid.getnode() (so dreamdial_engine.py and this program report the
  * same ID): the first factory-assigned (universally administered) address
  * in interface order, else the first non-zero one. -1 if none. */
 int plat_mac(uint8_t out[6]);
@@ -125,7 +125,7 @@ size_t plat_system_dns(uint32_t *out, size_t max);
 int plat_ca_certs(void (*fn)(void *ctx, const uint8_t *data, size_t n), void *ctx);
 
 /* This PC's MAC address for its default Dreamcast Now ID, picked like
- * Python's uuid.getnode() (so dreampi_linux.py and this program report the
+ * Python's uuid.getnode() (so dreamdial_engine.py and this program report the
  * same ID): the first factory-assigned (universally administered) address
  * in interface order, else the first non-zero one. -1 if none. */
 int plat_mac(uint8_t out[6]);

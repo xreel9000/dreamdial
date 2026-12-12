@@ -120,7 +120,7 @@ size_t http_build_request(char *out, size_t cap, const char *method, const http_
                  "User-Agent: %s\r\n"
                  "Accept: */*\r\n"
                  "Connection: close\r\n",
-                 method, u->path, hostport, user_agent ? user_agent : "dreampi-core");
+                 method, u->path, hostport, user_agent ? user_agent : "dreamdial-core");
     if (n < 0 || (size_t)n >= cap)
         return 0;
     len = (size_t)n;

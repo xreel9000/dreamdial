@@ -55,14 +55,14 @@ int main(void)
         CHECK(dcnat_parse("1.1.1.1 2.2.2.2XXXX", 15, r, 16) == 1);
     }
 
-    /* the real list shipped with dreampi-linux parses the same as Python does */
-    if ((f = fopen("../dreampi-linux/dcnat.txt", "rb"))) {
+    /* the real list shipped with DreamDial parses the same as Python does */
+    if ((f = fopen("../dreamdial/dcnat.txt", "rb"))) {
         static char buf[65536];
         size_t len = fread(buf, 1, sizeof buf, f);
         static nat_redirect_t big[512];
         fclose(f);
         n = dcnat_parse(buf, len, big, 512);
-        printf("  dreampi-linux/dcnat.txt: %u redirects\n", (unsigned)n);
+        printf("  dreamdial/dcnat.txt: %u redirects\n", (unsigned)n);
         CHECK(n > 10);
     }
 

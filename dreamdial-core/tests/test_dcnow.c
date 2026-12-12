@@ -96,7 +96,7 @@ int main(void)
     CHECK(!dcnow_valid_id("ba7816bf"));
     CHECK(!dcnow_valid_id("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015adX"));
     CHECK(!dcnow_valid_id("ga7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
-    /* same default ID as dreampi_linux.py (uuid.getnode) */
+    /* same default ID as dreamdial_engine.py (uuid.getnode) */
     py = popen("python3 -I -c \"import uuid,hashlib; m='%012X'%uuid.getnode(); "
                "print(hashlib.sha256(':'.join(m[i:i+2] for i in range(0,12,2)).encode()).hexdigest())\"", "r");
     if (py && fgets(want, sizeof want, py) && dcnow_default_id(id) == 0) {

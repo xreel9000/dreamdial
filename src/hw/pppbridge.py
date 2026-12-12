@@ -22,7 +22,7 @@ the pty is a plain 8-bit byte pipe, pppd does the async HDLC framing itself.
 
 In a replay the Dreamcast cannot hear pppd (the recording is fixed), so expect pppd to receive the
 Dreamcast's LCP Configure-Requests and answer them (Conf-Req + Conf-Ack queued downstream), and LCP to
-never come up. pppd is not given a default route or NAT here; dreampi-linux does that.
+never come up. pppd is not given a default route or NAT here; DreamDial does that.
 """
 import argparse, array, fcntl, os, shlex, signal, socket, subprocess, sys, termios, threading, time, tty
 
@@ -359,7 +359,7 @@ class PtyBridge:
 class HandshakeSpeaker:
     """Like an old modem's speaker (ATM1): the line - our dial tone, the Dreamcast's DTMF and the
     whole V.8/V.90 handshake - is written as 8 kHz mono s16le to a FIFO from the dial tone until
-    data mode, then it goes quiet. Whoever reads the FIFO plays it (dreampi_gui.py runs a player as
+    data mode, then it goes quiet. Whoever reads the FIFO plays it (dreamdial_gui.py runs a player as
     the desktop user). Nothing before the dial tone (no off-hook clicks while waiting), nothing for a
     Dreamcast left off-hook by the last call, fades in and out (no pops), and a level cap so a
     full-power modem carrier is never loud.
@@ -681,7 +681,7 @@ def main():
     ap.add_argument("--dns", action="append", default=[], help="ms-dns for the Dreamcast (repeatable)")
     ap.add_argument("--nat", action="store_true",
                     help="live: share this PC's internet with the Dreamcast (temporary NAT rules from "
-                         "dreampi-linux, removed on exit); default DNS = DreamPi's servers")
+                         "DreamDial, removed on exit); default DNS = DreamPi's servers")
     ap.add_argument("--no-rt", dest="rt", action="store_false",
                     help="live: old call loop (applemodem --pipe + Python 10 ms blocks) instead of librtline")
     ap.add_argument("--pppd-opt", action="append", default=[], help="extra pppd option (repeatable)")
@@ -821,8 +821,8 @@ def main():
     hostnet = None
     if a.nat:
         import logging
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dreampi-linux"))
-        import dreampi_linux as DL
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dreamdial"))
+        import dreamdial_engine as DL
         logging.basicConfig(level=logging.INFO, format="[nat] %(message)s")
         if not a.dns:
             a.dns = list(DL.DEFAULT_DNS)

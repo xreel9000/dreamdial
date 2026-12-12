@@ -1,5 +1,5 @@
 /* dnsq.h - one blocking DNS A lookup (used once at start for the public
- * IP: myip.opendns.com at an OpenDNS resolver, like dreampi_linux.py). */
+ * IP: myip.opendns.com at an OpenDNS resolver, like dreamdial_engine.py). */
 #ifndef DPC_DNSQ_H
 #define DPC_DNSQ_H
 

@@ -1,6 +1,6 @@
 /* test_lwip_ppp.c - lwIP's PPP server against a scripted Dreamcast.
  *
- * Checks what dreampi_linux.py needed from pppd: LCP, PAP with any login,
+ * Checks what dreamdial_engine.py needed from pppd: LCP, PAP with any login,
  * the Dreamcast's address + DNS servers through IPCP, IP both ways, and TCP
  * to an arbitrary internet address ending in our code (the NAT's job). */
 #include <stdio.h>

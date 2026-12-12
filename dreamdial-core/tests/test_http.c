@@ -48,7 +48,7 @@ static void test_requests(void)
     http_parse_url("https://dcnow.example/api/x/", &u);
     n = http_build_request(buf, sizeof buf, "GET", &u, NULL, NULL, 0);
     CHECK(n == strlen(buf));
-    CHECK(!strcmp(buf, "GET /api/x/ HTTP/1.1\r\nHost: dcnow.example\r\nUser-Agent: dreampi-core\r\n"
+    CHECK(!strcmp(buf, "GET /api/x/ HTTP/1.1\r\nHost: dcnow.example\r\nUser-Agent: dreamdial-core\r\n"
                        "Accept: */*\r\nConnection: close\r\n\r\n"));
     http_parse_url("http://h:81/p", &u);
     n = http_build_request(buf, sizeof buf, "POST", &u, "UA/1", "application/x-www-form-urlencoded", 12);

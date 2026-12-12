@@ -1,5 +1,5 @@
 """
-dreampi_vmu.py - VMU save manager for dreampi-linux.
+dreamdial_vmu.py - VMU save manager for dreamdial.
 
 Keeps Dreamcast saves in a folder on the PC and serves a page the Dreamcast
 web browser (Planetweb / Dream Passport) can open while it's dialled in, to
@@ -17,8 +17,8 @@ both MIT.
 The folder layout (NAME.VMS + NAME.VMI) is the same as dreamcast-cloud-vmu's
 uploads/ folder, so saves can be copied between the two.
 
-Standard library only. dreampi_linux.py (root, while dialled in) and
-dreampi_gui.py (your user) both load this file.
+Standard library only. dreamdial_engine.py (root, while dialled in) and
+dreamdial_gui.py (your user) both load this file.
 """
 
 import base64
@@ -56,7 +56,7 @@ WEEKDAYS = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
 
 
 def default_dir():
-    """~/.local/share/dreampi-linux/vmu for the real user, even under sudo."""
+    """~/.local/share/dreamdial/vmu for the real user, even under sudo."""
     home = os.path.expanduser("~")
     sudo_user = os.environ.get("SUDO_USER")
     if os.geteuid() == 0 and sudo_user:
@@ -65,9 +65,9 @@ def default_dir():
             home = pwd.getpwnam(sudo_user).pw_dir
         except KeyError:
             pass
-        return os.path.join(home, ".local", "share", "dreampi-linux", "vmu")
+        return os.path.join(home, ".local", "share", "dreamdial", "vmu")
     data = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
-    return os.path.join(data, "dreampi-linux", "vmu")
+    return os.path.join(data, "dreamdial", "vmu")
 
 
 def sjis(b):
@@ -96,7 +96,7 @@ def vmi_checksum(resource):
 
 
 def make_vmi(resource, vmu_name, size, when, game=False, protected=False,
-             description=b"", copyright=b"DreamPi for Linux"):
+             description=b"", copyright=b"DreamDial"):
     mode = (MODE_GAME if game else 0) | (MODE_PROTECT if protected else 0)
     return VMI_STRUCT.pack(
         vmi_checksum(resource), fixed(description, 32), fixed(copyright, 32),
@@ -472,7 +472,7 @@ class VmuStore:
         with open(tmp, "wb") as f:
             f.write(data)
         if os.geteuid() == 0:
-            # Running as root (dreampi_linux.py): keep the files owned by the folder's owner.
+            # Running as root (dreamdial_engine.py): keep the files owned by the folder's owner.
             st = os.stat(self.path)
             os.chown(tmp, st.st_uid, st.st_gid)
         os.chmod(tmp, 0o644)
@@ -612,10 +612,10 @@ def dc_page(store, message=""):
            if message else "")
     return (
         "<html><head><meta http-equiv='Content-Type' content='text/html; charset=Shift_JIS'>"
-        "<title>DreamPi VMU</title></head>"
+        "<title>DreamDial VMU</title></head>"
         "<body bgcolor='#f0ffff' text='#000000' link='#0000cc' vlink='#0000cc'>"
         "<center><table width='598' cellpadding='4' cellspacing='0'><tr><td>"
-        "<h1><font size='7' color='#f0661c'>DreamPi VMU</font></h1>"
+        "<h1><font size='7' color='#f0661c'>DreamDial VMU</font></h1>"
         "<font size='2'>Saves kept on your PC. %d save%s, %d blocks.</font>"
         "</td></tr></table>%s"
         "<table width='598' bgcolor='#dcdcdc' cellspacing='4' cellpadding='4'><tr><td>"
@@ -648,7 +648,7 @@ def dc_confirm_page(store, stem):
 
 
 class _DcHandler(BaseHTTPRequestHandler):
-    server_version = "DreamPi-VMU"
+    server_version = "DreamDial-VMU"
     protocol_version = "HTTP/1.0"   # old browsers; one request per connection
 
     def log_message(self, fmt, *a):

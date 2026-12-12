@@ -182,13 +182,13 @@ int main(void)
     CHECK(upnp_discover(&u, LO, (uint16_t)bound_port(ssdp_fd), 500) == 0);
     CHECK(u.ip == LO && u.port == http_port && !strcmp(u.path, "/igd/ctl/IPConn"));
     CHECK(u.lan_ip == LO);
-    CHECK(upnp_add(&u, 17219, 6, "DreamPi: Worms World Party") == 0);
+    CHECK(upnp_add(&u, 17219, 6, "DreamDial: Worms World Party") == 0);
     CHECK(strstr(last_add, "<NewExternalPort>17219</NewExternalPort>") != NULL);
     CHECK(strstr(last_add, "<NewProtocol>TCP</NewProtocol>") != NULL);
     CHECK(strstr(last_add, "<NewInternalClient>127.0.0.1</NewInternalClient>") != NULL);
     CHECK(strstr(last_add, "SOAPAction: \"urn:schemas-upnp-org:service:WANIPConnection:1#AddPortMapping\"") != NULL);
-    CHECK(upnp_add(&u, 2300, 17, "DreamPi: A & B <c>") == 0);
-    CHECK(strstr(last_add, "DreamPi: A &amp; B &lt;c&gt;") != NULL);
+    CHECK(upnp_add(&u, 2300, 17, "DreamDial: A & B <c>") == 0);
+    CHECK(strstr(last_add, "DreamDial: A &amp; B &lt;c&gt;") != NULL);
     CHECK(upnp_add(&u, 9999, 17, "taken") == 500);
     CHECK(adds == 2 && u.nadded == 2);
     removed = upnp_remove_all(&u);

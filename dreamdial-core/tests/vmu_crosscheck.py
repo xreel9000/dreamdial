@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Checks src/vmu.c against dreampi-linux/dreampi_vmu.py byte for byte: icon GIFs,
+"""Checks src/vmu.c against dreamdial/dreamdial_vmu.py byte for byte: icon GIFs,
 the Dreamcast page, downloads and the VMI files it writes.
 
 Usage: python3 -I tests/vmu_crosscheck.py build/test_vmu
-Uses copies of the saves in ~/.local/share/dreampi-linux/vmu (if any) plus
+Uses copies of the saves in ~/.local/share/dreamdial/vmu (if any) plus
 synthetic ones (animated, game, ICONDATA_VMS mono + colour, transparency)."""
 import datetime
 import os
@@ -14,14 +14,14 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "..", "dreampi-linux"))
-import dreampi_vmu as V  # noqa: E402
+sys.path.insert(0, os.path.join(HERE, "..", "..", "dreamdial"))
+import dreamdial_vmu as V  # noqa: E402
 
 tool = sys.argv[1]
 work = os.path.join("build", "vmu-cross")
 shutil.rmtree(work, ignore_errors=True)
 os.makedirs(work)
-real = os.path.expanduser("~/.local/share/dreampi-linux/vmu")
+real = os.path.expanduser("~/.local/share/dreamdial/vmu")
 copied = 0
 if os.path.isdir(real):
     for f in os.listdir(real):

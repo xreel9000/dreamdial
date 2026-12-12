@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-dreampi_gui.py - modern UI for dreampi_linux.py, with Dreamcast Now built in.
+dreamdial_gui.py - modern UI for dreamdial_engine.py, with Dreamcast Now built in.
 
 Run it as your normal user (not with sudo):
-    python3 dreampi_gui.py
+    python3 dreamdial_gui.py
 
 It starts a small web server on 127.0.0.1 (random port, secret token) and opens
 the UI in an app window (Chromium-family browsers) or a browser tab. Pressing
-Start runs dreampi_linux.py as root via pkexec, or via sudo with a password
+Start runs dreamdial_engine.py as root via pkexec, or via sudo with a password
 typed into the UI if the desktop's password dialog isn't available.
-Closing the window stops DreamPi and quits. Standard library only.
+Closing the window stops DreamDial and quits. Standard library only.
 """
 
 import base64
@@ -37,22 +37,56 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BACKEND = os.path.join(HERE, "dreampi_linux.py")
+BACKEND = os.path.join(HERE, "dreamdial_engine.py")
 # Native windows (native/, built with `make -C native`): the modern interface in a plain
 # WebKitGTK window, and the legacy interface (C + IUP).
 _EXE = ".exe" if os.name == "nt" else ""
-WEB_APP = os.path.join(HERE, "native", "dreampi-web" + _EXE)
-LEGACY_APP = os.path.join(HERE, "native", "dreampi-legacy" + _EXE)
+WEB_APP = os.path.join(HERE, "native", "dreamdial-web" + _EXE)
+LEGACY_APP = os.path.join(HERE, "native", "dreamdial-legacy" + _EXE)
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
-                          "dreampi-linux")
+                          "dreamdial")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "settings.json")
+
+
+def _move_old_folders():
+    """The app was called "DreamPi for Linux" before DreamDial: move its settings, VMU saves,
+    play history and window data over once. Merges, so a folder the C core already made is fine;
+    a file that exists in both places keeps the new one."""
+    config = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    pairs = [(os.path.join(config, "dreampi-linux"), CONFIG_DIR),
+             (os.path.join(data, "dreampi-linux"), os.path.join(data, "dreamdial")),
+             (os.path.join(data, "dreampi"), os.path.join(data, "dreamdial"))]   # WebKit window data
+    def merge(old, new):
+        os.makedirs(new, exist_ok=True)
+        for name in os.listdir(old):
+            o, n = os.path.join(old, name), os.path.join(new, name)
+            if not os.path.lexists(n):
+                shutil.move(o, n)
+            elif os.path.isdir(o) and not os.path.islink(o) and os.path.isdir(n) and not os.path.islink(n):
+                merge(o, n)      # e.g. vmu/ that the C core already created
+        os.rmdir(old)            # only if everything moved; else the leftovers stay put
+
+    for old, new in pairs:
+        if os.path.isdir(old) and not os.path.islink(old):
+            try:
+                merge(old, new)
+            except OSError:
+                pass
+    try:
+        os.remove(os.path.join(data, "applications", "dreampi.desktop"))   # replaced by dreamdial.desktop
+    except OSError:
+        pass
+
+
+_move_old_folders()
 # SoftV90 handshake audio: the root backend writes it here, we play it as the desktop user
 HANDSHAKE_FIFO = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp",
-                              "dreampi-linux-%d-handshake.fifo" % os.getuid())
+                              "dreamdial-%d-handshake.fifo" % os.getuid())
 
 DCNOW_SITE = "http://dreamcast.online"   # the configure pages only work over http
 DCNOW_LIST = "https://dreamcast.online/now/"
-UA = "Mozilla/5.0 (X11; Linux x86_64) dreampi-linux"
+UA = "Mozilla/5.0 (X11; Linux x86_64) dreamdial"
 IDLE_QUIT_SECONDS = 20   # no UI window connected for this long -> stop and quit
 
 
@@ -64,10 +98,10 @@ def _load(name):
     return mod
 
 
-VMU = _load("dreampi_vmu")
+VMU = _load("dreamdial_vmu")
 VMU_STORE = VMU.VmuStore(VMU.default_dir())
-GAMES = _load("dreampi_games")
-# dial tone regions the backend knows (dreampi_linux.DIAL_TONE_REGIONS, dreampi-core's list)
+GAMES = _load("dreamdial_games")
+# dial tone regions the backend knows (dreamdial_engine.DIAL_TONE_REGIONS, dreamdial-core's list)
 DIAL_TONE_REGIONS = ("north-america", "uk", "europe", "france", "japan")
 
 DEFAULTS = {
@@ -76,7 +110,7 @@ DEFAULTS = {
     "discord": False, "discord_app_id": "",
     "device": "", "username": "", "email": "", "modem": "auto", "handshake_sound": True,
     "listen_always": False, "record_calls": False, "data_only": False,
-    "dial_tone": "north-america",   # region (dreampi_linux.DIAL_TONE_REGIONS)
+    "dial_tone": "north-america",   # region (dreamdial_engine.DIAL_TONE_REGIONS)
     "friends": [],           # Dreamcast Now names starred in the player list
     "dcnow_id": "",          # empty = this PC's own ID; else e.g. the ID of the user's Raspberry Pi DreamPi
     "interface": "modern",   # "modern" = this web UI in an app window, "legacy" = the native C window
@@ -90,7 +124,7 @@ def id_from_mac(mac):
 
 
 def own_dcnow_id():
-    """Same ID dreampi_linux.py / DreamPi report by default: from this PC's MAC."""
+    """Same ID dreamdial_engine.py / DreamPi report by default: from this PC's MAC."""
     return id_from_mac(uuid.getnode())
 
 
@@ -487,7 +521,7 @@ def audio_player_cmd():
     """A raw 8 kHz mono s16le player for this desktop, low latency."""
     if shutil.which("paplay"):
         return ["paplay", "--raw", "--format=s16le", "--rate=8000", "--channels=1",
-                "--latency-msec=100", "--client-name=DreamPi", "--stream-name=Modem handshake"]
+                "--latency-msec=100", "--client-name=DreamDial", "--stream-name=Modem handshake"]
     if shutil.which("pw-cat"):
         return ["pw-cat", "--playback", "--format", "s16", "--rate", "8000", "--channels", "1",
                 "--latency", "100ms", "-"]
@@ -744,7 +778,7 @@ class Controller:
 
     def set_state(self, state, detail=""):
         if state == "stopped" and self.state == "error" and not self.stop_asked:
-            # DreamPi cleans up and reports "stopped" right after an error; keep the error on
+            # The engine cleans up and reports "stopped" right after an error; keep the error on
             # the LCD so it doesn't vanish in a fraction of a second.
             state, detail = "error", self.detail
         if state == "error" and detail and (state, detail) != (self.state, self.detail):
@@ -808,7 +842,7 @@ class Controller:
         if self.state == "connected":
             game = self.info.get("game")
             activity = {"details": game or "Online on Dreamcast",
-                        "state": "Dial-up via DreamPi for Linux",
+                        "state": "Dial-up via DreamDial",
                         "timestamps": {"start": int(self.connected_since or time.time())},
                         "assets": {"large_image": self.game_cover or "dreamcast",
                                    "large_text": game or "Sega Dreamcast"}}
@@ -875,7 +909,7 @@ class Controller:
             self.saw_status = False
             self.stop_asked = False
             self.emit({"type": "info_reset"})
-            self.add_log("$ starting dreampi_linux.py as root (%s)\n" % mode)
+            self.add_log("$ starting dreamdial_engine.py as root (%s)\n" % mode)
             try:
                 self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                              stderr=subprocess.STDOUT, text=True, bufsize=1)
@@ -934,7 +968,7 @@ class Controller:
                 self.set_state("stopped", "sudo failed")
                 return
         if code not in (0, None) and self.state not in ("stopped", "error"):
-            self.set_state("error", "DreamPi exited with an error - see the log")
+            self.set_state("error", "DreamDial's engine exited with an error - see the log")
         elif self.state != "error":
             self.set_state("stopped")
         else:
@@ -992,7 +1026,7 @@ TOKEN = secrets.token_urlsafe(24)
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "dreampi-linux"
+    server_version = "dreamdial"
 
     def log_message(self, *a):
         pass
@@ -1227,15 +1261,15 @@ def _desktop_quote(arg):
 
 def desktop_entry():
     """On Wayland a window can't set its own icon: the desktop finds it through a .desktop
-    file named after the window's app ID ("dreampi"). NoDisplay keeps it out of the app menu."""
+    file named after the window's app ID ("dreamdial"). NoDisplay keeps it out of the app menu."""
     icon = _icon()
     if not icon:
         return
     apps = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "applications")
-    path = os.path.join(apps, "dreampi.desktop")
-    text = ("[Desktop Entry]\nType=Application\nName=DreamPi for Linux\n"
+    path = os.path.join(apps, "dreamdial.desktop")
+    text = ("[Desktop Entry]\nType=Application\nName=DreamDial\n"
             "Comment=Dreamcast dial-up from your PC\nIcon=%s\nExec=%s %s\n"
-            "StartupWMClass=dreampi\nNoDisplay=true\n") % (icon, sys.executable, _desktop_quote(os.path.abspath(__file__)))
+            "StartupWMClass=dreamdial\nNoDisplay=true\n") % (icon, sys.executable, _desktop_quote(os.path.abspath(__file__)))
     try:
         with open(path) as f:
             if f.read() == text:
@@ -1257,12 +1291,12 @@ def open_frontend(port):
     icon = _icon()
     desktop_entry()
     legacy = lambda: _launch([LEGACY_APP, "--port", str(port)] + (["--icon", icon] if icon else []),
-                             {"DREAMPI_TOKEN": TOKEN})
+                             {"DREAMDIAL_TOKEN": TOKEN})
     if CTRL.settings.get("interface") == "legacy" and legacy_available():
         legacy()
         return
     if web_window_available():
-        proc = _launch([WEB_APP] + (["--icon", icon] if icon else []), {"DREAMPI_URL": url})
+        proc = _launch([WEB_APP] + (["--icon", icon] if icon else []), {"DREAMDIAL_URL": url})
 
         def fallback():                    # exit code 3 = WebKitGTK couldn't be loaded after all
             try:
@@ -1282,7 +1316,7 @@ WINDOW_PROFILE = os.path.join(CONFIG_DIR, "window")
 
 
 def window_profile():
-    """A browser profile only for DreamPi's window, so it never shows the browser's own
+    """A browser profile only for DreamDial's window, so it never shows the browser's own
     bits: no save-password bubble, translate bar, first-run pages or extensions."""
     prefs = os.path.join(WINDOW_PROFILE, "Default", "Preferences")
     if not os.path.isfile(prefs):
@@ -1323,8 +1357,8 @@ def main():
     url = "http://127.0.0.1:%d/?t=%s" % (srv.server_address[1], TOKEN)
     SERVER_PORT[0] = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    print("DreamPi UI: %s" % url)
-    print("(closing the window stops DreamPi; Ctrl+C here does too)")
+    print("DreamDial UI: %s" % url)
+    print("(closing the window stops DreamDial; Ctrl+C here does too)")
     if "--no-browser" not in sys.argv:
         open_frontend(SERVER_PORT[0])
     CTRL.last_client_seen = time.monotonic() + 30   # give the browser time to start
@@ -1339,7 +1373,7 @@ def main():
     except KeyboardInterrupt:
         pass
     if CTRL.running():
-        print("Stopping DreamPi…")
+        print("Stopping DreamDial…")
         CTRL.stop()
         deadline = time.monotonic() + 25
         while CTRL.running() and time.monotonic() < deadline:
@@ -1355,7 +1389,7 @@ def main():
 PAGE = r"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>DreamPi for Linux</title>
+<title>DreamDial</title>
 <link rel="icon" href="/logo?t=__TOKEN__">
 <style>
 :root{
@@ -1777,7 +1811,7 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
     <path d="M24 24c0-2 1.6-3.4 3.4-3.2 2.8.3 4.3 3.3 3.6 5.9-1 3.8-5.3 5.7-8.9 4.8-4.9-1.2-7.5-6.6-6.2-11.3 1.6-6 8.3-9.2 14.1-7.4 7.1 2.2 10.7 10.1 8.5 16.9" fill="none" stroke="#f0661c" stroke-width="3.2" stroke-linecap="round"/>
     <circle cx="37.4" cy="38.3" r="2.6" fill="#2f6fd0"/>
   </svg>
-  <div><h1>Dream<span>Pi</span> for Linux</h1><div class="sub">Dreamcast dial-up from your PC</div></div>
+  <div><h1>Dream<span>Dial</span></h1><div class="sub">Dreamcast dial-up from your PC</div></div>
   <nav class="nav"><button class="on" data-v="home">Home</button><button data-v="games">Games &amp; Events</button><button data-v="vmu">VMU</button><button data-v="sylverant">Sylverant</button><button data-v="settings">Settings</button></nav>
 </header>
 
@@ -1800,7 +1834,7 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
   <div style="flex:1;min-height:0">
   <div class="main">
     <div class="panel">
-      <h2>Log <span style="margin-left:auto;text-transform:none;letter-spacing:0;font-weight:500;font-size:11px" class="msg">/tmp/dreampi-linux.log</span></h2>
+      <h2>Log <span style="margin-left:auto;text-transform:none;letter-spacing:0;font-weight:500;font-size:11px" class="msg">/tmp/dreamdial.log</span></h2>
       <div class="screen" id="log"></div>
     </div>
     <div class="panel">
@@ -2125,7 +2159,7 @@ $("snd").onclick=()=>setSetting({handshake_sound:!S.settings.handshake_sound});
 $("golegacy").onclick=async()=>{
   if(!await ask("Switch to the legacy app?","This window closes and the plain desktop window opens. A call in progress keeps going.","Switch","Cancel")) return;
   const r=await api("/api/relaunch",{interface:"legacy"}).catch(e=>({error:String(e)}));
-  if(!r.ok){tell("Couldn't switch",r.error||"DreamPi couldn't open the legacy app."); return}
+  if(!r.ok){tell("Couldn't switch",r.error||"DreamDial couldn't open the legacy app."); return}
   window.close();   // browsers may refuse; then say so instead
   setTimeout(()=>{document.body.innerHTML='<p style="padding:40px;font-size:15px">The legacy app is open. You can close this window.</p>'},400);
 };
@@ -2157,7 +2191,7 @@ connect();
 
 $("go").onclick=async()=>{
   if(S.running){api("/api/stop",{});return}
-  const r=await api("/api/start",{}); if(r.need_password) askPassword("Enter your password to start DreamPi.");
+  const r=await api("/api/start",{}); if(r.need_password) askPassword("Enter your password to start DreamDial.");
 };
 // In-page replacements for the browser's alert()/confirm(), which show "127.0.0.1 says".
 function ask(title,msg,ok="OK",cancel="Cancel"){
@@ -2294,7 +2328,7 @@ function openPlayer(name){
       <div class="pst"><span class="dot${on?" on":""}"></span>${esc(on?(p.activity||"Online"):(p.activity||"Offline"))}</div>
       ${mine?"":`<div class="pact"><button class="btn${isFr?" fr":""}" id="pfr">${isFr?"★ Friend":"☆ Add to friends"}</button></div>`}</div></div>
     <div class="pmb">${recent?`<div class="psec">Recent games</div><div class="prec">${recent}</div>`:""}
-      <div class="psec">Last 30 days<span>${tracked<30?"counted while DreamPi is open":""}</span></div><div class="strip">${cells}</div>
+      <div class="psec">Last 30 days<span>${tracked<30?"counted while DreamDial is open":""}</span></div><div class="strip">${cells}</div>
       <div class="pnote">${note}</div></div>`;
   $("pmodal").classList.add("on");
   if($("pfr")) $("pfr").onclick=()=>{toggleFriend(p.name); openPlayer(p.name)};
@@ -2429,7 +2463,7 @@ function renderMe(){
   $("metitle").textContent=meMonth.toLocaleDateString([], {month:"long",year:"numeric"});
   const by=meSessions(), today=isoDay(new Date()), mo=meMonth.getMonth(), cells=monthCells();
   if(!r.count){
-    $("mebody").innerHTML=`<div class="meempty"><b>No play time yet</b>Start DreamPi and play online. Every session shows up here: which game, how long, and when.</div>`;
+    $("mebody").innerHTML=`<div class="meempty"><b>No play time yet</b>Start DreamDial and play online. Every session shows up here: which game, how long, and when.</div>`;
   } else if(meView==="month"){
     if(!meSel||new Date(meSel+"T00:00").getMonth()!==mo){ // default: today, else the last day played this month
       const inMo=Object.keys(by).filter(k=>new Date(k+"T00:00").getMonth()===mo&&new Date(k+"T00:00").getFullYear()===meMonth.getFullYear()).sort();
@@ -2522,7 +2556,7 @@ function renderGames(){
   if(showTop){
     const top=all.filter(g=>g.status==="online"&&g.kind!=="app"&&g[gper]>0).sort((a,b)=>(b[gper]-a[gper])||(b.now-a.now)).slice(0,6);
     $("toprow").innerHTML=top.map((g,i)=>card(g,i+1)).join("")||'<div class="empty" style="padding:20px">No one played yet</div>';
-    $("gnote").textContent=gper==="month"&&td<30?`This PC has counted ${td} day${td===1?"":"s"} so far; it adds up while DreamPi is open`:"Players seen on Dreamcast Now";
+    $("gnote").textContent=gper==="month"&&td<30?`This PC has counted ${td} day${td===1?"":"s"} so far; it adds up while DreamDial is open`:"Players seen on Dreamcast Now";
   }
   const g=$("ggrid"); g.classList.toggle("list",gmode==="list");
   g.innerHTML=arr.length?arr.map(x=>gmode==="list"?row(x):card(x)).join(""):`<div class="empty" style="grid-column:1/-1">${q?"No game matches":"No games here"}</div>`;

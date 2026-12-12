@@ -1,5 +1,5 @@
 """Can this user open the modems?  Root always can; otherwise the udev rule
-dreampi-linux/60-dreampi-modems.rules grants plugdev/seat access to the Apple
+dreamdial/60-dreampi-modems.rules grants plugdev/seat access to the Apple
 USB Modem (05ac:1401) and the Lenovo USB Modem (17ef:7000, /dev/ttyACM*)."""
 import glob, os, sys
 
@@ -31,5 +31,5 @@ def require(tty=None, what="the modems"):
     if tty and not os.access(tty, os.R_OK | os.W_OK):
         bad.append("no access to " + tty)
     if bad:
-        sys.exit("cannot open %s (%s): install dreampi-linux/60-dreampi-modems.rules, or run with sudo"
+        sys.exit("cannot open %s (%s): install dreamdial/60-dreampi-modems.rules, or run with sudo"
                  % (what, "; ".join(bad)))

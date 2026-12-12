@@ -1,9 +1,9 @@
-/* main.c - dreampi-core: DreamPi for a PC with a hardware (AT) modem.
+/* main.c - dreamdial-core: DreamDial's engine for a PC with a hardware (AT) modem.
  * Lets a Dreamcast get online through this PC: plays dial tone, answers,
  * runs PPP and shares the PC's internet connection, all in user space.
  *
- * With --gui it prints "@@key value" status lines for dreampi_gui.py and
- * stops on a "stop" line or end of stdin, like dreampi_linux.py. */
+ * With --gui it prints "@@key value" status lines for dreamdial_gui.py and
+ * stops on a "stop" line or end of stdin, like dreamdial_engine.py. */
 #define _POSIX_C_SOURCE 200809L
 
 #include <stdarg.h>
@@ -81,8 +81,8 @@ static void make_dir(const char *path)
 #endif
 }
 
-/* Default log file: Linux ~/.local/state/dreampi/dreampi-core.log
- * ($XDG_STATE_HOME), Windows %LOCALAPPDATA%\DreamPi\dreampi-core.log
+/* Default log file: Linux ~/.local/state/dreamdial/dreamdial-core.log
+ * ($XDG_STATE_HOME), Windows %LOCALAPPDATA%\DreamDial\dreamdial-core.log
  * (XP has no LOCALAPPDATA: %APPDATA%, then %TEMP%). Never a shared /tmp
  * name: the program runs as an ordinary user. */
 static int default_log_path(char *out, size_t cap)
@@ -92,9 +92,9 @@ static int default_log_path(char *out, size_t cap)
 #ifdef _WIN32
     if (!(base = getenv("LOCALAPPDATA")) && !(base = getenv("APPDATA")) && !(base = getenv("TEMP")))
         return -1;
-    snprintf(dir, sizeof dir, "%s\\DreamPi", base);
+    snprintf(dir, sizeof dir, "%s\\DreamDial", base);
     make_dir(dir);
-    snprintf(out, cap, "%s\\dreampi-core.log", dir);
+    snprintf(out, cap, "%s\\dreamdial-core.log", dir);
 #else
     if ((base = getenv("XDG_STATE_HOME")) && base[0] == '/') {
         snprintf(dir, sizeof dir, "%s", base);
@@ -106,9 +106,9 @@ static int default_log_path(char *out, size_t cap)
         return -1;
     }
     make_dir(dir);
-    snprintf(dir + strlen(dir), sizeof dir - strlen(dir), "/dreampi");
+    snprintf(dir + strlen(dir), sizeof dir - strlen(dir), "/dreamdial");
     make_dir(dir);
-    snprintf(out, cap, "%s/dreampi-core.log", dir);
+    snprintf(out, cap, "%s/dreamdial-core.log", dir);
 #endif
     return 0;
 }
@@ -131,21 +131,21 @@ static void on_vmu_change(void *ctx, const char *what)
     status(NULL, "vmu", what);
 }
 
-/* Same folder as dreampi_linux.py / the GUI on Linux
- * ($XDG_DATA_HOME or ~/.local/share/dreampi-linux/vmu), so saves are shared.
- * Windows: %LOCALAPPDATA%\DreamPi\vmu (XP: %APPDATA%). */
+/* Same folder as dreamdial_engine.py / the GUI on Linux
+ * ($XDG_DATA_HOME or ~/.local/share/dreamdial/vmu), so saves are shared.
+ * Windows: %LOCALAPPDATA%\DreamDial\vmu (XP: %APPDATA%). */
 static int default_vmu_dir(char *out, size_t cap)
 {
     const char *base;
 #ifdef _WIN32
     if (!(base = getenv("LOCALAPPDATA")) && !(base = getenv("APPDATA")))
         return -1;
-    snprintf(out, cap, "%s\\DreamPi\\vmu", base);
+    snprintf(out, cap, "%s\\DreamDial\\vmu", base);
 #else
     if ((base = getenv("XDG_DATA_HOME")) && base[0] == '/')
-        snprintf(out, cap, "%s/dreampi-linux/vmu", base);
+        snprintf(out, cap, "%s/dreamdial/vmu", base);
     else if ((base = getenv("HOME")) && base[0] == '/')
-        snprintf(out, cap, "%s/.local/share/dreampi-linux/vmu", base);
+        snprintf(out, cap, "%s/.local/share/dreamdial/vmu", base);
     else
         return -1;
 #endif
@@ -228,8 +228,8 @@ static char *read_file(const char *path, size_t *len)
 }
 
 /* Where the downloaded list is kept for when the server is down: next to the
- * VMU saves (Linux ~/.local/share/dreampi-linux/dcnat.txt, Windows
- * %LOCALAPPDATA%\DreamPi\dcnat.txt). */
+ * VMU saves (Linux ~/.local/share/dreamdial/dcnat.txt, Windows
+ * %LOCALAPPDATA%\DreamDial\dcnat.txt). */
 static int redirect_cache_path(char *out, size_t cap)
 {
     char dir[400];
@@ -237,18 +237,18 @@ static int redirect_cache_path(char *out, size_t cap)
 #ifdef _WIN32
     if (!(base = getenv("LOCALAPPDATA")) && !(base = getenv("APPDATA")))
         return -1;
-    snprintf(dir, sizeof dir, "%s\\DreamPi", base);
+    snprintf(dir, sizeof dir, "%s\\DreamDial", base);
     plat_mkdir(dir);
     snprintf(out, cap, "%s\\dcnat.txt", dir);
 #else
     if ((base = getenv("XDG_DATA_HOME")) && base[0] == '/') {
-        snprintf(dir, sizeof dir, "%s/dreampi-linux", base);
+        snprintf(dir, sizeof dir, "%s/dreamdial", base);
     } else if ((base = getenv("HOME")) && base[0] == '/') {
         snprintf(dir, sizeof dir, "%s/.local", base);
         plat_mkdir(dir);
         snprintf(dir, sizeof dir, "%s/.local/share", base);
         plat_mkdir(dir);
-        snprintf(dir, sizeof dir, "%s/.local/share/dreampi-linux", base);
+        snprintf(dir, sizeof dir, "%s/.local/share/dreamdial", base);
     } else {
         return -1;
     }
@@ -375,7 +375,7 @@ static int upnp_setup(upnp_t *u)
     for (i = 0; i < NGAME_PORTS && !plat_stop_requested(); i++) {
         unsigned p;
         char desc[80];
-        snprintf(desc, sizeof desc, "DreamPi: %s", GAME_PORTS[i].game);
+        snprintf(desc, sizeof desc, "DreamDial: %s", GAME_PORTS[i].game);
         for (p = GAME_PORTS[i].lo; p <= GAME_PORTS[i].hi; p++) {
             if (upnp_add(u, (uint16_t)p, GAME_PORTS[i].proto, desc) == 0)
                 ok++;
@@ -421,7 +421,7 @@ static const char *find_modem(char *buf, size_t cap)
 
 static void usage(void)
 {
-    printf("dreampi-core %s - lets a Dreamcast get online through this PC and a modem\n\n"
+    printf("dreamdial-core %s - lets a Dreamcast get online through this PC and a modem\n\n"
            "  --device PATH        modem (default: find one)\n"
            "  --no-dial-tone       play silence instead (Dreamcast set to blind dial)\n"
            "  --data-only          modem without voice mode: answer blind\n"
@@ -443,7 +443,7 @@ static void usage(void)
            "  --no-dcnow           don't show the Dreamcast on Dreamcast Now\n"
            "  --dcnow-id ID        Dreamcast Now ID to report as (64 hex digits;\n"
            "                       default: this PC's own)\n"
-           "  --vmu-dir DIR        folder for VMU saves (default: shared with dreampi-linux)\n"
+           "  --vmu-dir DIR        folder for VMU saves (default: shared with the DreamDial app)\n"
            "  --no-vmu             no VMU saves page (http://vmu.local) for the Dreamcast\n"
            "  --log-file PATH      full debug log of this run (default: per-user folder;\n"
            "                       the run before is kept as PATH.1)\n"
@@ -451,7 +451,7 @@ static void usage(void)
            "  -v, --verbose        debug log on the console too\n", VERSION);
 }
 
-/* Options dreampi_gui.py may pass that this version doesn't do yet. */
+/* Options dreamdial_gui.py may pass that this version doesn't do yet. */
 static int ignored_option(const char *a, int *takes_value)
 {
     static const char *const flags[] = { "--listen-always", "--record-calls", "--no-dns-proxy" };
@@ -510,7 +510,7 @@ int main(int argc, char **argv)
             NEED_VALUE();
             if (!strcmp(v, "recording")) {
                 /* the Python app's DreamPi-recording option: this program only makes its own */
-                fprintf(stderr, "Note: --dial-tone recording is not in dreampi-core; using the standard tone\n");
+                fprintf(stderr, "Note: --dial-tone recording is not in dreamdial-core; using the standard tone\n");
                 dc.tone_region = NULL;
             } else if (!(dc.tone_region = modem_find_tone_region(v))) {
                 fprintf(stderr, "--dial-tone: north-america, uk, europe, france or japan\n");
@@ -606,7 +606,7 @@ int main(int argc, char **argv)
         } else if (ignored_option(a, &takes)) {
             if (takes)
                 NEED_VALUE();
-            fprintf(stderr, "Note: %s is not supported by dreampi-core yet, ignored\n", a);
+            fprintf(stderr, "Note: %s is not supported by dreamdial-core yet, ignored\n", a);
         } else {
             fprintf(stderr, "Unknown option %s (see --help)\n", a);
             return 2;
@@ -635,7 +635,7 @@ int main(int argc, char **argv)
     }
     plat_stop_watch(g_gui);
     status(NULL, "state", "starting");
-    dpc_log(LOG_INFO, "dreampi-core %s", VERSION);
+    dpc_log(LOG_INFO, "dreamdial-core %s", VERSION);
 
     /* Dreamcast Now ID: shown in the GUI even with Dreamcast Now off */
     if (dcnow_id_opt) {

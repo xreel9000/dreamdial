@@ -3,7 +3,7 @@
  * A hardware modem has its own send buffer, and the serial port is faster
  * than the phone line, so during a download a queue builds up inside the
  * modem where nothing can manage it, and a game packet waits behind seconds
- * of web page. dreampi-linux puts cake on the ppp interface for this; here
+ * of web page. The Python engine puts cake on the ppp interface for this; here
  * the packets go through this shaper instead, on their way from lwIP to the
  * PPP framer:
  *

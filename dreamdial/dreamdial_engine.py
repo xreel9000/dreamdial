@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-dreampi_linux.py - run DreamPi-style Dreamcast dial-up on an ordinary Linux PC.
+dreamdial_engine.py - run DreamPi-style Dreamcast dial-up on an ordinary Linux PC.
 
 A single-file, dependency-free port of the core of DreamPi
 (https://github.com/Kazade/dreampi, MIT licence, (c) 2015 Luke Benstead).
@@ -16,7 +16,7 @@ What it does:
   6. on Ctrl+C, removes everything it changed
 
 Needs: python3, pppd, and iptables or nft. Run as root:
-    sudo python3 dreampi_linux.py
+    sudo python3 dreamdial_engine.py
 """
 
 import argparse
@@ -59,17 +59,17 @@ LINK_CANDIDATES = [
     ("192.168.250.1", "192.168.250.2"),
 ]
 
-LOG_FILE = "/tmp/dreampi-linux.log"   # full debug log of the last run
+LOG_FILE = "/tmp/dreamdial.log"   # full debug log of the last run
 
 
 def load_vmu_module():
-    """dreampi_vmu.py from next to this file (we run with python -I, so it
+    """dreamdial_vmu.py from next to this file (we run with python -I, so it
     isn't on sys.path). Returns None if it's missing."""
     import importlib.util
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dreampi_vmu.py")
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dreamdial_vmu.py")
     if not os.path.isfile(path):
         return None
-    spec = importlib.util.spec_from_file_location("dreampi_vmu", path)
+    spec = importlib.util.spec_from_file_location("dreamdial_vmu", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -101,7 +101,7 @@ GUI_MODE = False
 
 
 def status(key, value=""):
-    """Machine-readable status line for dreampi_gui.py (only in --gui mode)."""
+    """Machine-readable status line for dreamdial_gui.py (only in --gui mode)."""
     if GUI_MODE:
         print("@@%s %s" % (key, value), flush=True)
 
@@ -192,7 +192,7 @@ DIAL_TONE_FREQS = (350.0, 440.0)
 DIAL_TONE_DBM0 = -13.0
 DBM0_FULL_SCALE = 0.6134
 
-# Dial tones by region (ITU-T E.180 / E.300 Suppl.), all continuous; same list as dreampi-core
+# Dial tones by region (ITU-T E.180 / E.300 Suppl.), all continuous; same list as dreamdial-core
 # (src/modem.c). Every frequency completes whole cycles in one second, so the tone loops seamlessly.
 # A one-tone region plays 3 dB louder by default so the total power matches two tones.
 DIAL_TONE_REGIONS = {
@@ -783,7 +783,7 @@ class HostNet:
         # From DreamPi: stop games like PowerSmash sending doubled SYNs.
         # Inserted after the ACCEPT so they end up above it.
         syn = ["-s", dc, "-p", "tcp", "--syn", "--sport", "3200:3205",
-               "-m", "recent", "--name", "dreampi_syn", "--rsource", "--rdest"]
+               "-m", "recent", "--name", "dreamdial_syn", "--rsource", "--rdest"]
         self._ipt("filter", "FORWARD", syn + ["--set"], optional=True)
         self._ipt("filter", "FORWARD", syn + ["--update", "--seconds", "1",
                                               "--hitcount", "1", "-j", "DROP"], optional=True)
@@ -796,7 +796,7 @@ class HostNet:
     def _setup_nft(self):
         dc = self.dc_ip
         ruleset = """
-table ip dreampi_linux {
+table ip dreamdial {
     chain postrouting {
         type nat hook postrouting priority srcnat; policy accept;
         ip saddr %(dc)s ip daddr != %(dc)s masquerade
@@ -813,11 +813,11 @@ table ip dreampi_linux {
 }
 """ % {"dc": dc}
         subprocess.run(["nft", "-f", "-"], input=ruleset, text=True, check=True)
-        self._add(lambda: run(["nft", "delete", "table", "ip", "dreampi_linux"], check=False))
+        self._add(lambda: run(["nft", "delete", "table", "ip", "dreamdial"], check=False))
         # Optional, from DreamPi: raise the Dreamcast's TTL of 30 to 64.
-        run(["nft", "insert", "rule", "ip", "dreampi_linux", "forward",
+        run(["nft", "insert", "rule", "ip", "dreamdial", "forward",
              "ip", "saddr", dc, "ip", "ttl", "set", "64"], check=False, quiet=True)
-        log.info("Added temporary nft table dreampi_linux for %s", dc)
+        log.info("Added temporary nft table dreamdial for %s", dc)
 
     # firewalld (runtime-only changes)
     def _setup_firewalld(self):
@@ -908,7 +908,7 @@ class ModemManagerGuard:
 
     def __enter__(self):
         if run(["systemctl", "is-active", "--quiet", "ModemManager"], check=False).returncode == 0:
-            log.info("Stopping ModemManager while DreamPi runs (restarted on exit)")
+            log.info("Stopping ModemManager while DreamDial runs (restarted on exit)")
             run(["systemctl", "stop", "ModemManager"], check=False)
             self.stopped = True
             time.sleep(1)
@@ -1531,7 +1531,7 @@ def setup_port_forwarding(net, upnp):
     for port, proto, game in GAME_PORTS:
         for p in expand_ports(port):
             try:
-                upnp.add(p, proto, lan_ip, "DreamPi: %s" % game)
+                upnp.add(p, proto, lan_ip, "DreamDial: %s" % game)
                 ok += 1
             except Exception:
                 fail += 1
@@ -1698,7 +1698,7 @@ class PapSecrets:
                 with open(self.PATH) as f:
                     self.backup = f.read()
             with open(self.PATH, "w") as f:
-                f.write('# temporary, written by dreampi_linux.py\n*\t*\t""\t*\n')
+                f.write('# temporary, written by dreamdial_engine.py\n*\t*\t""\t*\n')
             os.chmod(self.PATH, 0o600)
         return self
 
@@ -1724,7 +1724,7 @@ def start_services(opts, net, local_ip, dc_ip, dcnow, upnp):
     if not opts.no_vmu:
         vmu = load_vmu_module()
         if vmu is None:
-            log.warning("dreampi_vmu.py is missing; VMU saves page disabled")
+            log.warning("dreamdial_vmu.py is missing; VMU saves page disabled")
         else:
             try:
                 store = vmu.VmuStore(opts.vmu_dir or vmu.default_dir())
@@ -1851,7 +1851,7 @@ def run_softv90(opts, net, local_ip, dc_ip, dcnow, upnp, threads):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="DreamPi for a regular Linux PC")
+    ap = argparse.ArgumentParser(description="DreamDial engine: DreamPi-style dial-up for a regular Linux PC")
     ap.add_argument("--modem", choices=("auto", "at", "softv90"), default="auto",
                     help="at = voice modem with AT commands; softv90 = Apple USB Modem + our own V.90 "
                          "software modem (up to 48k on the Dreamcast); auto = softv90 if the Apple "
@@ -1901,7 +1901,7 @@ def main():
     ap.add_argument("--no-vmu", action="store_true",
                     help="don't serve the VMU saves page (http://vmu.local) to the Dreamcast")
     ap.add_argument("--vmu-dir", metavar="DIR",
-                    help="folder for VMU saves (default ~/.local/share/dreampi-linux/vmu)")
+                    help="folder for VMU saves (default ~/.local/share/dreamdial/vmu)")
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--gui", action="store_true", help=argparse.SUPPRESS)
     opts = ap.parse_args()

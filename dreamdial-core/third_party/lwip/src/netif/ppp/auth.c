@@ -1008,7 +1008,7 @@ int auth_check_passwd(ppp_pcb *pcb, char *auser, unsigned int userlen, char *apa
   size_t secretpasswdlen;
 
 #ifdef PPP_AUTH_ACCEPT_ANY
-  /* dreampi-core patch: like DreamPi's pap-secrets "* * \"\" *", any login works */
+  /* dreamdial-core patch: like DreamPi's pap-secrets "* * \"\" *", any login works */
   if (PPP_AUTH_ACCEPT_ANY(pcb, auser, userlen)) {
     *msg = "Login ok";
     *msglen = sizeof("Login ok")-1;

@@ -1,18 +1,18 @@
-"""dreampi-linux games list, Dreamcast Now popularity and the events calendar parser."""
+"""DreamDial games list, Dreamcast Now popularity and the events calendar parser."""
 import datetime as dt
 import importlib.util
 import json
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_spec = importlib.util.spec_from_file_location("dreampi_games", os.path.join(ROOT, "dreampi-linux", "dreampi_games.py"))
+_spec = importlib.util.spec_from_file_location("dreamdial_games", os.path.join(ROOT, "dreamdial", "dreamdial_games.py"))
 G = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(G)
 UTC = dt.timezone.utc
 
 
 def test_shipped_list_loads_and_is_sane():
-    data = G.load_games(os.path.join(ROOT, "dreampi-linux", "games.json"))
+    data = G.load_games(os.path.join(ROOT, "dreamdial", "games.json"))
     games = data["games"]
     assert len(games) > 80
     ids = [g["id"] for g in games]
@@ -27,10 +27,10 @@ def test_shipped_list_loads_and_is_sane():
 def test_user_copy_wins(tmp_path):
     mine = tmp_path / "games.json"
     mine.write_text(json.dumps({"updated": "x", "games": [{"id": "A", "name": "A game"}]}))
-    assert G.load_games(str(mine), os.path.join(ROOT, "dreampi-linux", "games.json"))["games"][0]["name"] == "A game"
+    assert G.load_games(str(mine), os.path.join(ROOT, "dreamdial", "games.json"))["games"][0]["name"] == "A game"
     bad = tmp_path / "bad.json"
     bad.write_text("{nope")
-    assert len(G.load_games(str(bad), os.path.join(ROOT, "dreampi-linux", "games.json"))["games"]) > 80
+    assert len(G.load_games(str(bad), os.path.join(ROOT, "dreamdial", "games.json"))["games"]) > 80
 
 
 def test_minutes_ago():

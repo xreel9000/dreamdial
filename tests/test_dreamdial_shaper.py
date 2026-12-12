@@ -1,9 +1,9 @@
-"""dreampi-linux download shaper for hardware modems: line speed from the CONNECT result."""
+"""DreamDial download shaper for hardware modems: line speed from the CONNECT result."""
 import importlib.util
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_spec = importlib.util.spec_from_file_location("dreampi_linux", os.path.join(ROOT, "dreampi-linux", "dreampi_linux.py"))
+_spec = importlib.util.spec_from_file_location("dreamdial_engine", os.path.join(ROOT, "dreamdial", "dreamdial_engine.py"))
 D = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(D)
 

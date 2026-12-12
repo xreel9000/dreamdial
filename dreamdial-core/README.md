@@ -1,6 +1,6 @@
-# dreampi-core
+# dreamdial-core
 
-The portable C core of DreamPi: it answers the Dreamcast's PPP and shares the PC's
+The portable C core of DreamDial: it answers the Dreamcast's PPP and shares the PC's
 internet connection, without pppd, iptables or admin rights. One code base for
 Linux and Windows (7/10/11 first, XP later).
 
@@ -13,7 +13,7 @@ packets through `src/buf.h`.
 | Path | What |
 |---|---|
 | `third_party/lwip/` | lwIP 2.2.1 (BSD licence): PPP server + TCP/IP stack |
-| `third_party/patches/lwip-dreampi.patch` | our small changes to lwIP, 21 lines (see below) |
+| `third_party/patches/lwip-dreamdial.patch` | our small changes to lwIP, 21 lines (see below) |
 | `port/` | lwIP settings (`lwipopts.h`), compiler glue, hooks into our code |
 | `third_party/mbedtls/` | mbedTLS 4.1.2 LTS (Apache-2.0), unmodified, trimmed to the library sources |
 | `port/mbedtls/` | our mbedTLS settings (TLS 1.2/1.3 client only), the OS random source, `mbedtls.mk` |
@@ -21,7 +21,7 @@ packets through `src/buf.h`.
 | `src/https.c` | the HTTP(S) client: non-blocking (DNS over UDP -> connect -> TLS -> request -> reply) in the event loop, or `https_fetch()` blocking at start-up; certificates checked against the OS's roots and the host name; GET redirects (never https -> http) |
 | `tests/test_http.c`, `fuzz/fuzz_http.c` | the reply reader whole / byte by byte / hostile; URL and request checks |
 | `tests/test_https.c`, `tests/https_server.py`, `tests/tls/` | real TLS against local Python servers with test certificates (EC, RSA, TLS 1.2 only, expired, wrong name, self-signed), fake DNS, redirects, limits, POST, two requests in one loop, the system roots. `build/test_https URL...` fetches real sites by hand |
-| `src/dcnow.c` | Dreamcast Now: while a call is up, a POST every 15 s (after the last one ends) with the hashed name of the game's last lookup, from the call's event loop; ID = sha256 of the MAC, same as dreampi_linux.py, or `--dcnow-id` |
+| `src/dcnow.c` | Dreamcast Now: while a call is up, a POST every 15 s (after the last one ends) with the hashed name of the game's last lookup, from the call's event loop; ID = sha256 of the MAC, same as dreamdial_engine.py, or `--dcnow-id` |
 | `tests/test_dcnow.c` | IDs (incl. same default as Python), update bodies, shared names, the interval, a dead server, offline, against `tests/https_server.py` |
 | `src/dcnat.c` | parser for DreamPi's server redirect list (downloaded, so untrusted): strict IPv4, private targets skipped |
 | `tests/test_dcnat.c`, `fuzz/fuzz_dcnat.c` | redirect list formats, broken lines, the shipped list; parser against anything |
@@ -38,11 +38,11 @@ packets through `src/buf.h`.
 | `src/shaper.c` | download shaper (`--shape`, default 0.85 x the CONNECT speed): paces packets to the serial port just under the line rate so the modem's buffer stays empty, with per-flow fair queueing so a game packet goes ahead of a download (fq_codel's scheduler, no CoDel). Sits on lwIP's PPP netif output; lwIP skips retransmitting segments still queued here |
 | `tests/test_shaper.c`, `fuzz/fuzz_shaper.c` | pacing / game-packet / full-queue checks on a simulated line; random push/pump sequences (every packet back exactly once) |
 | `src/daemon.c` | the call loop: listen, wait 8 s, answer, wait 5 s, PPP, hang up, repeat |
-| `src/main.c`, `src/glue.c` | the `dreampi-core` program: options, `@@status` lines, lwIP glue |
+| `src/main.c`, `src/glue.c` | the `dreamdial-core` program: options, `@@status` lines, lwIP glue |
 | `src/dnsq.c` | one DNS lookup (public IP for the Planet Ring voice fix) |
 | `src/log.c` | the shared logger |
-| `src/vmu.c` | the VMU saves page for the Dreamcast's browser (http://vmu.local), a port of dreampi_vmu.py's Dreamcast side; same save folder |
-| `tests/test_vmu.c`, `tests/vmu_crosscheck.py` | page checks, and a byte-for-byte comparison with dreampi_vmu.py (icons, page, downloads, VMI files) |
+| `src/vmu.c` | the VMU saves page for the Dreamcast's browser (http://vmu.local), a port of dreamdial_vmu.py's Dreamcast side; same save folder |
+| `tests/test_vmu.c`, `tests/vmu_crosscheck.py` | page checks, and a byte-for-byte comparison with dreamdial_vmu.py (icons, page, downloads, VMI files) |
 | `fuzz/fuzz_vmu.c` | libFuzzer: requests into the page, VMS bytes into the icon maker (`make fuzz-vmu-run`) |
 | `tests/test_daemon.c` | the whole program against a fake modem on a pseudo-terminal (voice + data-only modems, stop while listening / in a call) |
 | `tests/test_lwip_ppp.c` | lwIP's PPP server against a scripted Dreamcast |
@@ -64,7 +64,7 @@ for the destination of each new SYN just before lwIP looks for one.
 
 ## Plan
 
-1. **PPP** (done, lwIP): matches what dreampi_linux.py asked pppd for:
+1. **PPP** (done, lwIP): matches what dreamdial_engine.py asked pppd for:
    `local:remote`, `ms-dns`, `noccp`, optional `require-pap`, LCP echo 10 s x 3.
 2. **User-space NAT** (first version done; see "NAT: not yet" below): lwIP ends the Dreamcast's TCP connections; our code
    relays each to an ordinary PC socket (tun2socks style). UDP and ICMP are relayed
@@ -72,14 +72,14 @@ for the destination of each new SYN just before lwIP looks for one.
    PC can bind it), ICMP echo, the DNS proxy on the link address, the dcnat server
    redirects, the packet fixes (dcgamespy, dc2k2, dcvoip), inbound game ports.
 3. **Platform layer** (POSIX done): serial port, sockets, clock, poll, stop requests.
-4. **Program** `dreampi-core` (first version done): AT modem control (dial tone,
+4. **Program** `dreamdial-core` (first version done): AT modem control (dial tone,
    DTMF, answer, same 8 s / 5 s timings), PPP + NAT per call, the GUI's `@@status`
    lines and stdin "stop". Needs no root, only access to the serial port (Linux:
    the `uucp` or `dialout` group). Not tried on a real modem or Dreamcast yet.
-   Takes dreampi_linux.py's options; the ones it can't do yet are ignored with a
+   Takes dreamdial_engine.py's options; the ones it can't do yet are ignored with a
    note (`--listen`, `--listen-always` ...).
 5. **Windows** (first version done): `make win` cross-builds 64- and 32-bit
-   `dreampi-core.exe` with MinGW-w64. They link only to DLLs every Windows since
+   `dreamdial-core.exe` with MinGW-w64. They link only to DLLs every Windows since
    XP has (msvcrt, kernel32, ws2_32, iphlpapi, winmm, advapi32, crypt32), and the headers
    are at the XP API level. `make wintest` runs the platform checks and a whole
    fake call against both .exe files under Wine. Not tried on real Windows yet.
@@ -103,23 +103,23 @@ game-port bind will bring up a Windows Firewall prompt. The .exe isn't signed
 Dial tone: made in code, by region (`--dial-tone north-america` (default), `uk`,
 `europe` (425 Hz), `france` (440 Hz), `japan` (400 Hz)). No recordings.
 
-Log file: a full debug log of each run goes to `~/.local/state/dreampi/dreampi-core.log`
-(Windows: `%LOCALAPPDATA%\DreamPi\`, XP: `%APPDATA%`), the run before as `.1`;
+Log file: a full debug log of each run goes to `~/.local/state/dreamdial/dreamdial-core.log`
+(Windows: `%LOCALAPPDATA%\DreamDial\`, XP: `%APPDATA%`), the run before as `.1`;
 `--log-file PATH` / `--no-log-file`.
 
 VMU page: answered inside the program on the PC's end of the link (port 80), so
 no port is opened on the PC and Windows shows no firewall prompt for it.
 `vmu.local`, `vmu.dreampi` and `dreampi.vmu` are answered by the DNS proxy.
-Saves go to the same folder as dreampi_linux.py (`~/.local/share/dreampi-linux/vmu`;
-Windows `%LOCALAPPDATA%\DreamPi\vmu`); `--vmu-dir`, `--no-vmu`.
+Saves go to the same folder as dreamdial_engine.py (`~/.local/share/dreamdial/vmu`;
+Windows `%LOCALAPPDATA%\DreamDial\vmu`); `--vmu-dir`, `--no-vmu`.
 
 Dreamcast Now: on unless `--no-dcnow`; `@@dcnow_id` at start (the GUI shows it),
 `@@dcnow online/offline` per call. Redirect list: downloaded from
-shumania.ddns.net at start (5 s limit), kept in `~/.local/share/dreampi-linux/dcnat.txt`
-(Windows `%LOCALAPPDATA%\DreamPi\dcnat.txt`) only after a good download (200, at least
+shumania.ddns.net at start (5 s limit), kept in `~/.local/share/dreamdial/dcnat.txt`
+(Windows `%LOCALAPPDATA%\DreamDial\dcnat.txt`) only after a good download (200, at least
 one usable line), that copy used when the server is down; `--redirects FILE`, `--no-redirects`.
 
-Program, not yet: the GUI choosing this program instead of dreampi_linux.py.
+Program, not yet: the GUI choosing this program instead of dreamdial_engine.py.
 
 Port forwarding (`--port-forwarding`, same port list as DreamPi): during a call the
 PC listens on the game ports. UDP is relayed as usual; each TCP connection a

@@ -1,4 +1,4 @@
-# DreamPi for Linux: let the logged-in user drive the modems without sudo.
+# DreamDial: let the logged-in user drive the modems without sudo.
 # Install:  sudo install -m644 60-dreampi-modems.rules /etc/udev/rules.d/
 #           sudo udevadm control --reload && sudo udevadm trigger
 # (or unplug/replug both modems)

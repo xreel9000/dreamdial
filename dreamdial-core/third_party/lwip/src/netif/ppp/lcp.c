@@ -2252,7 +2252,7 @@ endswitch:
 	if (orc == CONFREJ) {		/* Reject this CI */
 	    rc = CONFREJ;
 	    if (cip != rejp)		/* Need to move rejected CI? */
-		memmove(rejp, cip, cilen); /* Move it (dreampi-core patch: ranges overlap) */
+		memmove(rejp, cip, cilen); /* Move it (dreamdial-core patch: ranges overlap) */
 	    INCPTR(cilen, rejp);	/* Update output pointer */
 	}
     }

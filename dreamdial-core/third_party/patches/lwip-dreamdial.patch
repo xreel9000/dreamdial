@@ -7,7 +7,7 @@ index e044bff..9e79d71 100644
  #endif /* IP_ACCEPT_LINK_LAYER_ADDRESSING */
  
 +#ifdef LWIP_HOOK_IP4_ACCEPT_ANY
-+  /* dreampi-core patch: on the Dreamcast's PPP link, take packets for any
++  /* dreamdial-core patch: on the Dreamcast's PPP link, take packets for any
 +   * unicast destination; the NAT code relays them as ordinary PC sockets. */
 +  if (netif == NULL && LWIP_HOOK_IP4_ACCEPT_ANY(inp) &&
 +      !ip4_addr_isbroadcast(ip4_current_dest_addr(), inp) &&
@@ -28,7 +28,7 @@ index 1f27175..a2b81cc 100644
    size_t secretpasswdlen;
  
 +#ifdef PPP_AUTH_ACCEPT_ANY
-+  /* dreampi-core patch: like DreamPi's pap-secrets "* * \"\" *", any login works */
++  /* dreamdial-core patch: like DreamPi's pap-secrets "* * \"\" *", any login works */
 +  if (PPP_AUTH_ACCEPT_ANY(pcb, auser, userlen)) {
 +    *msg = "Login ok";
 +    *msglen = sizeof("Login ok")-1;
@@ -48,7 +48,7 @@ index b033cde..9be5db3 100644
  	/* Need to move CI? */
  	if (ucp != cip)
 -	    MEMCPY(ucp, cip, cilen);	/* Move it */
-+	    memmove(ucp, cip, cilen);	/* Move it (dreampi-core patch: ranges overlap) */
++	    memmove(ucp, cip, cilen);	/* Move it (dreamdial-core patch: ranges overlap) */
  
  	/* Update output pointer */
  	INCPTR(cilen, ucp);
@@ -61,7 +61,7 @@ index 3bc0092..3e2bd45 100644
  	    rc = CONFREJ;
  	    if (cip != rejp)		/* Need to move rejected CI? */
 -		MEMCPY(rejp, cip, cilen); /* Move it */
-+		memmove(rejp, cip, cilen); /* Move it (dreampi-core patch: ranges overlap) */
++		memmove(rejp, cip, cilen); /* Move it (dreamdial-core patch: ranges overlap) */
  	    INCPTR(cilen, rejp);	/* Update output pointer */
  	}
      }

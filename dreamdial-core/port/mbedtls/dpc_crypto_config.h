@@ -1,5 +1,5 @@
 /* dpc_crypto_config.h - mbedTLS (TF-PSA-Crypto half) settings for
- * dreampi-core: just what a TLS 1.2/1.3 client needs to talk to today's web
+ * dreamdial-core: just what a TLS 1.2/1.3 client needs to talk to today's web
  * servers and check their certificates.
  *
  * Ciphers: AES-GCM and ChaCha20-Poly1305 (no CBC, no CCM).

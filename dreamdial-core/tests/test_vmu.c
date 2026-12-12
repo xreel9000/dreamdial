@@ -3,7 +3,7 @@
  *   test_vmu                 unit checks in a scratch folder (build/vmu-test)
  *   test_vmu gif DIR STEM SCALE BG   icon GIF to stdout   } used by
  *   test_vmu page DIR                the page to stdout   } tests/vmu_crosscheck.py
- *   test_vmu get DIR TARGET          a whole HTTP reply   } against dreampi_vmu.py
+ *   test_vmu get DIR TARGET          a whole HTTP reply   } against dreamdial_vmu.py
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -74,7 +74,7 @@ static void make_vms(uint8_t *v, size_t n)
     memset(v, 0, n);
     memcpy(v, "TEST SAVE       ", 16);
     memcpy(v + 16, "A long description & <tags>     ", 32);
-    memcpy(v + 48, "dreampi-core    ", 16);
+    memcpy(v + 48, "dreamdial-core    ", 16);
     v[0x40] = 1;                                  /* one icon frame */
     v[0x60] = 0x00; v[0x61] = 0x00;               /* colour 0: transparent */
     v[0x62] = 0x00; v[0x63] = 0xFF;               /* colour 1: opaque red */

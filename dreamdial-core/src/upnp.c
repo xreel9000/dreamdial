@@ -409,7 +409,7 @@ int upnp_add(upnp_t *u, uint16_t port, uint8_t proto, const char *desc)
     int st;
     if (!u->ip || !u->lan_ip || u->nadded >= UPNP_MAX_MAPS)
         return -1;
-    xml_escape(desc ? desc : "DreamPi", d, sizeof d);
+    xml_escape(desc ? desc : "DreamDial", d, sizeof d);
     snprintf(args, sizeof args,
              "<NewRemoteHost></NewRemoteHost><NewExternalPort>%u</NewExternalPort>"
              "<NewProtocol>%s</NewProtocol><NewInternalPort>%u</NewInternalPort>"

@@ -955,7 +955,7 @@ static void put32(uint8_t *p, uint32_t v)
 }
 
 /* A query for one of our own names (vmu.local): answer it here with one A
- * record (no records for other types), like dreampi_linux.py. 1 = answered. */
+ * record (no records for other types), like dreamdial_engine.py. 1 = answered. */
 static int dns_local(const uint8_t *q, size_t n, uint16_t dc_port)
 {
     rd_t r = rd_init(q, n);

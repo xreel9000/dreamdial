@@ -1,5 +1,5 @@
 /* upnp.h - asks the home router (UPnP IGD) to forward game ports to this PC,
- * like dreampi_linux.py's UPnP class: SSDP search, the router's description,
+ * like dreamdial_engine.py's UPnP class: SSDP search, the router's description,
  * then SOAP AddPortMapping / DeletePortMapping on WANIPConnection or
  * WANPPPConnection. Blocking with short timeouts; run it before the call loop.
  *

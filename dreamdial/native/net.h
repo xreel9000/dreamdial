@@ -1,7 +1,7 @@
-/* net.h - talk to the DreamPi GUI server (dreampi_gui.py) on 127.0.0.1.
+/* net.h - talk to the DreamDial GUI server (dreamdial_gui.py) on 127.0.0.1.
  * Plain sockets and threads; builds on Linux and on Windows (Winsock, XP+). */
-#ifndef DREAMPI_NET_H
-#define DREAMPI_NET_H
+#ifndef DREAMDIAL_NET_H
+#define DREAMDIAL_NET_H
 
 void net_init(int port, const char *token);
 

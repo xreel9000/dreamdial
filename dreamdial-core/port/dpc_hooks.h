@@ -1,4 +1,4 @@
-/* dpc_hooks.h - functions lwIP calls into dreampi-core (see lwipopts.h). */
+/* dpc_hooks.h - functions lwIP calls into dreamdial-core (see lwipopts.h). */
 #ifndef DPC_HOOKS_H
 #define DPC_HOOKS_H
 

@@ -1,7 +1,12 @@
-# dreampi-linux
+# DreamDial
 
-DreamPi without the Raspberry Pi or VM: one Python script you run on a normal
-Linux PC (it also works from a USB key). Your PC keeps working normally while it runs.
+**DreamPi for your PC.** Dreamcast dial-up without the Raspberry Pi or VM: run it on a
+normal PC (it also works from a USB key). Your PC keeps working normally while it runs.
+Linux today; Windows (the C engine in `../dreamdial-core`) is on the way.
+
+DreamDial was called "DreamPi for Linux" before. Its folders moved from
+`~/.config/dreampi-linux` and `~/.local/share/dreampi-linux` to `.../dreamdial`; the GUI
+moves your settings, VMU saves and play history over the first time it starts.
 
 Based on [DreamPi](https://github.com/Kazade/dreampi) (MIT, © Luke Benstead) and
 the packet-fix helpers by Jonas Karlsson (MIT), re-implemented in Python.
@@ -20,7 +25,7 @@ The dial tone is generated, by default the North American one (350 + 440 Hz at
 −13 dBm0 per tone, ITU-T E.300 Suppl. 3). Other regions: `--dial-tone uk` (350 + 450 Hz),
 `europe` (425 Hz), `france` (440 Hz), `japan` (400 Hz), or Settings > Modem > Dial tone;
 one-tone regions play 3 dB louder so the total power is the same. The softmodem and
-dreampi-core use the same list. `dial-tone-samples/` holds comparison recordings
+dreamdial-core use the same list. `dial-tone-samples/` holds comparison recordings
 (DreamPi's recording vs the generated tone).
 
 ## Run
@@ -28,7 +33,7 @@ dreampi-core use the same list. `dial-tone-samples/` holds comparison recordings
 **With the GUI** (run as your normal user, not sudo):
 
 ```sh
-python3 dreampi_gui.py
+python3 dreamdial_gui.py
 ```
 
 It opens in its own window (app mode if Chromium, Chrome, Brave, Edge or
@@ -41,7 +46,7 @@ for it itself and uses sudo. You get:
   It's the same form as dreamcast.online/now/configure, but it skips the
   "detect your DreamPi on the network" step that often fails.
 - who's online right now, with game covers
-- settings toggles, saved in `~/.config/dreampi-linux/settings.json`
+- settings toggles, saved in `~/.config/dreamdial/settings.json`
 
 The UI only listens on 127.0.0.1 and needs a secret token in its URL. Closing the
 window stops DreamPi and quits.
@@ -49,7 +54,7 @@ window stops DreamPi and quits.
 **From a terminal:**
 
 ```sh
-sudo python3 dreampi_linux.py
+sudo python3 dreamdial_engine.py
 ```
 
 Use `python3 script.py` instead of `./script.py`, because USB keys are often
@@ -71,7 +76,7 @@ from the Dreamcast as usual. Any phone number works. Press **Ctrl+C** to stop.
 | `--dns IP` | different upstream DNS server (repeatable) |
 | `--local-ip` / `--dc-ip` | choose the private PPP link addresses |
 | `--no-vmu` | don't serve the VMU saves page to the Dreamcast |
-| `--vmu-dir DIR` | where VMU saves are kept (default `~/.local/share/dreampi-linux/vmu`) |
+| `--vmu-dir DIR` | where VMU saves are kept (default `~/.local/share/dreamdial/vmu`) |
 
 ## SoftV90: the Apple USB Modem as a real V.90 modem
 

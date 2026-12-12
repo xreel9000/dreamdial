@@ -16,7 +16,7 @@ tar xzf "$WORK/iup.tar.gz" -C "$WORK"
 
 # Patch: IUP paints every tab title with the window colour, which shows as dark boxes on
 # themes whose tab bar is a different shade (e.g. Breeze Dark). Leave tab titles to the theme.
-sed -i 's|^\(\s*\)iupgtkSetBgColor(tab_label, r, g, b);|\1/* dreampi: keep the theme'"'"'s tab colours */|' \
+sed -i 's|^\(\s*\)iupgtkSetBgColor(tab_label, r, g, b);|\1/* dreamdial: keep the theme'"'"'s tab colours */|' \
   "$WORK/iup/src/gtk/iupgtk_tabs.c"
 
 echo "Building (GTK 3)..."

@@ -1,6 +1,6 @@
 /* modem.h - AT modem control for the hardware path: dial tone, hearing the
  * number the Dreamcast dials, answering. Same steps and timings as
- * DreamPi and dreampi_linux.py.
+ * DreamPi and dreamdial_engine.py.
  *
  * Every call blocks (with a timeout) and returns early with MODEM_STOPPED
  * when plat_stop_requested() turns true. */

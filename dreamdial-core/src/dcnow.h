@@ -1,6 +1,6 @@
 /* dcnow.h - Dreamcast Now (https://dreamcast.online/now): while a Dreamcast
  * is online, tell the site so, and which game it plays (from the last name
- * it looked up). Same protocol as DreamPi's dcnow.py and dreampi_linux.py:
+ * it looked up). Same protocol as DreamPi's dcnow.py and dreamdial_engine.py:
  *
  *   POST https://dcnow-2016.appspot.com/api/update/<id>/
  *   body "dns_query=<sha256 hex of the name>" (or empty), form-urlencoded,

@@ -36,7 +36,7 @@ typedef struct {
     const char *content_type;   /* for a body; NULL = none */
     const void *body;
     size_t body_len;
-    const char *user_agent;     /* NULL = "dreampi-core" */
+    const char *user_agent;     /* NULL = "dreamdial-core" */
     size_t max_body;            /* biggest reply body accepted; 0 = 256 KB */
     unsigned timeout_ms;        /* whole request incl. redirects; 0 = 15 s */
     int max_redirects;          /* followed for GET/HEAD only; 0 = none */

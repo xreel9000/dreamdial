@@ -1,4 +1,4 @@
-/* lwipopts.h - lwIP settings for dreampi-core.
+/* lwipopts.h - lwIP settings for dreamdial-core.
  * lwIP runs single-threaded (NO_SYS): the core's event loop feeds it line
  * bytes and calls sys_check_timeouts(). It is used for PPP (server side) and
  * TCP; UDP and ICMP from the Dreamcast are taken by our own NAT code through
@@ -63,7 +63,7 @@
 #define EAP_SUPPORT                 0
 #define CCP_SUPPORT                 0
 #define VJ_SUPPORT                  0    /* later, after its own tests */
-#define LCP_ECHOINTERVAL            10   /* like dreampi_linux.py's pppd */
+#define LCP_ECHOINTERVAL            10   /* like dreamdial_engine.py's pppd */
 #define LCP_MAXECHOFAILS            3
 #define PPP_NOTIFY_PHASE            1
 

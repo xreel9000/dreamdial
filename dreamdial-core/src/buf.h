@@ -1,6 +1,6 @@
 /* buf.h - bounds-checked byte reader and writer.
  *
- * Every parser in dreampi-core reads packets through rd_* and builds them
+ * Every parser in dreamdial-core reads packets through rd_* and builds them
  * through wr_*. A read past the end returns 0 and sets ->err; a write past the
  * end is dropped and sets ->err. Callers check ->err once at the end instead of
  * doing pointer arithmetic themselves.

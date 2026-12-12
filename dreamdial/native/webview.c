@@ -1,11 +1,11 @@
-/* dreampi-web - DreamPi's modern interface in a plain desktop window (GTK 3 + WebKitGTK).
+/* dreamdial-web - DreamDial's modern interface in a plain desktop window (GTK 3 + WebKitGTK).
  *
- * No browser is involved: the page from dreampi_gui.py's local server is shown with the
+ * No browser is involved: the page from dreamdial_gui.py's local server is shown with the
  * system's WebKitGTK, so no address bar, profiles, password manager or browser notices
  * can appear. WebKitGTK is loaded at run time (dlopen), so this builds without its headers
- * and DreamPi can fall back to the legacy window when it isn't installed (exit code 3).
+ * and DreamDial can fall back to the legacy window when it isn't installed (exit code 3).
  *
- * Started by dreampi_gui.py with the page URL in DREAMPI_URL (not on the command line,
+ * Started by dreamdial_gui.py with the page URL in DREAMDIAL_URL (not on the command line,
  * where other users could read the token) and optionally --icon FILE.
  */
 #define _GNU_SOURCE
@@ -151,7 +151,7 @@ static void on_title(GObject *view, GParamSpec *spec, gpointer data)
     const char *t = wk_get_title(view);
     (void)spec;
     (void)data;
-    gtk_window_set_title(GTK_WINDOW(win), t && *t ? t : "DreamPi for Linux");
+    gtk_window_set_title(GTK_WINDOW(win), t && *t ? t : "DreamDial");
 }
 
 static void on_close(void *view, gpointer data)
@@ -170,7 +170,7 @@ static void on_crashed(void *view, int reason, gpointer data)
 
 int main(int argc, char **argv)
 {
-    const char *url = getenv("DREAMPI_URL"), *icon = NULL;
+    const char *url = getenv("DREAMDIAL_URL"), *icon = NULL;
     GtkWidget *view;
     void *ctx;
     int i;
@@ -178,19 +178,19 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "--icon") == 0 && i + 1 < argc)
             icon = argv[++i];
     if (!url || !*url) {
-        fprintf(stderr, "dreampi-web is started by dreampi_gui.py (needs DREAMPI_URL).\n");
+        fprintf(stderr, "dreamdial-web is started by dreamdial_gui.py (needs DREAMDIAL_URL).\n");
         return 2;
     }
-    g_set_prgname("dreampi");        /* WebKit keeps its page data under ~/.local/share/dreampi */
-    g_set_application_name("DreamPi for Linux");
+    g_set_prgname("dreamdial");      /* WebKit keeps its page data under ~/.local/share/dreamdial */
+    g_set_application_name("DreamDial");
     gtk_init(&argc, &argv);
     if (!load_webkit()) {
-        fprintf(stderr, "dreampi-web: WebKitGTK (libwebkit2gtk-4.1) isn't installed.\n");
+        fprintf(stderr, "dreamdial-web: WebKitGTK (libwebkit2gtk-4.1) isn't installed.\n");
         return 3;
     }
 
     win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(win), "DreamPi for Linux");
+    gtk_window_set_title(GTK_WINDOW(win), "DreamDial");
     gtk_window_set_default_size(GTK_WINDOW(win), 960, 640);
     if (icon)
         gtk_window_set_icon_from_file(GTK_WINDOW(win), icon, NULL);

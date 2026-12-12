@@ -1763,7 +1763,7 @@ endswitch:
 
 	/* Need to move CI? */
 	if (ucp != cip)
-	    memmove(ucp, cip, cilen);	/* Move it (dreampi-core patch: ranges overlap) */
+	    memmove(ucp, cip, cilen);	/* Move it (dreamdial-core patch: ranges overlap) */
 
 	/* Update output pointer */
 	INCPTR(cilen, ucp);

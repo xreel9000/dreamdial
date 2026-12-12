@@ -1,7 +1,7 @@
-/* dreampi-legacy - the legacy (native) DreamPi window, written in C with IUP.
+/* dreamdial-legacy - the legacy (native) DreamDial window, written in C with IUP.
  *
- * It doesn't run calls itself: dreampi_gui.py starts it with the port of its local
- * API (--port N) and the secret token (DREAMPI_TOKEN environment variable), and this
+ * It doesn't run calls itself: dreamdial_gui.py starts it with the port of its local
+ * API (--port N) and the secret token (DREAMDIAL_TOKEN environment variable), and this
  * window drives that API like the modern (browser) interface does. IUP uses the
  * system's own controls, so the same code looks native on Linux (GTK) and Windows.
  */
@@ -183,7 +183,7 @@ static void job_run(void *p)
     if (d)
         cJSON_AddItemToObject(o, "data", d);
     else
-        cJSON_AddStringToObject(o, "error", r ? "unexpected reply" : "DreamPi didn't answer");
+        cJSON_AddStringToObject(o, "error", r ? "unexpected reply" : "DreamDial didn't answer");
     msg = cJSON_PrintUnformatted(o);
     queue_push(msg);
     cJSON_Delete(o);
@@ -931,9 +931,9 @@ static int ask_password(const char *reason)
     IupSetAttribute(txt, "VISIBLECOLUMNS", "24");
     IupSetAttribute(ok, "PADDING", "12x2");
     IupSetAttribute(cancel, "PADDING", "8x2");
-    d = IupDialog(IupVbox(IupLabel(reason && *reason ? reason : "Enter your password to start DreamPi."),
+    d = IupDialog(IupVbox(IupLabel(reason && *reason ? reason : "Enter your password to start DreamDial."),
                           txt, IupHbox(IupFill(), ok, cancel, NULL), NULL));
-    IupSetAttribute(d, "TITLE", "DreamPi needs your password");
+    IupSetAttribute(d, "TITLE", "DreamDial needs your password");
     IupSetAttribute(d, "MARGIN", "10x10");
     IupSetAttribute(d, "GAP", "8");
     IupSetAttribute(d, "DIALOGFRAME", "YES");
@@ -943,9 +943,9 @@ static int ask_password(const char *reason)
     /* both buttons close the dialog; close_ok/close_cancel record which one it was */
     IupSetCallback(ok, "ACTION", (Icallback)IupGetFunction("close_ok"));
     IupSetCallback(cancel, "ACTION", (Icallback)IupGetFunction("close_cancel"));
-    IupSetGlobal("DREAMPI_PW_OK", "0");
+    IupSetGlobal("DREAMDIAL_PW_OK", "0");
     IupPopup(d, IUP_CENTERPARENT, IUP_CENTERPARENT);
-    result = strcmp(IupGetGlobal("DREAMPI_PW_OK") ? IupGetGlobal("DREAMPI_PW_OK") : "0", "1") == 0;
+    result = strcmp(IupGetGlobal("DREAMDIAL_PW_OK") ? IupGetGlobal("DREAMDIAL_PW_OK") : "0", "1") == 0;
     if (result) {
         cJSON *b = cJSON_CreateObject(), *r;
         cJSON_AddStringToObject(b, "password", IupGetAttribute(txt, "VALUE"));
@@ -957,8 +957,8 @@ static int ask_password(const char *reason)
     return IUP_DEFAULT;
 }
 
-static int close_ok(Ihandle *ih) { (void)ih; IupSetGlobal("DREAMPI_PW_OK", "1"); return IUP_CLOSE; }
-static int close_cancel(Ihandle *ih) { (void)ih; IupSetGlobal("DREAMPI_PW_OK", "0"); return IUP_CLOSE; }
+static int close_ok(Ihandle *ih) { (void)ih; IupSetGlobal("DREAMDIAL_PW_OK", "1"); return IUP_CLOSE; }
+static int close_cancel(Ihandle *ih) { (void)ih; IupSetGlobal("DREAMDIAL_PW_OK", "0"); return IUP_CLOSE; }
 
 static int go_action(Ihandle *ih)
 {
@@ -971,7 +971,7 @@ static int go_action(Ihandle *ih)
     }
     r = api("POST", "/api/start", NULL);
     if (r && jbool(r, "need_password"))
-        ask_password("Enter your password to start DreamPi.");
+        ask_password("Enter your password to start DreamDial.");
     cJSON_Delete(r);
     return IUP_DEFAULT;
 }
@@ -1035,7 +1035,7 @@ static int switch_modern(Ihandle *ih)
         cJSON_Delete(r);
         return IUP_CLOSE;
     }
-    IupMessage("Modern interface", r && *jstr(r, "error") ? jstr(r, "error") : "DreamPi couldn't switch.");
+    IupMessage("Modern interface", r && *jstr(r, "error") ? jstr(r, "error") : "DreamDial couldn't switch.");
     cJSON_Delete(r);
     return IUP_DEFAULT;
 }
@@ -1086,9 +1086,9 @@ static int open_dcnow(Ihandle *ih)
 static int about(Ihandle *ih)
 {
     (void)ih;
-    IupMessage("About DreamPi",
-               "DreamPi - Dreamcast dial-up from your PC.\n\n"
-               "Legacy interface (C + IUP). The calls themselves run in DreamPi's engine; "
+    IupMessage("About DreamDial",
+               "DreamDial - Dreamcast dial-up from your PC.\n\n"
+               "Legacy interface (C + IUP). The calls themselves run in DreamDial's engine; "
                "this window only shows and controls it.");
     return IUP_DEFAULT;
 }
@@ -1171,7 +1171,7 @@ static void handle(const char *msg)
             sync_settings();
         }
     } else if (!strcmp(type, "_gone")) {
-        IupMessage("DreamPi", "Lost the connection to DreamPi's engine, so this window will close.");
+        IupMessage("DreamDial", "Lost the connection to DreamDial's engine, so this window will close.");
         IupExitLoop();
     }
     cJSON_Delete(m);
@@ -1386,7 +1386,7 @@ static Ihandle *build_settings_tab(void)
     IupSetCallback(lst_iface, "ACTION", (Icallback)iface_pick);
     IupSetAttribute(lst_iface, "EXPAND", "HORIZONTAL");
     {
-        Ihandle *note = IupLabel("Modern opens the full app instead. DreamPi restarts its window.");
+        Ihandle *note = IupLabel("Modern opens the full app instead. DreamDial restarts its window.");
         Ihandle *lb;
         IupSetAttribute(note, "WORDWRAP", "YES");
         IupSetAttribute(note, "RASTERSIZE", "100x32");
@@ -1413,7 +1413,7 @@ static Ihandle *build_menu(void)
 {
     Ihandle *start = IupItem("&Start / Stop", NULL), *quit = IupItem("E&xit", NULL),
             *modern = IupItem("&Modern interface", NULL), *refresh = IupItem("&Refresh lists", NULL),
-            *ab = IupItem("&About DreamPi", NULL);
+            *ab = IupItem("&About DreamDial", NULL);
     IupSetCallback(start, "ACTION", (Icallback)go_action);
     IupSetCallback(quit, "ACTION", (Icallback)quit_cb);
     IupSetCallback(modern, "ACTION", (Icallback)menu_modern);
@@ -1517,7 +1517,7 @@ static Ihandle *build_dialog(void)
     IupSetAttribute(main_v, "MARGIN", "8x8");
     IupSetAttribute(main_v, "GAP", "6");
     d = IupDialog(main_v);
-    IupSetAttribute(d, "TITLE", "DreamPi");
+    IupSetAttribute(d, "TITLE", "DreamDial");
     IupSetAttribute(d, "RASTERSIZE", "640x640");
     IupSetAttribute(d, "SHRINK", "YES");
     IupSetAttributeHandle(d, "MENU", build_menu());
@@ -1530,7 +1530,7 @@ static Ihandle *build_dialog(void)
 int main(int argc, char **argv)
 {
     int i, port = 0;
-    const char *token = getenv("DREAMPI_TOKEN"), *icon = NULL;
+    const char *token = getenv("DREAMDIAL_TOKEN"), *icon = NULL;
     Ihandle *t_pump, *t_tick;
     for (i = 1; i < argc; i++)
         if (strcmp(argv[i], "--port") == 0 && i + 1 < argc)
@@ -1538,13 +1538,13 @@ int main(int argc, char **argv)
         else if (strcmp(argv[i], "--icon") == 0 && i + 1 < argc)
             icon = argv[++i];
     if (!port || !token || !*token) {
-        fprintf(stderr, "dreampi-legacy is started by dreampi_gui.py (needs --port and DREAMPI_TOKEN).\n");
+        fprintf(stderr, "dreamdial-legacy is started by dreamdial_gui.py (needs --port and DREAMDIAL_TOKEN).\n");
         return 2;
     }
     net_init(port, token);
 #ifndef _WIN32
     setenv("GDK_BACKEND", "x11", 0);   /* IUP's GTK code is X11-only; XWayland covers Wayland desktops */
-    g_set_prgname("dreampi");           /* window class = dreampi, matching dreampi.desktop */
+    g_set_prgname("dreamdial");         /* window class = dreamdial, matching dreamdial.desktop */
 #endif
 
     if (IupOpen(&argc, &argv) == IUP_ERROR)
@@ -1561,8 +1561,8 @@ int main(int argc, char **argv)
 #else
     (void)icon;
 #endif
-    if (getenv("DREAMPI_LEGACY_TAB"))          /* for testing: open on tab N (0-4) */
-        IupSetAttribute(IupGetChild(IupGetChild(dlg, 0), 1), "VALUEPOS", getenv("DREAMPI_LEGACY_TAB"));
+    if (getenv("DREAMDIAL_LEGACY_TAB"))          /* for testing: open on tab N (0-4) */
+        IupSetAttribute(IupGetChild(IupGetChild(dlg, 0), 1), "VALUEPOS", getenv("DREAMDIAL_LEGACY_TAB"));
 
     t_pump = IupTimer();
     IupSetAttribute(t_pump, "TIME", "50");

@@ -1,5 +1,5 @@
 {
-  "_about": "Our own list of Dreamcast games with online features. status: online / offline / wip. dcnow = the game's ID(s) on Dreamcast Now (for covers and popularity). Edit freely; a copy in ~/.config/dreampi-linux/games.json wins over this one.",
+  "_about": "Our own list of Dreamcast games with online features. status: online / offline / wip. dcnow = the game's ID(s) on Dreamcast Now (for covers and popularity). Edit freely; a copy in ~/.config/dreamdial/games.json wins over this one.",
   "updated": "2026-12-02",
   "games": [
     {"id": "FOURXFOUR", "name": "4x4 Evolution", "genre": "Off-road racing", "status": "online", "players": 4, "net": "Modem", "features": "Multiplayer, DLC", "host": "Dreamcast-Talk"},

@@ -4,7 +4,7 @@
  * Browser uploads arrive as a form field holding a query-string header, a
  * blank line, and the file in base64 with a shuffled alphabet (decoding after
  * dreamcast-cloud-vmu by Robert Dale Smith and dreamuploader by ticky, MIT).
- * Page layout after dreamcast-cloud-vmu, same as dreampi_vmu.py. */
+ * Page layout after dreamcast-cloud-vmu, same as dreamdial_vmu.py. */
 #define _POSIX_C_SOURCE 200809L
 
 #include "vmu.h"
@@ -273,7 +273,7 @@ static void vms_info(const uint8_t *vms, size_t len, int game, const char *vmu_n
     }
 }
 
-/* GIF LZW, the same variant as dreampi_vmu.py's _lzw (identical output). */
+/* GIF LZW, the same variant as dreamdial_vmu.py's _lzw (identical output). */
 typedef struct {
     sb_t *out;
     uint32_t acc;
@@ -442,7 +442,7 @@ static void fixed(uint8_t *dst, const void *src, size_t srclen, size_t n)
 void vmu_make_vmi(uint8_t out[108], const char *stem, const char *vmu_name, uint32_t size,
                   const vmu_time *when, int game, int protect, const uint8_t *desc, size_t desc_len)
 {
-    static const char copyr[] = "DreamPi for Linux";
+    static const char copyr[] = "DreamDial";
     uint8_t res[8];
     uint32_t ck;
     memset(out, 0, 108);
@@ -1131,10 +1131,10 @@ static void dc_page(const vmu_store *st, const char *message, sb_t *b)
     if (!n)
         sb_puts(&rows, "<p>No saves yet. Upload one from your VMU above.</p>");
     sb_printf(b, "<html><head><meta http-equiv='Content-Type' content='text/html; charset=Shift_JIS'>"
-              "<title>DreamPi VMU</title></head>"
+              "<title>DreamDial VMU</title></head>"
               "<body bgcolor='#f0ffff' text='#000000' link='#0000cc' vlink='#0000cc'>"
               "<center><table width='598' cellpadding='4' cellspacing='0'><tr><td>"
-              "<h1><font size='7' color='#f0661c'>DreamPi VMU</font></h1>"
+              "<h1><font size='7' color='#f0661c'>DreamDial VMU</font></h1>"
               "<font size='2'>Saves kept on your PC. %u save%s, %u blocks.</font>"
               "</td></tr></table>", (unsigned)n, n == 1 ? "" : "s", used);
     if (message && message[0]) {
@@ -1191,7 +1191,7 @@ static int respond(int code, const char *ctype, const uint8_t *body, size_t len,
     const char *text = code == 200 ? "OK" : code == 302 ? "Found" : code == 400 ? "Bad Request" :
                        code == 404 ? "Not Found" : code == 501 ? "Not Implemented" : "Error";
     sb_t b = { 0 };
-    sb_printf(&b, "HTTP/1.0 %d %s\r\nServer: DreamPi-VMU\r\nContent-Type: %s\r\nContent-Length: %u\r\n"
+    sb_printf(&b, "HTTP/1.0 %d %s\r\nServer: DreamDial-VMU\r\nContent-Type: %s\r\nContent-Length: %u\r\n"
               "Cache-Control: no-cache\r\nPragma: no-cache\r\n", code, text, ctype, (unsigned)len);
     if (location)
         sb_printf(&b, "Location: %s\r\n", location);

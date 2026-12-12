@@ -1,4 +1,4 @@
-/* dpc_tls_config.h - mbedTLS (TLS/X.509 half) settings for dreampi-core.
+/* dpc_tls_config.h - mbedTLS (TLS/X.509 half) settings for dreamdial-core.
  *
  * The core is only ever an HTTPS *client* (Dreamcast Now, the server redirect
  * list, later GUI data): TLS 1.2 + 1.3, ECDHE key exchange, certificate
