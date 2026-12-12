@@ -119,7 +119,9 @@ shumania.ddns.net at start (5 s limit), kept in `~/.local/share/dreamdial/dcnat.
 (Windows `%LOCALAPPDATA%\DreamDial\dcnat.txt`) only after a good download (200, at least
 one usable line), that copy used when the server is down; `--redirects FILE`, `--no-redirects`.
 
-Program, not yet: the GUI choosing this program instead of dreamdial_engine.py.
+GUI: `dreamdial_gui.py` runs this program for hardware modems (as you, no password); only the
+softmodem (Apple USB Modem) still goes through the Python engine. If the modem port can't be
+opened it says so (`@@error No permission to use the modem ...`) and logs the group to join.
 
 Port forwarding (`--port-forwarding`, same port list as DreamPi): during a call the
 PC listens on the game ports. UDP is relayed as usual; each TCP connection a

@@ -37,10 +37,16 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BACKEND = os.path.join(HERE, "dreamdial_engine.py")
+BACKEND = os.path.join(HERE, "dreamdial_engine.py")   # Python engine: only for the softmodem now
+_EXE = ".exe" if os.name == "nt" else ""
+# The C engine (../dreamdial-core, `make -C dreamdial-core`): hardware modems, no root needed.
+# A packaged app puts it next to this file.
+CORE_CANDIDATES = (os.path.join(HERE, "dreamdial-core" + _EXE),
+                   os.path.join(HERE, "..", "dreamdial-core", "build", "dreamdial-core" + _EXE))
+PPPBRIDGE = os.path.join(HERE, "..", "src", "hw", "pppbridge.py")
+APPLE_MODEM = ("05ac", "1401")
 # Native windows (native/, built with `make -C native`): the modern interface in a plain
 # WebKitGTK window, and the legacy interface (C + IUP).
-_EXE = ".exe" if os.name == "nt" else ""
 WEB_APP = os.path.join(HERE, "native", "dreamdial-web" + _EXE)
 LEGACY_APP = os.path.join(HERE, "native", "dreamdial-legacy" + _EXE)
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
@@ -126,6 +132,23 @@ def id_from_mac(mac):
 def own_dcnow_id():
     """Same ID dreamdial_engine.py / DreamPi report by default: from this PC's MAC."""
     return id_from_mac(uuid.getnode())
+
+
+def apple_modem_present():
+    """Apple USB Modem (the softmodem's line interface) plugged in? Linux sysfs; elsewhere no."""
+    base = "/sys/bus/usb/devices"
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return False
+    for name in names:
+        try:
+            with open(os.path.join(base, name, "idVendor")) as f, open(os.path.join(base, name, "idProduct")) as g:
+                if (f.read().strip(), g.read().strip()) == APPLE_MODEM:
+                    return True
+        except OSError:
+            continue
+    return False
 
 
 def valid_dcnow_id(v):
@@ -690,7 +713,7 @@ class Controller:
         self.detail = ""
         self.last_drop = ""         # "Call dropped: ..." shown while waiting for the next call
         self.stop_asked = False     # the user pressed Stop (else an error stays on the LCD)
-        self.info = {}
+        self.info = {"logfile": self.log_file()}
         self.connected_since = None
         self.log = []
         self.clients = []           # one queue per open UI window
@@ -858,6 +881,46 @@ class Controller:
         return self.proc is not None and self.proc.poll() is None
 
     # ----- process -----
+    def uses_softmodem(self):
+        """Same choice as dreamdial_engine.py's --modem auto: the softmodem when the Apple
+        USB Modem is plugged in (and no voice modem port was picked by hand)."""
+        s = self.settings
+        if s["modem"] == "softv90":
+            return True
+        return s["modem"] == "auto" and not s["device"] and os.path.exists(PPPBRIDGE) and apple_modem_present()
+
+    def log_file(self):
+        if not self.uses_softmodem():
+            state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+            return os.path.join(state, "dreamdial", "dreamdial-core.log")
+        return "/tmp/dreamdial.log"
+
+    def core_args(self, exe):
+        """The C engine takes the same options (and prints the same @@ lines) as the Python one."""
+        s = self.settings
+        args = [exe, "--gui"]
+        if not s["dcnow"]:
+            args.append("--no-dcnow")
+        elif self.id != own_dcnow_id():
+            args += ["--dcnow-id", self.id]
+        if not s["fixes"]:
+            args += ["--no-fixes", "--no-redirects"]
+        if s["port_forwarding"]:
+            args.append("--port-forwarding")
+        if s["pap"]:
+            args.append("--pap")
+        if s["verbose"]:
+            args.append("-v")
+        if s["data_only"]:
+            args.append("--data-only")
+        if s["dial_tone"] in DIAL_TONE_REGIONS:
+            args += ["--dial-tone", s["dial_tone"]]
+        if s["device"]:
+            args += ["--device", s["device"]]
+        VMU_STORE.ensure()
+        args += ["--vmu-dir", VMU_STORE.path]
+        return args
+
     def backend_args(self):
         s = self.settings
         args = [sys.executable, "-u", "-I", BACKEND, "--gui"]
@@ -896,6 +959,8 @@ class Controller:
         with self.lock:
             if self.running():
                 return None
+            if not self.uses_softmodem():
+                return self._start_core()
             args = self.backend_args()
             if os.geteuid() == 0:
                 cmd, mode = args, "root"
@@ -905,11 +970,8 @@ class Controller:
                 cmd, mode = ["pkexec"] + args, "pkexec"
             else:
                 return "need_password"
-            self.info = {}
-            self.saw_status = False
-            self.stop_asked = False
-            self.emit({"type": "info_reset"})
-            self.add_log("$ starting dreamdial_engine.py as root (%s)\n" % mode)
+            self._reset_for_start()
+            self.add_log("$ starting the softmodem engine as root (%s)\n" % mode)
             try:
                 self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                              stderr=subprocess.STDOUT, text=True, bufsize=1)
@@ -925,6 +987,32 @@ class Controller:
             self.set_state("starting", "Waiting for the password…" if mode == "pkexec" else "")
             threading.Thread(target=self._reader, args=(self.proc, mode), daemon=True).start()
             return None
+
+    def _reset_for_start(self):
+        self.info = {"logfile": self.log_file()}
+        self.saw_status = False
+        self.stop_asked = False
+        self.emit({"type": "info_reset"})
+        self.set_info("logfile", self.info["logfile"])
+
+    def _start_core(self):
+        """Hardware modem: the C engine, run as you (no password)."""
+        exe = next((p for p in CORE_CANDIDATES if os.access(p, os.X_OK)), None)
+        self._reset_for_start()
+        if not exe:
+            self.add_log("The C engine isn't built yet: run  make -C dreamdial-core  in the project folder.\n")
+            self.set_state("error", "The engine is missing - see the log")
+            return None
+        self.add_log("$ starting the engine (%s)\n" % os.path.basename(exe))
+        try:
+            self.proc = subprocess.Popen(self.core_args(exe), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, text=True, bufsize=1)
+        except OSError as e:
+            self.set_state("error", "Could not start: %s" % e)
+            return None
+        self.set_state("starting", "")
+        threading.Thread(target=self._reader, args=(self.proc, "user"), daemon=True).start()
+        return None
 
     def stop(self):
         if self.running():
@@ -1834,7 +1922,7 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
   <div style="flex:1;min-height:0">
   <div class="main">
     <div class="panel">
-      <h2>Log <span style="margin-left:auto;text-transform:none;letter-spacing:0;font-weight:500;font-size:11px" class="msg">/tmp/dreamdial.log</span></h2>
+      <h2>Log <span style="margin-left:auto;text-transform:none;letter-spacing:0;font-weight:500;font-size:11px" class="msg" id="i-logfile"></span></h2>
       <div class="screen" id="log"></div>
     </div>
     <div class="panel">
@@ -2176,7 +2264,7 @@ function connect(){
       $("legacyrow").style.display=m.legacy_available?"flex":"none";
       S=m; showId(); renderSettings(); renderPlayers();
       $("log").textContent=""; m.log.forEach(addLog);
-      ["game","modem","speed","lookup","dcnow","fixes","discord"].forEach(k=>setInfo(k,m.info[k])); vmuHint();
+      ["game","modem","speed","lookup","dcnow","fixes","discord","logfile"].forEach(k=>setInfo(k,m.info[k])); vmuHint();
       setState(m.state,m.detail,m.connected_for,m.running);
     } else if(m.type==="state"){ setState(m.state,m.detail,m.connected_for,m.running); if(m.state==="connected") setTimeout(loadPlayers,20000) }
     else if(m.type==="log") addLog(m.line);

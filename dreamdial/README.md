@@ -37,8 +37,14 @@ python3 dreamdial_gui.py
 ```
 
 It opens in its own window (app mode if Chromium, Chrome, Brave, Edge or
-Vivaldi is installed, otherwise a normal browser tab). Press **Start** and enter
-your password. If your desktop's password dialog doesn't work, the window asks
+Vivaldi is installed, otherwise a normal browser tab). Press **Start**.
+
+With a hardware (voice) modem, Start runs the C engine (`../dreamdial-core`, build it once
+with `make -C dreamdial-core`) as you, with no password. Your user needs access to the
+modem port: if it says "No permission to use the modem", the log names the group to join
+(`uucp` on Arch, `dialout` on Debian/Ubuntu), or install `60-dreampi-modems.rules`.
+With the Apple USB Modem (softmodem), Start still asks for your password and runs the
+Python engine as root; if your desktop's password dialog doesn't work, the window asks
 for it itself and uses sudo. You get:
 
 - the live connection status, a timer, the game server the Dreamcast last looked up, and the log

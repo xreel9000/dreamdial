@@ -15,8 +15,11 @@
 #include <direct.h>
 #include <io.h>
 #else
+#include <errno.h>
+#include <grp.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 #endif
 
 #include "lwip/init.h"
@@ -391,6 +394,26 @@ static int upnp_setup(upnp_t *u)
 }
 
 
+#ifndef _WIN32
+static char g_denied[64];   /* first modem port we weren't allowed to open */
+
+/* The program runs as the desktop user, so a modem port it may not open is the
+ * usual first-run problem on Linux. Say which port and how to fix it. */
+static void no_permission(const char *path)
+{
+    struct stat st;
+    const struct group *g = stat(path, &st) == 0 ? getgrgid(st.st_gid) : NULL;
+    char msg[160];
+    snprintf(msg, sizeof msg, "No permission to use the modem (%s) - see the log", path);
+    status(NULL, "error", msg);
+    dpc_log(LOG_ERROR, "No permission to use the modem %s.", path);
+    if (g && strcmp(g->gr_name, "root") != 0)
+        dpc_log(LOG_ERROR, "Fix: add yourself to the '%s' group (sudo usermod -aG %s $USER), then log out and back in.",
+                g->gr_name, g->gr_name);
+    dpc_log(LOG_ERROR, "Or install dreamdial/60-dreampi-modems.rules if your modem is listed in it.");
+}
+#endif
+
 static const char *find_modem(char *buf, size_t cap)
 {
 #ifdef _WIN32
@@ -408,8 +431,11 @@ static const char *find_modem(char *buf, size_t cap)
         for (i = 0; i < 10; i++) {
             FILE *f;
             snprintf(buf, cap, "%s%d", kinds[k], i);
-            if (!(f = fopen(buf, "r")))
+            if (!(f = fopen(buf, "r"))) {
+                if (errno == EACCES && !g_denied[0])
+                    snprintf(g_denied, sizeof g_denied, "%s", buf);
                 continue;
+            }
             fclose(f);
             dpc_log(LOG_INFO, "Probing %s ...", buf);
             if (modem_probe(buf))
@@ -665,11 +691,23 @@ int main(int argc, char **argv)
     if (!dc.device) {
         dc.device = find_modem(devbuf, sizeof devbuf);
         if (!dc.device) {
+#ifndef _WIN32
+            if (g_denied[0]) {
+                no_permission(g_denied);
+                return 1;
+            }
+#endif
             status(NULL, "error", "No modem found");
             dpc_log(LOG_ERROR, "No modem found. Plug it in, or pass --device");
             return 1;
         }
     }
+#ifndef _WIN32
+    if (access(dc.device, R_OK | W_OK) != 0 && errno == EACCES) {
+        no_permission(dc.device);
+        return 1;
+    }
+#endif
     dpc_log(LOG_INFO, "Using modem %s", dc.device);
     if (g_logf)
         dpc_log(LOG_DEBUG, "Log file: %s", log_file);
