@@ -95,7 +95,8 @@ class LineConfig:
     reg26: str = "0xC2"          # DAA DC termination before off-hook ('' = leave)
     wait: float = 180.0          # max seconds to wait for the Dreamcast to pick up and dial
     dial_tone: bool = True
-    dt_dbm0: float = -13.0
+    dt_dbm0: float = -13.0       # level per tone (one-tone regions: callers add 3 dB, see dial_tone_args)
+    dt_region: str = "north-america"
     digit_gap: float = 2.0       # silence that ends the number
     answer_delay: float = 0.5
     blind_after: float = 15.0    # answer anyway this long after off-hook without digits (0 = never)
@@ -183,10 +184,21 @@ class Dtmf:
         return None
 
 
-def dial_tone(dbm0):
+# Dial tones by region (ITU-T E.180 / E.300 Suppl.); same list as dreampi-linux and dreampi-core
+DIAL_TONES = {"north-america": (350, 440), "uk": (350, 450), "europe": (425,), "france": (440,), "japan": (400,)}
+
+
+def dial_tone(dbm0, region="north-america"):
     amp = 32767 * 0.6134 * 10 ** (dbm0 / 20)
-    t = np.arange(FS) / FS                               # 1 s, whole cycles of both tones
-    return amp * (np.sin(2 * np.pi * 350 * t) + np.sin(2 * np.pi * 440 * t))
+    t = np.arange(FS) / FS                               # 1 s, whole cycles of every tone
+    return amp * sum(np.sin(2 * np.pi * f * t) for f in DIAL_TONES.get(region, DIAL_TONES["north-america"]))
+
+
+def dial_tone_level(region, dbm0=None):
+    """Level per tone: the standard -13 dBm0, +3 dB for a one-tone region (same total power)."""
+    if dbm0 is not None:
+        return dbm0
+    return -13.0 + (3.0 if len(DIAL_TONES.get(region, (0, 0))) == 1 else 0.0)
 
 
 def dtmf_selftest():
@@ -278,7 +290,7 @@ class DreamcastAnswer:
     DTMF digits, says when to answer (state 'answer'), and reports a hang-up (~1 s without current)."""
     def __init__(self, am, cfg):
         self.am, self.cfg, self.state = am, cfg, "wait"
-        self.tone = dial_tone(cfg.dt_dbm0) if cfg.dial_tone else np.zeros(FS)
+        self.tone = dial_tone(cfg.dt_dbm0, cfg.dt_region) if cfg.dial_tone else np.zeros(FS)
         self.tpos, self.dtmf, self.digits = 0, Dtmf(), ""
         self.offhook_n = self.last_digit_n = self.end_n = None
         self.seen_seq, self.on_count, self.off_count = 0, 0, 0

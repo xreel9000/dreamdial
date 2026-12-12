@@ -192,35 +192,45 @@ DIAL_TONE_FREQS = (350.0, 440.0)
 DIAL_TONE_DBM0 = -13.0
 DBM0_FULL_SCALE = 0.6134
 
+# Dial tones by region (ITU-T E.180 / E.300 Suppl.), all continuous; same list as dreampi-core
+# (src/modem.c). Every frequency completes whole cycles in one second, so the tone loops seamlessly.
+# A one-tone region plays 3 dB louder by default so the total power matches two tones.
+DIAL_TONE_REGIONS = {
+    "north-america": ("North America (350 + 440 Hz)", (350.0, 440.0)),
+    "uk": ("United Kingdom (350 + 450 Hz)", (350.0, 450.0)),
+    "europe": ("Europe (425 Hz)", (425.0,)),
+    "france": ("France (440 Hz)", (440.0,)),
+    "japan": ("Japan (400 Hz)", (400.0,)),
+}
+DIAL_TONE_DEFAULT = "north-america"
 
-def make_dial_tone(dbm0=DIAL_TONE_DBM0):
-    """Standard North American dial tone, 8-bit unsigned PCM at 8 kHz. Both
-    tones complete whole cycles in one second, so it loops seamlessly."""
+
+def dial_tone_region(name):
+    """Region key for a --dial-tone value. 'standard' is the old name of north-america, and
+    'recording' (DreamPi's recorded tone, no longer included) falls back to it too."""
+    if name in ("standard", "recording", None, ""):
+        return DIAL_TONE_DEFAULT
+    return name if name in DIAL_TONE_REGIONS else None
+
+
+def make_dial_tone(dbm0=DIAL_TONE_DBM0, freqs=DIAL_TONE_FREQS):
+    """Dial tone, 8-bit unsigned PCM at 8 kHz, one second (loops seamlessly)."""
     amp = 127.5 * DBM0_FULL_SCALE * 10 ** (dbm0 / 20.0)
     out = bytearray(8000)
     for i in range(8000):
-        v = 128 + sum(amp * math.sin(2 * math.pi * f * i / 8000.0) for f in DIAL_TONE_FREQS)
+        v = 128 + sum(amp * math.sin(2 * math.pi * f * i / 8000.0) for f in freqs)
         out[i] = min(255, max(0, int(round(v))))
     return bytes(out).replace(bytes([DLE]), bytes([DLE + 1]))
 
 
-def load_dial_tone(source="standard", dbm0=DIAL_TONE_DBM0):
-    """source='recording': DreamPi's own dial-tone.wav (MIT, from the DreamPi
-    repo) if it sits next to this script - known to work with the Dreamcast.
-    source='standard', or no usable file: the standard tone above."""
-    import wave
-    if source == "recording":
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dial-tone.wav")
-        try:
-            w = wave.open(path)
-            if (w.getnchannels(), w.getsampwidth(), w.getframerate()) == (1, 1, 8000):
-                log.info("Dial tone: DreamPi recording (%s)", os.path.basename(path))
-                return w.readframes(w.getnframes()).replace(bytes([DLE]), bytes([DLE + 1]))
-            log.warning("%s isn't 8-bit mono 8 kHz", path)
-        except (OSError, EOFError, wave.Error):
-            log.info("No usable dial-tone.wav")
-    log.info("Dial tone: standard 350 + 440 Hz at %.1f dBm0 per tone", dbm0)
-    return make_dial_tone(dbm0)
+def load_dial_tone(region=DIAL_TONE_DEFAULT, dbm0=None):
+    """The region's dial tone. dbm0 = level per tone; None = the standard -13 dBm0 (+3 dB for a
+    one-tone region)."""
+    label, freqs = DIAL_TONE_REGIONS[dial_tone_region(region) or DIAL_TONE_DEFAULT]
+    if dbm0 is None:
+        dbm0 = DIAL_TONE_DBM0 + (3.0 if len(freqs) == 1 else 0.0)
+    log.info("Dial tone: %s at %.1f dBm0%s", label, dbm0, " per tone" if len(freqs) > 1 else "")
+    return make_dial_tone(dbm0, freqs)
 
 
 SILENCE = bytes([128]) * 8000
@@ -260,7 +270,7 @@ def decode_unimodem_diag(lines):
 class Modem:
     FINAL = (b"OK", b"ERROR", b"CONNECT", b"VCON", b"NO CARRIER", b"BUSY", b"NO DIALTONE")
 
-    def __init__(self, path, dial_tone=True, tone_source="standard", tone_dbm0=DIAL_TONE_DBM0):
+    def __init__(self, path, dial_tone=True, tone_source=DIAL_TONE_DEFAULT, tone_dbm0=None):
         self.path = path
         self.port = None
         self.tone = load_dial_tone(tone_source, tone_dbm0) if dial_tone else SILENCE
@@ -559,7 +569,7 @@ class SoftV90Call:
     Now, packet fixes and VMU page keep running around it."""
 
     def __init__(self, local_ip, dc_ip, dns, verbose, use_pap, dial_tone=True, listen=None,
-                 listen_always=False, record_calls=False):
+                 listen_always=False, record_calls=False, tone_region=DIAL_TONE_DEFAULT, tone_dbm0=None):
         peer = ["pppd", "{tty}", str(SERIAL_SPEED), "nodetach", "local", "logfd", "2", "unit", "77",
                 "%s:%s" % (local_ip, dc_ip), "noproxyarp", "nodefaultroute", "noccp", "nopersist",
                 "maxfail", "1", "noipv6",
@@ -579,6 +589,10 @@ class SoftV90Call:
                      "--peer-cmd", " ".join(shlex_quote(x) for x in peer)]
         if not dial_tone:
             self.argv.append("--no-dial-tone")
+        else:
+            self.argv += ["--dial-tone", tone_region]
+            if tone_dbm0 is not None:
+                self.argv += ["--tone-level", str(tone_dbm0)]
         if listen:
             self.argv += ["--listen", listen] + (["--listen-always"] if listen_always else [])
         if record_calls:
@@ -1812,7 +1826,8 @@ def run_softv90(opts, net, local_ip, dc_ip, dcnow, upnp, threads):
 
     while True:
         call = SoftV90Call(local_ip, dc_ip, dns, opts.verbose, opts.pap, dial_tone=not opts.no_dial_tone,
-                           listen=opts.listen, listen_always=opts.listen_always, record_calls=opts.record_calls)
+                           listen=opts.listen, listen_always=opts.listen_always, record_calls=opts.record_calls,
+                           tone_region=opts.dial_tone, tone_dbm0=opts.tone_level)
         t0 = time.monotonic()
         code = call.run(connected, disconnected)
         if call.connected:
@@ -1857,10 +1872,10 @@ def main():
                     help="at: don't use voice mode even if the modem has it: no dial tone, answer blind "
                          "every %d s (the Dreamcast must be set to blind dial). Automatic for modems "
                          "without voice (AT+FCLASS=? has no 8)" % BLIND_ANSWER_WINDOW)
-    ap.add_argument("--dial-tone", choices=("standard", "recording"), default="standard",
-                    help="the standard 350+440 Hz dial tone (default) or DreamPi's recording")
-    ap.add_argument("--tone-level", type=float, default=DIAL_TONE_DBM0, metavar="DBM0",
-                    help="level per tone for --dial-tone standard (default -13, the standard)")
+    ap.add_argument("--dial-tone", default=DIAL_TONE_DEFAULT, metavar="REGION",
+                    help="dial tone of a region: %s (default %s)" % (", ".join(DIAL_TONE_REGIONS), DIAL_TONE_DEFAULT))
+    ap.add_argument("--tone-level", type=float, default=None, metavar="DBM0",
+                    help="dial tone level per tone (default -13, the standard; one-tone regions +3 dB)")
     ap.add_argument("--shape", type=float, default=SHAPE_DEFAULT, metavar="FRACTION",
                     help="hardware modems: shape downloads to FRACTION x the line speed so game packets "
                          "don't wait behind a download (default %(default)s, 0 = off)")
@@ -1890,6 +1905,12 @@ def main():
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--gui", action="store_true", help=argparse.SUPPRESS)
     opts = ap.parse_args()
+    tone_region = dial_tone_region(opts.dial_tone)
+    if tone_region is None:
+        ap.error("--dial-tone: %s" % ", ".join(DIAL_TONE_REGIONS))
+    if opts.dial_tone == "recording":
+        print("Note: DreamPi's recorded dial tone is no longer included; using north-america", file=sys.stderr)
+    opts.dial_tone = tone_region
 
     fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(message)s", datefmt="%H:%M:%S")
     console = logging.StreamHandler()

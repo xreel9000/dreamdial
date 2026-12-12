@@ -81,6 +81,15 @@ static const char *MODEMS[3][2] = {
     {"at", "Voice modem (AT)"},
 };
 
+#define NTONES 5
+static const char *TONES[NTONES][2] = {
+    {"north-america", "North America (350 + 440 Hz)"},
+    {"uk", "United Kingdom (350 + 450 Hz)"},
+    {"europe", "Europe (425 Hz)"},
+    {"france", "France (440 Hz)"},
+    {"japan", "Japan (400 Hz)"},
+};
+
 typedef struct { char name[64], cc[3], line2[160]; int online; } Player;
 
 /* ------------------------------------------------------------------ state */
@@ -88,7 +97,7 @@ typedef struct { char name[64], cc[3], line2[160]; int online; } Player;
 static Ihandle *dlg, *cv_state, *btn_go, *tg_snd, *txt_log, *lbl_val[6];
 static Ihandle *sb_main, *sb_speed, *sb_dcnow;
 static Ihandle *cv_bud, *lbl_you, *lst_games, *lbl_game, *lst_vmu, *lbl_vmu, *lbl_vmuurl;
-static Ihandle *lst_modem, *txt_device, *lst_iface;
+static Ihandle *lst_modem, *lst_tone, *txt_device, *lst_iface;
 
 static char g_state[32] = "stopped";
 static char g_st_label[64] = "Offline", g_st_detail[600] = "Press Start, then connect from the Dreamcast.", g_st_color[32];
@@ -510,6 +519,13 @@ static void sync_settings(void)
     for (i = 0; i < 3; i++)
         if (strcmp(MODEMS[i][0], *modem ? modem : "auto") == 0)
             IupSetInt(lst_modem, "VALUE", i + 1);
+    {
+        const char *tone = jstr(g_settings, "dial_tone");
+        IupSetInt(lst_tone, "VALUE", 1);
+        for (i = 0; i < NTONES; i++)
+            if (strcmp(TONES[i][0], tone) == 0)
+                IupSetInt(lst_tone, "VALUE", i + 1);
+    }
     if (IupGetFocus() != txt_device)
         IupSetAttribute(txt_device, "VALUE", jstr(g_settings, "device"));
     IupSetAttribute(txt_device, "ACTIVE", strcmp(modem, "softv90") == 0 ? "NO" : "YES");
@@ -981,6 +997,17 @@ static int modem_pick(Ihandle *ih, char *text, int item, int state)
     return IUP_DEFAULT;
 }
 
+static int tone_pick(Ihandle *ih, char *text, int item, int state)
+{
+    (void)ih;
+    (void)text;
+    if (g_syncing || !state || item < 1 || item > NTONES)
+        return IUP_DEFAULT;
+    save_setting_str("dial_tone", TONES[item - 1][0]);
+    sync_settings();
+    return IUP_DEFAULT;
+}
+
 static int device_done(Ihandle *ih)
 {
     if (!g_syncing && strcmp(IupGetAttribute(ih, "VALUE"), jstr(g_settings, "device")) != 0)
@@ -1337,8 +1364,16 @@ static Ihandle *build_settings_tab(void)
     IupSetAttribute(txt_device, "VISIBLECOLUMNS", "10");
     IupSetAttribute(txt_device, "CUEBANNER", "Auto-detect (e.g. /dev/ttyACM0)");
     IupSetCallback(txt_device, "KILLFOCUS_CB", (Icallback)device_done);
+    lst_tone = IupList(NULL);
+    IupSetAttribute(lst_tone, "DROPDOWN", "YES");
+    for (i = 0; i < NTONES; i++)
+        IupSetAttributeId(lst_tone, "", i + 1, TONES[i][1]);
+    IupSetAttribute(lst_tone, "EXPAND", "HORIZONTAL");
+    IupSetAttribute(lst_tone, "TIP", "Pick the dial tone of the Dreamcast's region if it won't dial.");
+    IupSetCallback(lst_tone, "ACTION", (Icallback)tone_pick);
     {
-        Ihandle *mb = IupVbox(lst_modem, IupHbox(IupLabel("Device:"), txt_device, NULL), NULL);
+        Ihandle *mb = IupVbox(lst_modem, IupHbox(IupLabel("Device:"), txt_device, NULL),
+                              IupHbox(IupLabel("Dial tone:"), lst_tone, NULL), NULL);
         IupSetAttribute(mb, "MARGIN", "6x3");
         IupSetAttribute(mb, "GAP", "4");
         IupAppend(col[1], frame("Modem", mb));

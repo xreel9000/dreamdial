@@ -28,7 +28,7 @@ import argparse, array, fcntl, os, shlex, signal, socket, subprocess, sys, termi
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from line import (FS, AppleLine, LenovoLine, LenovoModem, LineConfig, LineEngine, ReplayLine,  # noqa: E402
-                  dtmf_selftest, log, start_call_log)
+                  DIAL_TONES, dial_tone_level, dtmf_selftest, log, start_call_log)
 from captures import run_prefix  # noqa: E402
 from sipline import SipLine, SipServer  # noqa: E402
 import sipline as _sipline  # noqa: E402
@@ -718,6 +718,10 @@ def main():
     ap.add_argument("--add-noise", type=float, default=None, metavar="DBFS",
                     help="ata experiment: add white noise at this level (dBFS, mu-law full scale) to our downstream")
     ap.add_argument("--no-dial-tone", action="store_true")
+    ap.add_argument("--dial-tone", default="north-america", choices=sorted(DIAL_TONES), metavar="REGION",
+                    help="dial tone of a region: " + ", ".join(DIAL_TONES))
+    ap.add_argument("--tone-level", type=float, default=None, metavar="DBM0",
+                    help="dial tone level per tone (default -13; one-tone regions +3 dB)")
     ap.add_argument("--am-arg", action="append", default=[])
     ap.add_argument("--out", default=None,
                     help="prefix for recordings and logs (default: a new folder captures/<date>/<time>-pppbridge-<caller>/call)")
@@ -828,7 +832,8 @@ def main():
     cfg = LineConfig(trn1d=a.trn1d, trn2d=a.trn2d, rtrn2d=a.reneg_trn2d, reneg_test=a.reneg_test, retrain_test=a.our_retrain_test, slip_test=a.slip_test,
                      glitch_test=a.glitch_test, glitch_comp=a.glitch_comp, auto_reneg=a.auto_reneg, v34_auto_up=a.v34_auto_up, win_back=a.win_back, v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
                      info1_cap=tuple(tuple(int(x) for x in c.split(":")) for c in a.info1_cap), info1_pwr_red=a.info1_pwr_red,
-                     dial_tone=not a.no_dial_tone, am_args=a.am_arg, out=a.out, rt=a.rt)
+                     dial_tone=not a.no_dial_tone, dt_region=a.dial_tone, dt_dbm0=dial_tone_level(a.dial_tone, a.tone_level),
+                     am_args=a.am_arg, out=a.out, rt=a.rt)
     peer = shlex.split(a.peer_cmd) if a.peer_cmd else pppd_argv(a)
     if peer[0] == "pppd" and os.geteuid() != 0:
         sys.exit("pppd needs root (/dev/ppp): run with sudo, or use --peer-cmd for a dry run")

@@ -67,6 +67,8 @@ def _load(name):
 VMU = _load("dreampi_vmu")
 VMU_STORE = VMU.VmuStore(VMU.default_dir())
 GAMES = _load("dreampi_games")
+# dial tone regions the backend knows (dreampi_linux.DIAL_TONE_REGIONS, dreampi-core's list)
+DIAL_TONE_REGIONS = ("north-america", "uk", "europe", "france", "japan")
 
 DEFAULTS = {
     "dcnow": True, "fixes": True, "port_forwarding": False,
@@ -74,6 +76,7 @@ DEFAULTS = {
     "discord": False, "discord_app_id": "",
     "device": "", "username": "", "email": "", "modem": "auto", "handshake_sound": True,
     "listen_always": False, "record_calls": False, "data_only": False,
+    "dial_tone": "north-america",   # region (dreampi_linux.DIAL_TONE_REGIONS)
     "friends": [],           # Dreamcast Now names starred in the player list
     "dcnow_id": "",          # empty = this PC's own ID; else e.g. the ID of the user's Raspberry Pi DreamPi
     "interface": "modern",   # "modern" = this web UI in an app window, "legacy" = the native C window
@@ -846,6 +849,8 @@ class Controller:
             args.append("--record-calls")
         if s["data_only"] and s["modem"] != "softv90":
             args.append("--data-only")
+        if s["dial_tone"] in DIAL_TONE_REGIONS:
+            args += ["--dial-tone", s["dial_tone"]]
         if s["device"]:
             args += ["--device", s["device"]]
         VMU_STORE.ensure()       # created as you, so the backend's files stay yours
@@ -1911,7 +1916,15 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
         <label class="f" for="device">Modem device</label>
         <input type="text" id="device" placeholder="Auto-detect (e.g. /dev/ttyACM0)">
       </div>
-      <div class="hint">Modem changes apply the next time you press Start.</div>
+      <label class="f" for="tonesel">Dial tone</label>
+      <select id="tonesel" aria-label="Dial tone">
+        <option value="north-america">North America (350 + 440 Hz)</option>
+        <option value="uk">United Kingdom (350 + 450 Hz)</option>
+        <option value="europe">Europe (425 Hz)</option>
+        <option value="france">France (440 Hz)</option>
+        <option value="japan">Japan (400 Hz)</option>
+      </select>
+      <div class="hint">Modem changes apply the next time you press Start. Pick the dial tone of the Dreamcast's region if it won't dial.</div>
     </div>
     <div class="panel wide"><h2>Look</h2><div class="themes" id="themes"></div>
       <div id="legacyrow" style="display:none;margin-top:10px;align-items:center;gap:10px">
@@ -2099,6 +2112,7 @@ function renderSettings(){
   const snd=$("snd"), on=!!s.handshake_sound; snd.classList.toggle("mute",!on); snd.setAttribute("aria-pressed",on);
   snd.title=(on?"Handshake sound on (click to mute)":"Handshake sound off (click to hear it)")+" (softmodem only)";
   if(document.activeElement!==$("modemsel")) $("modemsel").value=s.modem||"auto";
+  if(document.activeElement!==$("tonesel")) $("tonesel").value=s.dial_tone||"north-america";
   for(const [id,k] of [["device","device"],["user","username"],["email","email"],["discordid","discord_app_id"]])
     if(document.activeElement!==$(id)) $(id).value=s[k]||"";
   me=new Set([(s.username||"").toLowerCase(),("unnamed_"+(S.id||"").slice(0,6)),siteName.toLowerCase()]);
@@ -2117,6 +2131,7 @@ $("golegacy").onclick=async()=>{
 };
 $("device").onchange=()=>api("/api/settings",{device:$("device").value});
 $("modemsel").onchange=()=>setSetting({modem:$("modemsel").value});
+$("tonesel").onchange=()=>setSetting({dial_tone:$("tonesel").value});
 $("discordid").onchange=()=>api("/api/settings",{discord_app_id:$("discordid").value.trim()}).then(r=>S.settings=r.settings);
 
 function connect(){

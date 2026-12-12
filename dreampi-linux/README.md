@@ -16,10 +16,12 @@ the packet-fix helpers by Jonas Karlsson (MIT), re-implemented in Python.
 
 No Python packages are needed.
 
-The dial tone is the standard North American one (350 + 440 Hz at −13 dBm0 per tone,
-ITU-T E.300 Suppl. 3). `dial-tone.wav` is DreamPi's own recording (MIT). Select it
-with `--dial-tone recording` or the Settings switch. Both have been tested to connect.
-`dial-tone-samples/` holds comparison recordings.
+The dial tone is generated, by default the North American one (350 + 440 Hz at
+−13 dBm0 per tone, ITU-T E.300 Suppl. 3). Other regions: `--dial-tone uk` (350 + 450 Hz),
+`europe` (425 Hz), `france` (440 Hz), `japan` (400 Hz), or Settings > Modem > Dial tone;
+one-tone regions play 3 dB louder so the total power is the same. The softmodem and
+dreampi-core use the same list. `dial-tone-samples/` holds comparison recordings
+(DreamPi's recording vs the generated tone).
 
 ## Run
 
@@ -63,7 +65,7 @@ from the Dreamcast as usual. Any phone number works. Press **Ctrl+C** to stop.
 | `--device /dev/ttyACM0` | skip auto-detection (voice modems) |
 | `--no-dcnow` | don't report to Dreamcast Now |
 | `--no-fixes` / `--no-redirects` / `--no-dns-proxy` | turn off individual DreamPi features |
-| `--dial-tone recording` | DreamPi's recorded dial tone instead of the standard one |
+| `--dial-tone REGION` | dial tone of a region: north-america (default), uk, europe, france, japan |
 | `--tone-level DBM0` | standard tone level per tone (default −13) |
 | `--no-dial-tone` | send silence instead of a dial tone |
 | `--dns IP` | different upstream DNS server (repeatable) |
