@@ -297,27 +297,39 @@ def game_for_host(host, learned):
 
 
 _CACHE = {}
+_FAILED = {}             # key -> (time, error) of the last failed fetch
 _CACHE_LOCK = threading.Lock()
+RETRY_AFTER_FAIL = 60    # seconds: when a site is down, don't make every refresh wait for its timeout
 
 
 def cached(key, ttl, fetch):
-    """fetch() at most once per ttl seconds; a failed fetch falls back to the last good value."""
+    """fetch() at most once per ttl seconds; a failed fetch falls back to the last good value,
+    and isn't tried again for RETRY_AFTER_FAIL seconds."""
     with _CACHE_LOCK:
         hit = _CACHE.get(key)
         if hit and time.time() - hit[0] < ttl:
             return hit[1]
+        failed = _FAILED.get(key)
+    if failed and time.time() - failed[0] < RETRY_AFTER_FAIL:
+        if hit:
+            return hit[1]
+        raise failed[1]
     try:
         val = fetch()
-    except Exception:
+    except Exception as e:
+        with _CACHE_LOCK:
+            _FAILED[key] = (time.time(), e)
         if hit:
             return hit[1]
         raise
+    with _CACHE_LOCK:
+        _FAILED.pop(key, None)
     with _CACHE_LOCK:
         _CACHE[key] = (time.time(), val)
     return val
 
 
-def http_text(url, timeout=15):
+def http_text(url, timeout=8):
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     return urllib.request.urlopen(req, timeout=timeout).read().decode("utf-8", "replace")
 
@@ -379,7 +391,7 @@ def games_list():
 def events_list(start=None, end=None):
     """Online events from the Dreamcast Live calendar between start and end
     (ISO dates; default: the next three weeks), with the game each is about."""
-    ics = cached("events_ics", 3600, lambda: http_text(GAMES.EVENTS_ICS, timeout=20))
+    ics = cached("events_ics", 3600, lambda: http_text(GAMES.EVENTS_ICS, timeout=10))
     now = datetime.datetime.now(datetime.timezone.utc)
 
     def when(v, default):
@@ -401,7 +413,7 @@ def events_list(start=None, end=None):
 def sylverant_status():
     """{'total': n, 'ships': [(name, hunters, teams)], 'login': n} from Sylverant's status page."""
     req = urllib.request.Request(SYLVERANT_STATUS, headers={"User-Agent": UA})
-    page = urllib.request.urlopen(req, timeout=15).read().decode("utf-8", "replace")
+    page = urllib.request.urlopen(req, timeout=8).read().decode("utf-8", "replace")
     text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<script.*?</script>", "", page, flags=re.S))))
     ships = [(m.group(1), int(m.group(2)), int(m.group(3))) for m in
              re.finditer(r"([A-Z][A-Za-z]+) (\d+) hunters? online (\d+) teams? active", text)]
@@ -2015,6 +2027,11 @@ body[data-theme=vmu] .sw span::before{background:#b6ccb2}
     <button class="btn" data-syl="https://account.sylverant.net/">Account</button>
     <span class="msg" id="sylcount" style="margin-left:auto"></span>
   </div>
+  <div id="syldown" class="empty" hidden style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;border:1px solid var(--edge);border-radius:12px;text-align:center;padding:20px">
+    <b>Can't reach sylverant.net right now</b>
+    <span>No internet connection, or the Sylverant site is down. This page tries again every minute.</span>
+    <button class="btn" id="sylretry">Try again</button>
+  </div>
   <iframe id="sylframe" style="flex:1;min-height:0;width:100%;border:1px solid var(--edge);border-radius:12px;background:#fff" referrerpolicy="no-referrer"></iframe>
 </section>
 
@@ -2444,15 +2461,27 @@ document.querySelectorAll(".seg button[data-l]").forEach(b=>b.onclick=()=>{
   list=b.dataset.l; document.querySelectorAll(".seg button[data-l]").forEach(x=>x.classList.toggle("on",x===b)); renderPlayers();
 });
 loadPlayers(); setInterval(loadPlayers,60000);
+let sylUrl="https://sylverant.net/";
+function sylDown(down){
+  $("syldown").hidden=!down; $("syldown").style.display=down?"flex":"none"; $("sylframe").style.display=down?"none":"";
+}
+async function openSyl(url){       // check the site answers first: a frame that can't load just stays blank
+  sylUrl=url;
+  const r=await api("/api/sylverant").catch(e=>({error:String(e)}));
+  if(r.error){sylDown(true); return}
+  sylDown(false); $("sylframe").src=url;
+}
 async function loadSylverant(){
   const r=await api("/api/sylverant").catch(e=>({error:String(e)})), el=$("syl");
-  if(r.error){el.textContent="Sylverant: status unavailable"; return}
+  if(r.error){el.textContent="Sylverant: status unavailable"; $("sylcount").textContent=""; return}
+  if(!$("syldown").hidden) openSyl(sylUrl);      // it's back
   const ships=r.ships.filter(x=>x[1]>0).map(x=>`${x[0]} ${x[1]}`).join(" · ");
   el.innerHTML=`<b>Sylverant (PSO):</b> ${r.total} hunter${r.total===1?"":"s"} online${ships?" - "+ships:""}`;
   $("sylcount").innerHTML=el.innerHTML;
 }
 loadSylverant(); setInterval(loadSylverant,60000);
-document.querySelectorAll("[data-syl]").forEach(b=>b.onclick=()=>{$("sylframe").src=b.dataset.syl});
+document.querySelectorAll("[data-syl]").forEach(b=>b.onclick=()=>openSyl(b.dataset.syl));
+$("sylretry").onclick=()=>openSyl(sylUrl);
 // ---- VMU saves ----
 let VS={saves:[],dir:""};
 function vmuHint(){
@@ -2729,11 +2758,16 @@ function fitCells(){   // hide the chips that don't fit a day box, say "+N more"
   });
 }
 async function renderCal(){
-  const m=calMonth; $("caltitle").textContent=m.toLocaleDateString([], {month:"long",year:"numeric"});
-  const evs=await loadCal(m), grid=$("calgrid");
+  const m=calMonth, key=m.toISOString(); $("caltitle").textContent=m.toLocaleDateString([], {month:"long",year:"numeric"});
+  drawCal(m, CAL[key]?CAL[key].events:[]);          // the month right away; events fill in when they arrive
+  if(!CAL[key]) $("dayev").innerHTML='<div class="empty">Loading events…</div>';
+  const evs=await loadCal(m);
   if(m!==calMonth) return;
-  if(!evs){grid.innerHTML='<div class="empty" style="grid-column:1/-1">Couldn\'t load the calendar</div>'; return}
-  const now=new Date();
+  if(!evs){$("dayev").innerHTML='<div class="empty">Couldn\'t reach the Dreamcast Live calendar (no internet, or the site is down). Events show up here when it\'s back.</div>'; return}
+  drawCal(m, evs);
+}
+function drawCal(m, evs){
+  const grid=$("calgrid"), now=new Date();
   calList=evs.filter(e=>!(e.tba&&new Date(e.end)<now));       // past "TBA" repeats: we don't know what happened
   const byDay={}; calList.forEach(e=>{const k=dayKey(new Date(e.start)); (byDay[k]=byDay[k]||[]).push(e)});
   const start=gridStart(m), today=dayKey(now), seen=new Set(); let html="";
@@ -2780,7 +2814,7 @@ let fitT=null; addEventListener("resize",()=>{clearTimeout(fitT); fitT=setTimeou
 document.querySelectorAll(".nav button").forEach(t=>t.onclick=()=>{
   document.querySelectorAll(".nav button").forEach(x=>x.classList.toggle("on",x===t));
   document.querySelectorAll(".view").forEach(v=>v.classList.toggle("on",v.id==="v-"+t.dataset.v));
-  if(t.dataset.v==="sylverant" && !$("sylframe").src) $("sylframe").src="https://sylverant.net/";
+  if(t.dataset.v==="sylverant" && (!$("sylframe").src || !$("syldown").hidden)) openSyl(sylUrl);
   if(t.dataset.v==="vmu") loadVmu();
   clearInterval(gtimer);
   if(t.dataset.v==="games"){
