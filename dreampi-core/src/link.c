@@ -159,7 +159,7 @@ const char *link_end_text(link_end_t why)
 static void step(ppp_pcb *pcb, int timeout_ms)
 {
     static plat_pollent e[MAX_POLL];
-    size_t n = nat_poll_fill(e, MAX_POLL);
+    size_t n = nat_poll_fill(e, MAX_POLL), nt = 0;
     int got = 0;
     u32_t sleep = sys_timeouts_sleeptime();
     int due = link_shaper_pump(plat_now_ms());
@@ -167,7 +167,9 @@ static void step(ppp_pcb *pcb, int timeout_ms)
         timeout_ms = (int)sleep;
     if (due >= 0 && due < timeout_ms)
         timeout_ms = due;
-    plat_poll_serial(e, n, L.ser, PLAT_READ | (L.len ? PLAT_WRITE : 0), &got, timeout_ms);
+    if (L.cfg->task_fill && n < MAX_POLL)
+        nt = L.cfg->task_fill(L.cfg->ctx, e + n, MAX_POLL - n, &timeout_ms);
+    plat_poll_serial(e, n + nt, L.ser, PLAT_READ | (L.len ? PLAT_WRITE : 0), &got, timeout_ms);
     if (got & PLAT_READ) {
         uint8_t buf[4096];
         long r;
@@ -181,6 +183,8 @@ static void step(ppp_pcb *pcb, int timeout_ms)
         tx_flush();
     link_shaper_pump(plat_now_ms());
     nat_poll_done(e, n);
+    if (L.cfg->task_done)
+        L.cfg->task_done(L.cfg->ctx, e + n, nt);
     nat_tick(plat_now_ms());
     sys_check_timeouts();
 }
@@ -266,6 +270,8 @@ link_end_t link_run(plat_serial *ser, const link_config_t *cfg)
         else
             why = L.up ? LINK_END_HANGUP : LINK_END_NO_PPP;
     }
+    if (L.up && cfg->on_down)
+        cfg->on_down(cfg->ctx);
     link_shaper_stop(&sh_sent, &sh_dropped);
     nat_get_stats(&st);
     nat_shutdown();

@@ -22,7 +22,10 @@
 #include "lwip/init.h"
 
 #include "daemon.h"
+#include "dcnat.h"
+#include "dcnow.h"
 #include "dnsq.h"
+#include "https.h"
 #include "log.h"
 #include "modem.h"
 #include "plat.h"
@@ -155,11 +158,42 @@ static void nat_log(void *ctx, int level, const char *msg)
     dpc_log(level, "%s", msg);
 }
 
+static dcnow *g_dcnow;
+
 static void on_dns(void *ctx, const char *name)
 {
     (void)ctx;
     dpc_log(LOG_INFO, "Dreamcast looked up %s", name);
     status(NULL, "dns", name);
+    if (g_dcnow)
+        dcnow_saw_query(g_dcnow, name);
+}
+
+/* Dreamcast Now rides along in the call's event loop */
+static void call_up(void *ctx)
+{
+    (void)ctx;
+    if (g_dcnow)
+        dcnow_online(g_dcnow);
+}
+
+static void call_down(void *ctx)
+{
+    (void)ctx;
+    if (g_dcnow)
+        dcnow_offline(g_dcnow);
+}
+
+static size_t call_task_fill(void *ctx, plat_pollent *e, size_t max, int *timeout_ms)
+{
+    (void)ctx;
+    return dcnow_poll_fill(g_dcnow, e, max, timeout_ms);
+}
+
+static void call_task_done(void *ctx, const plat_pollent *e, size_t n)
+{
+    (void)ctx;
+    dcnow_poll_done(g_dcnow, e, n);
 }
 
 static int parse_ip(const char *s, uint32_t *ip)
@@ -172,45 +206,127 @@ static int parse_ip(const char *s, uint32_t *ip)
     return 0;
 }
 
-static int is_private(uint32_t ip)
+#define REDIRECTS_MAX_BYTES (1024 * 1024)
+
+/* Whole file into a malloc'd buffer (at most REDIRECTS_MAX_BYTES). */
+static char *read_file(const char *path, size_t *len)
 {
-    return (ip >> 24) == 10 || (ip >> 24) == 127 || (ip >> 24) == 0 ||
-           (ip >> 20) == (172u << 4 | 1) || (ip >> 16) == (192u << 8 | 168) ||
-           (ip >> 16) == (169u << 8 | 254);
+    FILE *f = fopen(path, "rb");
+    char *buf;
+    size_t n;
+    if (!f)
+        return NULL;
+    if (!(buf = malloc(REDIRECTS_MAX_BYTES + 1))) {
+        fclose(f);
+        return NULL;
+    }
+    n = fread(buf, 1, REDIRECTS_MAX_BYTES, f);
+    fclose(f);
+    buf[n] = 0;
+    *len = n;
+    return buf;
 }
 
-/* DreamPi's dcnat.txt: "old new [port] [tcp|udp]" per line. Targets on
- * private networks are skipped (only reachable through DreamPi's DCNet VPN). */
-static size_t load_redirects(const char *path, nat_redirect_t *out, size_t max)
+/* Where the downloaded list is kept for when the server is down: next to the
+ * VMU saves (Linux ~/.local/share/dreampi-linux/dcnat.txt, Windows
+ * %LOCALAPPDATA%\DreamPi\dcnat.txt). */
+static int redirect_cache_path(char *out, size_t cap)
 {
-    char line[256];
-    size_t n = 0;
-    FILE *f = fopen(path, "r");
-    if (!f) {
-        dpc_log(LOG_WARN, "Can't read the redirect list %s", path);
-        return 0;
+    char dir[400];
+    const char *base;
+#ifdef _WIN32
+    if (!(base = getenv("LOCALAPPDATA")) && !(base = getenv("APPDATA")))
+        return -1;
+    snprintf(dir, sizeof dir, "%s\\DreamPi", base);
+    plat_mkdir(dir);
+    snprintf(out, cap, "%s\\dcnat.txt", dir);
+#else
+    if ((base = getenv("XDG_DATA_HOME")) && base[0] == '/') {
+        snprintf(dir, sizeof dir, "%s/dreampi-linux", base);
+    } else if ((base = getenv("HOME")) && base[0] == '/') {
+        snprintf(dir, sizeof dir, "%s/.local", base);
+        plat_mkdir(dir);
+        snprintf(dir, sizeof dir, "%s/.local/share", base);
+        plat_mkdir(dir);
+        snprintf(dir, sizeof dir, "%s/.local/share/dreampi-linux", base);
+    } else {
+        return -1;
     }
-    while (n < max && fgets(line, sizeof line, f)) {
-        char a[64], b[64], c[32] = "", d[32] = "";
-        uint32_t from, to;
-        if (sscanf(line, "%63s %63s %31s %31s", a, b, c, d) < 2)
-            continue;
-        if (parse_ip(a, &from) < 0 || parse_ip(b, &to) < 0 || is_private(to))
-            continue;
-        out[n].from_ip = from;
-        out[n].to_ip = to;
-        out[n].port = 0;
-        out[n].proto = 6;
-        if (c[0] >= '0' && c[0] <= '9') {
-            unsigned long p = strtoul(c, NULL, 10);
-            out[n].port = p <= 65535 ? (uint16_t)p : 0;
+    plat_mkdir(dir);
+    snprintf(out, cap, "%s/dcnat.txt", dir);
+#endif
+    return 0;
+}
+
+/* Write via a temporary file so a crash never leaves half a list. */
+static void save_cache(const char *path, const char *text, size_t n)
+{
+    char tmp[540];
+    FILE *f;
+    snprintf(tmp, sizeof tmp, "%s.new", path);
+    if (!(f = fopen(tmp, "wb")))
+        return;
+    if (fwrite(text, 1, n, f) != n || fclose(f) != 0) {
+        remove(tmp);
+        return;
+    }
+#ifdef _WIN32
+    remove(path);       /* Windows rename() won't replace a file */
+#endif
+    if (rename(tmp, path) != 0)
+        remove(tmp);
+}
+
+/* DreamPi's redirect list: from --redirects FILE, else downloaded (5 s
+ * limit), else the copy from the last good download. */
+static size_t load_redirects(const char *file, int have_https, nat_redirect_t *out, size_t max)
+{
+    char cache[520], err[200];
+    char *text = NULL;
+    size_t len = 0, n = 0;
+    int have_cache = redirect_cache_path(cache, sizeof cache) == 0;
+
+    if (file) {
+        if (!(text = read_file(file, &len))) {
+            dpc_log(LOG_WARN, "Can't read the redirect list %s", file);
+            return 0;
         }
-        if (!strcmp(d, "udp") || !strcmp(d, "UDP"))
-            out[n].proto = 17;
-        n++;
+        n = dcnat_parse(text, len, out, max);
+        free(text);
+        dpc_log(LOG_INFO, "Loaded %u server redirects from %s", (unsigned)n, file);
+        return n;
     }
-    fclose(f);
-    dpc_log(LOG_INFO, "Loaded %u server redirects", (unsigned)n);
+    if (have_https) {
+        https_opts o;
+        int st;
+        memset(&o, 0, sizeof o);
+        o.url = DCNAT_URL;
+        o.max_body = REDIRECTS_MAX_BYTES;
+        o.timeout_ms = 5000;
+        o.max_redirects = 3;
+        st = https_fetch(&o, &text, &len, err, sizeof err);
+        if (st == 200 && (n = dcnat_parse(text, len, out, max)) > 0) {
+            if (have_cache)
+                save_cache(cache, text, len);
+            free(text);
+            dpc_log(LOG_INFO, "Downloaded %u server redirects", (unsigned)n);
+            return n;
+        }
+        if (st == 200)
+            snprintf(err, sizeof err, "no usable lines in it");
+        else if (st > 0)
+            snprintf(err, sizeof err, "server said %d", st);
+        free(text);
+        text = NULL;
+        dpc_log(LOG_INFO, "Could not download the server redirect list (%s)", err);
+    }
+    if (have_cache && (text = read_file(cache, &len))) {
+        n = dcnat_parse(text, len, out, max);
+        free(text);
+        dpc_log(LOG_INFO, "Using the saved redirect list (%u redirects)", (unsigned)n);
+    } else {
+        dpc_log(LOG_INFO, "No server redirect list: games whose servers moved may not connect");
+    }
     return n;
 }
 
@@ -322,8 +438,11 @@ static void usage(void)
            "                       (asks the router by UPnP)\n"
            "  --no-upnp            ... but don't ask the router (you forwarded them by hand)\n"
            "  --no-fixes           no game packet fixes\n"
-           "  --redirects FILE     server redirect list (dcnat.txt)\n"
+           "  --redirects FILE     server redirect list (default: download DreamPi's)\n"
            "  --no-redirects       ignore the redirect list\n"
+           "  --no-dcnow           don't show the Dreamcast on Dreamcast Now\n"
+           "  --dcnow-id ID        Dreamcast Now ID to report as (64 hex digits;\n"
+           "                       default: this PC's own)\n"
            "  --vmu-dir DIR        folder for VMU saves (default: shared with dreampi-linux)\n"
            "  --no-vmu             no VMU saves page (http://vmu.local) for the Dreamcast\n"
            "  --log-file PATH      full debug log of this run (default: per-user folder;\n"
@@ -335,9 +454,8 @@ static void usage(void)
 /* Options dreampi_gui.py may pass that this version doesn't do yet. */
 static int ignored_option(const char *a, int *takes_value)
 {
-    static const char *const flags[] = { "--no-dcnow", "--listen-always", "--record-calls",
-                                         "--no-dns-proxy" };
-    static const char *const valued[] = { "--dcnow-id", "--listen" };
+    static const char *const flags[] = { "--listen-always", "--record-calls", "--no-dns-proxy" };
+    static const char *const valued[] = { "--listen" };
     size_t i;
     for (i = 0; i < sizeof flags / sizeof flags[0]; i++)
         if (!strcmp(a, flags[i])) {
@@ -363,7 +481,9 @@ int main(int argc, char **argv)
     static nat_portrange_t game_udp[NGAME_PORTS], game_tcp[NGAME_PORTS];
     static upnp_t upnp;
     static const char *const vmu_names[] = { "vmu.local", "vmu.dreampi", "dreampi.vmu" };
-    const char *redirect_file = NULL, *log_file = NULL, *vmu_dir = NULL;
+    const char *redirect_file = NULL, *log_file = NULL, *vmu_dir = NULL, *dcnow_id_opt = NULL;
+    char dcnow_id[DCNOW_ID_LEN + 1] = "", tlserr[200];
+    int use_dcnow = 1, have_https = 0;
     char logbuf[520], vmubuf[480];
     int i, no_log_file = 0, no_vmu = 0, level_set = 0, ndns = 0, fixes = 1, use_redirects = 1, port_fwd = 0, use_upnp = 1, have_upnp = 0, ret;
 
@@ -461,6 +581,15 @@ int main(int argc, char **argv)
             redirect_file = v;
         } else if (!strcmp(a, "--no-redirects")) {
             use_redirects = 0;
+        } else if (!strcmp(a, "--no-dcnow")) {
+            use_dcnow = 0;
+        } else if (!strcmp(a, "--dcnow-id")) {
+            NEED_VALUE();
+            if (!dcnow_valid_id(v)) {
+                fprintf(stderr, "--dcnow-id: a Dreamcast Now ID is 64 hex digits\n");
+                return 2;
+            }
+            dcnow_id_opt = v;
         } else if (!strcmp(a, "--modem")) {
             NEED_VALUE();
             if (strcmp(v, "at") && strcmp(v, "auto")) {
@@ -508,6 +637,31 @@ int main(int argc, char **argv)
     status(NULL, "state", "starting");
     dpc_log(LOG_INFO, "dreampi-core %s", VERSION);
 
+    /* Dreamcast Now ID: shown in the GUI even with Dreamcast Now off */
+    if (dcnow_id_opt) {
+        size_t k;
+        for (k = 0; k <= DCNOW_ID_LEN; k++)
+            dcnow_id[k] = (char)((dcnow_id_opt[k] >= 'A' && dcnow_id_opt[k] <= 'F') ? dcnow_id_opt[k] - 'A' + 'a'
+                                                                                   : dcnow_id_opt[k]);
+    } else if (dcnow_default_id(dcnow_id) != 0) {
+        dcnow_id[0] = 0;
+    }
+    if (dcnow_id[0])
+        status(NULL, "dcnow_id", dcnow_id);
+
+    /* HTTPS for Dreamcast Now and the redirect list; without it both are off,
+     * calls work the same */
+    if (use_dcnow || (use_redirects && !redirect_file)) {
+        int roots = https_init(NULL, tlserr, sizeof tlserr);
+        if (roots > 0) {
+            have_https = 1;
+            /* the OS's DNS servers first, --dns ones if it has none */
+            https_set_dns(nc->dns, (size_t)(ndns ? ndns : 2), nc->dns_port, 1);
+        } else {
+            dpc_log(LOG_WARN, "No HTTPS (%s): Dreamcast Now and the redirect list download are off", tlserr);
+        }
+    }
+
     if (!dc.device) {
         dc.device = find_modem(devbuf, sizeof devbuf);
         if (!dc.device) {
@@ -540,9 +694,25 @@ int main(int argc, char **argv)
     } else {
         status(NULL, "fixes", "off");
     }
-    if (use_redirects && redirect_file) {
+    if (use_redirects) {
         nc->redirects = redirects;
-        nc->nredirects = load_redirects(redirect_file, redirects, MAX_REDIRECTS);
+        nc->nredirects = load_redirects(redirect_file, have_https, redirects, MAX_REDIRECTS);
+    }
+    if (use_dcnow && have_https) {
+        dcnow_config dn;
+        memset(&dn, 0, sizeof dn);
+        dn.id = dcnow_id;
+        dn.status = status;
+        if (!dcnow_id[0])
+            dpc_log(LOG_WARN, "Dreamcast Now off: this PC has no network adapter to make an ID from (pass --dcnow-id)");
+        else if (!(g_dcnow = dcnow_new(&dn)))
+            dpc_log(LOG_WARN, "Dreamcast Now off (out of memory)");
+    }
+    if (g_dcnow) {
+        dc.link.on_up = call_up;
+        dc.link.on_down = call_down;
+        dc.link.task_fill = call_task_fill;
+        dc.link.task_done = call_task_done;
     }
     if (port_fwd) {
         size_t nu = 0, nt = 0;
@@ -599,6 +769,9 @@ int main(int argc, char **argv)
         size_t n = upnp_remove_all(&upnp);
         dpc_log(LOG_INFO, "Removed %u UPnP port mappings from the router", (unsigned)n);
     }
+    dcnow_free(g_dcnow);
+    if (have_https)
+        https_cleanup();
     dpc_log(LOG_INFO, "Cleaned up. Bye!");
     status(NULL, "state", "stopped");
     if (g_logf)

@@ -7,7 +7,7 @@
 
 CC      ?= cc
 BUILD   := build
-SRCS    := src/hdlc.c src/nat.c src/plat_posix.c src/log.c src/modem.c src/link.c src/daemon.c src/dnsq.c src/vmu.c src/upnp.c src/shaper.c
+SRCS    := src/hdlc.c src/nat.c src/plat_posix.c src/log.c src/modem.c src/link.c src/daemon.c src/dnsq.c src/vmu.c src/upnp.c src/shaper.c src/dcnat.c
 LIBS    := -lpthread -lm
 OBJS    := $(SRCS:src/%.c=$(BUILD)/%.o)
 HDRS    := $(wildcard src/*.h)
@@ -56,7 +56,7 @@ $(BUILD)/libmbedtls.a: $(MBEDTLS_OBJS) $(BUILD)/mbedtls/dpc_entropy.o
 	ar rcs $@ $^
 
 # the HTTPS client (needs mbedTLS; kept out of SRCS so the rest builds without it)
-HTTPS_SRCS := src/http.c src/https.c
+HTTPS_SRCS := src/http.c src/https.c src/dcnow.c
 HTTPS_OBJS := $(HTTPS_SRCS:src/%.c=$(BUILD)/https/%.o)
 HTTPS_LIBS := $(BUILD)/libdphttps.a $(BUILD)/libmbedtls.a
 
@@ -80,9 +80,9 @@ $(BUILD)/test_https: tests/test_https.c $(HTTPS_LIBS) $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(MBEDTLS_INC) $(LDFLAGS) -o $@ $< $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(LIBS)
 
 # our code under ASan/UBSan, mbedTLS itself plain
-$(BUILD)/test_https_san: tests/test_https.c $(HTTPS_SRCS) src/dnsq.c src/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
+$(BUILD)/test_https_san: tests/test_https.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/test_https.c $(HTTPS_SRCS) src/dnsq.c src/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/test_https.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
 
 $(BUILD)/test_lwip_ppp: tests/test_lwip_ppp.c $(BUILD)/liblwip.a $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ $< $(BUILD)/liblwip.a $(BUILD)/libdpcore.a $(LIBS)
@@ -94,8 +94,8 @@ $(BUILD)/test_lwip_ppp_san: tests/test_lwip_ppp.c $(LWIP_SRCS) $(SRCS)
 all: $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/dreampi-core
 
 # the program: main + lwIP glue (real clock)
-$(BUILD)/dreampi-core: src/main.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a
-	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ src/main.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(LIBS)
+$(BUILD)/dreampi-core: src/main.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(HTTPS_LIBS)
+	$(CC) $(CFLAGS) $(LWIP_INC) $(MBEDTLS_INC) $(LDFLAGS) -o $@ src/main.c src/glue.c $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(LIBS)
 
 $(BUILD)/%.o: src/%.c $(HDRS)
 	@mkdir -p $(BUILD)
@@ -141,6 +141,21 @@ $(BUILD)/test_shaper_san: tests/test_shaper.c src/shaper.c src/shaper.h
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_shaper.c src/shaper.c
 
+$(BUILD)/test_dcnat: tests/test_dcnat.c src/dcnat.c src/dcnat.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ tests/test_dcnat.c src/dcnat.c
+
+$(BUILD)/test_dcnat_san: tests/test_dcnat.c src/dcnat.c src/dcnat.h
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -o $@ tests/test_dcnat.c src/dcnat.c
+
+$(BUILD)/test_dcnow: tests/test_dcnow.c $(HTTPS_LIBS) $(BUILD)/libdpcore.a
+	$(CC) $(CFLAGS) $(MBEDTLS_INC) $(LDFLAGS) -o $@ $< $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(LIBS)
+
+$(BUILD)/test_dcnow_san: tests/test_dcnow.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/test_dcnow.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
+
 $(BUILD)/test_plat: tests/test_plat.c src/plat_posix.c src/plat.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_plat.c src/plat_posix.c $(LIBS)
 
@@ -148,8 +163,13 @@ test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUIL
       $(BUILD)/test_daemon $(BUILD)/test_daemon_san $(BUILD)/test_plat $(BUILD)/dreampi-core \
       $(BUILD)/test_vmu $(BUILD)/test_vmu_san $(BUILD)/test_upnp $(BUILD)/test_upnp_san \
       $(BUILD)/test_shaper $(BUILD)/test_shaper_san $(BUILD)/test_http $(BUILD)/test_http_san \
-      $(BUILD)/test_https $(BUILD)/test_https_san
+      $(BUILD)/test_https $(BUILD)/test_https_san $(BUILD)/test_dcnat $(BUILD)/test_dcnat_san \
+      $(BUILD)/test_dcnow $(BUILD)/test_dcnow_san
 	$(BUILD)/test_plat
+	$(BUILD)/test_dcnat
+	$(BUILD)/test_dcnat_san
+	$(BUILD)/test_dcnow
+	$(BUILD)/test_dcnow_san
 	$(BUILD)/test_http
 	$(BUILD)/test_http_san
 	$(BUILD)/test_https
@@ -161,7 +181,7 @@ test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUIL
 	$(BUILD)/test_vmu
 	$(BUILD)/test_vmu_san
 	python3 -I tests/vmu_crosscheck.py $(BUILD)/test_vmu
-	$(BUILD)/test_daemon --external - -- $(BUILD)/dreampi-core --gui --pap --no-fixes --dial-tone uk --vmu-dir $(BUILD)/vmu-test/nested/vmu --log-file $(BUILD)/test-core.log --dns {dns} --device {dev}
+	$(BUILD)/test_daemon --external - -- $(BUILD)/dreampi-core --gui --pap --no-fixes --no-dcnow --no-redirects --dial-tone uk --vmu-dir $(BUILD)/vmu-test/nested/vmu --log-file $(BUILD)/test-core.log --dns {dns} --device {dev}
 	$(BUILD)/test_nat
 	$(BUILD)/test_nat_san
 	$(BUILD)/test_lwip_ppp
@@ -192,7 +212,11 @@ $(BUILD)/fuzz_http: fuzz/fuzz_http.c src/http.c src/http.h
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_http.c src/http.c
 
-fuzz: $(BUILD)/fuzz_lwip_ppp $(BUILD)/fuzz_vmu $(BUILD)/fuzz_upnp $(BUILD)/fuzz_shaper $(BUILD)/fuzz_http
+$(BUILD)/fuzz_dcnat: fuzz/fuzz_dcnat.c src/dcnat.c src/dcnat.h
+	@mkdir -p $(BUILD)
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined $(LWIP_INC) -o $@ fuzz/fuzz_dcnat.c src/dcnat.c
+
+fuzz: $(BUILD)/fuzz_dcnat $(BUILD)/fuzz_lwip_ppp $(BUILD)/fuzz_vmu $(BUILD)/fuzz_upnp $(BUILD)/fuzz_shaper $(BUILD)/fuzz_http
 
 # fuzz_vmu with a read-only save folder holding a few saves (uploads can't write)
 FUZZ_SECS ?= 60
@@ -207,19 +231,19 @@ fuzz-vmu-run: $(BUILD)/fuzz_vmu
 # newer than XP sneaks in; Windows 7+ is the first target.
 WIN64CC ?= x86_64-w64-mingw32-gcc
 WIN32CC ?= i686-w64-mingw32-gcc
-WIN_SRCS := $(filter-out src/plat_posix.c,$(SRCS)) src/plat_win32.c src/main.c src/glue.c
+WIN_SRCS := $(filter-out src/plat_posix.c,$(SRCS)) src/plat_win32.c src/main.c src/glue.c $(HTTPS_SRCS)
 WIN_CFLAGS := -std=c99 -O2 -mcrtdll=msvcrt-os -fstack-protector-strong -D_FORTIFY_SOURCE=2 -D_WIN32_WINNT=0x0501 \
               -D__USE_MINGW_ANSI_STDIO=1 $(LWIP_INC) -Wall -Wno-address
 WIN_LDFLAGS := -static -mcrtdll=msvcrt-os -Wl,--dynamicbase,--nxcompat
 WIN_LIBS := -lws2_32 -liphlpapi -lrpcrt4 -lwinmm -ladvapi32 -lcrypt32 -lssp
 
-build/win64/dreampi-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h
+build/win64/dreampi-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h build/win64/libmbedtls.a
 	@mkdir -p build/win64
-	$(WIN64CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -Wl,--high-entropy-va -o $@ $(WIN_SRCS) $(LWIP_SRCS) $(WIN_LIBS)
+	$(WIN64CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(WIN_LDFLAGS) -Wl,--high-entropy-va -o $@ $(WIN_SRCS) $(LWIP_SRCS) build/win64/libmbedtls.a $(WIN_LIBS)
 
-build/win32/dreampi-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h
+build/win32/dreampi-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h build/win32/libmbedtls.a
 	@mkdir -p build/win32
-	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_SRCS) $(LWIP_SRCS) $(WIN_LIBS)
+	$(WIN32CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_SRCS) $(LWIP_SRCS) build/win32/libmbedtls.a $(WIN_LIBS)
 
 build/win64/test_plat.exe: tests/test_plat.c src/plat_win32.c src/plat.h
 	@mkdir -p build/win64
@@ -251,8 +275,8 @@ build/$(1)/libmbedtls.a: $$(MBEDTLS_SRCS:third_party/mbedtls/%.c=build/$(1)/mbed
 	rm -f $$@
 	ar rcs $$@ $$^
 
-build/$(1)/test_https.exe: tests/test_https.c $$(HTTPS_SRCS) src/dnsq.c src/plat_win32.c $$(HDRS) build/$(1)/libmbedtls.a
-	$$($(2)) $$(WIN_CFLAGS) $$(MBEDTLS_INC) $$(WIN_LDFLAGS) -o $$@ tests/test_https.c $$(HTTPS_SRCS) src/dnsq.c src/plat_win32.c build/$(1)/libmbedtls.a $$(WIN_LIBS)
+build/$(1)/test_https.exe: tests/test_https.c $$(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_win32.c $$(HDRS) build/$(1)/libmbedtls.a
+	$$($(2)) $$(WIN_CFLAGS) $$(MBEDTLS_INC) $$(WIN_LDFLAGS) -o $$@ tests/test_https.c $$(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_win32.c build/$(1)/libmbedtls.a $$(WIN_LIBS)
 endef
 $(eval $(call WIN_TLS,win64,WIN64CC))
 $(eval $(call WIN_TLS,win32,WIN32CC))
@@ -265,7 +289,7 @@ win: build/win64/test_https.exe build/win32/test_https.exe build/win64/dreampi-c
 # pseudo-terminal the test plays the modem and the Dreamcast on)
 WINE_ENV := WINEPREFIX="$(CURDIR)/build/wineprefix" WINEDEBUG=-all
 WINE_CALL = $(BUILD)/test_daemon --external "$(CURDIR)/build/wineprefix/dosdevices/com42" -- \
-            wine $(1) --gui --pap --no-fixes --dial-tone japan --log-file build/test-core-win.log --dns {dns} --device COM42
+            wine $(1) --gui --pap --no-fixes --no-dcnow --no-redirects --dial-tone japan --log-file build/test-core-win.log --dns {dns} --device COM42
 
 wintest: win $(BUILD)/test_daemon
 	@test -d build/wineprefix || $(WINE_ENV) wineboot -i >/dev/null 2>&1

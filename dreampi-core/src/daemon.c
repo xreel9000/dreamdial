@@ -17,9 +17,10 @@ static void status(const char *key, const char *value)
 
 static void on_up(void *ctx)
 {
-    (void)ctx;
     dpc_log(LOG_INFO, "Dreamcast connected - have fun!");
     status("state", "connected");
+    if (C->link.on_up)
+        C->link.on_up(ctx);
 }
 
 /* Hang up and leave the modem idle, even after a stop request. */

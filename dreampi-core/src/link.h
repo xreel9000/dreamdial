@@ -29,6 +29,11 @@ typedef struct {
     unsigned shape_bps;         /* download shaper towards the Dreamcast (shaper.h); 0 = off */
     void *ctx;
     void (*on_up)(void *ctx);   /* PPP is up: the Dreamcast is online */
+    void (*on_down)(void *ctx); /* the call that was up has ended */
+    /* extra work in the call's event loop (Dreamcast Now updates): like
+     * https_poll_fill / https_poll_done; either may be NULL */
+    size_t (*task_fill)(void *ctx, plat_pollent *e, size_t max, int *timeout_ms);
+    void (*task_done)(void *ctx, const plat_pollent *e, size_t n);
 } link_config_t;
 
 link_end_t link_run(plat_serial *ser, const link_config_t *cfg);

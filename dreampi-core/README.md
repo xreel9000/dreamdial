@@ -21,6 +21,10 @@ packets through `src/buf.h`.
 | `src/https.c` | the HTTP(S) client: non-blocking (DNS over UDP -> connect -> TLS -> request -> reply) in the event loop, or `https_fetch()` blocking at start-up; certificates checked against the OS's roots and the host name; GET redirects (never https -> http) |
 | `tests/test_http.c`, `fuzz/fuzz_http.c` | the reply reader whole / byte by byte / hostile; URL and request checks |
 | `tests/test_https.c`, `tests/https_server.py`, `tests/tls/` | real TLS against local Python servers with test certificates (EC, RSA, TLS 1.2 only, expired, wrong name, self-signed), fake DNS, redirects, limits, POST, two requests in one loop, the system roots. `build/test_https URL...` fetches real sites by hand |
+| `src/dcnow.c` | Dreamcast Now: while a call is up, a POST every 15 s (after the last one ends) with the hashed name of the game's last lookup, from the call's event loop; ID = sha256 of the MAC, same as dreampi_linux.py, or `--dcnow-id` |
+| `tests/test_dcnow.c` | IDs (incl. same default as Python), update bodies, shared names, the interval, a dead server, offline, against `tests/https_server.py` |
+| `src/dcnat.c` | parser for DreamPi's server redirect list (downloaded, so untrusted): strict IPv4, private targets skipped |
+| `tests/test_dcnat.c`, `fuzz/fuzz_dcnat.c` | redirect list formats, broken lines, the shipped list; parser against anything |
 | `src/buf.h` | bounds-checked byte reader/writer used by every parser of ours |
 | `src/hdlc.c` | async HDLC framing (test harnesses; packet tools) |
 | `src/nat.c` | user-space NAT: TCP relay via lwIP, UDP flows, ping, DNS, redirects, packet fixes, inbound game ports (UDP and TCP) |
@@ -73,7 +77,7 @@ for the destination of each new SYN just before lwIP looks for one.
    lines and stdin "stop". Needs no root, only access to the serial port (Linux:
    the `uucp` or `dialout` group). Not tried on a real modem or Dreamcast yet.
    Takes dreampi_linux.py's options; the ones it can't do yet are ignored with a
-   note (`--no-dcnow`, `--dcnow-id`, `--listen` ...).
+   note (`--listen`, `--listen-always` ...).
 5. **Windows** (first version done): `make win` cross-builds 64- and 32-bit
    `dreampi-core.exe` with MinGW-w64. They link only to DLLs every Windows since
    XP has (msvcrt, kernel32, ws2_32, iphlpapi, winmm, advapi32, crypt32), and the headers
@@ -83,7 +87,8 @@ for the destination of each new SYN just before lwIP looks for one.
    later GUI data and updates. Roots come from the OS (Linux bundle file or
    `SSL_CERT_FILE`; Windows ROOT store via crypt32), no bundle shipped. Random
    numbers: getrandom / RtlGenRandom (no bcrypt.dll, so XP stays possible).
-   Not wired into the program yet (DC Now and the dcnat download are next).
+   Used by the program for Dreamcast Now and the redirect list download; if
+   HTTPS can't start, both are off and calls work the same.
 7. The ATA (SIP/RTP) path.
 
 Building: `make` / `make test` (Linux), `make win` / `make wintest` (needs
@@ -108,8 +113,13 @@ no port is opened on the PC and Windows shows no firewall prompt for it.
 Saves go to the same folder as dreampi_linux.py (`~/.local/share/dreampi-linux/vmu`;
 Windows `%LOCALAPPDATA%\DreamPi\vmu`); `--vmu-dir`, `--no-vmu`.
 
-Program, not yet: Dreamcast Now reporting, downloading dcnat.txt (it takes `--redirects FILE`; the data
-pack will supply it), the GUI choosing this program instead of dreampi_linux.py.
+Dreamcast Now: on unless `--no-dcnow`; `@@dcnow_id` at start (the GUI shows it),
+`@@dcnow online/offline` per call. Redirect list: downloaded from
+shumania.ddns.net at start (5 s limit), kept in `~/.local/share/dreampi-linux/dcnat.txt`
+(Windows `%LOCALAPPDATA%\DreamPi\dcnat.txt`) only after a good download (200, at least
+one usable line), that copy used when the server is down; `--redirects FILE`, `--no-redirects`.
+
+Program, not yet: the GUI choosing this program instead of dreampi_linux.py.
 
 Port forwarding (`--port-forwarding`, same port list as DreamPi): during a call the
 PC listens on the game ports. UDP is relayed as usual; each TCP connection a

@@ -719,8 +719,34 @@ static void reset_fake(int voice, int blind_fail)
     plat_stop_clear();
 }
 
+/* link_config_t's extra hooks (Dreamcast Now uses them in the real program) */
+static int hook_up, hook_down, hook_fills, hook_dones;
+
+static void hk_up(void *ctx) { (void)ctx; hook_up++; }
+static void hk_down(void *ctx) { (void)ctx; hook_down++; }
+
+static size_t hk_fill(void *ctx, plat_pollent *e, size_t max, int *timeout_ms)
+{
+    (void)ctx;
+    (void)e;
+    (void)max;
+    if (*timeout_ms > 20)
+        *timeout_ms = 20;
+    hook_fills++;
+    return 0;
+}
+
+static void hk_done(void *ctx, const plat_pollent *e, size_t n)
+{
+    (void)ctx;
+    (void)e;
+    if (n == 0)
+        hook_dones++;
+}
+
 static void setup_config(int pap)
 {
+    hook_up = hook_down = hook_fills = hook_dones = 0;
     memset(&DC, 0, sizeof DC);
     DC.device = slave_path;
     DC.dial_tone = 1;
@@ -881,8 +907,14 @@ int main(int argc, char **argv)
         reset_fake(1, 0);
         setup_config(1);
         DC.link.nat.dns_query = test_dns_cb;   /* names go to the status list too */
+        DC.link.on_up = hk_up;
+        DC.link.on_down = hk_down;
+        DC.link.task_fill = hk_fill;
+        DC.link.task_done = hk_done;
         run_scenario(20000, NULL);
         CHECK(daemon_done && daemon_ret == 0);
+        CHECK(hook_up == 1 && hook_down == 1);
+        CHECK(hook_fills > 10 && hook_dones == hook_fills);
         CHECK(status_order(order, sizeof order / sizeof order[0]));
         CHECK(strstr(F.cmds, "AT+FCLASS=8;AT+VLS=1;AT+VSM=1,8000;AT+VTX;") != NULL);
         CHECK(F.voice_bytes >= 4000);          /* dial tone was playing */
