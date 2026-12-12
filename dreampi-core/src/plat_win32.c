@@ -21,6 +21,7 @@
 #include <windows.h>
 #include <iphlpapi.h>
 #include <icmpapi.h>
+#include <rpc.h>
 #include <mmsystem.h>
 #include <wincrypt.h>
 
@@ -784,4 +785,15 @@ int plat_ca_certs(void (*fn)(void *ctx, const uint8_t *data, size_t n), void *ct
     }
     CertCloseStore(st, 0);
     return n;
+}
+
+/* Python's uuid.getnode() on Windows takes the node of UuidCreateSequential
+ * (a network adapter's MAC); do the same. */
+int plat_mac(uint8_t out[6])
+{
+    UUID u;
+    if (UuidCreateSequential(&u) != RPC_S_OK)     /* RPC_S_UUID_LOCAL_ONLY = no adapter */
+        return -1;
+    memcpy(out, u.Data4 + 2, 6);
+    return (out[0] | out[1] | out[2] | out[3] | out[4] | out[5]) ? 0 : -1;
 }

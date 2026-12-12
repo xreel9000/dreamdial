@@ -545,3 +545,60 @@ int plat_ca_certs(void (*fn)(void *ctx, const uint8_t *data, size_t n), void *ct
     }
     return 0;
 }
+
+/* `ip link` order (ifindex), Ethernet-type interfaces only (link/ether),
+ * as Python's uuid._ip_getnode reads them. */
+int plat_mac(uint8_t out[6])
+{
+    DIR *d = opendir("/sys/class/net");
+    struct dirent *de;
+    long best_idx[2] = { -1, -1 };     /* [0] universal, [1] local */
+    uint8_t best[2][6];
+    int k;
+    if (!d)
+        return -1;
+    while ((de = readdir(d))) {
+        char path[300], line[64];
+        unsigned m[6];
+        long idx, type;
+        FILE *f;
+        int local, i, ok;
+        if (de->d_name[0] == '.' || strlen(de->d_name) > 64)
+            continue;
+        snprintf(path, sizeof path, "/sys/class/net/%s/type", de->d_name);
+        if (!(f = fopen(path, "r")))
+            continue;
+        ok = fgets(line, sizeof line, f) != NULL;
+        fclose(f);
+        if (!ok || (type = strtol(line, NULL, 10)) != 1)     /* ARPHRD_ETHER */
+            continue;
+        snprintf(path, sizeof path, "/sys/class/net/%s/ifindex", de->d_name);
+        if (!(f = fopen(path, "r")))
+            continue;
+        ok = fgets(line, sizeof line, f) != NULL;
+        fclose(f);
+        if (!ok || (idx = strtol(line, NULL, 10)) < 0)
+            continue;
+        snprintf(path, sizeof path, "/sys/class/net/%s/address", de->d_name);
+        if (!(f = fopen(path, "r")))
+            continue;
+        ok = fgets(line, sizeof line, f) != NULL;
+        fclose(f);
+        if (!ok || sscanf(line, "%2x:%2x:%2x:%2x:%2x:%2x", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) != 6)
+            continue;
+        if (!(m[0] | m[1] | m[2] | m[3] | m[4] | m[5]))
+            continue;
+        local = (m[0] & 2) != 0;
+        if (best_idx[local] >= 0 && best_idx[local] <= idx)
+            continue;
+        best_idx[local] = idx;
+        for (i = 0; i < 6; i++)
+            best[local][i] = (uint8_t)m[i];
+    }
+    closedir(d);
+    k = best_idx[0] >= 0 ? 0 : best_idx[1] >= 0 ? 1 : -1;
+    if (k < 0)
+        return -1;
+    memcpy(out, best[k], 6);
+    return 0;
+}

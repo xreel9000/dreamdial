@@ -102,6 +102,12 @@ size_t plat_system_dns(uint32_t *out, size_t max);
  * distro bundle file (SSL_CERT_FILE overrides). Windows: the ROOT store. */
 int plat_ca_certs(void (*fn)(void *ctx, const uint8_t *data, size_t n), void *ctx);
 
+/* This PC's MAC address for its default Dreamcast Now ID, picked like
+ * Python's uuid.getnode() (so dreampi_linux.py and this program report the
+ * same ID): the first factory-assigned (universally administered) address
+ * in interface order, else the first non-zero one. -1 if none. */
+int plat_mac(uint8_t out[6]);
+
 #endif
 int plat_mkdir(const char *path);             /* 0 = made or already there */
 /* fn gets each entry name in dir (not "." / ".."); -1 if dir can't be read. */
@@ -117,5 +123,11 @@ size_t plat_system_dns(uint32_t *out, size_t max);
  * certificate. Returns how many blobs, 0 if none were found. Linux: the
  * distro bundle file (SSL_CERT_FILE overrides). Windows: the ROOT store. */
 int plat_ca_certs(void (*fn)(void *ctx, const uint8_t *data, size_t n), void *ctx);
+
+/* This PC's MAC address for its default Dreamcast Now ID, picked like
+ * Python's uuid.getnode() (so dreampi_linux.py and this program report the
+ * same ID): the first factory-assigned (universally administered) address
+ * in interface order, else the first non-zero one. -1 if none. */
+int plat_mac(uint8_t out[6]);
 
 #endif
