@@ -38,6 +38,52 @@ $(BUILD)/liblwip.a: $(LWIP_OBJS)
 	rm -f $@
 	ar rcs $@ $^
 
+# mbedTLS 4.1 LTS (Apache-2.0, third_party/mbedtls, unmodified; our settings
+# in port/mbedtls/) for the HTTPS client
+include port/mbedtls/mbedtls.mk
+MBEDTLS_OBJS := $(MBEDTLS_SRCS:third_party/mbedtls/%.c=$(BUILD)/mbedtls/%.o)
+
+$(BUILD)/mbedtls/%.o: third_party/mbedtls/%.c $(MBEDTLS_HDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(MBEDTLS_CFLAGS) -c -o $@ $<
+
+$(BUILD)/mbedtls/dpc_entropy.o: port/mbedtls/dpc_entropy.c $(MBEDTLS_HDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(MBEDTLS_CFLAGS) -c -o $@ $<
+
+$(BUILD)/libmbedtls.a: $(MBEDTLS_OBJS) $(BUILD)/mbedtls/dpc_entropy.o
+	rm -f $@
+	ar rcs $@ $^
+
+# the HTTPS client (needs mbedTLS; kept out of SRCS so the rest builds without it)
+HTTPS_SRCS := src/http.c src/https.c
+HTTPS_OBJS := $(HTTPS_SRCS:src/%.c=$(BUILD)/https/%.o)
+HTTPS_LIBS := $(BUILD)/libdphttps.a $(BUILD)/libmbedtls.a
+
+$(BUILD)/https/%.o: src/%.c $(HDRS) $(MBEDTLS_HDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(MBEDTLS_INC) -c -o $@ $<
+
+$(BUILD)/libdphttps.a: $(HTTPS_OBJS)
+	rm -f $@
+	ar rcs $@ $^
+
+$(BUILD)/test_http: tests/test_http.c src/http.c src/http.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_http.c src/http.c
+
+$(BUILD)/test_http_san: tests/test_http.c src/http.c src/http.h
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_http.c src/http.c
+
+$(BUILD)/test_https: tests/test_https.c $(HTTPS_LIBS) $(BUILD)/libdpcore.a
+	$(CC) $(CFLAGS) $(MBEDTLS_INC) $(LDFLAGS) -o $@ $< $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(LIBS)
+
+# our code under ASan/UBSan, mbedTLS itself plain
+$(BUILD)/test_https_san: tests/test_https.c $(HTTPS_SRCS) src/dnsq.c src/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/test_https.c $(HTTPS_SRCS) src/dnsq.c src/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
+
 $(BUILD)/test_lwip_ppp: tests/test_lwip_ppp.c $(BUILD)/liblwip.a $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ $< $(BUILD)/liblwip.a $(BUILD)/libdpcore.a $(LIBS)
 
@@ -101,8 +147,13 @@ $(BUILD)/test_plat: tests/test_plat.c src/plat_posix.c src/plat.h
 test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUILD)/test_nat_san \
       $(BUILD)/test_daemon $(BUILD)/test_daemon_san $(BUILD)/test_plat $(BUILD)/dreampi-core \
       $(BUILD)/test_vmu $(BUILD)/test_vmu_san $(BUILD)/test_upnp $(BUILD)/test_upnp_san \
-      $(BUILD)/test_shaper $(BUILD)/test_shaper_san
+      $(BUILD)/test_shaper $(BUILD)/test_shaper_san $(BUILD)/test_http $(BUILD)/test_http_san \
+      $(BUILD)/test_https $(BUILD)/test_https_san
 	$(BUILD)/test_plat
+	$(BUILD)/test_http
+	$(BUILD)/test_http_san
+	$(BUILD)/test_https
+	$(BUILD)/test_https_san
 	$(BUILD)/test_shaper
 	$(BUILD)/test_shaper_san
 	$(BUILD)/test_upnp
@@ -137,7 +188,11 @@ $(BUILD)/fuzz_shaper: fuzz/fuzz_shaper.c src/shaper.c src/shaper.h
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_shaper.c src/shaper.c
 
-fuzz: $(BUILD)/fuzz_lwip_ppp $(BUILD)/fuzz_vmu $(BUILD)/fuzz_upnp $(BUILD)/fuzz_shaper
+$(BUILD)/fuzz_http: fuzz/fuzz_http.c src/http.c src/http.h
+	@mkdir -p $(BUILD)
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_http.c src/http.c
+
+fuzz: $(BUILD)/fuzz_lwip_ppp $(BUILD)/fuzz_vmu $(BUILD)/fuzz_upnp $(BUILD)/fuzz_shaper $(BUILD)/fuzz_http
 
 # fuzz_vmu with a read-only save folder holding a few saves (uploads can't write)
 FUZZ_SECS ?= 60
@@ -156,7 +211,7 @@ WIN_SRCS := $(filter-out src/plat_posix.c,$(SRCS)) src/plat_win32.c src/main.c s
 WIN_CFLAGS := -std=c99 -O2 -mcrtdll=msvcrt-os -fstack-protector-strong -D_FORTIFY_SOURCE=2 -D_WIN32_WINNT=0x0501 \
               -D__USE_MINGW_ANSI_STDIO=1 $(LWIP_INC) -Wall -Wno-address
 WIN_LDFLAGS := -static -mcrtdll=msvcrt-os -Wl,--dynamicbase,--nxcompat
-WIN_LIBS := -lws2_32 -liphlpapi -lwinmm -ladvapi32 -lssp
+WIN_LIBS := -lws2_32 -liphlpapi -lwinmm -ladvapi32 -lcrypt32 -lssp
 
 build/win64/dreampi-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h
 	@mkdir -p build/win64
@@ -182,7 +237,27 @@ build/win32/test_vmu.exe: tests/test_vmu.c src/vmu.c src/log.c src/plat_win32.c 
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_vmu.c src/vmu.c src/log.c src/plat_win32.c $(WIN_LIBS)
 
-win: build/win64/dreampi-core.exe build/win32/dreampi-core.exe build/win64/test_plat.exe build/win32/test_plat.exe \
+# mbedTLS + the HTTPS client, per Windows target
+define WIN_TLS
+build/$(1)/mbedtls/%.o: third_party/mbedtls/%.c $$(MBEDTLS_HDRS)
+	@mkdir -p $$(dir $$@)
+	$$($(2)) $$(filter-out -fPIE -D_FORTIFY_SOURCE=3,$$(MBEDTLS_CFLAGS)) -D_WIN32_WINNT=0x0501 -mcrtdll=msvcrt-os -c -o $$@ $$<
+
+build/$(1)/mbedtls/dpc_entropy.o: port/mbedtls/dpc_entropy.c $$(MBEDTLS_HDRS)
+	@mkdir -p $$(dir $$@)
+	$$($(2)) $$(filter-out -fPIE -D_FORTIFY_SOURCE=3,$$(MBEDTLS_CFLAGS)) -D_WIN32_WINNT=0x0501 -mcrtdll=msvcrt-os -c -o $$@ $$<
+
+build/$(1)/libmbedtls.a: $$(MBEDTLS_SRCS:third_party/mbedtls/%.c=build/$(1)/mbedtls/%.o) build/$(1)/mbedtls/dpc_entropy.o
+	rm -f $$@
+	ar rcs $$@ $$^
+
+build/$(1)/test_https.exe: tests/test_https.c $$(HTTPS_SRCS) src/dnsq.c src/plat_win32.c $$(HDRS) build/$(1)/libmbedtls.a
+	$$($(2)) $$(WIN_CFLAGS) $$(MBEDTLS_INC) $$(WIN_LDFLAGS) -o $$@ tests/test_https.c $$(HTTPS_SRCS) src/dnsq.c src/plat_win32.c build/$(1)/libmbedtls.a $$(WIN_LIBS)
+endef
+$(eval $(call WIN_TLS,win64,WIN64CC))
+$(eval $(call WIN_TLS,win32,WIN32CC))
+
+win: build/win64/test_https.exe build/win32/test_https.exe build/win64/dreampi-core.exe build/win32/dreampi-core.exe build/win64/test_plat.exe build/win32/test_plat.exe \
      build/win64/test_vmu.exe build/win32/test_vmu.exe
 
 # Windows checks under Wine, in a private prefix (build/wineprefix): the
@@ -198,6 +273,8 @@ wintest: win $(BUILD)/test_daemon
 	$(WINE_ENV) wine build/win32/test_plat.exe
 	$(WINE_ENV) wine build/win64/test_vmu.exe
 	$(WINE_ENV) wine build/win32/test_vmu.exe
+	$(WINE_ENV) wine build/win64/test_https.exe
+	$(WINE_ENV) wine build/win32/test_https.exe
 	$(WINE_ENV) $(call WINE_CALL,build/win64/dreampi-core.exe)
 	$(WINE_ENV) $(call WINE_CALL,build/win32/dreampi-core.exe)
 

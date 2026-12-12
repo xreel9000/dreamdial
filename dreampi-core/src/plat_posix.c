@@ -467,3 +467,81 @@ int64_t plat_file_mtime(const char *path)
     struct stat st;
     return stat(path, &st) == 0 ? (int64_t)st.st_mtime : -1;
 }
+
+/* ---- for the HTTPS client ---- */
+
+size_t plat_system_dns(uint32_t *out, size_t max)
+{
+    FILE *f = fopen("/etc/resolv.conf", "r");
+    char line[256];
+    size_t n = 0;
+    if (!f)
+        return 0;
+    while (n < max && fgets(line, sizeof line, f)) {
+        char addr[64];
+        struct in_addr a;
+        if (sscanf(line, " nameserver %63s", addr) == 1 && inet_pton(AF_INET, addr, &a) == 1)
+            out[n++] = ntohl(a.s_addr);
+    }
+    fclose(f);
+    return n;
+}
+
+/* Whole file + a NUL, at most 4 MB (bundles are ~200 KB). NULL if unreadable. */
+static uint8_t *read_small_file(const char *path, size_t *len)
+{
+    FILE *f = fopen(path, "rb");
+    uint8_t *buf = NULL, *nb;
+    size_t n = 0, cap = 0, k;
+    if (!f)
+        return NULL;
+    for (;;) {
+        if (cap - n < 4096) {
+            if (cap >= 4u << 20 || !(nb = realloc(buf, cap ? cap * 2 : 65536)))
+                goto bad;
+            buf = nb;
+            cap = cap ? cap * 2 : 65536;
+        }
+        k = fread(buf + n, 1, cap - n - 1, f);
+        n += k;
+        if (k == 0)
+            break;
+    }
+    if (ferror(f))
+        goto bad;
+    fclose(f);
+    buf[n] = 0;
+    *len = n + 1;
+    return buf;
+bad:
+    fclose(f);
+    free(buf);
+    return NULL;
+}
+
+int plat_ca_certs(void (*fn)(void *ctx, const uint8_t *data, size_t n), void *ctx)
+{
+    static const char *const paths[] = {
+        "/etc/ssl/certs/ca-certificates.crt",                   /* Debian, Ubuntu, Arch, Gentoo */
+        "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",    /* Fedora, RHEL */
+        "/etc/pki/tls/certs/ca-bundle.crt",                     /* older Fedora / RHEL */
+        "/etc/ssl/ca-bundle.pem",                               /* openSUSE */
+        "/etc/ssl/cert.pem",                                    /* Alpine, Void, macOS-likes */
+    };
+    const char *env = getenv("SSL_CERT_FILE");
+    size_t i, len;
+    uint8_t *b;
+    if (env && *env && (b = read_small_file(env, &len))) {
+        fn(ctx, b, len);
+        free(b);
+        return 1;
+    }
+    for (i = 0; i < sizeof paths / sizeof paths[0]; i++) {
+        if ((b = read_small_file(paths[i], &len))) {
+            fn(ctx, b, len);
+            free(b);
+            return 1;
+        }
+    }
+    return 0;
+}

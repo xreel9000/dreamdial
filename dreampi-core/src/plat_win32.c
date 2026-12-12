@@ -22,6 +22,7 @@
 #include <iphlpapi.h>
 #include <icmpapi.h>
 #include <mmsystem.h>
+#include <wincrypt.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -739,4 +740,48 @@ int64_t plat_file_mtime(const char *path)
         return -1;
     t = (uint64_t)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime;
     return (int64_t)(t / 10000000u) - 11644473600LL;   /* 1601 -> 1970 */
+}
+
+/* ---- for the HTTPS client ---- */
+
+size_t plat_system_dns(uint32_t *out, size_t max)
+{
+    ULONG len = 0;
+    FIXED_INFO *fi;
+    IP_ADDR_STRING *a;
+    size_t n = 0;
+    if (GetNetworkParams(NULL, &len) != ERROR_BUFFER_OVERFLOW || !len)
+        return 0;
+    fi = malloc(len);
+    if (!fi)
+        return 0;
+    if (GetNetworkParams(fi, &len) == NO_ERROR) {
+        for (a = &fi->DnsServerList; a && n < max; a = a->Next) {
+            unsigned long v = inet_addr(a->IpAddress.String);
+            if (v != INADDR_NONE && v != 0)
+                out[n++] = ntohl(v);
+        }
+    }
+    free(fi);
+    return n;
+}
+
+/* Windows fills the ROOT store lazily (Automatic Root Certificates Update):
+ * a root nobody on this PC has needed yet may be missing until Windows
+ * itself fetches it. */
+int plat_ca_certs(void (*fn)(void *ctx, const uint8_t *data, size_t n), void *ctx)
+{
+    HCERTSTORE st = CertOpenSystemStoreA(0, "ROOT");
+    PCCERT_CONTEXT c = NULL;
+    int n = 0;
+    if (!st)
+        return 0;
+    while ((c = CertEnumCertificatesInStore(st, c)) != NULL) {
+        if (c->dwCertEncodingType & X509_ASN_ENCODING) {
+            fn(ctx, c->pbCertEncoded, c->cbCertEncoded);
+            n++;
+        }
+    }
+    CertCloseStore(st, 0);
+    return n;
 }

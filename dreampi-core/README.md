@@ -4,8 +4,9 @@ The portable C core of DreamPi: it answers the Dreamcast's PPP and shares the PC
 internet connection, without pppd, iptables or admin rights. One code base for
 Linux and Windows (7/10/11 first, XP later).
 
-C99. The only outside code is lwIP, vendored in `third_party/` (BSD licence; credit
-it in the About tab). Our own parsers read packets through `src/buf.h`.
+C99. The only outside code is lwIP (BSD licence) and mbedTLS (Apache-2.0), both
+vendored in `third_party/` (credit them in the About tab). Our own parsers read
+packets through `src/buf.h`.
 
 ## Layout
 
@@ -14,6 +15,12 @@ it in the About tab). Our own parsers read packets through `src/buf.h`.
 | `third_party/lwip/` | lwIP 2.2.1 (BSD licence): PPP server + TCP/IP stack |
 | `third_party/patches/lwip-dreampi.patch` | our small changes to lwIP, 21 lines (see below) |
 | `port/` | lwIP settings (`lwipopts.h`), compiler glue, hooks into our code |
+| `third_party/mbedtls/` | mbedTLS 4.1.2 LTS (Apache-2.0), unmodified, trimmed to the library sources |
+| `port/mbedtls/` | our mbedTLS settings (TLS 1.2/1.3 client only), the OS random source, `mbedtls.mk` |
+| `src/http.c` | HTTP/1.1 text side: URL parsing, requests (no header injection), an incremental reply reader (lengths, chunked, till-close; size caps) |
+| `src/https.c` | the HTTP(S) client: non-blocking (DNS over UDP -> connect -> TLS -> request -> reply) in the event loop, or `https_fetch()` blocking at start-up; certificates checked against the OS's roots and the host name; GET redirects (never https -> http) |
+| `tests/test_http.c`, `fuzz/fuzz_http.c` | the reply reader whole / byte by byte / hostile; URL and request checks |
+| `tests/test_https.c`, `tests/https_server.py`, `tests/tls/` | real TLS against local Python servers with test certificates (EC, RSA, TLS 1.2 only, expired, wrong name, self-signed), fake DNS, redirects, limits, POST, two requests in one loop, the system roots. `build/test_https URL...` fetches real sites by hand |
 | `src/buf.h` | bounds-checked byte reader/writer used by every parser of ours |
 | `src/hdlc.c` | async HDLC framing (test harnesses; packet tools) |
 | `src/nat.c` | user-space NAT: TCP relay via lwIP, UDP flows, ping, DNS, redirects, packet fixes, inbound game ports (UDP and TCP) |
@@ -69,10 +76,15 @@ for the destination of each new SYN just before lwIP looks for one.
    note (`--no-dcnow`, `--dcnow-id`, `--listen` ...).
 5. **Windows** (first version done): `make win` cross-builds 64- and 32-bit
    `dreampi-core.exe` with MinGW-w64. They link only to DLLs every Windows since
-   XP has (msvcrt, kernel32, ws2_32, iphlpapi, winmm, advapi32), and the headers
+   XP has (msvcrt, kernel32, ws2_32, iphlpapi, winmm, advapi32, crypt32), and the headers
    are at the XP API level. `make wintest` runs the platform checks and a whole
    fake call against both .exe files under Wine. Not tried on real Windows yet.
-6. The ATA (SIP/RTP) path.
+6. **HTTPS client** (done, mbedTLS): for Dreamcast Now, the dcnat redirect list,
+   later GUI data and updates. Roots come from the OS (Linux bundle file or
+   `SSL_CERT_FILE`; Windows ROOT store via crypt32), no bundle shipped. Random
+   numbers: getrandom / RtlGenRandom (no bcrypt.dll, so XP stays possible).
+   Not wired into the program yet (DC Now and the dcnat download are next).
+7. The ATA (SIP/RTP) path.
 
 Building: `make` / `make test` (Linux), `make win` / `make wintest` (needs
 `mingw-w64-gcc` and Wine). `make test` also runs the real program through a whole
