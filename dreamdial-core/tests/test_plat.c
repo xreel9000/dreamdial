@@ -244,6 +244,68 @@ static void test_serial_and_stop(void)
     CHECK(!plat_stop_requested());
 }
 
+static int carrier_val;
+static int fake_carrier(void *ctx)
+{
+    return *(int *)ctx;
+}
+
+/* the softmodem's byte path: a socket pair, one end seen as a serial port */
+static void test_sockpair_serial(void)
+{
+    plat_sock sp[2];
+    plat_serial *ser;
+    uint8_t big[100000], buf[4096];
+    long n, total;
+    int got = 0;
+    size_t i;
+    CHECK(plat_sockpair(sp) == 0);
+    ser = plat_serial_from_sock(sp[0], fake_carrier, &carrier_val);
+    CHECK(ser != NULL);
+    CHECK(plat_serial_read(ser, buf, sizeof buf) == PLAT_AGAIN);     /* non-blocking, nothing yet */
+    carrier_val = 1;
+    CHECK(plat_serial_carrier(ser) == 1);
+    carrier_val = 0;
+    CHECK(plat_serial_carrier(ser) == 0);
+    /* softmodem -> link */
+    CHECK(plat_send(sp[1], "\x7e\xff\x03", 3) == 3);
+    CHECK(plat_poll_serial(NULL, 0, ser, PLAT_READ, &got, 1000) >= 1 && (got & PLAT_READ));
+    CHECK(plat_serial_read(ser, buf, sizeof buf) == 3 && !memcmp(buf, "\x7e\xff\x03", 3));
+    /* link -> softmodem: a lot, in non-blocking pieces, nothing lost or reordered */
+    for (i = 0; i < sizeof big; i++)
+        big[i] = (uint8_t)(i * 7 + i / 251);
+    total = 0;
+    {
+        long recvd = 0;
+        static uint8_t back[sizeof big];
+        while (recvd < (long)sizeof big) {
+            if (total < (long)sizeof big) {
+                n = plat_serial_write(ser, big + total, sizeof big - (size_t)total);
+                CHECK(n > 0 || n == PLAT_AGAIN);
+                if (n > 0)
+                    total += n;
+            }
+            n = plat_recv(sp[1], back + recvd, sizeof big - (size_t)recvd);
+            if (n > 0)
+                recvd += n;
+            else if (n != PLAT_AGAIN)
+                break;
+        }
+        CHECK(recvd == (long)sizeof big && !memcmp(back, big, sizeof big));
+    }
+    /* the softmodem's end closing reads as an error, not as "no data" */
+    plat_close(sp[1]);
+    CHECK(plat_poll_serial(NULL, 0, ser, PLAT_READ, &got, 1000) >= 1 && (got & PLAT_READ));
+    CHECK(plat_serial_read(ser, buf, sizeof buf) == PLAT_ERR);
+    plat_serial_close(ser);
+    /* no carrier callback: unknown */
+    CHECK(plat_sockpair(sp) == 0);
+    ser = plat_serial_from_sock(sp[0], NULL, NULL);
+    CHECK(plat_serial_carrier(ser) == -1);
+    plat_serial_close(ser);
+    plat_close(sp[1]);
+}
+
 int main(void)
 {
     CHECK(plat_init() == 0);
@@ -251,6 +313,7 @@ int main(void)
     test_udp();
     test_tcp();
     test_tcp_listen();
+    test_sockpair_serial();
     test_icmp();
     test_serial_and_stop();
     printf("test_plat: %d checks, %d failed%s\n", checks, failures, skipped ? " (ping skipped)" : "");

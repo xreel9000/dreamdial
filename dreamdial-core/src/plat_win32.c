@@ -179,6 +179,21 @@ plat_sock plat_tcp_accept(plat_sock ls, uint32_t *ip, uint16_t *port)
     return (plat_sock)s;
 }
 
+uint32_t plat_local_ip_towards(uint32_t ip)
+{
+    struct sockaddr_in sa;
+    int len = sizeof sa;
+    uint32_t me = 0;
+    SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == INVALID_SOCKET)
+        return 0;
+    mkaddr(&sa, ip, 9);
+    if (connect(s, (struct sockaddr *)&sa, sizeof sa) == 0 && getsockname(s, (struct sockaddr *)&sa, &len) == 0)
+        me = ntohl(sa.sin_addr.s_addr);
+    closesocket(s);
+    return me;
+}
+
 uint32_t plat_sock_local_ip(plat_sock s)
 {
     struct sockaddr_in sa;
@@ -415,7 +430,70 @@ void plat_close(plat_sock s)
 
 struct plat_serial {
     HANDLE h;
+    SOCKET sock;                    /* plat_serial_from_sock, else INVALID_SOCKET */
+    int (*carrier)(void *ctx);
+    void *ctx;
 };
+
+/* No socketpair() on Windows: a loopback TCP connection does the same job. */
+int plat_sockpair(plat_sock out[2])
+{
+    struct sockaddr_in sa;
+    int len = sizeof sa;
+    BOOL one = TRUE;
+    SOCKET ls, a = INVALID_SOCKET, b = INVALID_SOCKET;
+    ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (ls == INVALID_SOCKET)
+        return -1;
+    mkaddr(&sa, 0x7f000001u, 0);
+    if (bind(ls, (struct sockaddr *)&sa, sizeof sa) == SOCKET_ERROR || listen(ls, 1) == SOCKET_ERROR ||
+        getsockname(ls, (struct sockaddr *)&sa, &len) == SOCKET_ERROR)
+        goto fail;
+    a = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (a == INVALID_SOCKET || connect(a, (struct sockaddr *)&sa, sizeof sa) == SOCKET_ERROR)
+        goto fail;
+    b = accept(ls, NULL, NULL);
+    if (b == INVALID_SOCKET)
+        goto fail;
+    /* only our own connection may come in: check the peer is a's address */
+    {
+        struct sockaddr_in pa, la;
+        int pl = sizeof pa, ll = sizeof la;
+        if (getpeername(b, (struct sockaddr *)&pa, &pl) == SOCKET_ERROR ||
+            getsockname(a, (struct sockaddr *)&la, &ll) == SOCKET_ERROR || pa.sin_port != la.sin_port)
+            goto fail;
+    }
+    closesocket(ls);
+    if (set_nonblock(a) < 0 || set_nonblock(b) < 0) {
+        closesocket(a);
+        closesocket(b);
+        return -1;
+    }
+    setsockopt(a, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
+    setsockopt(b, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
+    out[0] = (plat_sock)a;
+    out[1] = (plat_sock)b;
+    return 0;
+fail:
+    closesocket(ls);
+    if (a != INVALID_SOCKET)
+        closesocket(a);
+    if (b != INVALID_SOCKET)
+        closesocket(b);
+    return -1;
+}
+
+plat_serial *plat_serial_from_sock(plat_sock s, int (*carrier)(void *ctx), void *ctx)
+{
+    plat_serial *ser = calloc(1, sizeof *ser);
+    if (!ser)
+        return NULL;
+    ser->h = INVALID_HANDLE_VALUE;
+    ser->sock = (SOCKET)s;
+    ser->carrier = carrier;
+    ser->ctx = ctx;
+    return ser;
+}
 
 static void win_error(char *err, size_t errlen, DWORD code)
 {
@@ -495,6 +573,7 @@ plat_serial *plat_serial_open(const char *path, unsigned baud, char *err, size_t
         return NULL;
     }
     s->h = h;
+    s->sock = INVALID_SOCKET;
     return s;
 }
 
@@ -514,6 +593,10 @@ static void queues(plat_serial *s, DWORD *in, DWORD *out)
 long plat_serial_read(plat_serial *s, void *p, size_t n)
 {
     DWORD got = 0;
+    if (s->sock != INVALID_SOCKET) {
+        long r = plat_recv((plat_sock)s->sock, p, n);
+        return r == 0 ? PLAT_ERR : r;       /* the softmodem side went away */
+    }
     if (n > 65536)
         n = 65536;
     if (!ReadFile(s->h, p, (DWORD)n, &got, NULL))
@@ -524,6 +607,8 @@ long plat_serial_read(plat_serial *s, void *p, size_t n)
 long plat_serial_write(plat_serial *s, const void *p, size_t n)
 {
     DWORD in, out, room, put = 0;
+    if (s->sock != INVALID_SOCKET)
+        return plat_send((plat_sock)s->sock, p, n);
     queues(s, &in, &out);
     room = out < SERIAL_QUEUE ? SERIAL_QUEUE - out : 0;
     if (room == 0)
@@ -541,6 +626,8 @@ long plat_serial_write(plat_serial *s, const void *p, size_t n)
 int plat_serial_carrier(plat_serial *s)
 {
     DWORD st = 0;
+    if (s->sock != INVALID_SOCKET)
+        return s->carrier ? s->carrier(s->ctx) : -1;
     if (!GetCommModemStatus(s->h, &st))
         return -1;
     return (st & MS_RLSD_ON) ? 1 : 0;
@@ -548,6 +635,12 @@ int plat_serial_carrier(plat_serial *s)
 
 void plat_serial_flush_input(plat_serial *s)
 {
+    if (s->sock != INVALID_SOCKET) {
+        char junk[512];
+        while (recv(s->sock, junk, sizeof junk, 0) > 0)
+            ;
+        return;
+    }
     PurgeComm(s->h, PURGE_RXCLEAR);
 }
 
@@ -555,7 +648,10 @@ void plat_serial_close(plat_serial *s)
 {
     if (!s)
         return;
-    CloseHandle(s->h);
+    if (s->sock != INVALID_SOCKET)
+        closesocket(s->sock);
+    else
+        CloseHandle(s->h);
     free(s);
 }
 
@@ -629,6 +725,21 @@ int plat_poll_serial(plat_pollent *e, size_t n, plat_serial *ser, int ser_want,
         *ser_got = 0;
     if (!ser)
         return select_socks(e, n, timeout_ms);
+    if (ser->sock != INVALID_SOCKET) {
+        /* a socket "serial port" joins select() like any other socket */
+        static plat_pollent all[FD_SETSIZE];
+        int r;
+        if (n > FD_SETSIZE - 1)
+            n = FD_SETSIZE - 1;
+        memcpy(all, e, n * sizeof *e);
+        all[n].s = (plat_sock)ser->sock;
+        all[n].want = ser_want;
+        r = select_socks(all, n + 1, timeout_ms);
+        memcpy(e, all, n * sizeof *e);
+        if (ser_got)
+            *ser_got = all[n].got;
+        return r;
+    }
     /* the COM port can't join select(): check it every millisecond */
     end = plat_now_ms() + (uint64_t)(timeout_ms < 0 ? 0 : timeout_ms);
     for (;;) {

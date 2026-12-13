@@ -33,6 +33,10 @@ plat_sock plat_tcp_accept(plat_sock ls, uint32_t *ip, uint16_t *port);
  * router sees it). 0 if unknown. */
 uint32_t plat_sock_local_ip(plat_sock s);
 
+/* This PC's address the OS would use to reach ip (a UDP "connect", nothing
+ * is sent). 0 if there is no route. */
+uint32_t plat_local_ip_towards(uint32_t ip);
+
 /* UDP socket bound to port (0 = any). *bound gets the actual port. */
 plat_sock plat_udp_open(uint16_t port, uint16_t *bound);
 
@@ -72,6 +76,16 @@ long plat_serial_write(plat_serial *s, const void *p, size_t n); /* non-blocking
 int plat_serial_carrier(plat_serial *s);    /* DCD: 1 on, 0 off, -1 unknown */
 void plat_serial_flush_input(plat_serial *s);
 void plat_serial_close(plat_serial *s);
+
+/* A connected pair of non-blocking stream sockets on this PC (POSIX:
+ * socketpair; Windows: loopback TCP). The softmodem's DSP thread talks to
+ * the PPP event loop through one. 0 = ok, -1 = failed. */
+int plat_sockpair(plat_sock out[2]);
+/* A "serial port" backed by one end of a plat_sockpair (it takes ownership
+ * of s), so link_run can run PPP over a softmodem. carrier(ctx) gives the
+ * modem's carrier (1 on, 0 off, -1 unknown); NULL = always unknown. The
+ * other end closing reads as PLAT_ERR. */
+plat_serial *plat_serial_from_sock(plat_sock s, int (*carrier)(void *ctx), void *ctx);
 
 /* plat_poll plus the serial port (ser may be NULL). *ser_got gets
  * PLAT_READ / PLAT_WRITE. */

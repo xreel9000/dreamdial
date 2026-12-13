@@ -134,6 +134,21 @@ plat_sock plat_tcp_accept(plat_sock ls, uint32_t *ip, uint16_t *port)
     return fd;
 }
 
+uint32_t plat_local_ip_towards(uint32_t ip)
+{
+    struct sockaddr_in sa;
+    socklen_t len = sizeof sa;
+    uint32_t me = 0;
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0)
+        return 0;
+    mkaddr(&sa, ip, 9);
+    if (connect(s, (struct sockaddr *)&sa, sizeof sa) == 0 && getsockname(s, (struct sockaddr *)&sa, &len) == 0)
+        me = ntohl(sa.sin_addr.s_addr);
+    close(s);
+    return me;
+}
+
 uint32_t plat_sock_local_ip(plat_sock s)
 {
     struct sockaddr_in sa;
@@ -241,7 +256,44 @@ void plat_close(plat_sock s)
 
 struct plat_serial {
     int fd;
+    int is_sock;                    /* plat_serial_from_sock */
+    int (*carrier)(void *ctx);
+    void *ctx;
 };
+
+int plat_sockpair(plat_sock out[2])
+{
+    int sv[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) < 0)
+        return -1;
+    if (set_nonblock(sv[0]) < 0 || set_nonblock(sv[1]) < 0) {
+        close(sv[0]);
+        close(sv[1]);
+        return -1;
+    }
+#ifdef SO_NOSIGPIPE
+    {
+        int one = 1;
+        setsockopt(sv[0], SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+        setsockopt(sv[1], SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+    }
+#endif
+    out[0] = sv[0];
+    out[1] = sv[1];
+    return 0;
+}
+
+plat_serial *plat_serial_from_sock(plat_sock s, int (*carrier)(void *ctx), void *ctx)
+{
+    plat_serial *ser = calloc(1, sizeof *ser);
+    if (!ser)
+        return NULL;
+    ser->fd = (int)s;
+    ser->is_sock = 1;
+    ser->carrier = carrier;
+    ser->ctx = ctx;
+    return ser;
+}
 
 static speed_t baud_const(unsigned baud)
 {
@@ -295,17 +347,25 @@ plat_serial *plat_serial_open(const char *path, unsigned baud, char *err, size_t
 
 long plat_serial_read(plat_serial *s, void *p, size_t n)
 {
+    if (s->is_sock) {
+        ssize_t r = recv(s->fd, p, n, 0);
+        return r == 0 ? PLAT_ERR : ret(r);       /* the softmodem side went away */
+    }
     return ret(read(s->fd, p, n));
 }
 
 long plat_serial_write(plat_serial *s, const void *p, size_t n)
 {
+    if (s->is_sock)
+        return plat_send(s->fd, p, n);
     return ret(write(s->fd, p, n));
 }
 
 int plat_serial_carrier(plat_serial *s)
 {
     int bits = 0;
+    if (s->is_sock)
+        return s->carrier ? s->carrier(s->ctx) : -1;
     if (ioctl(s->fd, TIOCMGET, &bits) < 0)
         return -1;
     return (bits & TIOCM_CAR) ? 1 : 0;
@@ -313,6 +373,12 @@ int plat_serial_carrier(plat_serial *s)
 
 void plat_serial_flush_input(plat_serial *s)
 {
+    if (s->is_sock) {
+        char junk[512];
+        while (recv(s->fd, junk, sizeof junk, 0) > 0)
+            ;
+        return;
+    }
     tcflush(s->fd, TCIFLUSH);
 }
 
@@ -321,7 +387,8 @@ void plat_serial_close(plat_serial *s)
     if (!s)
         return;
 #ifdef TIOCNXCL
-    ioctl(s->fd, TIOCNXCL);
+    if (!s->is_sock)
+        ioctl(s->fd, TIOCNXCL);
 #endif
     close(s->fd);
     free(s);

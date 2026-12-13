@@ -7,7 +7,7 @@
 
 CC      ?= cc
 BUILD   := build
-SRCS    := src/hdlc.c src/nat.c src/plat_posix.c src/log.c src/modem.c src/link.c src/daemon.c src/dnsq.c src/vmu.c src/upnp.c src/shaper.c src/dcnat.c
+SRCS    := src/hdlc.c src/nat.c src/plat_posix.c src/log.c src/modem.c src/link.c src/daemon.c src/dnsq.c src/vmu.c src/upnp.c src/shaper.c src/dcnat.c src/sip.c
 LIBS    := -lpthread -lm
 OBJS    := $(SRCS:src/%.c=$(BUILD)/%.o)
 HDRS    := $(wildcard src/*.h)
@@ -91,7 +91,26 @@ $(BUILD)/test_lwip_ppp_san: tests/test_lwip_ppp.c $(LWIP_SRCS) $(SRCS)
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_lwip_ppp.c $(LWIP_SRCS) $(SRCS) $(LIBS)
 
-all: $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/dreamdial-core
+all: $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/libsoftv90.a $(BUILD)/dreamdial-core
+
+# SoftV90, the softmodem (../src: dsp, modem, api), plus our menus (src/softv90.c).
+# Its own warning set: api.c is the ctypes export list, so no prototypes there.
+SV_SRCS := $(wildcard ../src/dsp/*.c ../src/modem/*.c) ../src/api/api.c
+SV_OBJS := $(SV_SRCS:../src/%.c=$(BUILD)/sv/%.o) $(BUILD)/sv/softv90.o
+SV_HDRS := $(wildcard ../src/*/*.h) src/softv90.h
+SV_CFLAGS := -std=c99 -O2 -g $(HARDEN) -I../src -Wall -Wextra -Wno-unused-parameter -Wno-missing-prototypes
+
+$(BUILD)/sv/%.o: ../src/%.c $(SV_HDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(SV_CFLAGS) -c -o $@ $<
+
+$(BUILD)/sv/softv90.o: src/softv90.c src/softv90.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(BUILD)/libsoftv90.a: $(SV_OBJS)
+	rm -f $@
+	ar rcs $@ $^
 
 # the program: main + lwIP glue (real clock)
 $(BUILD)/dreamdial-core: src/main.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(HTTPS_LIBS)
@@ -156,6 +175,17 @@ $(BUILD)/test_dcnow_san: tests/test_dcnow.c $(HTTPS_SRCS) src/dnsq.c src/log.c s
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/test_dcnow.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
 
+$(BUILD)/test_softv90_loop: tests/test_softv90_loop.c $(BUILD)/libsoftv90.a
+	$(CC) $(CFLAGS) -Isrc $(LDFLAGS) -o $@ $< $(BUILD)/libsoftv90.a $(LIBS)
+
+$(BUILD)/test_sip: tests/test_sip.c src/sip.c src/sip.h src/log.c src/plat_posix.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_sip.c src/sip.c src/log.c src/plat_posix.c $(LIBS)
+
+$(BUILD)/test_sip_san: tests/test_sip.c src/sip.c src/sip.h src/log.c src/plat_posix.c
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_sip.c src/sip.c src/log.c src/plat_posix.c $(LIBS)
+
 $(BUILD)/test_plat: tests/test_plat.c src/plat_posix.c src/plat.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_plat.c src/plat_posix.c $(LIBS)
 
@@ -164,8 +194,12 @@ test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUIL
       $(BUILD)/test_vmu $(BUILD)/test_vmu_san $(BUILD)/test_upnp $(BUILD)/test_upnp_san \
       $(BUILD)/test_shaper $(BUILD)/test_shaper_san $(BUILD)/test_http $(BUILD)/test_http_san \
       $(BUILD)/test_https $(BUILD)/test_https_san $(BUILD)/test_dcnat $(BUILD)/test_dcnat_san \
-      $(BUILD)/test_dcnow $(BUILD)/test_dcnow_san
+      $(BUILD)/test_dcnow $(BUILD)/test_dcnow_san $(BUILD)/test_softv90_loop \
+      $(BUILD)/test_sip $(BUILD)/test_sip_san
 	$(BUILD)/test_plat
+	$(BUILD)/test_sip
+	$(BUILD)/test_sip_san
+	$(BUILD)/test_softv90_loop
 	$(BUILD)/test_dcnat
 	$(BUILD)/test_dcnat_san
 	$(BUILD)/test_dcnow

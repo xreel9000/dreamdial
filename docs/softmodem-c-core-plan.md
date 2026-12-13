@@ -1,0 +1,58 @@
+# Softmodem calls in dreamdial-core (C) — plan
+
+Started 2026-12-13. Goal: adapter (SIP/RTP) and Apple-modem softmodem calls run inside
+`dreamdial-core`, as the user, with no password prompt and no Python in the call. This is the
+main step toward the Windows build.
+
+The Python path (`dreamdial_engine.py` → `pppbridge.py` → `line.py` / `sipline.py` → pppd)
+stays working the whole time. It is the reference: every C call is compared against it.
+
+## What is already C
+
+- The modem itself: `src/modem/*.c`, `src/dsp/*.c`, and the `sv_sess_*` session API in `src/api/api.c`.
+- The Apple modem USB driver: `src/hw/applemodem.c`. `src/hw/rtline.c` already runs Apple USB and
+  the session on a DSP thread, and only hands bytes to pppd.
+- PPP, NAT, shaper, DC Now and VMU: `dreamdial-core` (lwIP), used today for hardware modems.
+
+## What moves
+
+| Python today | C target |
+|---|---|
+| `sipline.py`: SIP answer (INVITE / ACK / BYE), RTP in/out, backlog drop | `dreamdial-core/src/sip.c` (+ `rtp.c`) on plat sockets |
+| `line.py` `DreamcastAnswer` + `Dtmf`: dial tone, digits, answer timing | `src/softcall.c` (the dial tone already exists in modem.c) |
+| `line.py` `SoftV90Link`: drive the session, renegotiation / end checks, log lines | `src/softcall.c` DSP loop |
+| `pppbridge.py`: pty ↔ pppd, shaper, burst-guard / upstream log | gone: bytes go straight into lwIP via `link.c` |
+| `rtline.c` Apple USB thread | reused as the Apple line backend |
+
+## Design
+
+- **Line backend** (`softline_t`): `read 8 kHz µ-law/linear samples`, `write samples`, `hung up?`.
+  Two backends: ATA (RTP, paced by the adapter's 20 ms packets) and Apple (USB iso, rtline-style).
+- **DSP thread**: owns the session, so audio timing never waits on PPP/NAT/HTTPS work.
+  It must never stall more than ~60 ms (the adapter's jitter buffer, measured 2026-12-13).
+- **Byte path to PPP**: the DSP thread and `link.c`'s event loop talk through a loopback socket
+  pair (`plat_sockpair`: socketpair on POSIX, loopback TCP on Windows), so `link.c` polls it like the
+  serial port: `plat_serial_from_sock` wraps one end, with a carrier callback; `link_run` is unchanged.
+- **Status**: same `@@status` lines as today (state, speed, renegotiations, drop reason), so the GUI
+  needs no change apart from choosing the C engine for softmodem lines.
+
+## Steps
+
+1. ✅ Byte transport: `plat_sockpair` + `plat_serial_from_sock` (link_run unchanged). Tests on Linux and Wine (win32/win64).
+2. ✅ `build/libsoftv90.a` from ../src in the core build, `src/softv90.h` (+ menus in `src/softv90.c`).
+   `tests/test_softv90_loop.c`: our answerer ↔ a V.90 caller in one process → V.34 data in 6.9 s,
+   bytes both ways. Still to do inside step 4: the same with PPP up through link_run.
+3. SIP/RTP answerer in C: `src/sip.[ch]` done, `tests/test_sip.c` (fake ATA on loopback: REGISTER,
+   OPTIONS, 488 without PCMU, 200 OK + retransmit until ACK, 486 when busy, RTP both ways with loss /
+   late / comfort noise / seq wrap, BYE both ways, CANCEL, no-ACK timeout, re-INVITE, garbage; plain +
+   ASan/UBSan). TODO: a small live tool for the real SPA112 (Apple modem listening), Wine run, fuzz target.
+4. `softcall.c`: dial tone, DTMF, answer, DSP loop, end conditions, log/status lines matching Python.
+5. ATA calls from the GUI with the C engine (option to fall back to Python). Live Dreamcast test,
+   compared with the Python burst-guard PSO run.
+6. Apple modem backend (rtline's USB thread, udev rule already gives the user access).
+7. Windows: plat_win32 pieces (sockpair, threads), then the adapter path first.
+
+## Not moving (diagnostics stay Python)
+
+Captures / recordings, liveview, HandshakeSpeaker, RetrainTester, the Lenovo client, replays.
+The C engine writes the same capture files (rx/tx wav, call log) so the analysis tools still work.
