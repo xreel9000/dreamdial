@@ -841,6 +841,8 @@ class Controller:
             self.last_drop = detail
         elif state in ("answering", "connected", "stopped"):
             self.last_drop = ""
+        if state == "answering" and self.info.get("speed"):
+            self.set_info("speed", "")    # a new call: don't show (or record) the last call's speed
         elif state == "listening" and not detail and self.last_drop:
             detail = self.last_drop + " Connect again from the Dreamcast."
         self.state, self.detail = state, detail

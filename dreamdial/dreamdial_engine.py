@@ -548,6 +548,7 @@ SOFTV90_EVENTS = [
 
 
 # pppbridge's "call ended: <why>" -> what to tell the player. A normal hang-up is not a drop.
+# Every line type words a normal hang-up as "Dreamcast hung up ..." (Apple: loop current, ATA: SIP BYE).
 SOFTV90_NORMAL_END = ("Dreamcast hung up", "interrupted", "terminated", "terminal closed", "never picked up")
 SOFTV90_DROP_HINTS = [
     ("renegotiation timeout", "the line got noisy and the modems could not retrain"),
@@ -643,14 +644,21 @@ class SoftV90Call:
                         d = re.search(r"downstream (\d+) bit/s(?:, upstream (\d+) bit/s)?", msg)
                         if d:                      # modem-style result line, easy to spot in the log
                             log.info("CONNECT %s%s", d.group(1), " / %s" % d.group(2) if d.group(2) else "")
-                        m = re.search(r"downstream (\d+) bit/s, upstream (\d+) bit/s", msg)
-                        if m:
-                            self.last_speed = "downstream %s upstream %s" % (m.group(1), m.group(2))
-                            status("speed", "%s / %s bit/s" % (m.group(1), m.group(2)))
+                        if d and d.group(2):
+                            self.last_speed = "downstream %s upstream %s" % (d.group(1), d.group(2))
+                            status("speed", "%s / %s bit/s" % (d.group(1), d.group(2)))
+                        elif d:                    # upstream not settled yet: the 5 s stats line fills it in
+                            self.last_speed = "downstream %s" % d.group(1)
+                            status("speed", "%s / ? bit/s" % d.group(1))
                         on_connect()
                     elif hit[1] != "connected":
                         self.answered = self.answered or hit[1] == "answering"
                         status("state", hit[1])
+                if self.last_speed and "upstream" not in self.last_speed:
+                    m = re.match(r"upstream (\d+) bit/s: SNR", msg)
+                    if m and m.group(1) != "0":
+                        self.last_speed += " upstream %s" % m.group(1)
+                        status("speed", "%s / %s bit/s" % (self.last_speed.split()[1], m.group(1)))
                 m = re.search(r"renegotiation #\d+ DONE: back in data mode, downstream (\d+) bit/s", msg)
                 if m:                              # the speed shown follows rate renegotiations
                     up = re.search(r"upstream (\d+)", self.last_speed or "")

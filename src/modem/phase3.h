@@ -135,6 +135,19 @@ typedef struct {
     int     zrun, gate;
     int     rawzero;                      /* set by the owner per sample: the raw line sample was exactly 0 */
     long    dropouts;
+    /* burst guard (data mode, 2026-12-12; calls 204952 / 180818): a ~0.1-0.2 s burst of extra error at
+     * the equaliser input (no rotation, no gain change) made the decision-directed NLMS learn the burst;
+     * the bent taps then also steered the timing loop and the receiver sat ~7 dB down until a
+     * renegotiation. Freezing the NLMS across the burst (replay) rides through it. So: when the fast
+     * error average jumps above P3_BG_ON x its slow baseline, roll the taps back to a snapshot from just
+     * before and stop adapting them (the carrier loop keeps running) until the error is back under
+     * P3_BG_OFF x baseline for P3_BG_HOLD symbols. A burst longer than P3_BG_MAX_S is taken as a real
+     * change: adapt again and accept the new level. */
+    int     bg_on, bg_active, bg_si;
+    double  bg_fast, bg_base;
+    long    bg_m0, bg_hold, bg_len, bg_events, bg_rollbacks, bg_giveups;
+    cplx    bg_snap[4][P3_EQ_TAPS];
+    long    bg_snap_m[4];
     /* optional log of data-mode equaliser outputs (diagnostics / offline decoding) */
     cplx   *ylog;
     long    ylog_n, ylog_cap, ylog_m0;
@@ -146,6 +159,13 @@ typedef struct {
     long    xlog_n, xlog_cap, xlog_h0;
 } p3rx;
 #define P3_DT 15
+#define P3_BG_ON     3.0        /* fast |e|^2 / baseline that starts a burst guard (~4.8 dB) */
+#define P3_BG_OFF    1.6        /* ... and that ends it (with P3_BG_HOLD symbols in a row) */
+#define P3_BG_FAST   16.0       /* fast error average, symbols */
+#define P3_BG_HOLD   32
+#define P3_BG_MAX_S  0.5        /* s: a longer "burst" is a real change */
+#define P3_BG_SNAP   32         /* symbols between tap snapshots (4 kept) */
+#define P3_BG_BACK   48         /* roll back to a snapshot at least this many symbols old */
 #define P3_TG_COLLAPSE 2.5     /* mse / baseline that freezes the timing loop (~4 dB) */
 #define P3_TG_HOLD_S   0.3     /* s of good MSE before the loop resumes */
 #define P3_TG_JUMP_S   1.0     /* s between whole-tap jumps at least (30 ppm drifts a T/2 in ~5 s) */
@@ -153,6 +173,7 @@ void p3rx_init(p3rx *r, double S, double fc, double min_pow);
 void p3rx_push(p3rx *r, double x);
 /* the peer scrambles with GPC (a V.34 call modem): Ja / J / MP descrambler and TRN reference */
 void p3rx_set_gpc(p3rx *r);
+void p3rx_bg_reset(p3rx *r);
 double p3rx_snr(const p3rx *r);           /* running decision SNR, dB */
 /* After a long hold (data mode) the carrier phase has drifted: re-estimate it from the last 64 equaliser
  * outputs (4th power, the 90-degree ambiguity is harmless with differential coding), rotate the taps

@@ -305,7 +305,13 @@ class PtyBridge:
                 u = dict(rate=w["rate_rx"], snr=w["snr_now"], bad_frames=w["up_bad_frames"], chars=w["up_chars"],
                          framing=w["up_framing"])
             else:
-                u = eng.link.sess.p4().up_info()
+                p4 = eng.link.sess.p4()
+                u = p4.up_info()
+                g = p4.guard_info()               # counters persist across renegotiations
+                if g["events"] != getattr(self, "bg_seen", 0):
+                    log(f"upstream burst guard: rode through {g['events'] - getattr(self, 'bg_seen', 0)} burst(s) "
+                        f"(total {g['events']}, tap rollbacks {g['rollbacks']}, longer than 0.5 s {g['giveups']})")
+                    self.bg_seen = g["events"]
             log(f"upstream {u['rate']} bit/s: SNR {u['snr']:.1f} dB, shell errors {u['bad_frames']}, {u['chars']} chars "
                 f"(no stop bit {u['framing']}), "
                 + (f"Viterbi delay {u['delay_ms']:.1f} ms, " if u.get('delay_ms') else "")

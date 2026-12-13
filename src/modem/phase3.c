@@ -99,6 +99,7 @@ void p3rx_init(p3rx *r, double S, double fc, double min_pow)
     r->s_at = r->rev_at = r->st = r->trn0 = r->ja_at = -1;
     r->tc0 = -1.0;
     r->mse = 1.0;
+    p3rx_bg_reset(r);
     v34_scr_init(&r->dscr, 1);
 }
 
@@ -298,6 +299,51 @@ static void track_timing_frac(p3rx *r)
     r->t_adj -= dt;
 }
 
+/* burst guard (see p3rx.bg_*): returns 1 while the equaliser must not adapt. e2 = |error|^2. */
+static int burst_guard(p3rx *r, long m, double e2)
+{
+    if (r->bg_m0 < 0) { r->bg_m0 = m; r->bg_base = r->bg_fast = e2; }
+    r->bg_fast += (e2 - r->bg_fast) / P3_BG_FAST;
+    if (!r->bg_active) {
+        if (m - r->bg_m0 < (long)r->S) {                       /* first second: learn the baseline */
+            r->bg_base += (e2 - r->bg_base) / (0.2 * r->S);
+            return 0;
+        }
+        if (r->bg_fast > P3_BG_ON * r->bg_base) {
+            r->bg_active = 1; r->bg_len = r->bg_hold = 0; r->bg_events++;
+            int best = -1;                                     /* newest snapshot old enough */
+            for (int i = 0; i < 4; i++)
+                if (r->bg_snap_m[i] >= 0 && m - r->bg_snap_m[i] >= P3_BG_BACK
+                    && (best < 0 || r->bg_snap_m[i] > r->bg_snap_m[best])) best = i;
+            if (best >= 0) {
+                memcpy(r->eq.w, r->bg_snap[best], sizeof(cplx) * (size_t)r->eq.n);
+                r->bg_rollbacks++;
+            }
+            return 1;
+        }
+        r->bg_base += (e2 - r->bg_base) / (1.0 * r->S);         /* ~1 s baseline, only outside bursts */
+        if (m % P3_BG_SNAP == 0) {
+            memcpy(r->bg_snap[r->bg_si], r->eq.w, sizeof(cplx) * (size_t)r->eq.n);
+            r->bg_snap_m[r->bg_si] = m; r->bg_si = (r->bg_si + 1) & 3;
+        }
+        return 0;
+    }
+    r->bg_len++;
+    if (r->bg_fast < P3_BG_OFF * r->bg_base) { if (++r->bg_hold >= P3_BG_HOLD) r->bg_active = 0; }
+    else r->bg_hold = 0;
+    if (r->bg_len > (long)(P3_BG_MAX_S * r->S)) {             /* not a burst: a new level, adapt again */
+        r->bg_active = 0; r->bg_giveups++; r->bg_base = r->bg_fast;
+    }
+    return r->bg_active;
+}
+
+/* restart the burst guard (new data mode: after E or a renegotiation); keeps bg_on and the counters */
+void p3rx_bg_reset(p3rx *r)
+{
+    r->bg_active = 0; r->bg_si = 0; r->bg_m0 = -1; r->bg_fast = r->bg_base = 0.0;
+    for (int i = 0; i < 4; i++) r->bg_snap_m[i] = -1;
+}
+
 static void symbol(p3rx *r)
 {
     cplx x[P3_EQ_TAPS];
@@ -333,13 +379,17 @@ static void symbol(p3rx *r)
             o[6] = ph0; o[7] = r->d_fr; o[8] = acc ? creal(ee * conj(ee)) : -1;
             o[9] = r->tc0 >= 0 ? eq_delay(&r->eq) - r->tc0 : 0; o[10] = r->t_adj;
             o[11] = pk; o[12] = cabs(r->eq.w[pk]); o[13] = r->pow_long / LONG_W;
-            o[14] = (acc ? 1 : 0) + (gated ? 2 : 0);
+            o[14] = (acc ? 1 : 0) + (gated ? 2 : 0) + (r->bg_active ? 4 : 0);
         }
         if (acc && !gated) {
             double pe = cimag(yr * conj(d)) / (creal(d * conj(d)) + 1e-12);   /* phase error, rad */
             r->d_fr += r->pll_b * pe;
             r->d_ph += r->pll_a * pe + r->d_fr;
             cplx e = (d - yr) * conj(rot);
+            if (r->bg_on && burst_guard(r, m, creal(e * conj(e)))) {
+                r->mse += 0.01 * (creal(e * conj(e)) - r->mse);   /* timing loop's collapse guard sees it */
+                goto adapted;
+            }
             double mu = r->eq.mu;
             if (r->data_mu > 0) r->eq.mu = r->data_mu;
             qam_eq_update(&r->eq, x, e);
@@ -350,6 +400,7 @@ static void symbol(p3rx *r)
             if (r->data_leak > 0) for (int i = 0; i < r->eq.n; i++) r->eq.w[i] *= 1.0 - r->data_leak;
             r->mse += 0.01 * (creal(e * conj(e)) - r->mse);
         }
+    adapted:
         if (!gated) {
             if (r->t_kp > 0) { if (r->tc0 < 0 || (m & 15) == 0) track_timing_frac(r); }
             else if (r->tc0 < 0 || (m & 127) == 0) track_timing(r);

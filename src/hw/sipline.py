@@ -573,7 +573,12 @@ class _SipAnswer:
 
     @property
     def hangup_why(self):
-        return f"caller hung up (SIP: {self.line.call['ended']})"
+        # "Dreamcast hung up" is the shared wording for a normal end (the GUI keys on it, like the
+        # Apple-modem path); anything else the ATA reports is a real problem and is shown as one.
+        why = self.line.call["ended"]
+        if why in ("caller hung up", "caller cancelled"):
+            return f"Dreamcast hung up (ATA: {why})"
+        return f"ATA ended the call ({why})"
 
 
 # ----------------------------------------------------------------------------- test mode

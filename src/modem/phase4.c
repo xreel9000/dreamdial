@@ -366,6 +366,7 @@ void p4d_init(p4d *d, p3rx *rx, int uinfo, double scale, long rtd, int up_max)
     d->up_pll_a = d->up_pll_b = -1;
     d->up_tkp = d->up_tki = -1;
     d->up_leak = -1;
+    d->up_guard = -1;
     d->uinfo = uinfo;
     d->scale = scale;
     d->rtd = rtd > 0 ? rtd : 0;
@@ -600,6 +601,8 @@ static void up_start(p4d *d)
     r->data_ctx = d;
     r->data_mu = d->up_mu > 0 ? d->up_mu : 0.3;
     r->data_leak = d->up_leak >= 0 ? d->up_leak : 3e-5;
+    r->bg_on = d->up_guard >= 0 ? d->up_guard : 1;     /* on by default since 2026-12-12 */
+    p3rx_bg_reset(r);
     if (!(r->qpll_a > 0)) r->d_ph = r->d_fr = 0;     /* with the 4-point loop on, keep tracking */
     r->pll_a = d->up_pll_a >= 0 ? d->up_pll_a : 0.02;
     r->pll_b = d->up_pll_b >= 0 ? d->up_pll_b : 0.0002;

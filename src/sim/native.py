@@ -210,6 +210,7 @@ def _load():
     lib.sv_p4d_up_bits.argtypes = [C.c_void_p, bp, C.c_long, lp]
     lib.sv_p4d_up_bits.restype = C.c_long
     lib.sv_p4d_set_up_mu.argtypes = [C.c_void_p, C.c_double]
+    lib.sv_p3rx_guard_info.argtypes = [C.c_void_p, C.POINTER(C.c_long)]
     lib.sv_p4d_set_up_pll.argtypes = [C.c_void_p, C.c_double, C.c_double]
     lib.sv_v34tx_new.restype = C.c_void_p
     lib.sv_v34tx_new.argtypes = [C.c_int, C.c_int, C.c_int, C.c_int, ip, C.c_int, C.c_int]
@@ -1223,6 +1224,12 @@ class P4D:
     def set_up_snr_floor(self, db):
         """the next renegotiation's MP measurement reads at least db (cleared when data mode resumes)"""
         lib.sv_p4d_set_up_snr_floor(self.h, float(db))
+
+    def guard_info(self):
+        """Upstream burst guard counters: bursts ridden through, tap rollbacks, give-ups (> 0.5 s), active now."""
+        o = (C.c_long * 4)()
+        lib.sv_p3rx_guard_info(self.rx.h, o)
+        return dict(events=o[0], rollbacks=o[1], giveups=o[2], active=o[3])
 
     def up_info(self):
         """Upstream V.34 data receiver: rate, decision SNR, counters, mapping parameters."""

@@ -855,6 +855,8 @@ double sv_p3rx_mse_all(void *h) { return ((p3rx *)h)->mse_all; }
 /* echo canceller: [d0, trained samples, ERLE dB] ; set use */
 void sv_sess_ec(void *h, double *out) { echo_c *e = &((sv_sess *)h)->ec; out[0] = e->d0; out[1] = e->trained; out[2] = ec_erle_db(e); }
 void sv_sess_use_ec(void *h, int on) { ((sv_sess *)h)->use_ec = on; }
+/* diagnostics: the echo canceller's taps (EC_TAPS) and tap-0 delay; returns EC_TAPS */
+int sv_sess_ec_taps(void *h, double *w, int *d0) { echo_c *e = &((sv_sess *)h)->ec; memcpy(w, e->w, sizeof e->w); *d0 = e->d0; return EC_TAPS; }
 void sv_p34_ec(void *h, double *out) { echo_c *e = &((sv_p34 *)h)->ec; out[0] = e->d0; out[1] = e->trained; out[2] = ec_erle_db(e); }
 /* diagnostics: decided 4-point symbols z for symbol indices [m0, m0 + n) (ring of 65536) */
 void sv_p3rx_z(void *h, long m0, int n, uint8_t *out) { p3rx *r = h; for (int i = 0; i < n; i++) out[i] = r->zr[(m0 + i) & 0xFFFF]; }
@@ -1130,6 +1132,10 @@ int sv_p3rx_eq_taps(void *h, double *reim, int max)
 }
 void sv_p4d_set_up_mu(void *h, double mu) { ((p4d *)h)->up_mu = mu; }
 void sv_p4d_set_up_leak(void *h, double leak) { ((p4d *)h)->up_leak = leak; }
+void sv_p4d_set_up_guard(void *h, int on) { ((p4d *)h)->up_guard = on; }
+/* burst guard on/off mid-call (diagnostics) and its counters: [events, rollbacks, giveups, active] */
+void sv_p3rx_set_guard(void *h, int on) { ((p3rx *)h)->bg_on = on; }
+void sv_p3rx_guard_info(void *h, long *out) { p3rx *r = h; out[0] = r->bg_events; out[1] = r->bg_rollbacks; out[2] = r->bg_giveups; out[3] = r->bg_active; }
 void sv_p4d_set_up_snr_floor(void *h, double db) { ((p4d *)h)->up_snr_floor = db; }
 void sv_p4d_set_up_timing(void *h, double kp, double ki) { ((p4d *)h)->up_tkp = kp; ((p4d *)h)->up_tki = ki; }
 /* fractional timing state: [total phase moved (T/2), clock correction (ppm of the T/2 rate)] */
@@ -1137,6 +1143,16 @@ void sv_p3rx_timing(void *h, double *out) { p3rx *r = h; out[0] = r->t_adj; out[
 void sv_p4d_set_up_pll(void *h, double a, double b) { ((p4d *)h)->up_pll_a = a; ((p4d *)h)->up_pll_b = b; }
 /* data-mode carrier loop state of a p3rx: [phase rad, frequency rad/symbol] */
 void sv_p3rx_pll(void *h, double *out) { p3rx *r = h; out[0] = r->d_ph; out[1] = r->d_fr; }
+/* diagnostics: change the data-mode NLMS step / tap leakage / carrier loop gains mid-call (replay tests;
+ * mu > 0, leak/pll >= 0; a negative value leaves that field as it is) */
+void sv_p3rx_set_data_loops(void *h, double mu, double leak, double pll_a, double pll_b)
+{
+    p3rx *r = h;
+    if (mu > 0) r->data_mu = mu;
+    if (leak >= 0) r->data_leak = leak;
+    if (pll_a >= 0) r->pll_a = pll_a;
+    if (pll_b >= 0) r->pll_b = pll_b;
+}
 void sv_p3rx_xlog_enable(void *h, long cap)
 {
     p3rx *r = h; free(r->xlog);

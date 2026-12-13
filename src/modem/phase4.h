@@ -163,6 +163,7 @@ typedef struct {
     long    up_starts;               /* times the receiver was (re)started */
     double  up_mu;                   /* equaliser NLMS step in data mode (0 = default) */
     double  up_leak;                 /* equaliser tap leakage in data mode (< 0 = default) */
+    int     up_guard;                /* burst guard on the upstream equaliser (p3rx.bg_on; < 0 = default = on) */
     double  up_tkp, up_tki;          /* fractional timing loop gains (< 0 = default, kp 0 = T/2 shifts only) */
     double  up_pll_a, up_pll_b;      /* data-mode carrier loop gains (< 0 = default) */
     /* V.42 error correction between the bit streams and p4d_read / p4d_write (0 = plain V.14 async) */
