@@ -7,9 +7,11 @@
 
 CC      ?= cc
 BUILD   := build
-SRCS    := src/hdlc.c src/nat.c src/plat_posix.c src/log.c src/modem.c src/link.c src/daemon.c src/dnsq.c src/vmu.c src/upnp.c src/shaper.c src/dcnat.c src/sip.c
+SRCS    := src/hdlc.c src/nat.c src/plat_posix.c src/log.c src/modem.c src/link.c src/daemon.c src/dnsq.c src/vmu.c src/upnp.c src/shaper.c src/dcnat.c src/sip.c src/softcall.c src/softdaemon.c
 LIBS    := -lpthread -lm
 OBJS    := $(SRCS:src/%.c=$(BUILD)/%.o)
+# without the softmodem (tests that build the core from source and don't need SoftV90)
+NOSV_SRCS := $(filter-out src/softcall.c src/softdaemon.c,$(SRCS))
 HDRS    := $(wildcard src/*.h)
 
 WARN    := -Wall -Wextra -Wshadow -Wformat=2 -Wvla -Wpointer-arith -Wstrict-prototypes \
@@ -87,9 +89,9 @@ $(BUILD)/test_https_san: tests/test_https.c $(HTTPS_SRCS) src/dnsq.c src/log.c s
 $(BUILD)/test_lwip_ppp: tests/test_lwip_ppp.c $(BUILD)/liblwip.a $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ $< $(BUILD)/liblwip.a $(BUILD)/libdpcore.a $(LIBS)
 
-$(BUILD)/test_lwip_ppp_san: tests/test_lwip_ppp.c $(LWIP_SRCS) $(SRCS)
+$(BUILD)/test_lwip_ppp_san: tests/test_lwip_ppp.c $(LWIP_SRCS) $(NOSV_SRCS)
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_lwip_ppp.c $(LWIP_SRCS) $(SRCS) $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_lwip_ppp.c $(LWIP_SRCS) $(NOSV_SRCS) $(LIBS)
 
 all: $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/libsoftv90.a $(BUILD)/dreamdial-core
 
@@ -113,8 +115,8 @@ $(BUILD)/libsoftv90.a: $(SV_OBJS)
 	ar rcs $@ $^
 
 # the program: main + lwIP glue (real clock)
-$(BUILD)/dreamdial-core: src/main.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(HTTPS_LIBS)
-	$(CC) $(CFLAGS) $(LWIP_INC) $(MBEDTLS_INC) $(LDFLAGS) -o $@ src/main.c src/glue.c $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(LIBS)
+$(BUILD)/dreamdial-core: src/main.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/libsoftv90.a $(HTTPS_LIBS)
+	$(CC) $(CFLAGS) $(LWIP_INC) $(MBEDTLS_INC) $(LDFLAGS) -o $@ src/main.c src/glue.c $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/libsoftv90.a $(LIBS)
 
 $(BUILD)/%.o: src/%.c $(HDRS)
 	@mkdir -p $(BUILD)
@@ -127,16 +129,16 @@ $(BUILD)/libdpcore.a: $(OBJS)
 $(BUILD)/test_nat: tests/test_nat.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a
 	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ $< $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(LIBS)
 
-$(BUILD)/test_nat_san: tests/test_nat.c $(LWIP_SRCS) $(SRCS) $(HDRS)
+$(BUILD)/test_nat_san: tests/test_nat.c $(LWIP_SRCS) $(NOSV_SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_nat.c $(LWIP_SRCS) $(SRCS) $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_nat.c $(LWIP_SRCS) $(NOSV_SRCS) $(LIBS)
 
 $(BUILD)/test_daemon: tests/test_daemon.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a
 	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ tests/test_daemon.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(LIBS)
 
-$(BUILD)/test_daemon_san: tests/test_daemon.c src/glue.c $(LWIP_SRCS) $(SRCS) $(HDRS)
+$(BUILD)/test_daemon_san: tests/test_daemon.c src/glue.c $(LWIP_SRCS) $(NOSV_SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_daemon.c src/glue.c $(LWIP_SRCS) $(SRCS) $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_daemon.c src/glue.c $(LWIP_SRCS) $(NOSV_SRCS) $(LIBS)
 
 $(BUILD)/test_vmu: tests/test_vmu.c $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(BUILD)/libdpcore.a $(LIBS)
@@ -278,9 +280,9 @@ fuzz-vmu-run: $(BUILD)/fuzz_vmu
 # newer than XP sneaks in; Windows 7+ is the first target.
 WIN64CC ?= x86_64-w64-mingw32-gcc
 WIN32CC ?= i686-w64-mingw32-gcc
-WIN_SRCS := $(filter-out src/plat_posix.c,$(SRCS)) src/plat_win32.c src/main.c src/glue.c $(HTTPS_SRCS)
+WIN_SRCS := $(filter-out src/plat_posix.c,$(SRCS)) src/plat_win32.c src/main.c src/glue.c $(HTTPS_SRCS) $(SV_SRCS) src/softv90.c
 WIN_CFLAGS := -std=c99 -O2 -mcrtdll=msvcrt-os -fstack-protector-strong -D_FORTIFY_SOURCE=2 -D_WIN32_WINNT=0x0501 \
-              -D__USE_MINGW_ANSI_STDIO=1 $(LWIP_INC) -Wall -Wno-address
+              -D__USE_MINGW_ANSI_STDIO=1 $(LWIP_INC) -I../src -Wall -Wno-address
 WIN_LDFLAGS := -static -mcrtdll=msvcrt-os -Wl,--dynamicbase,--nxcompat
 WIN_LIBS := -lws2_32 -liphlpapi -lrpcrt4 -lwinmm -ladvapi32 -lcrypt32 -lssp
 

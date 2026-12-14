@@ -55,8 +55,14 @@ stays working the whole time. It is the reference: every C call is compared agai
    data both ways, our stop + V.34 cleardown, caller hang-up, PPP side closing, stop before the answer;
    plain, ASan/UBSan, TSan; MinGW 32/64 compile. Still to do: dial tone + DTMF (only needed for the Apple
    backend, step 6: the adapter does both itself).
-5. ATA calls from the GUI with the C engine (option to fall back to Python). Live Dreamcast test,
-   compared with the Python burst-guard PSO run.
+5. ATA calls with the C engine. Done 2026-12-14: `src/softdaemon.c` (the call loop: SIP wait ->
+   softcall -> link_run on the sockpair, log drained through link's task hooks, same @@status keys as
+   daemon.c); `dreamdial-core --modem ata --ata-host IP [--down-max BPS]` (the GUI's options; <= 33600 =
+   V.34 only); SoftV90 linked into the core and the Windows builds. Live smoke test on the SPA112 with
+   the Lenovo (tools/scratch/core_ata_smoke.py, captures/2026-12-14/171409-core-ata-smoke): V.90
+   46667/28800, LAPM + V.42bis, SNR 34.5-35.2, slowest block 3 ms. Still to do: live Dreamcast call
+   (PPP + NAT, no root needed), GUI switch to the C engine for ATA (option to fall back to Python),
+   then the PSO comparison.
 6. Apple modem backend (rtline's USB thread, udev rule already gives the user access).
 7. Windows: plat_win32 pieces (sockpair, threads), then the adapter path first.
 

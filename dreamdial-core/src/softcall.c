@@ -238,9 +238,13 @@ static void check_v90(softcall *sc, long rt)
         sc->data_n = sc->n;
         sc->down_rate = cp_rate(p4);
         sc->up_rate = (long)up[SV_UP_RATE];
-        slog(sc, LOG_INFO, "SoftV90: DATA MODE, downstream %ld bit/s, upstream %.0f bit/s "
-             "(receive SNR at MP %.1f dB -> up to %.0f bit/s)",
-             sc->down_rate, up[SV_UP_RATE], up[SV_UP_MP_SNR], up[SV_UP_SNR_CAP] * 2400);
+        if (up[SV_UP_ON] > 0)
+            slog(sc, LOG_INFO, "SoftV90: DATA MODE, downstream %ld bit/s, upstream %.0f bit/s "
+                 "(receive SNR at MP %.1f dB -> up to %.0f bit/s)",
+                 sc->down_rate, up[SV_UP_RATE], up[SV_UP_MP_SNR], up[SV_UP_SNR_CAP] * 2400);
+        else                        /* the upstream receiver starts a moment later (line.py) */
+            slog(sc, LOG_INFO, "SoftV90: DATA MODE, downstream %ld bit/s (receive SNR at MP %.1f dB -> up to %.0f bit/s)",
+                 sc->down_rate, up[SV_UP_MP_SNR], up[SV_UP_SNR_CAP] * 2400);
         sstatus(sc, "speed", "%ld bit/s", sc->down_rate);
         ST(sc->carrier, 1);
     }
@@ -405,6 +409,8 @@ static void report(softcall *sc)
             sc->guard_seen = g[0];
         }
         sv_p4d_up_info(p4, up);
+        if (up[SV_UP_ON] <= 0)
+            return;
         slog(sc, LOG_INFO, "upstream %.0f bit/s: SNR %.1f dB, shell errors %.0f, %.0f chars (no stop bit %.0f); "
              "downstream %lu B, upstream %lu B",
              up[SV_UP_RATE], up[SV_UP_SNR], up[SV_UP_BAD_FRAMES], up[SV_UP_CHARS], up[SV_UP_FRAMING],

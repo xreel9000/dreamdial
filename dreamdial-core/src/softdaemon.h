@@ -1,0 +1,31 @@
+/* softdaemon.h - the softmodem call loop for a phone adapter (ATA): wait
+ * for the adapter's SIP call (it plays the dial tone and collects the
+ * number), answer with the softmodem (softcall.h), run PPP + NAT over it,
+ * hang up, repeat until asked to stop. The counterpart of daemon.c for
+ * hardware modems; same status keys for the GUI. */
+#ifndef DPC_SOFTDAEMON_H
+#define DPC_SOFTDAEMON_H
+
+#include <stdint.h>
+
+#include "link.h"
+#include "softcall.h"
+
+typedef struct {
+    uint16_t sip_port;          /* 0 = 5060 */
+    uint16_t rtp_port;          /* 0 = 40000 */
+    const char *ata_host;       /* shown in the log only (the adapter's address) */
+    softcall_cfg call;          /* status / ctx are set by softdaemon_run */
+    link_config_t link;
+    double shape;               /* download shaper: fraction of the line speed; 0 = off */
+    unsigned max_calls;         /* tests: return after this many calls; 0 = forever */
+
+    void *ctx;
+    /* machine-readable status for the GUI: state, modem, speed, dropped, error */
+    void (*status)(void *ctx, const char *key, const char *value);
+} softdaemon_config_t;
+
+/* 0 = stopped normally, 1 = could not run (SIP port busy etc.) */
+int softdaemon_run(const softdaemon_config_t *cfg);
+
+#endif

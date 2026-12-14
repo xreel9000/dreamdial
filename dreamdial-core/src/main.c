@@ -25,6 +25,7 @@
 #include "lwip/init.h"
 
 #include "daemon.h"
+#include "softdaemon.h"
 #include "dcnat.h"
 #include "dcnow.h"
 #include "dnsq.h"
@@ -451,6 +452,11 @@ static void usage(void)
            "  --device PATH        modem (default: find one)\n"
            "  --no-dial-tone       play silence instead (Dreamcast set to blind dial)\n"
            "  --data-only          modem without voice mode: answer blind\n"
+           "  --modem ata          the Dreamcast is on a phone adapter (SIP ATA); the PC's\n"
+           "                       softmodem answers its call\n"
+           "  --ata-host IP        the adapter's address (for the log)\n"
+           "  --down-max BPS       cap the downstream (33600 or less = V.34 only)\n"
+           "  --sip-port / --rtp-port PORT   ports the adapter calls (default 5060 / 40000)\n"
            "  --dial-tone REGION   north-america (default; also \"standard\"), uk, europe,\n"
            "                       france or japan\n"
            "  --tone-level DBM0    dial tone level per tone (default -13; -10 for one-tone regions)\n"
@@ -500,6 +506,8 @@ int main(int argc, char **argv)
 {
     static nat_redirect_t redirects[MAX_REDIRECTS];
     daemon_config_t dc;
+    static softdaemon_config_t sd;
+    int use_ata = 0;
     nat_config_t *nc = &dc.link.nat;
     char devbuf[64];
     static vmu_store vmu;
@@ -514,6 +522,10 @@ int main(int argc, char **argv)
     int i, no_log_file = 0, no_vmu = 0, level_set = 0, ndns = 0, fixes = 1, use_redirects = 1, port_fwd = 0, use_upnp = 1, have_upnp = 0, ret;
 
     memset(&dc, 0, sizeof dc);
+    /* phone adapter softmodem: the Dreamcast settings of src/hw/pppbridge.py */
+    sd.call.max_pwr = -4.5;
+    sd.call.gain = 1.4;
+    sd.call.v42 = sd.call.v42bis = 1;
     dc.dial_tone = 1;
     dc.tone_dbm0 = MODEM_DIAL_TONE_DBM0;
     dc.shape = SHAPER_DEFAULT_FRACTION;
@@ -618,10 +630,40 @@ int main(int argc, char **argv)
             dcnow_id_opt = v;
         } else if (!strcmp(a, "--modem")) {
             NEED_VALUE();
-            if (strcmp(v, "at") && strcmp(v, "auto")) {
-                fprintf(stderr, "--modem %s: this version only drives hardware (AT) modems\n", v);
+            if (!strcmp(v, "ata")) {
+                use_ata = 1;
+            } else if (strcmp(v, "at") && strcmp(v, "auto")) {
+                fprintf(stderr, "--modem %s: this version drives hardware (AT) modems and phone adapters (ata)\n", v);
                 return 2;
             }
+        } else if (!strcmp(a, "--ata-host")) {
+            NEED_VALUE();
+            sd.ata_host = v;
+        } else if (!strcmp(a, "--down-max")) {
+            char *end;
+            long bps;
+            NEED_VALUE();
+            bps = strtol(v, &end, 10);
+            if (end == v || *end || bps < 0 || bps > 56000) {
+                fprintf(stderr, "--down-max: bit/s, 0 = no cap\n");
+                return 2;
+            }
+            if (bps && bps <= 33600)
+                sd.call.v34_only = 1;       /* V.90's lowest rates are above this: V.34 only */
+            else
+                sd.call.down_max = (int)bps;
+        } else if (!strcmp(a, "--sip-port") || !strcmp(a, "--rtp-port")) {
+            unsigned long p;
+            NEED_VALUE();
+            p = strtoul(v, NULL, 10);
+            if (p == 0 || p > 65535) {
+                fprintf(stderr, "%s: a port number\n", a);
+                return 2;
+            }
+            if (a[2] == 's')
+                sd.sip_port = (uint16_t)p;
+            else
+                sd.rtp_port = (uint16_t)p;
         } else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) {
             g_verbose = 1;
         } else if (!strcmp(a, "--gui")) {
@@ -688,7 +730,7 @@ int main(int argc, char **argv)
         }
     }
 
-    if (!dc.device) {
+    if (!use_ata && !dc.device) {
         dc.device = find_modem(devbuf, sizeof devbuf);
         if (!dc.device) {
 #ifndef _WIN32
@@ -703,15 +745,16 @@ int main(int argc, char **argv)
         }
     }
 #ifndef _WIN32
-    if (access(dc.device, R_OK | W_OK) != 0 && errno == EACCES) {
+    if (!use_ata && access(dc.device, R_OK | W_OK) != 0 && errno == EACCES) {
         no_permission(dc.device);
         return 1;
     }
 #endif
-    dpc_log(LOG_INFO, "Using modem %s", dc.device);
+    if (!use_ata)
+        dpc_log(LOG_INFO, "Using modem %s", dc.device);
     if (g_logf)
         dpc_log(LOG_DEBUG, "Log file: %s", log_file);
-    if (dc.dial_tone) {
+    if (dc.dial_tone && !use_ata) {
         const modem_tone_region *r = dc.tone_region ? dc.tone_region : &MODEM_TONE_REGIONS[0];
         if (r->f2 <= 0 && !level_set)
             dc.tone_dbm0 += 3.0;          /* one tone: same total power as two */
@@ -801,8 +844,15 @@ int main(int argc, char **argv)
     }
 
     lwip_init();
-    dc.status = status;
-    ret = daemon_run(&dc);
+    if (use_ata) {
+        sd.link = dc.link;
+        sd.shape = dc.shape;
+        sd.status = status;
+        ret = softdaemon_run(&sd);
+    } else {
+        dc.status = status;
+        ret = daemon_run(&dc);
+    }
     if (have_upnp && upnp.nadded) {
         size_t n = upnp_remove_all(&upnp);
         dpc_log(LOG_INFO, "Removed %u UPnP port mappings from the router", (unsigned)n);
