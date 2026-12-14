@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdio.h>
 #include <sys/ioctl.h>
@@ -490,6 +491,51 @@ void plat_request_stop(void)
 void plat_stop_clear(void)
 {
     g_stop = 0;
+}
+
+struct plat_thread {
+    pthread_t th;
+    void (*fn)(void *ctx);
+    void *ctx;
+};
+
+static void *thread_main(void *a)
+{
+    plat_thread *t = a;
+    t->fn(t->ctx);
+    return NULL;
+}
+
+plat_thread *plat_thread_start(void (*fn)(void *ctx), void *ctx)
+{
+    plat_thread *t = calloc(1, sizeof *t);
+    if (!t)
+        return NULL;
+    t->fn = fn;
+    t->ctx = ctx;
+    if (pthread_create(&t->th, NULL, thread_main, t) != 0) {
+        free(t);
+        return NULL;
+    }
+    return t;
+}
+
+void plat_thread_join(plat_thread *t)
+{
+    if (!t)
+        return;
+    pthread_join(t->th, NULL);
+    free(t);
+}
+
+int plat_thread_realtime(void)
+{
+    /* SCHED_FIFO needs CAP_SYS_NICE or an rtprio limit; without it the
+     * normal scheduler is used (what the Python path has today). */
+    struct sched_param sp;
+    memset(&sp, 0, sizeof sp);
+    sp.sched_priority = 10;
+    return pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp) == 0;
 }
 
 void plat_sleep_ms(unsigned ms)

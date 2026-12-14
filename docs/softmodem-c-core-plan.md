@@ -46,7 +46,15 @@ stays working the whole time. It is the reference: every C call is compared agai
    OPTIONS, 488 without PCMU, 200 OK + retransmit until ACK, 486 when busy, RTP both ways with loss /
    late / comfort noise / seq wrap, BYE both ways, CANCEL, no-ACK timeout, re-INVITE, garbage; plain +
    ASan/UBSan). TODO: a small live tool for the real SPA112 (Apple modem listening), Wine run, fuzz target.
-4. `softcall.c`: dial tone, DTMF, answer, DSP loop, end conditions, log/status lines matching Python.
+4. `softcall.c` (ATA part done 2026-12-14): DSP thread (`plat_thread_*`, real-time priority when allowed)
+   owns line + session; answer delay + backlog drop, V.90/V.34 stage checks, retrain / renegotiation /
+   cleardown logic, upstream-collapse auto renegotiation, 5 s upstream report + burst-guard lines (same
+   wording as Python), bytes to link.c through the sockpair, log + `@@status` through one lock-free queue
+   the owner drains (a slow GUI pipe can't stall the audio). `softline_ata` = the adapter backend; G.711
+   quantiser identical to src/sim/mulaw.py. `tests/test_softcall.c`: loop line with an in-process caller:
+   data both ways, our stop + V.34 cleardown, caller hang-up, PPP side closing, stop before the answer;
+   plain, ASan/UBSan, TSan; MinGW 32/64 compile. Still to do: dial tone + DTMF (only needed for the Apple
+   backend, step 6: the adapter does both itself).
 5. ATA calls from the GUI with the C engine (option to fall back to Python). Live Dreamcast test,
    compared with the Python burst-guard PSO run.
 6. Apple modem backend (rtline's USB thread, udev rule already gives the user access).

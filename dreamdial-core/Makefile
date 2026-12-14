@@ -178,6 +178,16 @@ $(BUILD)/test_dcnow_san: tests/test_dcnow.c $(HTTPS_SRCS) src/dnsq.c src/log.c s
 $(BUILD)/test_softv90_loop: tests/test_softv90_loop.c $(BUILD)/libsoftv90.a
 	$(CC) $(CFLAGS) -Isrc $(LDFLAGS) -o $@ $< $(BUILD)/libsoftv90.a $(LIBS)
 
+$(BUILD)/test_softcall: tests/test_softcall.c src/softcall.c src/softcall.h src/softv90.h src/sip.c src/log.c src/plat_posix.c $(BUILD)/libsoftv90.a
+	$(CC) $(CFLAGS) -Isrc $(LDFLAGS) -o $@ tests/test_softcall.c src/softcall.c src/sip.c src/log.c src/plat_posix.c $(BUILD)/libsoftv90.a $(LIBS)
+
+$(BUILD)/test_softcall_san: tests/test_softcall.c src/softcall.c src/softcall.h src/softv90.h src/sip.c src/log.c src/plat_posix.c $(BUILD)/libsoftv90.a
+	$(CC) -std=c99 -O1 -g $(SAN) -Isrc -o $@ tests/test_softcall.c src/softcall.c src/sip.c src/log.c src/plat_posix.c $(BUILD)/libsoftv90.a $(LIBS)
+
+# the DSP thread and its owner share queues and flags: ThreadSanitizer
+$(BUILD)/test_softcall_tsan: tests/test_softcall.c src/softcall.c src/softcall.h src/softv90.h src/sip.c src/log.c src/plat_posix.c $(BUILD)/libsoftv90.a
+	$(CC) -std=c99 -O1 -g -fsanitize=thread -Isrc -o $@ tests/test_softcall.c src/softcall.c src/sip.c src/log.c src/plat_posix.c $(BUILD)/libsoftv90.a $(LIBS)
+
 $(BUILD)/test_sip: tests/test_sip.c src/sip.c src/sip.h src/log.c src/plat_posix.c
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_sip.c src/sip.c src/log.c src/plat_posix.c $(LIBS)
@@ -195,11 +205,14 @@ test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUIL
       $(BUILD)/test_shaper $(BUILD)/test_shaper_san $(BUILD)/test_http $(BUILD)/test_http_san \
       $(BUILD)/test_https $(BUILD)/test_https_san $(BUILD)/test_dcnat $(BUILD)/test_dcnat_san \
       $(BUILD)/test_dcnow $(BUILD)/test_dcnow_san $(BUILD)/test_softv90_loop \
-      $(BUILD)/test_sip $(BUILD)/test_sip_san
+      $(BUILD)/test_sip $(BUILD)/test_sip_san $(BUILD)/test_softcall $(BUILD)/test_softcall_san $(BUILD)/test_softcall_tsan
 	$(BUILD)/test_plat
 	$(BUILD)/test_sip
 	$(BUILD)/test_sip_san
 	$(BUILD)/test_softv90_loop
+	$(BUILD)/test_softcall
+	$(BUILD)/test_softcall_san
+	$(BUILD)/test_softcall_tsan
 	$(BUILD)/test_dcnat
 	$(BUILD)/test_dcnat_san
 	$(BUILD)/test_dcnow

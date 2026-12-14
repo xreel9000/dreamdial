@@ -42,6 +42,46 @@ void sv_sess_set_v42(void *h, int on);
 void sv_sess_set_v34_auto(void *h, int on);
 int sv_sess_cleardown(void *h);
 
+int sv_sess_reneg(void *h);                              /* 1 = started (V.90 / V.34 data mode) */
+int sv_sess_retrain(void *h);
+void sv_sess_v42_info(void *h, long *out);
+
+/* phase 3 (stage 3): state 9 = failed */
+void *sv_sess_p3(void *h);
+void sv_p3d_info(void *h, long *out, double *d);         /* 9 longs (state first), 1 double */
+#define SV_P3_FAILED 9
+
+/* V.90 phase 4 / data mode (stage 4): sv_sess_p4 -> sv_p4d_* */
+void *sv_sess_p4(void *h);
+enum {
+    SV_P4_STATE, SV_P4_CPT_OK, SV_P4_CP_OK, SV_P4_MP_SENT, SV_P4_MPP_SENT, SV_P4_ERR, SV_P4_CPT_AT,
+    SV_P4_CP_AT, SV_P4_CPP_AT, SV_P4_E_AT, SV_P4_MP_AT, SV_P4_ED_AT, SV_P4_B1D_AT, SV_P4_DATA_AT,
+    SV_P4_N, SV_P4_K, SV_P4_RENEGS, SV_P4_RDBAR_AT, SV_P4_REPHASE_X10, SV_P4_INFO_N
+};
+#define SV_P4_DATA 6                 /* SV_P4_STATE values */
+#define SV_P4_FAILED 7
+void sv_p4d_info(void *h, long *out);                    /* SV_P4_INFO_N longs */
+/* the client's CP: which 0 = CPt in use, 1 = latest CP; p = 21 ints (SV_CP_*), masks = 12 x 128 */
+enum { SV_CP_IS_CP, SV_CP_DRN, SV_CP_N = 21 };
+int sv_p4d_cp(void *h, int which, int *p, uint8_t *masks);
+enum {
+    SV_UP_ON, SV_UP_RATE, SV_UP_SNR, SV_UP_SYMBOLS, SV_UP_BITS, SV_UP_CHARS, SV_UP_FRAMING,
+    SV_UP_BAD_FRAMES, SV_UP_B, SV_UP_K, SV_UP_M, SV_UP_L, SV_UP_STARTS, SV_UP_GAIN, SV_UP_T_SHIFTS,
+    SV_UP_MP_SNR, SV_UP_SNR_CAP, SV_UP_DELAY_MS, SV_UP_N
+};
+void sv_p4d_up_info(void *h, double *out);               /* SV_UP_N doubles */
+void sv_p4d_set_up_snr_floor(void *h, double db);
+void *sv_p4d_rx(void *h);
+void sv_p3rx_guard_info(void *h, long *out);             /* events, rollbacks, giveups, active */
+
+/* V.34 answer mode (stage 5) */
+void *sv_sess_v34(void *h);
+enum { SV_V34_TSTATE = 0, SV_V34_ERR = 1, SV_V34_RATE_TX = 10, SV_V34_RATE_RX = 11, SV_V34_UP_ON = 12,
+       SV_V34_SNR_NOW = 20 /* dB x 100 */, SV_V34_RENEGS = 40, SV_V34_RENEG = 41, SV_V34_INFO_N = 48 };
+#define SV_V34_DATA 14               /* SV_V34_TSTATE values */
+#define SV_V34_FAILED 15
+void sv_v34p_info(void *h, long *o);                     /* SV_V34_INFO_N longs */
+
 /* the menus and defaults line.py / native.py use */
 void sv_menu_v90_server(int m[SV_V8_N]);
 void sv_menu_v34_server(int m[SV_V8_N]);   /* no PCM offered: the call goes V.34 */

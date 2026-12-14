@@ -102,6 +102,14 @@ void plat_stop_clear(void);     /* tests */
 
 void plat_sleep_ms(unsigned ms);
 
+/* One worker thread (the softmodem's DSP thread). The thread may ask for a
+ * higher scheduling priority (plat_thread_realtime: 1 = got it, 0 = not
+ * allowed, which is fine). Returns NULL if it could not start. */
+typedef struct plat_thread plat_thread;
+plat_thread *plat_thread_start(void (*fn)(void *ctx), void *ctx);
+void plat_thread_join(plat_thread *t);   /* waits for it and frees it */
+int plat_thread_realtime(void);          /* called from inside the thread */
+
 /* ---- files (the VMU save folder) ---- */
 #ifdef _WIN32
 #define PLAT_DIRSEP '\\'

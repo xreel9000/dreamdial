@@ -76,6 +76,48 @@ uint32_t plat_random32(void)
     return (uint32_t)plat_now_ms() * 2654435761u ^ (uint32_t)GetCurrentProcessId();
 }
 
+struct plat_thread {
+    HANDLE th;
+    void (*fn)(void *ctx);
+    void *ctx;
+};
+
+static DWORD WINAPI thread_main(LPVOID a)
+{
+    plat_thread *t = a;
+    t->fn(t->ctx);
+    return 0;
+}
+
+plat_thread *plat_thread_start(void (*fn)(void *ctx), void *ctx)
+{
+    plat_thread *t = calloc(1, sizeof *t);
+    if (!t)
+        return NULL;
+    t->fn = fn;
+    t->ctx = ctx;
+    t->th = CreateThread(NULL, 256 * 1024, thread_main, t, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (!t->th) {
+        free(t);
+        return NULL;
+    }
+    return t;
+}
+
+void plat_thread_join(plat_thread *t)
+{
+    if (!t)
+        return;
+    WaitForSingleObject(t->th, INFINITE);
+    CloseHandle(t->th);
+    free(t);
+}
+
+int plat_thread_realtime(void)
+{
+    return SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL) != 0;
+}
+
 void plat_sleep_ms(unsigned ms)
 {
     Sleep(ms);

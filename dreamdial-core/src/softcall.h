@@ -1,0 +1,73 @@
+/* softcall.h - one softmodem call inside the core: the line (a backend:
+ * the phone adapter's RTP stream now, the Apple USB modem later), SoftV90
+ * answering on its own DSP thread, and the data bytes handed to link.c
+ * through a plat_sockpair. A port of src/hw/line.py (LineEngine +
+ * SoftV90Link) and sipline.py's answer timing; the Python path stays the
+ * reference, and the log lines keep its wording.
+ *
+ * Threads: softcall_start() runs the DSP thread. It owns the line and the
+ * session, and never waits on anything but the line's audio: its log lines
+ * and status go through a queue that the owner empties with
+ * softcall_drain() (from link_run's task hooks), so a slow log or GUI pipe
+ * can't stall the audio (the adapter only buffers ~60 ms). */
+#ifndef DPC_SOFTCALL_H
+#define DPC_SOFTCALL_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "plat.h"
+#include "sip.h"
+
+typedef struct {
+    int v34_only;               /* don't offer V.90: V.34 both ways (up to 33600) */
+    int down_max;               /* downstream cap, bit/s; 0 = up to 56000 */
+    int up_max;                 /* upstream ceiling, x 2400 bit/s; 0 = 14 (33600) */
+    double max_pwr;             /* INFO0d max transmit power, dBm0 (Dreamcast -4.5) */
+    double gain;                /* SoftV90 output scale onto the line; 0 = 1.4 (Dreamcast) */
+    int v42, v42bis;            /* V.42 error correction / + V.42bis compression */
+    int no_auto_reneg;          /* don't renegotiate after an upstream collapse */
+    unsigned answer_delay_ms;   /* silence after the adapter answered; 0 = 2500 */
+    unsigned max_secs;          /* call limit after answering; 0 = none */
+    unsigned max_queue;         /* downstream bytes queued in SoftV90; 0 = 512 */
+
+    void *ctx;
+    /* machine-readable status, called from softcall_drain (owner's thread):
+     * "speed" ("44000/28800 bit/s"), "renegotiation", "retrain" */
+    void (*status)(void *ctx, const char *key, const char *value);
+} softcall_cfg;
+
+/* The line, used by the DSP thread only. Samples are G.711 linear (+-32124). */
+typedef struct {
+    void *ctx;
+    /* n samples of what the line brought: n, 0 = none within timeout_ms, -1 = the call ended */
+    int (*read)(void *ctx, double *rx, int n, int timeout_ms);
+    void (*write)(void *ctx, const double *tx, int n);
+    const char *(*ended)(void *ctx);   /* why the far end ended the call, NULL while it is up */
+    size_t (*drop_backlog)(void *ctx); /* drop queued audio (it would be delay); returns samples dropped; may be NULL */
+    void (*hang_up)(void *ctx, const char *why);   /* we end the call */
+} softline;
+
+typedef struct softcall softcall;
+
+/* data = our end of a plat_sockpair (link.c reads the other end through
+ * plat_serial_from_sock(..., softcall_carrier, sc)). NULL if no thread. */
+softcall *softcall_start(const softcall_cfg *cfg, const softline *line, plat_sock data);
+int softcall_carrier(void *sc);            /* 1 in data mode, 0 before / after */
+int softcall_done(softcall *sc);           /* the DSP thread has finished */
+void softcall_stop(softcall *sc, const char *why);   /* end it (V.34: cleardown first) */
+/* Owner's thread: pass queued log lines to dpc_log and status to cfg.status.
+ * Returns how long the owner may sleep before the next call, ms. */
+int softcall_drain(softcall *sc);
+/* Wait for the end (call softcall_stop first to force it), drain, free.
+ * why gets the reason the call ended. */
+void softcall_finish(softcall *sc, char *why, size_t whylen);
+
+/* The phone adapter as the line: audio of the call sip has answered. */
+void softline_ata(softline *out, sip_t *sip);
+
+/* G.711 mu-law, the same quantiser as src/sim/mulaw.py */
+double softcall_ulaw_decode(uint8_t c);
+uint8_t softcall_ulaw_encode(double x);
+
+#endif
