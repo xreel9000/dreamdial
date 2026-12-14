@@ -300,7 +300,7 @@ class PtyBridge:
                 self.bl_all["pty_max"] = max(self.bl_all["pty_max"], d["pty_max"])
                 self.bl_all["q_max"] = max(self.bl_all["q_max"], d["q_max"])
                 self.bl = dict(pty_max=0, q_max=0, pty_sum=0, q_sum=0, n=0)
-            if eng.link.sess.info()["stage"] == 5:      # V.34 client: the v34p receiver
+            if eng.link.sess.info()["stage"] == 5:    # V.34 client: the v34p receiver
                 w = eng.link.sess.v34().info()
                 u = dict(rate=w["rate_rx"], snr=w["snr_now"], bad_frames=w["up_bad_frames"], chars=w["up_chars"],
                          framing=w["up_framing"])
@@ -312,7 +312,7 @@ class PtyBridge:
                     log(f"upstream burst guard: rode through {g['events'] - getattr(self, 'bg_seen', 0)} burst(s) "
                         f"(total {g['events']}, tap rollbacks {g['rollbacks']}, longer than 0.5 s {g['giveups']})")
                     self.bg_seen = g["events"]
-            log(f"upstream {u['rate']} bit/s: SNR {u['snr']:.1f} dB, shell errors {u['bad_frames']}, {u['chars']} chars "
+            if u: log(f"upstream {u['rate']} bit/s: SNR {u['snr']:.1f} dB, shell errors {u['bad_frames']}, {u['chars']} chars "
                 f"(no stop bit {u['framing']}), "
                 + (f"Viterbi delay {u['delay_ms']:.1f} ms, " if u.get('delay_ms') else "")
                 + f"PPP frames ok {self.up.good} / bad {self.up.bad}; "
