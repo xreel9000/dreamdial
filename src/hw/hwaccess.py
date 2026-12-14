@@ -17,16 +17,16 @@ def _usb_node(vid, pid):
     return None
 
 
-def require(tty=None, what="the modems"):
-    """Exit with a helpful message unless the Apple modem (and tty, if given)
+def require(tty=None, what="the modems", apple=True):
+    """Exit with a helpful message unless the Apple modem (unless apple=False) and tty, if given,
     can be opened read/write by this process."""
     if os.geteuid() == 0:
         return
     bad = []
-    node = _usb_node(*APPLE)
+    node = _usb_node(*APPLE) if apple else ""
     if node is None:
         bad.append("Apple USB Modem 05ac:1401 not found")
-    elif not os.access(node, os.R_OK | os.W_OK):
+    elif node and not os.access(node, os.R_OK | os.W_OK):
         bad.append("no access to " + node)
     if tty and not os.access(tty, os.R_OK | os.W_OK):
         bad.append("no access to " + tty)

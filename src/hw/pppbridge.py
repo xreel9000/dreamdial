@@ -851,7 +851,7 @@ def main():
         if not ata:
             hwaccess.require(what="the live line")
         if lenovo_mode:
-            hwaccess.require(a.tty)
+            hwaccess.require(a.tty, apple=not ata)    # ATA path: only the Lenovo's tty
         if not lenovo_mode and not ata and not dtmf_selftest():
             sys.exit("DTMF self-test failed")
 
