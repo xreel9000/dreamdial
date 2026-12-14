@@ -94,6 +94,7 @@ class LineConfig:
     up3429: bool = True          # INFO0d: let the client pick 3429 baud upstream (needed for 33 600)
     info1_pwr_red: int = 0       # experiment: INFO1d minimum power reduction for the client's transmitter (dB)
     info1_cap: tuple = ()        # experiment: ((sym rate idx 0-5, cap x 2400), ...) on INFO1d projected rates
+    info1_carrier: tuple = ()    # experiment: ((sym rate idx 3 or 4, 1 low / 2 high), ...) INFO1d carrier choice
     reg26: str = "0xC2"          # DAA DC termination before off-hook ('' = leave)
     wait: float = 180.0          # max seconds to wait for the Dreamcast to pick up and dial
     dial_tone: bool = True
@@ -397,6 +398,10 @@ class SoftV90Link:
             self.sess.set_info1_cap(sr, drn if drn > 0 else -1)      # -1: "cannot be used" (0 = no cap in C)
             log(f"EXPERIMENT: INFO1d projected rate for symbol rate #{sr} "
                 + (f"capped at {drn * 2400} bit/s" if drn > 0 else "marked unusable (0)"))
+        for sr, which in cfg.info1_carrier:
+            self.sess.set_info1_carrier(sr, which)
+            log(f"EXPERIMENT: INFO1d tells the client to use the {'high' if which == 2 else 'low'} carrier at "
+                f"{(2400, 2743, 2800, 3000, 3200, 3429)[sr]} baud")
         if cfg.trn1d:
             self.sess.set_trn1d(cfg.trn1d)
         if cfg.trn2d:

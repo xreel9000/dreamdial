@@ -120,6 +120,7 @@ def _load():
     lib.sv_sess_p4_start.argtypes = [C.c_void_p]
     lib.sv_sess_set_up_max.argtypes = [C.c_void_p, C.c_int]
     lib.sv_sess_set_info1_cap.argtypes = [C.c_void_p, C.c_int, C.c_int]
+    lib.sv_sess_set_info1_carrier.argtypes = [C.c_void_p, C.c_int, C.c_int]
     lib.sv_sess_set_info1_pwr_red.argtypes = [C.c_void_p, C.c_int]
     lib.sv_cp_pack.argtypes = [ip, bp, bp]
     lib.sv_cp_parse.argtypes = [bp, C.c_int, ip, bp]
@@ -891,6 +892,10 @@ class Session:
     def set_info1_cap(self, sidx, drn):
         """Experiment: cap the INFO1d projected rate of symbol rate sidx (0..5) at drn x 2400."""
         lib.sv_sess_set_info1_cap(self.h, int(sidx), int(drn))
+
+    def set_info1_carrier(self, sidx, which):
+        """Experiment: INFO1d carrier for symbol rate sidx (3 = 3000, 4 = 3200 baud): 0 auto, 1 low, 2 high."""
+        lib.sv_sess_set_info1_carrier(self.h, int(sidx), int(which))
 
     def set_info1_pwr_red(self, db):
         """Experiment: INFO1d minimum power reduction (dB, 0-7) for the client's transmitter."""

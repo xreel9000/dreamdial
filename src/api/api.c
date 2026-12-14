@@ -309,6 +309,7 @@ typedef struct {
     int v34_auto;                       /* V.34 data mode: renegotiate to the data-mode SNR (v34p.auto_up) */
     int client_v34;                     /* V.90 analogue side: choose V.34 in INFO1a (9.2.2.1.9) */
     int info1_pwr_red;                  /* INFO1d minimum power reduction for the client (experiment) */
+    int info1_carrier[6];               /* INFO1d carrier per symbol rate: 0 auto, 1 low, 2 high (experiment) */
     uint32_t jd_rates;          /* downstream rates enabled in Jd (0 = all) */
     echo_c ec; int use_ec;
     const double *ec_ref;   /* replay: recorded tx used as the echo reference (NULL = own output) */
@@ -465,6 +466,7 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
                 phase2_init(&s->p2, role, pcm, &s->i0, &s->d0, s->amp);
                 memcpy(s->p2.info1_cap, s->info1_cap, sizeof s->info1_cap);
                 s->p2.info1_pwr_red = s->info1_pwr_red;
+                memcpy(s->p2.info1_carrier, s->info1_carrier, sizeof s->info1_carrier);
                 s->p2.v34_info1a = s->client_v34;
                 s->stage = 1;
                 s->p2_start = s->n + 1;
@@ -730,6 +732,13 @@ void sv_sess_set_info1_cap(void *h, int sidx, int drn)
 {
     sv_sess *s = h;
     if (sidx >= 0 && sidx < 6) s->info1_cap[sidx] = s->p2.info1_cap[sidx] = drn;   /* phase2_init (after V.8) clears p2 */
+}
+
+/* experiment: INFO1d carrier for symbol rate sidx (0..4): 0 = the probe picks, 1 = low, 2 = high */
+void sv_sess_set_info1_carrier(void *h, int sidx, int which)
+{
+    sv_sess *s = h;
+    if (sidx >= 0 && sidx < 6) s->info1_carrier[sidx] = s->p2.info1_carrier[sidx] = which;
 }
 
 /* cp ints: [is_cp, drn, silence, sr, ack, alaw, rates, ld, rms, a1, a2, b1, b2, cidx0..5, codec_diff,
