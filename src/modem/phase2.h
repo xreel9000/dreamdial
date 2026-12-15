@@ -116,6 +116,8 @@ typedef struct {
     probe_result probe;        /* our measurement of the peer's L1/L2 */
     int     info1_cap[6];      /* INFO1d: cap on the projected rate per symbol rate (x 2400, 0 = none) */
     int     info1_pwr_red;     /* INFO1d: minimum power reduction asked of the client's transmitter (dB, 0-7) */
+    int     info1_add_pwr_red; /* INFO1d bits 15:17: extra power reduction we tolerate from the client (dB, 0-7);
+                                * V.90 Table 10 Note 2: lets the analogue modem lower its power for a faster downstream */
     int     info1_carrier[6];  /* INFO1d experiment: 0 = probe picks the carrier, 1 = low, 2 = high (if the client has it) */
     int     info1_mode;        /* currently sending an INFO1 frame (no INFO0 repack) */
     int     info1_tries;

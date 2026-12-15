@@ -122,6 +122,7 @@ def _load():
     lib.sv_sess_set_info1_cap.argtypes = [C.c_void_p, C.c_int, C.c_int]
     lib.sv_sess_set_info1_carrier.argtypes = [C.c_void_p, C.c_int, C.c_int]
     lib.sv_sess_set_info1_pwr_red.argtypes = [C.c_void_p, C.c_int]
+    lib.sv_sess_set_info1_add_pwr_red.argtypes = [C.c_void_p, C.c_int]
     lib.sv_cp_pack.argtypes = [ip, bp, bp]
     lib.sv_cp_parse.argtypes = [bp, C.c_int, ip, bp]
     lib.sv_mp_pack.argtypes = [ip, bp, C.c_int]
@@ -900,6 +901,11 @@ class Session:
     def set_info1_pwr_red(self, db):
         """Experiment: INFO1d minimum power reduction (dB, 0-7) for the client's transmitter."""
         lib.sv_sess_set_info1_pwr_red(self.h, int(db))
+
+    def set_info1_add_pwr_red(self, db):
+        """Experiment: INFO1d bits 15:17, extra power reduction (dB, 0-7) we tolerate from the client
+        (V.90 Table 10 Note 2: may give the client a faster downstream). Sent only if INFO0a allows it."""
+        lib.sv_sess_set_info1_add_pwr_red(self.h, int(db))
 
     def set_v34_auto(self, on=True):
         """V.34 (33.6k client): renegotiate in data mode when its SNR allows another rate (default on)"""

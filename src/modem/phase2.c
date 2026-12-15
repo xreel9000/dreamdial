@@ -158,6 +158,9 @@ static void build_info1c(phase2 *p)
         if (p->info1_cap[i] > 0 && v.r[i].max_rate > p->info1_cap[i]) v.r[i].max_rate = p->info1_cap[i];
         else if (p->info1_cap[i] < 0) v.r[i].max_rate = 0;    /* Table 9/V.90: 0 = "cannot be used" */
     if (p->info1_pwr_red > 0) v.min_pwr_red = p->info1_pwr_red > 7 ? 7 : p->info1_pwr_red;
+    /* bits 15:17 shall be 0 if INFO0a said the analogue transmitter cannot reduce its power */
+    if (p->info1_add_pwr_red > 0 && peer.pwr_reduce_ok)
+        v.add_pwr_red = p->info1_add_pwr_red > 7 ? 7 : p->info1_add_pwr_red;
     for (int i = 0; i < 5; i++) {                         /* 3429 has one carrier */
         int want = p->info1_carrier[i], hi = want == 2, c = hi ? PROBE_HI : PROBE_LO;
         int has = i == 3 ? (hi ? peer.hi3000 : peer.lo3000) : i == 4 ? (hi ? peer.hi3200 : peer.lo3200) : 1;
@@ -262,6 +265,7 @@ void phase2_retrain(phase2 *p)
     p->peer_frames = k->peer_frames; p->peer_ack = k->peer_ack;
     memcpy(p->info1_cap, k->info1_cap, sizeof p->info1_cap);
     p->info1_pwr_red = k->info1_pwr_red;
+    p->info1_add_pwr_red = k->info1_add_pwr_red;
     memcpy(p->info1_carrier, k->info1_carrier, sizeof p->info1_carrier);
     p->uinfo = k->uinfo;
     p->v34_info1a = k->v34_info1a;

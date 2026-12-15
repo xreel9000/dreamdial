@@ -719,6 +719,9 @@ def main():
                     help="do not let the client choose 3429 baud upstream")
     ap.add_argument("--info1-pwr-red", type=int, default=0, metavar="DB",
                     help="experiment: INFO1d minimum power reduction (0-7 dB) the client must apply to its transmitter")
+    ap.add_argument("--info1-add-pwr-red", type=int, default=0, metavar="DB",
+                    help="experiment: INFO1d bits 15:17, extra power reduction (0-7 dB) the client may apply "
+                         "(V.90 Table 10 Note 2: may give a faster downstream)")
     ap.add_argument("--info1-carrier", action="append", default=[], metavar="SR:lo|hi",
                     help="experiment: which carrier INFO1d tells the client to use at symbol rate SR (3 = 3000, "
                          "4 = 3200 baud), e.g. 4:hi = 1920 Hz instead of 1829 Hz (only if the client has it)")
@@ -843,7 +846,7 @@ def main():
         a.v42bis = False                               # --no-v42 also turns compression off
     cfg = LineConfig(trn1d=a.trn1d, trn2d=a.trn2d, rtrn2d=a.reneg_trn2d, reneg_test=a.reneg_test, retrain_test=a.our_retrain_test, slip_test=a.slip_test,
                      glitch_test=a.glitch_test, glitch_comp=a.glitch_comp, auto_reneg=a.auto_reneg, v34_auto_up=a.v34_auto_up, win_back=a.win_back, v42=a.v42, v42bis=a.v42bis, gain=a.gain, max_pwr=a.max_pwr, down_max=a.down_max, v34_only=a.v34_only, up_max=a.up_max, up3429=a.up3429, wait=a.wait,
-                     info1_cap=tuple(tuple(int(x) for x in c.split(":")) for c in a.info1_cap), info1_pwr_red=a.info1_pwr_red,
+                     info1_cap=tuple(tuple(int(x) for x in c.split(":")) for c in a.info1_cap), info1_pwr_red=a.info1_pwr_red, info1_add_pwr_red=a.info1_add_pwr_red,
                      info1_carrier=tuple((int(c.split(":")[0]), 2 if c.split(":")[1].lower().startswith("h") else 1) for c in a.info1_carrier),
                      dial_tone=not a.no_dial_tone, dt_region=a.dial_tone, dt_dbm0=dial_tone_level(a.dial_tone, a.tone_level),
                      am_args=a.am_arg, out=a.out, rt=a.rt)

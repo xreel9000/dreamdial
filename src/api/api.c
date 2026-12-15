@@ -309,6 +309,7 @@ typedef struct {
     int v34_auto;                       /* V.34 data mode: renegotiate to the data-mode SNR (v34p.auto_up) */
     int client_v34;                     /* V.90 analogue side: choose V.34 in INFO1a (9.2.2.1.9) */
     int info1_pwr_red;                  /* INFO1d minimum power reduction for the client (experiment) */
+    int info1_add_pwr_red;              /* INFO1d bits 15:17: extra reduction we tolerate (experiment) */
     int info1_carrier[6];               /* INFO1d carrier per symbol rate: 0 auto, 1 low, 2 high (experiment) */
     uint32_t jd_rates;          /* downstream rates enabled in Jd (0 = all) */
     echo_c ec; int use_ec;
@@ -466,6 +467,7 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
                 phase2_init(&s->p2, role, pcm, &s->i0, &s->d0, s->amp);
                 memcpy(s->p2.info1_cap, s->info1_cap, sizeof s->info1_cap);
                 s->p2.info1_pwr_red = s->info1_pwr_red;
+                s->p2.info1_add_pwr_red = s->info1_add_pwr_red;
                 memcpy(s->p2.info1_carrier, s->info1_carrier, sizeof s->info1_carrier);
                 s->p2.v34_info1a = s->client_v34;
                 s->stage = 1;
@@ -727,6 +729,7 @@ void sv_sess_set_v34_auto(void *h, int on) { ((sv_sess *)h)->v34_auto = on; }
 void sv_sess_set_client_v34(void *h, int on) { ((sv_sess *)h)->client_v34 = on; ((sv_sess *)h)->p2.v34_info1a = on; }
 /* experiment: ask the client to transmit dB quieter (INFO1d minimum power reduction, 0-7) */
 void sv_sess_set_info1_pwr_red(void *h, int db) { sv_sess *s = h; s->info1_pwr_red = s->p2.info1_pwr_red = db; }
+void sv_sess_set_info1_add_pwr_red(void *h, int db) { sv_sess *s = h; s->info1_add_pwr_red = s->p2.info1_add_pwr_red = db; }
 /* experiment: cap the INFO1d projected rate for symbol rate sidx (0..5) at drn x 2400 (0 = no cap) */
 void sv_sess_set_info1_cap(void *h, int sidx, int drn)
 {
