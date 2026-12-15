@@ -73,7 +73,7 @@ int daemon_run(const daemon_config_t *cfg)
             data_only = 1;
         }
     }
-    dpc_log(LOG_INFO, "Ready. Press Ctrl+C to stop.");
+    dpc_log(LOG_INFO, cfg->gui ? "Ready." : "Ready. Press Ctrl+C to stop.");
 
     while (!plat_stop_requested()) {
         link_end_t why;

@@ -1838,7 +1838,7 @@ def run_softv90(opts, net, local_ip, dc_ip, dcnow, upnp, threads):
     net.setup()
     dns, more = start_services(opts, net, local_ip, dc_ip, dcnow, upnp)
     threads.extend(more)
-    log.info("Ready. Press Ctrl+C to stop.")
+    log.info("Ready." if GUI_MODE else "Ready. Press Ctrl+C to stop.")
 
     def connected():
         log.info("Dreamcast connected - have fun!")
@@ -2022,7 +2022,7 @@ def main():
                 log.warning("This modem has no voice mode: it can't play a dial tone or hear the number. "
                             "Using data-only mode (set the Dreamcast to blind dial)")
                 data_only = True
-            log.info("Ready. Press Ctrl+C to stop.")
+            log.info("Ready." if GUI_MODE else "Ready. Press Ctrl+C to stop.")
             while True:
                 modem.open()
                 if data_only:

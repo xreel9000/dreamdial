@@ -35,7 +35,7 @@
 static const char *STATES[][3] = {
     {"stopped", "Offline", "Press Start, then connect from the Dreamcast."},
     {"starting", "Initializing", "Getting the modem ready..."},
-    {"listening", "Ready", "Waiting for call. Connect from the Dreamcast now - any number works."},
+    {"listening", "Ready", "Waiting for call."},
     {"answering", "Connecting", "The Dreamcast is calling. Answering..."},
     {"connected", "Connected", "Have fun!"},
     {"ended", "Disconnected", "Resetting the modem..."},

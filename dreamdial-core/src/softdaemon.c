@@ -97,7 +97,7 @@ int softdaemon_run(const softdaemon_config_t *cfg)
     status("modem", "phone adapter (softmodem)");
     dpc_log(LOG_INFO, "Softmodem on a phone adapter%s%s: waiting for its call on SIP port %u",
             cfg->ata_host ? " at " : "", cfg->ata_host ? cfg->ata_host : "", sport);
-    dpc_log(LOG_INFO, "Ready. Press Ctrl+C to stop.");
+    dpc_log(LOG_INFO, cfg->gui ? "Ready." : "Ready. Press Ctrl+C to stop.");
 
     while (!plat_stop_requested()) {
         plat_sock sp[2];

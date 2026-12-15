@@ -848,9 +848,11 @@ int main(int argc, char **argv)
         sd.link = dc.link;
         sd.shape = dc.shape;
         sd.status = status;
+        sd.gui = g_gui;
         ret = softdaemon_run(&sd);
     } else {
         dc.status = status;
+        dc.gui = g_gui;
         ret = daemon_run(&dc);
     }
     if (have_upnp && upnp.nadded) {

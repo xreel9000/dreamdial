@@ -19,6 +19,7 @@ typedef struct {
     link_config_t link;
     double shape;               /* download shaper: fraction of the line speed; 0 = off */
     unsigned max_calls;         /* tests: return after this many calls; 0 = forever */
+    int gui;                    /* run by the GUI: no "press Ctrl+C" hint */
 
     void *ctx;
     /* machine-readable status for the GUI: state, modem, speed, dropped, error */

@@ -17,6 +17,7 @@ import datetime
 import fcntl
 import hashlib
 import html
+import platform
 import http.cookiejar
 import json
 import os
@@ -138,6 +139,204 @@ def id_from_mac(mac):
     """DreamPi's Dreamcast Now ID: sha256 of the MAC written as AA:BB:CC:DD:EE:FF."""
     mac = "%012X" % mac if isinstance(mac, int) else re.sub(r"[^0-9A-Fa-f]", "", mac).upper()
     return hashlib.sha256(":".join(mac[i:i + 2] for i in range(0, 12, 2)).encode()).hexdigest()
+
+
+APP_VERSION = "0.1"
+# DreamPi our port was last compared with: release + the build date in dreampi.py's version stamp
+# (v2.1 = 202608171113; master had no code changes after it as of 2026-12-14). If we ever compare
+# with newer unreleased source, keep the release and change the date.
+DREAMPI_COMPARED = "2.1 (2026-08-17 build)"
+STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "dreamdial")
+
+
+def _build_info():
+    """Commit and date when running from the git checkout; empty in a packaged app."""
+    try:
+        out = subprocess.run(["git", "-C", HERE, "log", "-1", "--format=%h %cd", "--date=short"],
+                             capture_output=True, text=True, timeout=3)
+        return out.stdout.strip() if out.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _os_name():
+    try:
+        with open("/etc/os-release") as f:
+            kv = dict(l.rstrip("\n").split("=", 1) for l in f if "=" in l)
+        name = kv.get("PRETTY_NAME", "").strip('"')
+    except OSError:
+        name = ""
+    return "%s (%s %s)" % (name or platform.system(), platform.system(), platform.release())
+
+
+def _count_lines(path):
+    try:
+        with open(path) as f:
+            return sum(1 for l in f if l.strip() and not l.startswith("#"))
+    except OSError:
+        return 0
+
+
+def about_info(ctrl):
+    """What the Settings > About tab shows."""
+    s = ctrl.settings
+    core = next((p for p in CORE_CANDIDATES if os.access(p, os.X_OK)), None)
+    modem = modem_model(ctrl)
+    if ctrl.uses_softmodem() and not ctrl.ata_on_core():
+        engine = "Python engine (needs your password to start)"
+    else:
+        engine = ("C engine (dreamdial-core %s)" % APP_VERSION) if core else "C engine: not built yet"
+    try:
+        games = GAMES.load_games(os.path.join(CONFIG_DIR, "games.json"), os.path.join(HERE, "games.json"))
+        games_txt = "%d games, updated %s" % (len(games["games"]), games.get("updated", "?"))
+    except Exception:
+        games_txt = "?"
+    dcnat = os.path.join(HERE, "dcnat.txt")
+    try:
+        dcnat_date = datetime.date.fromtimestamp(os.path.getmtime(dcnat)).isoformat()
+    except OSError:
+        dcnat_date = "?"
+    return {
+        "version": APP_VERSION,
+        "build": _build_info(),
+        "dreampi": DREAMPI_COMPARED,
+        "modem": modem,
+        "engine": engine,
+        "os": _os_name(),
+        "python": platform.python_version(),
+        "games": games_txt,
+        "servers": "%d server addresses, updated %s" % (_count_lines(dcnat), dcnat_date),
+        "logs": STATE_DIR,
+        "config": CONFIG_DIR,
+        "vmu": VMU_STORE.path,
+    }
+
+
+def _sysfs(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def _usb_parent(dev):
+    """The USB device (folder with idVendor) above a sysfs device, or None."""
+    dev = os.path.realpath(dev)
+    while dev not in ("/", "/sys"):
+        if os.path.exists(os.path.join(dev, "idVendor")):
+            return dev
+        dev = os.path.dirname(dev)
+    return None
+
+
+def _at_identify(path, budget=6.0):
+    """Ask a modem who it is (ATI3, AT+GMM). Only while DreamDial isn't using it.
+    Returns {command: reply} for the commands it answered."""
+    import termios
+    out = {}
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    except OSError as e:
+        return {"error": "can't open %s (%s)" % (path, e.strerror)}
+    try:
+        t = termios.tcgetattr(fd)
+        t[0] = t[1] = t[3] = 0
+        t[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+        t[4] = t[5] = termios.B115200
+        termios.tcsetattr(fd, termios.TCSANOW, t)
+        termios.tcflush(fd, termios.TCIOFLUSH)
+        end = time.time() + budget
+
+        def cmd(c, wait=1.0):
+            os.write(fd, (c + "\r").encode())
+            buf, stop = b"", min(end, time.time() + wait)
+            while time.time() < stop:
+                try:
+                    chunk = os.read(fd, 512)
+                except BlockingIOError:
+                    chunk = b""
+                if chunk:
+                    buf += chunk
+                    if re.search(rb"\r\n(OK|ERROR)\r\n$", buf):
+                        break
+                else:
+                    time.sleep(0.03)
+            text = buf.decode("ascii", "replace")
+            if not re.search(r"(^|\n)OK\s*$", text.replace("\r", "")):
+                return None
+            lines = [l.strip() for l in text.replace("\r", "\n").split("\n")]
+            return " | ".join(l for l in lines if l and l not in ("OK", c))
+        if cmd("ATE0") is None:
+            return {"error": "no reply to AT commands"}
+        for c in ("ATI3", "AT+GMM"):
+            if time.time() >= end:
+                break
+            r = cmd(c)
+            if r:
+                out[c] = r[:200]
+    except OSError as e:
+        out["error"] = str(e)
+    finally:
+        os.close(fd)
+    return out
+
+
+def _clean_at(r):
+    return re.sub(r"^\+\w+:\s*", "", r or "").strip()
+
+
+_MODEL_CACHE = {}
+
+
+def _first_modem_port():
+    """The port dreamdial-core's auto-detection would pick (first ttyACM*, then ttyUSB*)."""
+    for pat in (r"ttyACM\d+", r"ttyUSB\d+"):
+        try:
+            names = sorted((n for n in os.listdir("/sys/class/tty") if re.fullmatch(pat, n)),
+                           key=lambda n: int(re.sub(r"\D", "", n)))
+        except OSError:
+            return None
+        if names:
+            return "/dev/" + names[0]
+    return None
+
+
+def modem_model(ctrl):
+    """The modem in plain words, with its chip when it told us (asked once, only while stopped)."""
+    s = ctrl.settings
+    if s["modem"] == "ata":
+        return "%s phone adapter (softmodem)" % (s.get("ata_model") or "SIP")
+    if s["modem"] == "softv90" or (s["modem"] == "auto" and ctrl.uses_softmodem()):
+        return "Apple USB Modem (softmodem)"
+    port = s["device"] or _first_modem_port()
+    if not port:
+        return "No modem found"
+    name = ""
+    usb = _usb_parent(os.path.join("/sys/class/tty", os.path.basename(port), "device"))
+    if usb:
+        name = " ".join(x for x in (_sysfs(os.path.join(usb, "manufacturer")),
+                                    _sysfs(os.path.join(usb, "product"))) if x)
+    if port not in _MODEL_CACHE and not ctrl.running() and os.name != "nt":
+        ident = _at_identify(port, budget=3.0)
+        chip = _clean_at(ident.get("ATI3") or ident.get("AT+GMM")) if "error" not in ident else ""
+        _MODEL_CACHE[port] = chip
+    chip = _MODEL_CACHE.get(port, "")
+    if chip:
+        chip = chip.split("-")[0] if re.match(r"[A-Z]{1,4}\d", chip) else chip   # CX93001-EIS_V0.2002-V92 -> CX93001
+    text = name or "Modem"
+    if chip and chip.lower() not in text.lower():
+        text += " (%s)" % chip
+    return "%s on %s" % (text, port)
+
+
+def open_folder(path):
+    os.makedirs(path, exist_ok=True)
+    opener = shutil.which("xdg-open")
+    if opener:
+        subprocess.Popen([opener, path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    return bool(opener)
 
 
 def own_dcnow_id():
@@ -914,6 +1113,11 @@ class Controller:
         return self.proc is not None and self.proc.poll() is None
 
     # ----- process -----
+    def ata_on_core(self):
+        """Phone adapter calls in the C engine (no password). Test switch until the Dreamcast
+        has been through it: DREAMDIAL_ATA_ENGINE=c."""
+        return self.settings["modem"] == "ata" and os.environ.get("DREAMDIAL_ATA_ENGINE", "").lower() == "c"
+
     def uses_softmodem(self):
         """Same choice as dreamdial_engine.py's --modem auto: the softmodem when the Apple
         USB Modem is plugged in (and no voice modem port was picked by hand)."""
@@ -923,7 +1127,7 @@ class Controller:
         return s["modem"] == "auto" and not s["device"] and os.path.exists(PPPBRIDGE) and apple_modem_present()
 
     def log_file(self):
-        if not self.uses_softmodem():
+        if not self.uses_softmodem() or self.ata_on_core():
             state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
             return os.path.join(state, "dreamdial", "dreamdial-core.log")
         return "/tmp/dreamdial.log"
@@ -944,12 +1148,17 @@ class Controller:
             args.append("--pap")
         if s["verbose"]:
             args.append("-v")
-        if s["data_only"]:
-            args.append("--data-only")
-        if s["dial_tone"] in DIAL_TONE_REGIONS:
-            args += ["--dial-tone", s["dial_tone"]]
-        if s["device"]:
-            args += ["--device", s["device"]]
+        if s["modem"] == "ata":                    # the adapter plays the dial tone and hears the number
+            args += ["--modem", "ata", "--ata-host", s["ata_host"]]
+            if s["ata_down_max"]:
+                args += ["--down-max", str(s["ata_down_max"])]
+        else:
+            if s["data_only"]:
+                args.append("--data-only")
+            if s["dial_tone"] in DIAL_TONE_REGIONS:
+                args += ["--dial-tone", s["dial_tone"]]
+            if s["device"]:
+                args += ["--device", s["device"]]
         VMU_STORE.ensure()
         args += ["--vmu-dir", VMU_STORE.path]
         return args
@@ -1001,6 +1210,8 @@ class Controller:
             if self.settings["modem"] == "ata" and not self.settings["ata_host"]:
                 self.set_state("error", "Set up the phone adapter first (Settings › Phone adapter)")
                 return None
+            if self.ata_on_core():
+                return self._start_core()
             args = self.backend_args()
             if os.geteuid() == 0:
                 cmd, mode = args, "root"
@@ -1036,7 +1247,7 @@ class Controller:
         self.set_info("logfile", self.info["logfile"])
 
     def _start_core(self):
-        """Hardware modem: the C engine, run as you (no password)."""
+        """Hardware modem (or the phone adapter, ata_on_core): the C engine, run as you (no password)."""
         exe = next((p for p in CORE_CANDIDATES if os.access(p, os.X_OK)), None)
         self._reset_for_start()
         if not exe:
@@ -1277,6 +1488,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, dcnow_players())
             except Exception as e:
                 return self._send(200, {"error": str(e)})
+        if path == "/api/about":
+            return self._send(200, about_info(CTRL))
         if path == "/api/vmu":
             saves = VMU_STORE.entries()
             return self._send(200, {"dir": VMU_STORE.path, "saves": saves,
@@ -1337,6 +1550,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"added": added, "errors": errors})
         if path == "/api/vmu/delete":
             return self._send(200, {"ok": VMU_STORE.delete(str(body.get("id", "")))})
+        if path == "/api/about/folder":
+            where = {"logs": STATE_DIR, "config": CONFIG_DIR}.get(body.get("which"))
+            if not where:
+                return self._send(400, {"error": "unknown folder"})
+            return self._send(200, {"ok": open_folder(where), "dir": where})
         if path == "/api/vmu/folder":
             VMU_STORE.ensure()
             opener = shutil.which("xdg-open")
@@ -1678,6 +1896,12 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
 .sw span::before{content:"";position:absolute;width:18px;height:18px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 2px rgba(0,0,0,.3)}
 .sw input:checked+span{background:var(--orange)}.sw input:checked+span::before{transform:translateX(20px)}
 .stabs{display:flex;flex:none;margin-bottom:10px}.stabs .seg{margin-left:0}
+.abrow{display:grid;grid-template-columns:110px minmax(0,1fr);gap:4px 10px;font-size:13px}
+.abrow dt{color:var(--muted)}.abrow dd{margin:0;overflow-wrap:anywhere}
+.abhead{display:flex;align-items:center;gap:12px;margin-bottom:8px}.abhead img{width:48px;height:48px;object-fit:contain}
+.abhead .t{font-size:20px;font-weight:750}.abhead .v{font-size:12px;color:var(--muted)}
+.abcred{margin:0;padding-left:18px;font-size:13px;line-height:1.55}.abcred span{color:var(--muted)}
+.abbtns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .spage{display:none}.spage.on{display:grid}.sgrid .wide{grid-column:1/-1}
 .tg.sub{padding-left:16px}.tg.off{opacity:.5}
 .snd{flex:none;align-self:center;width:42px;height:38px;border:1px solid var(--edge);border-radius:10px;background:var(--plastic);color:var(--ink);cursor:pointer;
@@ -2157,7 +2381,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
 
 <section class="view" id="v-settings">
   <div class="stabs"><div class="seg" id="stabs">
-    <button class="on" data-p="general">General</button><button data-p="ata">Phone adapter</button><button data-p="online">Online profiles</button><button data-p="advanced">Advanced</button>
+    <button class="on" data-p="general">General</button><button data-p="ata">Phone adapter</button><button data-p="online">Online profiles</button><button data-p="advanced">Advanced</button><button data-p="about">About</button>
   </div></div>
   <div class="spage sgrid on" id="sp-general">
     <div class="panel">
@@ -2318,6 +2542,41 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
     <div class="panel"><h2>Connection</h2><div id="tg-conn"></div></div>
     <div class="panel"><h2>Diagnosis</h2><div id="tg-diag"></div></div>
   </div>
+  <div class="spage sgrid" id="sp-about">
+    <div class="panel">
+      <div class="abhead"><img src="/logo?t=__TOKEN__" alt="" onerror="this.remove()"><div><div class="t">DreamDial</div><div class="v" id="ab-ver">-</div></div></div>
+      <dl class="abrow">
+        <dt>Based on</dt><dd>DreamPi <span id="ab-dreampi">-</span> by Kazade</dd>
+        <dt>Game list</dt><dd id="ab-games">-</dd>
+        <dt>Server list</dt><dd id="ab-servers">-</dd>
+      </dl>
+    </div>
+    <div class="panel">
+      <h2>This computer</h2>
+      <dl class="abrow">
+        <dt>Modem</dt><dd id="ab-modem">-</dd>
+        <dt>Engine</dt><dd id="ab-engine">-</dd>
+        <dt>System</dt><dd id="ab-os">-</dd>
+        <dt>Logs</dt><dd id="ab-logs">-</dd>
+        <dt>Settings</dt><dd id="ab-config">-</dd>
+      </dl>
+      <div class="abbtns"><button class="btn" id="ab-openlogs">Open logs folder</button></div>
+    </div>
+    <div class="panel wide">
+      <h2>Credits</h2>
+      <ul class="abcred">
+        <li><b>DreamPi</b> by Kazade (Luke Benstead) <span>· MIT licence · the project DreamDial grew from: game fixes, server redirects and Dreamcast Now support</span></li>
+        <li><b>Dreamcast Now</b> <span>· dreamcast.online · who's online, player profiles, events</span></li>
+        <li><b>dreamcast-cloud-vmu</b> by Robert Dale Smith and <b>dreamuploader</b> by ticky <span>· MIT licence · the VMU saves page (vmu.local) follows their work</span></li>
+        <li><b>Sylverant</b> <span>· Phantasy Star Online server status</span></li>
+        <li><b>lwIP</b> <span>· BSD licence · the network stack in the C engine</span></li>
+        <li><b>Mbed TLS</b> <span>· Apache 2.0 licence · secure connections in the C engine</span></li>
+        <li><b>IUP</b> <span>· MIT licence · the Legacy app's windows</span></li>
+        <li><b>WebKitGTK</b> <span>· LGPL · the app window (system library)</span></li>
+        <li>And everyone keeping the Dreamcast online: the server, game and community volunteers.</li>
+      </ul>
+    </div>
+  </div>
 </section>
 </div>
 
@@ -2358,7 +2617,7 @@ const api=(p,b)=>fetch(p,{method:b===undefined?"GET":"POST",headers:{"X-Token":T
 const STATES={
   stopped:["Offline","Press Start, then connect from the Dreamcast."],
   starting:["Initializing","Getting the modem ready…"],
-  listening:["Ready","Waiting for call. Connect from the Dreamcast now - any number works."],
+  listening:["Ready","Waiting for call."],
   answering:["Connecting","The Dreamcast is calling. Answering…"],
   connected:["Connected","Have fun!"],
   ended:["Disconnected","Resetting the modem…"],
@@ -2474,7 +2733,18 @@ function renderSettings(){
 document.querySelectorAll("#stabs button").forEach(t=>t.onclick=()=>{
   document.querySelectorAll("#stabs button").forEach(x=>x.classList.toggle("on",x===t));
   document.querySelectorAll(".spage").forEach(p=>p.classList.toggle("on",p.id==="sp-"+t.dataset.p));
+  if(t.dataset.p==="about") loadAbout();
 });
+let ABOUT=null;
+async function loadAbout(){
+  const a=await api("/api/about").catch(()=>null); if(!a) return; ABOUT=a;
+  $("ab-ver").textContent="Version "+a.version+(a.build?" · build "+a.build:"");
+  for(const k of ["dreampi","games","servers","modem","engine","os","logs","config"]) $("ab-"+k).textContent=a[k]||"-";
+}
+$("ab-openlogs").onclick=async()=>{
+  const r=await api("/api/about/folder",{which:"logs"}).catch(()=>({}));
+  if(!r.ok) tell("Couldn't open the folder","The logs are in "+(r.dir||ABOUT&&ABOUT.logs||"?")+".");
+};
 $("snd").onclick=()=>setSetting({handshake_sound:!S.settings.handshake_sound});
 $("golegacy").onclick=async()=>{
   if(!await ask("Switch to the legacy app?","This window closes and the plain desktop window opens. A call in progress keeps going.","Switch","Cancel")) return;
