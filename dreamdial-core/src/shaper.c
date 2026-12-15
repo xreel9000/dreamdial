@@ -7,12 +7,17 @@
 
 unsigned shaper_rate_for(unsigned line_rate, double fraction)
 {
+    return shaper_rate_upto(line_rate, fraction, 33600);
+}
+
+unsigned shaper_rate_upto(unsigned line_rate, double fraction, unsigned max_line)
+{
     double r;
     if (!(fraction > 0))
         return 0;
     if (fraction > 1)
         fraction = 1;
-    if (line_rate < 1200 || line_rate > 33600)
+    if (line_rate < 1200 || line_rate > max_line)
         line_rate = SHAPER_FALLBACK_RATE;
     r = line_rate * fraction;
     return r < 1200 ? 1200 : (unsigned)r;

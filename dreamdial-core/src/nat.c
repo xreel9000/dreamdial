@@ -371,7 +371,9 @@ static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
         return ERR_OK;
     }
     if (!p) {
+        char a[16];
         r->dc_fin = 1;
+        nlog(0, "TCP %s:%u: the Dreamcast closed its side", ipstr(r->real_ip, a), r->real_port);
     } else if (r->up) {
         pbuf_cat(r->up, p);
     } else {
@@ -653,7 +655,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err)
     r->s = plat_tcp_connect(r->real_ip, r->real_port);
     if (r->s == PLAT_BADSOCK) {
         N.st.tcp_failed++;
-        nlog(1, "Could not connect to %s:%u", ipstr(r->real_ip, a), r->real_port);
+        nlog(0, "Could not connect to %s:%u", ipstr(r->real_ip, a), r->real_port);
         relay_abort(r);
         return ERR_ABRT;
     }
@@ -800,7 +802,7 @@ static void tcp_poll_done(tcp_relay *r, int got)
         e = plat_connect_error(r->s);
         if (e) {
             N.st.tcp_failed++;
-            nlog(1, "Connection to %s:%u failed", ipstr(r->real_ip, a), r->real_port);
+            nlog(0, "Connection to %s:%u failed", ipstr(r->real_ip, a), r->real_port);
             relay_abort(r);
             return;
         }
@@ -823,11 +825,13 @@ static void tcp_poll_done(tcp_relay *r, int got)
         if (n == PLAT_AGAIN)
             return;
         if (n < 0) {
+            nlog(0, "TCP %s:%u: reset by the server", ipstr(r->real_ip, a), r->real_port);
             relay_abort(r);
             return;
         }
         if (n == 0) {
             r->host_eof = 1;
+            nlog(0, "TCP %s:%u: the server closed its side", ipstr(r->real_ip, a), r->real_port);
         } else {
             r->down_len = (size_t)n;
             r->down_off = 0;
@@ -933,6 +937,48 @@ static void report_dns(const uint8_t *p, size_t n)
     name[k] = 0;
     if (k)
         N.cfg.dns_query(N.cfg.ctx, name);
+}
+
+/* the answer to a Dreamcast DNS query, for the debug log: rcode, answers, first address */
+static void report_dns_answer(const uint8_t *p, size_t n)
+{
+    rd_t r = rd_init(p, n);
+    unsigned flags, qd, an, i;
+    char a[16] = "-";
+    if (!N.cfg.log)
+        return;
+    (void)rd_u16(&r);
+    flags = rd_u16(&r);
+    qd = rd_u16(&r);
+    an = rd_u16(&r);
+    (void)rd_bytes(&r, 4);
+    for (i = 0; i < qd + an && !r.err; i++) {
+        for (;;) {                          /* skip a name (labels or a pointer) */
+            uint8_t len = rd_u8(&r);
+            if (r.err || len == 0)
+                break;
+            if ((len & 0xC0) == 0xC0) {
+                (void)rd_u8(&r);
+                break;
+            }
+            (void)rd_bytes(&r, len);
+        }
+        if (i < qd) {
+            (void)rd_bytes(&r, 4);
+        } else {
+            uint16_t type = rd_u16(&r), dlen;
+            const uint8_t *d;
+            (void)rd_bytes(&r, 6);
+            dlen = rd_u16(&r);
+            d = rd_bytes(&r, dlen);
+            if (d && type == 1 && dlen == 4) {
+                snprintf(a, sizeof a, "%u.%u.%u.%u", d[0], d[1], d[2], d[3]);
+                break;
+            }
+        }
+    }
+    nlog(0, "DNS answer to the Dreamcast: rcode %u, %u answer(s), address %s, %u bytes", flags & 15, an, a,
+         (unsigned)n);
 }
 
 /* DreamPi's dcvoip fix (Planet Ring voice chat carries addresses in-band).
@@ -1109,6 +1155,8 @@ static void udp_poll_done(udp_flow *f)
             if (off >= 0)
                 put32(buf + 8 + off, vis_ip);
         }
+        if (vis_port == 53 && vis_ip == N.cfg.local_ip)
+            report_dns_answer(buf + 8, (size_t)n);
         w = wr_init(buf, 8);
         wr_u16(&w, vis_port);
         wr_u16(&w, f->dc_port);
@@ -1337,7 +1385,7 @@ void nat_tick(uint64_t now)
         if (r->used && r->connecting && now - r->started > CONNECT_TIMEOUT_MS) {
             char a[16];
             N.st.tcp_failed++;
-            nlog(1, "Connection to %s:%u timed out", ipstr(r->real_ip, a), r->real_port);
+            nlog(0, "Connection to %s:%u timed out", ipstr(r->real_ip, a), r->real_port);
             relay_abort(r);
         } else if (r->used && r->dc_connecting && now - r->started > CONNECT_TIMEOUT_MS) {
             N.st.tcp_failed++;

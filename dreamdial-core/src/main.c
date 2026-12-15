@@ -166,8 +166,18 @@ static dcnow *g_dcnow;
 
 static void on_dns(void *ctx, const char *name)
 {
+    /* a browser asks again for every image (DreamPi's DNS answers with TTL 0):
+     * a name once in the main log, again after another name or a quiet minute */
+    static char last[256];
+    static uint64_t last_ms;
+    uint64_t now = plat_now_ms();
     (void)ctx;
-    dpc_log(LOG_INFO, "Dreamcast looked up %s", name);
+    if (strcmp(name, last) || now - last_ms > 60000)
+        dpc_log(LOG_INFO, "Dreamcast looked up %s", name);
+    else
+        dpc_log(LOG_DEBUG, "Dreamcast looked up %s", name);
+    snprintf(last, sizeof last, "%s", name);
+    last_ms = now;
     status(NULL, "dns", name);
     if (g_dcnow)
         dcnow_saw_query(g_dcnow, name);
@@ -456,6 +466,13 @@ static void usage(void)
            "                       softmodem answers its call\n"
            "  --ata-host IP        the adapter's address (for the log)\n"
            "  --down-max BPS       cap the downstream (33600 or less = V.34 only)\n"
+           "  --info1-add-pwr-red DB  experiment: let the client transmit up to DB (0-7) dB quieter\n"
+           "  --listen FIFO        phone adapter: write the call's handshake audio (8 kHz mono\n"
+           "                       s16) to this FIFO, like a modem speaker (the GUI plays it)\n"
+           "  --listen-always      keep that on for the whole call\n"
+           "  --record-calls       phone adapter: save every call's line audio (last 30 min)\n"
+           "                       and log; without it only dropped calls (last 30 s)\n"
+           "  --captures-dir DIR   where those go (default: a captures folder next to the log)\n"
            "  --sip-port / --rtp-port PORT   ports the adapter calls (default 5060 / 40000)\n"
            "  --dial-tone REGION   north-america (default; also \"standard\"), uk, europe,\n"
            "                       france or japan\n"
@@ -486,8 +503,8 @@ static void usage(void)
 /* Options dreamdial_gui.py may pass that this version doesn't do yet. */
 static int ignored_option(const char *a, int *takes_value)
 {
-    static const char *const flags[] = { "--listen-always", "--record-calls", "--no-dns-proxy" };
-    static const char *const valued[] = { "--listen" };
+    static const char *const flags[] = { "--no-dns-proxy" };
+    static const char *const valued[] = { "--no-such-option" };
     size_t i;
     for (i = 0; i < sizeof flags / sizeof flags[0]; i++)
         if (!strcmp(a, flags[i])) {
@@ -507,6 +524,7 @@ int main(int argc, char **argv)
     static nat_redirect_t redirects[MAX_REDIRECTS];
     daemon_config_t dc;
     static softdaemon_config_t sd;
+    static char capbuf[512];
     int use_ata = 0;
     nat_config_t *nc = &dc.link.nat;
     char devbuf[64];
@@ -524,7 +542,12 @@ int main(int argc, char **argv)
     memset(&dc, 0, sizeof dc);
     /* phone adapter softmodem: the Dreamcast settings of src/hw/pppbridge.py */
     sd.call.max_pwr = -4.5;
-    sd.call.gain = 1.4;
+    /* the adapter's digital mu-law path: the session puts out ucode_linear(u) x
+     * 4000 / 8031, so gain 8031 / 4000 makes every PCM sample an exact mu-law
+     * level and the adapter sends the very Ucode the Dreamcast trained on
+     * (pppbridge.py, 2026-12-06). 1.4 is the Apple modem's analog value: on the
+     * adapter it re-quantizes TRN1d / Jd and the downstream (phase 3 stalls). */
+    sd.call.gain = 8031.0 / 4000.0;
     sd.call.v42 = sd.call.v42bis = 1;
     dc.dial_tone = 1;
     dc.tone_dbm0 = MODEM_DIAL_TONE_DBM0;
@@ -652,6 +675,26 @@ int main(int argc, char **argv)
                 sd.call.v34_only = 1;       /* V.90's lowest rates are above this: V.34 only */
             else
                 sd.call.down_max = (int)bps;
+        } else if (!strcmp(a, "--info1-add-pwr-red")) {
+            char *end;
+            long db;
+            NEED_VALUE();
+            db = strtol(v, &end, 10);
+            if (end == v || *end || db < 0 || db > 7) {
+                fprintf(stderr, "--info1-add-pwr-red: 0-7 dB\n");
+                return 2;
+            }
+            sd.call.info1_add_pwr_red = (int)db;
+        } else if (!strcmp(a, "--listen")) {
+            NEED_VALUE();
+            sd.call.listen = v;
+        } else if (!strcmp(a, "--listen-always")) {
+            sd.call.listen_always = 1;
+        } else if (!strcmp(a, "--record-calls")) {
+            sd.record_all = 1;
+        } else if (!strcmp(a, "--captures-dir")) {
+            NEED_VALUE();
+            sd.captures_dir = v;
         } else if (!strcmp(a, "--sip-port") || !strcmp(a, "--rtp-port")) {
             unsigned long p;
             NEED_VALUE();
@@ -849,6 +892,17 @@ int main(int argc, char **argv)
         sd.shape = dc.shape;
         sd.status = status;
         sd.gui = g_gui;
+        sd.log_path = g_logf ? log_file : NULL;
+        sd.call.ring_secs = sd.record_all ? 1800 : 30;
+        if (!sd.captures_dir && default_log_path(capbuf, sizeof capbuf) == 0) {
+            char *sl = strrchr(capbuf, '/'), *bs = strrchr(capbuf, '\\');
+            if (bs > sl)
+                sl = bs;
+            if (sl) {
+                snprintf(sl + 1, sizeof capbuf - (size_t)(sl + 1 - capbuf), "captures");
+                sd.captures_dir = capbuf;
+            }
+        }
         ret = softdaemon_run(&sd);
     } else {
         dc.status = status;

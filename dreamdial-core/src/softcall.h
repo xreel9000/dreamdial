@@ -27,13 +27,17 @@ typedef struct {
     double gain;                /* SoftV90 output scale onto the line; 0 = 1.4 (Dreamcast) */
     int v42, v42bis;            /* V.42 error correction / + V.42bis compression */
     int no_auto_reneg;          /* don't renegotiate after an upstream collapse */
+    int info1_add_pwr_red;      /* INFO1d bits 15:17: extra power reduction the client may apply (dB, 0-7) */
     unsigned answer_delay_ms;   /* silence after the adapter answered; 0 = 2500 */
     unsigned max_secs;          /* call limit after answering; 0 = none */
     unsigned max_queue;         /* downstream bytes queued in SoftV90; 0 = 512 */
+    const char *listen;         /* modem speaker: FIFO for the line audio (8 kHz mono s16); NULL = none */
+    int listen_always;          /* keep it on for the whole call, not just the handshake */
+    unsigned ring_secs;         /* keep the last this many seconds of line audio for softcall_save; 0 = none */
 
     void *ctx;
     /* machine-readable status, called from softcall_drain (owner's thread):
-     * "speed" ("44000/28800 bit/s"), "renegotiation", "retrain" */
+     * "speed" ("44000 / 28800 bit/s", "? " for an upstream not up yet), "renegotiation", "retrain" */
     void (*status)(void *ctx, const char *key, const char *value);
 } softcall_cfg;
 
@@ -55,10 +59,20 @@ typedef struct softcall softcall;
 softcall *softcall_start(const softcall_cfg *cfg, const softline *line, plat_sock data);
 int softcall_carrier(void *sc);            /* 1 in data mode, 0 before / after */
 int softcall_done(softcall *sc);           /* the DSP thread has finished */
+/* Why the call ended, once the carrier is gone ("" before): any thread */
+const char *softcall_why(softcall *sc);
+int softcall_answered(softcall *sc);
+/* data mode, but the line moves nothing (retrain / renegotiation): any thread */
+int softcall_stopped(void *sc);       /* after softcall_done: the softmodem answered */
 void softcall_stop(softcall *sc, const char *why);   /* end it (V.34: cleardown first) */
 /* Owner's thread: pass queued log lines to dpc_log and status to cfg.status.
  * Returns how long the owner may sleep before the next call, ms. */
 int softcall_drain(softcall *sc);
+/* After softcall_done: write the ring (cfg.ring_secs) as PREFIX-rx.wav (the
+ * line), PREFIX-tx.wav (SoftV90) and PREFIX-both.wav (stereo: left = line,
+ * right = SoftV90), like line.py's save_ring. Returns the seconds written,
+ * 0 = nothing (no ring, or a file could not be written). */
+double softcall_save(softcall *sc, const char *prefix);
 /* Wait for the end (call softcall_stop first to force it), drain, free.
  * why gets the reason the call ended. */
 void softcall_finish(softcall *sc, char *why, size_t whylen);

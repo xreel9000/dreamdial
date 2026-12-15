@@ -78,6 +78,12 @@ int link_shaper_pump(uint64_t now_ms)
     return shaper_pump(&SH, now_ms, L.len < TX_LOW);
 }
 
+void link_shaper_set_rate(unsigned bps)
+{
+    if (SH.rate_bps && bps)
+        SH.rate_bps = bps;
+}
+
 void link_shaper_stop(unsigned long *sent, unsigned long *dropped)
 {
     shaper_clear(&SH);
@@ -235,6 +241,10 @@ link_end_t link_run(plat_serial *ser, const link_config_t *cfg)
     while (!L.ended) {
         step(pcb, 50);
         now = plat_now_ms();
+        /* a retrain can stop the line for 30 s and more: echo replies can't come
+         * through then, so they don't count as the Dreamcast going silent */
+        if (cfg->line_stopped && cfg->line_stopped(cfg->ctx))
+            pcb->lcp_echos_pending = 0;
         if (closing) {
             /* lwIP sends Terminate-Requests for a few seconds unless the link
              * was running; don't wait forever */
@@ -252,7 +262,7 @@ link_end_t link_run(plat_serial *ser, const link_config_t *cfg)
                 carrier_lost_at = now;
             if (now - carrier_lost_at < 1000)
                 continue;
-            why = LINK_END_CARRIER;
+            why = cfg->hung_up && cfg->hung_up(cfg->ctx) ? LINK_END_HANGUP : LINK_END_CARRIER;
         } else if (!L.up && now - start > up_timeout) {
             why = LINK_END_NO_PPP;
         } else {

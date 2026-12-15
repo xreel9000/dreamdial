@@ -20,6 +20,12 @@ typedef struct {
     double shape;               /* download shaper: fraction of the line speed; 0 = off */
     unsigned max_calls;         /* tests: return after this many calls; 0 = forever */
     int gui;                    /* run by the GUI: no "press Ctrl+C" hint */
+    /* call recordings (call.ring_secs of line audio + this call's log) go to
+     * captures_dir/<date>/<time>-dreamdial-core/: after a dropped call, or
+     * after every answered call with record_all. NULL = none */
+    const char *captures_dir;
+    int record_all;
+    const char *log_path;       /* the run's log file: its lines for the call go in call.log; may be NULL */
 
     void *ctx;
     /* machine-readable status for the GUI: state, modem, speed, dropped, error */

@@ -80,6 +80,9 @@ static void test_rate_for(void)
     CHECK(shaper_rate_for(31200, 0) == 0);
     CHECK(shaper_rate_for(31200, -1) == 0);
     CHECK(shaper_rate_for(33600, 2) == 33600);
+    CHECK(shaper_rate_for(45333, 0.85) == (unsigned)(SHAPER_FALLBACK_RATE * 0.85));   /* hardware: not a line rate */
+    CHECK(shaper_rate_upto(45333, 0.85, 56000) == 38533);                            /* softmodem V.90 */
+    CHECK(shaper_rate_upto(57600, 0.85, 56000) == (unsigned)(SHAPER_FALLBACK_RATE * 0.85));
     CHECK(shaper_rate_for(1200, 0.01) == 1200);
 }
 

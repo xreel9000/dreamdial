@@ -8,6 +8,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 #include "log.h"
 #include "softv90.h"
@@ -69,7 +74,8 @@ struct softcall {
     /* shared (atomics) */
     int carrier, done, stop;
     char stop_why[96];              /* written before stop */
-    char end_why[160];              /* written before done */
+    char end_why[160];              /* written before ended_set */
+    int ended_set;
     logent logq[LOGQ];
     unsigned log_w, log_r, log_lost;
 
@@ -97,7 +103,35 @@ struct softcall {
     uint64_t run_ms_max;
     unsigned long blocks_slow;
     char why[160];
+    int up_shown;                   /* the speed status has the upstream */
+    /* step logs (line.py _check / _check_v34 / _log_reneg, pppbridge.py V.42) */
+    long v34_seen, rn_seen, v42_seen;
+    /* the last cfg.ring_secs of line audio (softcall_save) */
+    int16_t *ring_rx, *ring_tx;
+    size_t ring_cap, ring_w, ring_len;
+    int stopped;                    /* in data mode but the line isn't moving data (retrain, renegotiation) */
+    unsigned long stale;            /* downstream bytes thrown away while it was stopped */
+    /* modem speaker (cfg.listen) */
+    int spk_fd, spk_done;
+    long spk_retry, spk_n;
+    double spk_gain;
 };
+
+static void sstatus(softcall *sc, const char *key, const char *fmt, ...);
+static void slog(softcall *sc, int level, const char *fmt, ...);
+
+/* "45333 / 28800 bit/s", as the Python engine; "?" until the upstream is up */
+static void speed(softcall *sc, const char *after)
+{
+    char up[24] = "?";
+    if (sc->up_rate > 0) {
+        snprintf(up, sizeof up, "%ld", sc->up_rate);
+        sc->up_shown = 1;
+    }
+    sstatus(sc, "speed", "%ld / %s bit/s", sc->down_rate, up);
+    if (sc->up_rate > 0)            /* a modem-style result line, easy to spot in the log */
+        slog(sc, LOG_INFO, "CONNECT %ld / %s%s", sc->down_rate, up, after);
+}
 
 static void slog(softcall *sc, int level, const char *fmt, ...)
 #if defined(__GNUC__)
@@ -192,6 +226,48 @@ static long cp_rate(void *p4)
     return (long)((p[SV_CP_DRN] + (p[SV_CP_IS_CP] ? 20 : 8)) * 8000.0 / 6.0 + 0.5);
 }
 
+/* V.42 (pppbridge.py on_block): its phase as it changes, for the GUI log */
+static void v42_log(softcall *sc)
+{
+    static const char *const phases[] = { "detect", "estab", "data", "async", "down" };
+    static const char *const rel[] = { "", "DISC received", "N400 retries", "DM", "FRMR", "establishment failed",
+                                       "V.42bis C-ERROR" };
+    long v[32];
+    if (!sc->cfg.v42)
+        return;
+    sv_sess_v42_info(sc->sess, v);
+    if (v[0] < 0 || v[0] > 4 || v[0] == sc->v42_seen)
+        return;
+    sc->v42_seen = v[0];
+    if (v[0] == 1)
+        slog(sc, LOG_INFO, "V.42: estab (ODP seen / flags: LAPM starting)");
+    else if (v[0] == 2 && (v[24] || v[25]))
+        slog(sc, LOG_INFO, "V.42: data - LAPM connected, N401 %ld/%ld, k %ld/%ld, V.42bis %s%s%s N2 %ld N7 %ld",
+             v[1], v[2], v[3], v[4], v[24] ? "down" : "", v[24] && v[25] ? "+" : "", v[25] ? "up" : "", v[26], v[27]);
+    else if (v[0] == 2)
+        slog(sc, LOG_INFO, "V.42: data - LAPM connected, N401 %ld/%ld, k %ld/%ld, no compression", v[1], v[2], v[3], v[4]);
+    else if (v[0] == 3)
+        slog(sc, LOG_INFO, "V.42: async - no V.42 from the client, plain async");
+    else if (v[0] == 4)
+        slog(sc, LOG_INFO, "V.42: down - released: %s", v[19] >= 0 && v[19] <= 6 ? rel[v[19]] : "?");
+    else
+        slog(sc, LOG_DEBUG, "V.42: %s", phases[v[0]]);
+}
+
+/* the 5 s V.42 counters (pppbridge.py) */
+static void v42_report(softcall *sc)
+{
+    long v[32];
+    if (!sc->cfg.v42)
+        return;
+    sv_sess_v42_info(sc->sess, v);
+    if (v[0] < 0)
+        return;
+    slog(sc, LOG_DEBUG, "V.42: frames ok %ld / bad %ld, I sent %ld (+%ld again) / received %ld, REJ sent %ld / "
+         "received %ld, T401 %ld, bytes in %ld out %ld; line bytes in %ld out %ld",
+         v[5], v[6], v[7], v[9], v[8], v[10], v[11], v[12], v[14], v[15], v[29], v[28]);
+}
+
 static void check_v90(softcall *sc, long rt)
 {
     void *p4 = sv_sess_p4(sc->sess);
@@ -214,12 +290,27 @@ static void check_v90(softcall *sc, long rt)
         }
         sc->reneg_seen = pi[SV_P4_RENEGS];
     }
+    if (pi[SV_P4_RENEGS]) {                 /* renegotiation steps (line.py _log_reneg) */
+        static const char *const st[] = { "Ri", "Ri-bar", "TRN2d", "MP", "Ed", "B1d", "data", "failed", "Rd", "Rd-bar",
+                                          "silence", "Rt", "Rt-bar" };
+        long key = pi[SV_P4_STATE] | (pi[SV_P4_CPP_AT] > 0) << 8 | (pi[SV_P4_E_AT] > 0) << 9;
+        if (key != sc->rn_seen && sc->rn_seen >= 0 && pi[SV_P4_STATE] != SV_P4_DATA) {
+            if ((sc->rn_seen & 255) != pi[SV_P4_STATE] && pi[SV_P4_STATE] >= 0 && pi[SV_P4_STATE] <= 12)
+                slog(sc, LOG_DEBUG, "SoftV90: renegotiation: sending %s", st[pi[SV_P4_STATE]]);
+            if ((key & 256) && !(sc->rn_seen & 256))
+                slog(sc, LOG_DEBUG, "SoftV90: renegotiation: CP' received (the client accepted our MP)");
+            if ((key & 512) && !(sc->rn_seen & 512))
+                slog(sc, LOG_DEBUG, "SoftV90: renegotiation: E received");
+        }
+        sc->rn_seen = key;
+    }
     if (pi[SV_P4_STATE] == SV_P4_DATA && sc->p4_seen_state != SV_P4_DATA && sc->data && pi[SV_P4_RENEGS] &&
         sc->data_rt == rt) {
         sc->down_rate = cp_rate(p4);
         slog(sc, LOG_INFO, "SoftV90: renegotiation #%ld DONE: back in data mode, downstream %ld bit/s",
              pi[SV_P4_RENEGS], sc->down_rate);
-        sstatus(sc, "speed", "%ld bit/s", sc->down_rate);
+        if (!sc->ending)                /* our cleardown goes through a renegotiation: not a new speed */
+            speed(sc, " (after speed change)");
     }
     sc->p4_seen_state = (int)pi[SV_P4_STATE];
     if (pi[SV_P4_STATE] != SV_P4_DATA)
@@ -230,14 +321,22 @@ static void check_v90(softcall *sc, long rt)
         sc->down_rate = cp_rate(p4);
         slog(sc, LOG_INFO, "SoftV90: back in DATA MODE after retrain #%ld, downstream %ld bit/s, upstream %.0f bit/s",
              rt, sc->down_rate, up[SV_UP_RATE]);
-        sstatus(sc, "speed", "%ld bit/s", sc->down_rate);
+        if (up[SV_UP_ON] > 0)
+            sc->up_rate = (long)up[SV_UP_RATE];
+        speed(sc, " (after retrain)");
     }
     if (!sc->data) {
         sc->data = 1;
         sc->data_rt = rt;
         sc->data_n = sc->n;
         sc->down_rate = cp_rate(p4);
-        sc->up_rate = (long)up[SV_UP_RATE];
+        sc->up_rate = up[SV_UP_ON] > 0 ? (long)up[SV_UP_RATE] : 0;
+        {
+            int cp[SV_CP_N];
+            static uint8_t masks[12 * 128];
+            if (sv_p4d_cp(p4, 1, cp, masks) > 0)
+                slog(sc, LOG_DEBUG, "SoftV90: client CP: drn %d (%s)", cp[SV_CP_DRN], cp[SV_CP_IS_CP] ? "CP" : "CPt");
+        }
         if (up[SV_UP_ON] > 0)
             slog(sc, LOG_INFO, "SoftV90: DATA MODE, downstream %ld bit/s, upstream %.0f bit/s "
                  "(receive SNR at MP %.1f dB -> up to %.0f bit/s)",
@@ -245,8 +344,11 @@ static void check_v90(softcall *sc, long rt)
         else                        /* the upstream receiver starts a moment later (line.py) */
             slog(sc, LOG_INFO, "SoftV90: DATA MODE, downstream %ld bit/s (receive SNR at MP %.1f dB -> up to %.0f bit/s)",
                  sc->down_rate, up[SV_UP_MP_SNR], up[SV_UP_SNR_CAP] * 2400);
-        sstatus(sc, "speed", "%ld bit/s", sc->down_rate);
+        speed(sc, "");
         ST(sc->carrier, 1);
+    } else if (!sc->up_shown && up[SV_UP_ON] > 0 && up[SV_UP_RATE] > 0) {
+        sc->up_rate = (long)up[SV_UP_RATE];   /* the upstream came up after data mode */
+        speed(sc, "");
     }
 }
 
@@ -260,11 +362,32 @@ static void check_v34(softcall *sc, long rt)
         sess_end(sc, why);
         return;
     }
+    {                                       /* V.34 steps (line.py _check_v34) */
+        static const char *const ts[] = { "SIL", "S", "SBAR", "PP", "TRN", "J", "WAIT", "S4", "SBAR4", "JP", "TRN4",
+                                          "MP", "E", "B1", "DATA", "FAILED" };
+        long key = v[SV_V34_TSTATE] | (v[3] != 0) << 8 | (v[4] != 0) << 9 | (v[5] != 0) << 10 | (v[6] != 0) << 11 |
+                   (v[7] != 0) << 12;
+        if (key != sc->v34_seen) {
+            if (sc->v34_seen < 0 || (sc->v34_seen & 255) != v[SV_V34_TSTATE])
+                slog(sc, LOG_DEBUG, "SoftV90: V.34: we send %s", v[SV_V34_TSTATE] >= 0 && v[SV_V34_TSTATE] <= 15
+                     ? ts[v[SV_V34_TSTATE]] : "?");
+            if ((key & 256) && !(sc->v34_seen > 0 && (sc->v34_seen & 256)))
+                slog(sc, LOG_DEBUG, "SoftV90: V.34: client J (%ld-point phase 4 asked of us)", v[3]);
+            if ((key & 1024) && !(sc->v34_seen > 0 && (sc->v34_seen & 1024)))
+                slog(sc, LOG_DEBUG, "SoftV90: V.34: client MP: max %ld up / %ld down", (v[31] >> 8) * 2400,
+                     (v[31] & 255) * 2400);
+            if ((key & 4096) && !(sc->v34_seen > 0 && (sc->v34_seen & 4096)))
+                slog(sc, LOG_DEBUG, "SoftV90: V.34: client E");
+            sc->v34_seen = key;
+        }
+    }
     if (v[SV_V34_RENEGS] != sc->v34_renegs) {
         sc->v34_renegs = v[SV_V34_RENEGS];
         slog(sc, LOG_INFO, "SoftV90: back in DATA MODE after V.34 renegotiation #%ld: downstream %ld bit/s, "
              "upstream %ld bit/s", v[SV_V34_RENEGS], v[SV_V34_RATE_TX], v[SV_V34_RATE_RX]);
-        sstatus(sc, "speed", "%ld bit/s", v[SV_V34_RATE_TX]);
+        sc->down_rate = v[SV_V34_RATE_TX];
+        sc->up_rate = v[SV_V34_RATE_RX];
+        speed(sc, " (after speed change)");
     }
     if (v[SV_V34_TSTATE] != SV_V34_DATA || !v[SV_V34_UP_ON])
         return;
@@ -274,14 +397,14 @@ static void check_v34(softcall *sc, long rt)
         sc->data_rt = rt;
         slog(sc, LOG_INFO, "SoftV90: back in V.34 DATA MODE after retrain #%ld: downstream %ld bit/s, upstream %ld bit/s",
              rt, v[SV_V34_RATE_TX], v[SV_V34_RATE_RX]);
-        sstatus(sc, "speed", "%ld bit/s", v[SV_V34_RATE_TX]);
+        speed(sc, " (after retrain)");
     } else if (!sc->data) {
         sc->data = 1;
         sc->data_rt = rt;
         sc->data_n = sc->n;
         slog(sc, LOG_INFO, "SoftV90: DATA MODE, downstream %ld bit/s, upstream %ld bit/s (V.34, receive SNR %.1f dB)",
              v[SV_V34_RATE_TX], v[SV_V34_RATE_RX], v[SV_V34_SNR_NOW] / 100.0);
-        sstatus(sc, "speed", "%ld bit/s", v[SV_V34_RATE_TX]);
+        speed(sc, "");
         ST(sc->carrier, 1);
     }
 }
@@ -298,9 +421,28 @@ static void check(softcall *sc)
     if (st != sc->stage) {
         sc->stage = st;
         if (st == 1 || st == 3 || st == 4)
-            slog(sc, LOG_INFO, "SoftV90: phase %ld: %s", st == 1 ? 2L : st, stage_names[st]);
-        else if (st == 5)
-            slog(sc, LOG_INFO, "SoftV90: %s", stage_names[5]);
+            slog(sc, LOG_DEBUG, "SoftV90: phase %ld: %s", st == 1 ? 2L : st, stage_names[st]);
+        else if (st == 5) {
+            static const int sym[] = { 2400, 2743, 2800, 3000, 3200, 3429 };
+            long v[SV_V34_INFO_N];
+            sv_v34p_info(sv_sess_v34(sc->sess), v);
+            slog(sc, LOG_DEBUG, "SoftV90: %s: we send %d baud on %.0f Hz, client %d baud on %.0f Hz", stage_names[5],
+                 v[32] >= 0 && v[32] < 6 ? sym[v[32]] : 0, v[34] / 10.0, v[33] >= 0 && v[33] < 6 ? sym[v[33]] : 0,
+                 v[35] / 10.0);
+        }
+        sc->p3_seen = -1;
+    }
+    if (st == 3) {                          /* phase 3 step by step (line.py: where its ~8.6 s go) */
+        static const char *const we[] = { "rx", "wait", "Sd", "Sd-bar", "TRN1d", "Jd", "Jd'", "DIL", "DONE", "FAILED" };
+        static const char *const cl[] = { "search", "S", "S-bar", "PP", "TRN", "Ja", "DONE" };
+        long o[9];
+        double d[1];
+        sv_p3d_info(sv_sess_p3(sc->sess), o, d);
+        if ((o[0] | o[6] << 8) != sc->p3_seen) {
+            sc->p3_seen = o[0] | o[6] << 8;
+            slog(sc, LOG_DEBUG, "SoftV90: phase 3: we send %s, client %s", o[0] >= 0 && o[0] <= 9 ? we[o[0]] : "?",
+                 o[6] >= 0 && o[6] <= 6 ? cl[o[6]] : "?");
+        }
     }
     if (rt != sc->retrains) {
         char buf[96];
@@ -393,10 +535,11 @@ static void report(softcall *sc)
     if (!sc->data || sc->n < sc->rep_next)
         return;
     sc->rep_next = sc->n + 5L * FS;
+    v42_report(sc);
     if (sc->stage == 5) {
         long v[SV_V34_INFO_N];
         sv_v34p_info(sv_sess_v34(sc->sess), v);
-        slog(sc, LOG_INFO, "upstream %ld bit/s: SNR %.1f dB; downstream %lu B, upstream %lu B",
+        slog(sc, LOG_DEBUG, "upstream %ld bit/s: SNR %.1f dB; downstream %lu B, upstream %lu B",
              v[SV_V34_RATE_RX], v[SV_V34_SNR_NOW] / 100.0, sc->down_bytes, sc->up_bytes);
     } else if (sc->stage == 4) {
         void *p4 = sv_sess_p4(sc->sess);
@@ -404,14 +547,14 @@ static void report(softcall *sc)
         long g[4];
         sv_p3rx_guard_info(sv_p4d_rx(p4), g);
         if (g[0] != sc->guard_seen) {
-            slog(sc, LOG_INFO, "upstream burst guard: rode through %ld burst(s) (total %ld, tap rollbacks %ld, "
+            slog(sc, LOG_DEBUG, "upstream burst guard: rode through %ld burst(s) (total %ld, tap rollbacks %ld, "
                  "longer than 0.5 s %ld)", g[0] - sc->guard_seen, g[0], g[1], g[2]);
             sc->guard_seen = g[0];
         }
         sv_p4d_up_info(p4, up);
         if (up[SV_UP_ON] <= 0)
             return;
-        slog(sc, LOG_INFO, "upstream %.0f bit/s: SNR %.1f dB, shell errors %.0f, %.0f chars (no stop bit %.0f); "
+        slog(sc, LOG_DEBUG, "upstream %.0f bit/s: SNR %.1f dB, shell errors %.0f, %.0f chars (no stop bit %.0f); "
              "downstream %lu B, upstream %lu B",
              up[SV_UP_RATE], up[SV_UP_SNR], up[SV_UP_BAD_FRAMES], up[SV_UP_CHARS], up[SV_UP_FRAMING],
              sc->down_bytes, sc->up_bytes);
@@ -431,13 +574,64 @@ static void flush_up(softcall *sc)
     }
 }
 
+/* Data actually moves on the line: data mode, and not inside a retrain or a
+ * rate renegotiation (sc->data stays set through those: V.42 is kept).
+ * line.py SoftV90Link.flowing(). */
+static int flowing(softcall *sc)
+{
+    if (!sc->data || sc->retrains != sc->data_rt)
+        return 0;
+    if (sc->stage == 4) {
+        long pi[SV_P4_INFO_N];
+        sv_p4d_info(sv_sess_p4(sc->sess), pi);
+        return pi[SV_P4_STATE] == SV_P4_DATA;
+    }
+    if (sc->stage == 5) {
+        long v[SV_V34_INFO_N];
+        sv_v34p_info(sv_sess_v34(sc->sess), v);
+        return v[SV_V34_TSTATE] == SV_V34_DATA && v[SV_V34_UP_ON] && !v[SV_V34_RENEG];
+    }
+    return 0;
+}
+
+/* While the line is stopped, PPP keeps sending at the shaper's rate: after an
+ * 18 s retrain that was seconds of stale data in front of every packet and
+ * the Dreamcast gave up (call 222430, pppbridge.py's _pause_shaper). So throw
+ * it away, as a full router queue would; TCP resends what it needs. */
+static int line_stopped(softcall *sc)
+{
+    int stop = sc->data && !flowing(sc);
+    if (stop != sc->stopped) {
+        ST(sc->stopped, stop);
+        if (stop) {
+            sc->stale = sc->dn_len - sc->dn_off;
+            sc->dn_off = sc->dn_len = 0;
+            slog(sc, LOG_DEBUG, "line stopped (retrain / renegotiation): dropping downstream until it moves again");
+        } else {
+            slog(sc, LOG_DEBUG, "line moving again: %lu stale downstream bytes dropped", sc->stale);
+        }
+    }
+    if (stop) {
+        uint8_t b[1024];
+        long r;
+        while ((r = plat_recv(sc->sock, b, sizeof b)) > 0)
+            sc->stale += (unsigned long)r;
+        if (r == 0)
+            sc->data_eof = 1;
+    }
+    return stop;
+}
+
 static void data_io(softcall *sc)
 {
     uint8_t b[1024];
     int k;
     long q[2];
+    int stopped = line_stopped(sc);         /* in every stage: a retrain goes back to phase 2 */
     if (sc->stage != 4 && sc->stage != 5)
         return;
+    if (sc->data)
+        v42_log(sc);
     flush_up(sc);
     while ((k = sv_sess_read(sc->sess, b, sizeof b)) > 0) {
         size_t room = sizeof sc->up - sc->up_len, take = (size_t)k < room ? (size_t)k : room;
@@ -447,7 +641,7 @@ static void data_io(softcall *sc)
         sc->up_dropped += (unsigned long)((size_t)k - take);   /* link.c not reading: PPP resends */
         flush_up(sc);
     }
-    if (sc->data_eof)
+    if (sc->data_eof || stopped)
         return;
     if (sc->dn_off >= sc->dn_len) {
         long room, r;
@@ -494,6 +688,11 @@ static void new_session(softcall *sc)
         return;
     sv_sess_set_up_max(sc->sess, sc->cfg.up_max);
     sv_sess_set_down_max(sc->sess, sc->cfg.down_max);
+    if (sc->cfg.info1_add_pwr_red > 0) {
+        sv_sess_set_info1_add_pwr_red(sc->sess, sc->cfg.info1_add_pwr_red);
+        slog(sc, LOG_INFO, "EXPERIMENT: INFO1d lets the client transmit up to %d dB quieter (bits 15:17)",
+             sc->cfg.info1_add_pwr_red);
+    }
     sv_sess_set_v34_auto(sc->sess, 1);
     if (sc->cfg.v42)
         sv_sess_set_v42(sc->sess, sc->cfg.v42bis ? 2 : 1);
@@ -529,6 +728,154 @@ static int ending(softcall *sc, const char *why)
     return 0;
 }
 
+/* Like an old modem's speaker (pppbridge.py HandshakeSpeaker): both sides of
+ * the line as 8 kHz mono s16 to cfg.listen (a FIFO the GUI plays) from the
+ * start of the call until 0.5 s into data mode (or the whole call with
+ * listen_always). Level-capped, faded in and out, and never blocks: no
+ * reader = try again in a second, full pipe = the block is dropped. */
+#define SPK_CAP_RMS 2500.0          /* ~ -22 dBFS whatever the line does */
+#define SPK_FADE (FS * 3 / 100)     /* 30 ms */
+static void speaker(softcall *sc, const double *rx, const double *tx, int last)
+{
+#ifndef _WIN32
+    int16_t out[BLOCK];
+    double mix[BLOCK], e = 0.0, want, g0, g1;
+    int i;
+    if (!sc->cfg.listen || !sc->cfg.listen[0] || sc->spk_done)
+        return;
+    if (!last && sc->data && !sc->cfg.listen_always && sc->n - sc->data_n > FS / 2)
+        last = 1;
+    if (sc->spk_fd < 0) {
+        if (last) {
+            sc->spk_done = 1;
+            return;
+        }
+        if (sc->n < sc->spk_retry)
+            return;
+        sc->spk_retry = sc->n + FS;
+        sc->spk_fd = open(sc->cfg.listen, O_WRONLY | O_NONBLOCK);
+        if (sc->spk_fd < 0)
+            return;
+        fcntl(sc->spk_fd, F_SETFD, FD_CLOEXEC);
+        sc->spk_n = 0;
+    }
+    for (i = 0; i < BLOCK; i++) {         /* rx already carries some of our own echo */
+        mix[i] = rx[i] + 0.5 * tx[i];
+        e += mix[i] * mix[i];
+    }
+    want = SPK_CAP_RMS / (sqrt(e / BLOCK) + 1e-9);
+    if (want > 1.0)
+        want = 1.0;
+    g0 = sc->spk_gain;                    /* down in one block, up over ~0.3 s */
+    g1 = want < g0 ? want : g0 + (want - g0) * 0.03;
+    sc->spk_gain = g1;
+    for (i = 0; i < BLOCK; i++) {
+        double env = g0 + (g1 - g0) * i / (BLOCK - 1), v;
+        if (sc->spk_n + i < SPK_FADE)
+            env *= (double)(sc->spk_n + i) / SPK_FADE;
+        if (last)
+            env *= 1.0 - (double)i / (BLOCK - 1);
+        v = mix[i] * env;
+        out[i] = (int16_t)lrint(v > 32767 ? 32767 : v < -32767 ? -32767 : v);
+    }
+    sc->spk_n += BLOCK;
+    if (write(sc->spk_fd, out, sizeof out) < 0 && errno != EAGAIN) {
+        close(sc->spk_fd);                /* the player went away: try again later */
+        sc->spk_fd = -1;
+    }
+    if (last && sc->spk_fd >= 0) {
+        close(sc->spk_fd);
+        sc->spk_fd = -1;
+        sc->spk_done = 1;
+    }
+#else
+    (void)sc; (void)rx; (void)tx; (void)last;
+#endif
+}
+
+static int16_t s16(double x)
+{
+    return (int16_t)lrint(x > 32767 ? 32767 : x < -32767 ? -32767 : x);
+}
+
+static void ring_put(softcall *sc, const double *rx, const double *tx)
+{
+    int i;
+    for (i = 0; i < BLOCK; i++) {
+        sc->ring_rx[sc->ring_w] = s16(rx[i]);
+        sc->ring_tx[sc->ring_w] = s16(tx[i]);
+        if (++sc->ring_w == sc->ring_cap)
+            sc->ring_w = 0;
+    }
+    sc->ring_len = sc->ring_len + BLOCK < sc->ring_cap ? sc->ring_len + BLOCK : sc->ring_cap;
+}
+
+static void put_le(uint8_t *p, uint32_t v, int n)
+{
+    int i;
+    for (i = 0; i < n; i++)
+        p[i] = (uint8_t)(v >> (8 * i));
+}
+
+/* a 16-bit 8 kHz WAV of the ring: which = 0 line, 1 SoftV90, 2 both (stereo) */
+static int ring_wav(const softcall *sc, const char *path, int which)
+{
+    uint8_t h[44], buf[4096];
+    unsigned ch = which == 2 ? 2 : 1;
+    uint32_t bytes = (uint32_t)(sc->ring_len * 2 * ch);
+    size_t i, k = 0, start = (sc->ring_w + sc->ring_cap - sc->ring_len) % sc->ring_cap;
+    FILE *f = fopen(path, "wb");
+    int ok;
+    if (!f)
+        return -1;
+    memcpy(h, "RIFF", 4);
+    put_le(h + 4, 36 + bytes, 4);
+    memcpy(h + 8, "WAVEfmt ", 8);
+    put_le(h + 16, 16, 4);
+    put_le(h + 20, 1, 2);                       /* PCM */
+    put_le(h + 22, ch, 2);
+    put_le(h + 24, FS, 4);
+    put_le(h + 28, FS * 2 * ch, 4);
+    put_le(h + 32, 2 * ch, 2);
+    put_le(h + 34, 16, 2);
+    memcpy(h + 36, "data", 4);
+    put_le(h + 40, bytes, 4);
+    ok = fwrite(h, 1, sizeof h, f) == sizeof h;
+    for (i = 0; ok && i < sc->ring_len; i++) {
+        size_t j = (start + i) % sc->ring_cap;
+        if (which != 1) {
+            put_le(buf + k, (uint16_t)sc->ring_rx[j], 2);
+            k += 2;
+        }
+        if (which != 0) {
+            put_le(buf + k, (uint16_t)sc->ring_tx[j], 2);
+            k += 2;
+        }
+        if (k > sizeof buf - 4 || i + 1 == sc->ring_len) {
+            ok = fwrite(buf, 1, k, f) == k;
+            k = 0;
+        }
+    }
+    return fclose(f) == 0 && ok ? 0 : -1;
+}
+
+double softcall_save(softcall *sc, const char *prefix)
+{
+    static const char *const names[] = { "rx", "tx", "both" };
+    char path[1024];
+    int which;
+    if (!sc->ring_cap || !sc->ring_len || !LD(sc->done))
+        return 0.0;
+    for (which = 0; which < 3; which++) {
+        snprintf(path, sizeof path, "%s-%s.wav", prefix, names[which]);
+        if (ring_wav(sc, path, which) != 0) {
+            dpc_log(LOG_WARN, "Could not write %s", path);
+            return 0.0;
+        }
+    }
+    return (double)sc->ring_len / FS;
+}
+
 static void dsp_main(void *a)
 {
     softcall *sc = a;
@@ -538,10 +885,10 @@ static void dsp_main(void *a)
     int i, rt = plat_thread_realtime();
     size_t dropped;
 
-    slog(sc, LOG_INFO, "Softmodem started%s; answering in %.1f s", rt ? " (real-time priority)" : "",
+    slog(sc, LOG_DEBUG, "Softmodem started%s; answering in %.1f s", rt ? " (real-time priority)" : "",
          sc->cfg.answer_delay_ms / 1000.0);
     if (sc->line.drop_backlog && (dropped = sc->line.drop_backlog(sc->line.ctx)))
-        slog(sc, LOG_INFO, "dropped %.0f ms of queued adapter audio (before the first block) so it adds no delay",
+        slog(sc, LOG_DEBUG, "dropped %.0f ms of queued adapter audio (before the first block) so it adds no delay",
              dropped * 1000.0 / FS);
     for (;;) {
         int r = sc->line.read(sc->line.ctx, rx, BLOCK, 2000);
@@ -558,7 +905,7 @@ static void dsp_main(void *a)
         }
         if (!sc->sess && sc->n >= (long)answer_n) {
             if (sc->line.drop_backlog && (dropped = sc->line.drop_backlog(sc->line.ctx)))
-                slog(sc, LOG_INFO, "dropped %.0f ms of queued adapter audio (at the answer) so it adds no delay",
+                slog(sc, LOG_DEBUG, "dropped %.0f ms of queued adapter audio (at the answer) so it adds no delay",
                      dropped * 1000.0 / FS);
             new_session(sc);
             if (!sc->sess) {
@@ -581,6 +928,9 @@ static void dsp_main(void *a)
             memset(tx, 0, sizeof tx);
         }
         sc->line.write(sc->line.ctx, tx, BLOCK);
+        speaker(sc, rx, tx, LD(sc->stop) || sc->ending || sc->ended);
+        if (sc->ring_cap)
+            ring_put(sc, rx, tx);
         sc->n += BLOCK;
         if (!sc->sess) {
             if (LD(sc->stop)) {             /* before the answer: nothing to clear down */
@@ -615,22 +965,27 @@ static void dsp_main(void *a)
             break;
         }
     }
+    snprintf(sc->end_why, sizeof sc->end_why, "%s", sc->why);
+    ST(sc->ended_set, 1);
     ST(sc->carrier, 0);
+#ifndef _WIN32
+    if (sc->spk_fd >= 0)
+        close(sc->spk_fd);
+#endif
     if (!far_end && sc->line.hang_up)
         sc->line.hang_up(sc->line.ctx, "call over");
     if (sc->sess) {
         long q[2] = { 0, 0 };
         if (sc->stage == 4 || sc->stage == 5)
             sv_sess_txq(sc->sess, q);
-        slog(sc, LOG_INFO, "SoftV90: %lu bytes upstream, %lu bytes queued downstream, %ld sent%s",
+        slog(sc, LOG_DEBUG, "SoftV90: %lu bytes upstream, %lu bytes queued downstream, %ld sent%s",
              sc->up_bytes, sc->down_bytes, q[1], sc->up_dropped ? " (some upstream dropped: PPP side not reading)" : "");
-        slog(sc, LOG_INFO, "softmodem timing: slowest 10 ms block took %u ms, %lu blocks over 5 ms",
+        slog(sc, LOG_DEBUG, "softmodem timing: slowest 10 ms block took %u ms, %lu blocks over 5 ms",
              (unsigned)sc->run_ms_max, sc->blocks_slow);
         sv_sess_free(sc->sess);
         sc->sess = NULL;
     }
     slog(sc, LOG_INFO, "call ended: %s", sc->why);
-    snprintf(sc->end_why, sizeof sc->end_why, "%s", sc->why);
     ST(sc->done, 1);
 }
 
@@ -654,8 +1009,26 @@ softcall *softcall_start(const softcall_cfg *cfg, const softline *line, plat_soc
     sc->sock = data;
     sc->stage = -1;
     sc->p4_seen_state = -1;
+    sc->spk_fd = -1;
+    sc->spk_gain = 1.0;
+    sc->p3_seen = sc->v34_seen = sc->rn_seen = sc->v42_seen = -1;
+    if (sc->cfg.ring_secs) {
+        size_t cap = (size_t)sc->cfg.ring_secs * FS;
+        sc->ring_rx = malloc(cap * sizeof *sc->ring_rx);
+        sc->ring_tx = malloc(cap * sizeof *sc->ring_tx);
+        if (sc->ring_rx && sc->ring_tx) {
+            sc->ring_cap = cap;
+        } else {
+            free(sc->ring_rx);
+            free(sc->ring_tx);
+            sc->ring_rx = sc->ring_tx = NULL;
+            dpc_log(LOG_WARN, "No memory to keep %u s of call audio: not recording this call", sc->cfg.ring_secs);
+        }
+    }
     sc->th = plat_thread_start(dsp_main, sc);
     if (!sc->th) {
+        free(sc->ring_rx);
+        free(sc->ring_tx);
         free(sc);
         return NULL;
     }
@@ -665,6 +1038,21 @@ softcall *softcall_start(const softcall_cfg *cfg, const softline *line, plat_soc
 int softcall_carrier(void *sc)
 {
     return LD(((softcall *)sc)->carrier);
+}
+
+int softcall_stopped(void *sc)
+{
+    return LD(((softcall *)sc)->stopped);
+}
+
+int softcall_answered(softcall *sc)
+{
+    return LD(sc->done) && sc->answer_n > 0;
+}
+
+const char *softcall_why(softcall *sc)
+{
+    return LD(sc->ended_set) ? sc->end_why : "";
 }
 
 int softcall_done(softcall *sc)
@@ -705,6 +1093,8 @@ void softcall_finish(softcall *sc, char *why, size_t whylen)
     softcall_drain(sc);
     if (why && whylen)
         snprintf(why, whylen, "%s", sc->end_why);
+    free(sc->ring_rx);
+    free(sc->ring_tx);
     free(sc);
 }
 

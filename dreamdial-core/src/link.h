@@ -30,6 +30,12 @@ typedef struct {
     void *ctx;
     void (*on_up)(void *ctx);   /* PPP is up: the Dreamcast is online */
     void (*on_down)(void *ctx); /* the call that was up has ended */
+    /* carrier gone: 1 if the far end hung up normally (a softmodem knows the
+     * Dreamcast hung up; a hardware modem only reports NO CARRIER); may be NULL */
+    int (*hung_up)(void *ctx);
+    /* 1 while the line carries nothing for a while (softmodem retrain): the
+     * LCP keepalive doesn't count those missing echo replies; may be NULL */
+    int (*line_stopped)(void *ctx);
     /* extra work in the call's event loop (Dreamcast Now updates): like
      * https_poll_fill / https_poll_done; either may be NULL */
     size_t (*task_fill)(void *ctx, plat_pollent *e, size_t max, int *timeout_ms);
@@ -44,6 +50,8 @@ struct netif;
 void link_shaper_start(struct netif *nif, unsigned bps, uint32_t dc_ip);
 int link_shaper_pump(uint64_t now_ms);     /* ms until the next packet, -1 = queue empty */
 void link_shaper_stop(unsigned long *sent, unsigned long *dropped);
+/* new rate while it runs (the line speed changed); ignored when the shaper is off */
+void link_shaper_set_rate(unsigned bps);
 const char *link_end_text(link_end_t why);
 
 #endif

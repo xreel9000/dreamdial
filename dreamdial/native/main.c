@@ -50,7 +50,7 @@ static const char *INFO_KEYS[6][2] = {
 };
 
 typedef struct { const char *key, *label, *tip; } Toggle;
-typedef struct { const char *title; Toggle items[4]; } ToggleGroup;
+typedef struct { const char *title; Toggle items[5]; } ToggleGroup;
 
 static const ToggleGroup GROUPS[] = {
     {"Sound", {
@@ -64,6 +64,8 @@ static const ToggleGroup GROUPS[] = {
     {"Connection", {
         {"fixes", "DreamPi game fixes",
          "DreamPi's patches: packet fixes for GameSpy games, NBA 2K2 and Planet Ring, and redirects from dead game servers."},
+        {"low_lag", "Low lag for games",
+         "Keeps downloads just under the line speed, so game packets never wait behind a web page or a download. Turn off for the fastest browsing and downloads."},
         {"port_forwarding", "Port forwarding (UPnP)", "For peer-to-peer games. Uses UPnP on your router if available."},
         {"pap", "Ask for a login (PAP)", "Try this if a game fails while logging in."},
         {"data_only", "Data-only answer (blind dial)",
@@ -75,19 +77,41 @@ static const ToggleGroup GROUPS[] = {
 };
 #define NGROUPS ((int)(sizeof GROUPS / sizeof GROUPS[0]))
 
-static const char *MODEMS[3][2] = {
+#define NMODEMS 4
+static const char *MODEMS[NMODEMS][2] = {
     {"auto", "Auto-detect"},
+    {"ata", "Phone adapter (softmodem)"},
     {"softv90", "Apple USB Modem (softmodem)"},
     {"at", "Voice modem (AT)"},
 };
 
+/* phone adapter (ATA): same choices as the modern page */
+#define NGAINS 5
+static const int GAINS[NGAINS] = {0, -3, -6, -9, -12};
+static const char *GAIN_NAMES[NGAINS] = {"0 dB", "-3 dB", "-6 dB (recommended)", "-9 dB", "-12 dB"};
+#define NIMPS 8
+static const char *IMPS[NIMPS][2] = {
+    {"600", "600 \xce\xa9 (N. America)"},
+    {"900", "900 \xce\xa9"},
+    {"600+2.16uF", "600 \xce\xa9 + 2.16 \xc2\xb5" "F"},
+    {"900+2.16uF", "900 \xce\xa9 + 2.16 \xc2\xb5" "F"},
+    {"270+750||150nF", "270+750\xe2\x80\x96" "150n (Europe)"},
+    {"220+820||120nF", "220+820\xe2\x80\x96" "120n"},
+    {"220+820||115nF", "220+820\xe2\x80\x96" "115n"},
+    {"370+620||310nF", "370+620\xe2\x80\x96" "310n"},
+};
+#define NSPEEDS 6
+static const int SPEEDS[NSPEEDS] = {0, 52000, 48000, 44000, 40000, 33600};
+static const char *SPEED_NAMES[NSPEEDS] = {"Highest (default)", "52k (V.90)", "48k (V.90)",
+                                           "44k (V.90)", "40k (V.90)", "33.6k (V.34)"};
+
 #define NTONES 5
 static const char *TONES[NTONES][2] = {
-    {"north-america", "North America (350 + 440 Hz)"},
-    {"uk", "United Kingdom (350 + 450 Hz)"},
-    {"europe", "Europe (425 Hz)"},
-    {"france", "France (440 Hz)"},
-    {"japan", "Japan (400 Hz)"},
+    {"north-america", "North America"},
+    {"uk", "United Kingdom"},
+    {"europe", "Europe"},
+    {"france", "France"},
+    {"japan", "Japan"},
 };
 
 typedef struct { char name[64], cc[3], line2[160]; int online; } Player;
@@ -98,6 +122,14 @@ static Ihandle *dlg, *cv_state, *btn_go, *tg_snd, *txt_log, *lbl_val[6];
 static Ihandle *sb_main, *sb_speed, *sb_dcnow;
 static Ihandle *cv_bud, *lbl_you, *lst_games, *lbl_game, *lst_vmu, *lbl_vmu, *lbl_vmuurl;
 static Ihandle *lst_modem, *lst_tone, *txt_device, *lst_iface;
+static Ihandle *txt_ata_host, *lst_ata_found, *lbl_ata_model, *txt_ata_user, *txt_ata_pass, *lst_ata_port,
+               *lbl_ata_state, *btn_ata_setup, *btn_ata_undo, *btn_ata_check, *btn_ata_steps,
+               *lst_ata_gain, *lst_ata_imp, *btn_ata_sound, *lst_ata_speed, *btn_ata_find, *btn_ata_look;
+static cJSON *g_ata_found;
+static int g_ata_busy;
+static void sync_settings(void);
+static void ata_sync(void);
+static void ata_busy(int on, const char *text);
 
 static char g_state[32] = "stopped";
 static char g_st_label[64] = "Offline", g_st_detail[600] = "Press Start, then connect from the Dreamcast.", g_st_color[32];
@@ -492,6 +524,385 @@ static void show_info(const char *key, const char *value)
 
 /* ------------------------------------------------------------------ settings tab sync */
 
+/* ------------------------------------------------------------------ phone adapter */
+
+static void ata_set_state(const char *text)
+{
+    IupSetStrAttribute(lbl_ata_state, "TITLE", text);
+}
+
+static void ata_buttons(void)
+{
+    const char *host = jstr(g_settings, "ata_host");
+    int spa = !strcmp(jstr(g_settings, "ata_profile"), "spa"), have = *host != 0, idle = !g_ata_busy;
+    IupSetAttribute(btn_ata_setup, "ACTIVE", have && spa && idle ? "YES" : "NO");
+    IupSetAttribute(btn_ata_undo, "ACTIVE", have && spa && idle ? "YES" : "NO");
+    IupSetAttribute(btn_ata_sound, "ACTIVE", have && spa && idle ? "YES" : "NO");
+    IupSetAttribute(btn_ata_check, "ACTIVE", have && idle ? "YES" : "NO");
+    IupSetAttribute(btn_ata_steps, "ACTIVE", have && !spa ? "YES" : "NO");
+    IupSetAttribute(btn_ata_find, "ACTIVE", idle ? "YES" : "NO");
+    IupSetAttribute(btn_ata_look, "ACTIVE", idle ? "YES" : "NO");
+}
+
+static void ata_sync(void)
+{
+    int i, ports = (int)jnum(g_settings, "ata_ports"), port = (int)jnum(g_settings, "ata_port");
+    const char *model = jstr(g_settings, "ata_model"), *imp = jstr(g_settings, "ata_impedance");
+    char buf[200];
+    if (!txt_ata_host)
+        return;
+    if (IupGetFocus() != txt_ata_host)
+        IupSetStrAttribute(txt_ata_host, "VALUE", jstr(g_settings, "ata_host"));
+    if (!*jstr(g_settings, "ata_host"))
+        copystr(buf, sizeof buf, "No adapter picked yet: press Find, or type its address and press Use.");
+    else if (!strcmp(jstr(g_settings, "ata_profile"), "spa"))
+        snprintf(buf, sizeof buf, "%s - DreamDial can set it up", *model ? model : "Phone adapter");
+    else
+        snprintf(buf, sizeof buf, "%s - set it up by hand (Show steps)", *model ? model : "SIP device");
+    IupSetStrAttribute(lbl_ata_model, "TITLE", buf);
+    if (IupGetFocus() != txt_ata_user)
+        IupSetStrAttribute(txt_ata_user, "VALUE", *jstr(g_settings, "ata_user") ? jstr(g_settings, "ata_user") : "admin");
+    IupSetAttribute(txt_ata_pass, "CUEBANNER", jbool(g_settings, "ata_has_pass") ? "(saved)" : "Often on a sticker underneath");
+    if (ports < 1)
+        ports = 1;
+    IupSetAttribute(lst_ata_port, "REMOVEITEM", "ALL");
+    for (i = 1; i <= ports; i++) {
+        snprintf(buf, sizeof buf, "Phone %d", i);
+        IupSetStrAttributeId(lst_ata_port, "", i, buf);
+    }
+    IupSetInt(lst_ata_port, "VALUE", port >= 1 && port <= ports ? port : 1);
+    IupSetAttribute(lst_ata_port, "ACTIVE", ports > 1 ? "YES" : "NO");
+    IupSetInt(lst_ata_gain, "VALUE", 3);
+    for (i = 0; i < NGAINS; i++)
+        if ((int)jnum(g_settings, "ata_gain") == GAINS[i])
+            IupSetInt(lst_ata_gain, "VALUE", i + 1);
+    IupSetInt(lst_ata_imp, "VALUE", 1);
+    for (i = 0; i < NIMPS; i++)
+        if (!strcmp(imp, IMPS[i][0]))
+            IupSetInt(lst_ata_imp, "VALUE", i + 1);
+    IupSetInt(lst_ata_speed, "VALUE", 1);
+    for (i = 0; i < NSPEEDS; i++)
+        if ((int)jnum(g_settings, "ata_down_max") == SPEEDS[i])
+            IupSetInt(lst_ata_speed, "VALUE", i + 1);
+    ata_buttons();
+    {
+        static int checked;
+        if (!checked && *jstr(g_settings, "ata_host") && !strcmp(jstr(g_settings, "modem"), "ata")) {
+            checked = 1;
+            ata_busy(1, "Checking...");
+            fetch("POST", "/api/ata/report", "_ata_report", NULL);
+        }
+    }
+}
+
+/* POST /api/ata/<cmd> with body; the settings in the reply replace ours */
+static cJSON *ata_save(cJSON *body)
+{
+    cJSON *r = api("POST", "/api/ata/save", body);
+    cJSON_Delete(body);
+    if (r && cJSON_IsObject(cJSON_GetObjectItem(r, "settings"))) {
+        cJSON_Delete(g_settings);
+        g_settings = cJSON_DetachItemFromObject(r, "settings");
+    } else if (r && *jstr(r, "error")) {
+        IupMessage("Phone adapter", jstr(r, "error"));
+    }
+    cJSON_Delete(r);
+    return NULL;
+}
+
+static void fmt_uptime(double secs, char *out, size_t n)
+{
+    long m = (long)(secs / 60);
+    if (m < 60)
+        snprintf(out, n, "%ld min", m);
+    else if (m < 48 * 60)
+        snprintf(out, n, "%ld h %ld min", m / 60, m % 60);
+    else
+        snprintf(out, n, "%ld days", m / 1440);
+}
+
+static void ata_show_report(const cJSON *r)
+{
+    char buf[600], up[40] = "";
+    int nbad, fresh = 0, port = (int)jnum(g_settings, "ata_port");
+    const cJSON *bad, *b, *upv;
+    char want[32];
+    if (!r) {
+        ata_set_state("DreamDial didn't answer.");
+        return;
+    }
+    if (*jstr(r, "error")) {
+        ata_set_state(jstr(r, "error"));
+        return;
+    }
+    if (jbool(r, "manual")) {
+        ata_set_state(jbool(r, "reachable") ? "Answers on the network. Set up by hand (DreamDial can't check its settings)."
+                                            : "Not answering on the network.");
+        return;
+    }
+    if (*jstr(r, "provider")) {
+        snprintf(buf, sizeof buf, "In use by a phone company: DreamDial won't change it. %s "
+                 "Use an adapter of your own for the Dreamcast.", jstr(r, "provider"));
+        ata_set_state(buf);
+        return;
+    }
+    if (jnum(r, "ports") >= 1 && (int)jnum(r, "ports") != (int)jnum(g_settings, "ata_ports")) {
+        cJSON *bd = cJSON_CreateObject();
+        cJSON_AddNumberToObject(bd, "ata_ports", jnum(r, "ports"));
+        ata_save(bd);
+        ata_sync();
+    }
+    bad = cJSON_GetObjectItem(r, "bad");
+    nbad = cJSON_GetArraySize(bad);
+    snprintf(want, sizeof want, "Proxy_%d_", port >= 1 ? port : 1);
+    cJSON_ArrayForEach(b, bad) if (cJSON_IsString(b) && !strcmp(b->valuestring, want)) fresh = 1;
+    upv = cJSON_GetObjectItem(r, "uptime");
+    if (cJSON_IsNumber(upv))
+        fmt_uptime(upv->valuedouble, up, sizeof up);
+    if (!nbad)
+        snprintf(buf, sizeof buf, "Ready: settings match.");
+    else if (fresh)
+        snprintf(buf, sizeof buf, "Not set up for the Dreamcast yet: press Set it up.");
+    else
+        snprintf(buf, sizeof buf, "%d of %d settings were changed since it was set up: press Set it up to put them back.",
+                 nbad, (int)jnum(r, "total"));
+    if (*up)
+        snprintf(buf + strlen(buf), sizeof buf - strlen(buf), " On for %s.", up);
+    if (*jstr(r, "firmware"))
+        snprintf(buf + strlen(buf), sizeof buf - strlen(buf), " Firmware %s.", jstr(r, "firmware"));
+    if (jbool(r, "factory_password"))
+        snprintf(buf + strlen(buf), sizeof buf - strlen(buf),
+                 " Still the factory password: fine on a home network you trust.");
+    ata_set_state(buf);
+}
+
+static void ata_busy(int on, const char *text)
+{
+    g_ata_busy = on;
+    if (text)
+        ata_set_state(text);
+    ata_buttons();
+}
+
+static int ata_check(Ihandle *ih)
+{
+    (void)ih;
+    if (!*jstr(g_settings, "ata_host"))
+        return IUP_DEFAULT;
+    ata_busy(1, "Checking...");
+    fetch("POST", "/api/ata/report", "_ata_report", NULL);
+    return IUP_DEFAULT;
+}
+
+static void ata_find_at(const char *host)
+{
+    cJSON *b = NULL;
+    if (host && *host) {
+        b = cJSON_CreateObject();
+        cJSON_AddStringToObject(b, "host", host);
+    }
+    ata_busy(1, host && *host ? "Looking at that address..." : "Looking for adapters on your network (a few seconds)...");
+    fetch("POST", "/api/ata/find", "_ata_find", b);
+    cJSON_Delete(b);
+}
+
+static int ata_find(Ihandle *ih) { (void)ih; ata_find_at(NULL); return IUP_DEFAULT; }
+
+static int ata_look(Ihandle *ih)
+{
+    (void)ih;
+    if (*IupGetAttribute(txt_ata_host, "VALUE"))
+        ata_find_at(IupGetAttribute(txt_ata_host, "VALUE"));
+    return IUP_DEFAULT;
+}
+
+/* pick adapter number i (0-based) from the last Find */
+static void ata_pick(int i)
+{
+    const cJSON *f = cJSON_GetArrayItem(g_ata_found, i);
+    cJSON *b;
+    if (!f)
+        return;
+    b = cJSON_CreateObject();
+    cJSON_AddStringToObject(b, "ata_host", jstr(f, "host"));
+    cJSON_AddStringToObject(b, "ata_model", jstr(f, "model"));
+    cJSON_AddStringToObject(b, "ata_profile", jstr(f, "profile"));
+    if (cJSON_IsNumber(cJSON_GetObjectItem(f, "ports")))
+        cJSON_AddNumberToObject(b, "ata_ports", jnum(f, "ports"));
+    cJSON_AddStringToObject(b, "modem", "ata");
+    ata_save(b);
+    sync_settings();
+    ata_check(NULL);
+}
+
+static int ata_found_pick(Ihandle *ih, char *text, int item, int state)
+{
+    (void)ih;
+    (void)text;
+    if (!g_syncing && state && item >= 1)
+        ata_pick(item - 1);
+    return IUP_DEFAULT;
+}
+
+static void ata_show_found(const cJSON *d)
+{
+    const cJSON *f;
+    int n = 0;
+    char buf[200];
+    cJSON_Delete(g_ata_found);
+    g_ata_found = d ? cJSON_Duplicate(cJSON_GetObjectItem(d, "found"), 1) : NULL;
+    g_syncing = 1;
+    IupSetAttribute(lst_ata_found, "REMOVEITEM", "ALL");
+    cJSON_ArrayForEach(f, g_ata_found) {
+        snprintf(buf, sizeof buf, "%s - %s%s", jstr(f, "host"), jstr(f, "model"),
+                 *jstr(f, "profile") ? "" : " (set up by hand)");
+        IupSetStrAttributeId(lst_ata_found, "", ++n, buf);
+    }
+    g_syncing = 0;
+    IupSetAttribute(lst_ata_found, "FLOATING", n > 1 ? "NO" : "IGNORE");
+    IupSetAttribute(lst_ata_found, "VISIBLE", n > 1 ? "YES" : "NO");
+    IupRefresh(lst_ata_found);
+    if (!d || *jstr(d, "error")) {
+        ata_busy(0, d ? jstr(d, "error") : "DreamDial didn't answer.");
+    } else if (!n) {
+        ata_busy(0, "No phone adapter answered. Check that it's plugged into your router, or type its address.");
+    } else {
+        int i, best = 0;
+        for (i = 0; i < n; i++)                 /* like the modern page: one DreamDial can set up first */
+            if (*jstr(cJSON_GetArrayItem(g_ata_found, i), "profile")) {
+                best = i;
+                break;
+            }
+        g_syncing = 1;
+        IupSetInt(lst_ata_found, "VALUE", best + 1);
+        g_syncing = 0;
+        ata_busy(0, n > 1 ? "Found more than one: pick yours in the list." : NULL);
+        ata_pick(best);
+    }
+}
+
+static int ata_save_login(Ihandle *ih)
+{
+    cJSON *b = cJSON_CreateObject();
+    const char *u = IupGetAttribute(txt_ata_user, "VALUE"), *pw = IupGetAttribute(txt_ata_pass, "VALUE");
+    (void)ih;
+    cJSON_AddStringToObject(b, "ata_user", u && *u ? u : "admin");
+    if (pw && *pw)
+        cJSON_AddStringToObject(b, "ata_pass", pw);
+    ata_save(b);
+    IupSetAttribute(txt_ata_pass, "VALUE", "");
+    sync_settings();
+    return ata_check(NULL);
+}
+
+static int ata_port_pick(Ihandle *ih, char *text, int item, int state)
+{
+    cJSON *b;
+    (void)ih;
+    (void)text;
+    if (g_syncing || !state || item < 1)
+        return IUP_DEFAULT;
+    b = cJSON_CreateObject();
+    cJSON_AddNumberToObject(b, "ata_port", item);
+    ata_save(b);
+    sync_settings();
+    return IUP_DEFAULT;
+}
+
+static void ata_apply(const char *cmd, const char *question)
+{
+    char path[48];
+    if (g_running) {
+        IupMessage("Phone adapter", "Press Stop first: changing the adapter would cut a call.");
+        return;
+    }
+    if (IupAlarm("Phone adapter", question, "Continue", "Cancel", NULL) != 1)
+        return;
+    snprintf(path, sizeof path, "/api/ata/%s", cmd);
+    ata_busy(1, "Changing the adapter's settings; it restarts, which takes about a minute...");
+    fetch("POST", path, "_ata_apply", NULL);
+}
+
+static int ata_setup(Ihandle *ih)
+{
+    char q[400];
+    (void)ih;
+    snprintf(q, sizeof q, "DreamDial saves a copy of the adapter's settings, then sets Phone %d up to send its "
+             "calls to this PC (Undo puts the copy back). The adapter restarts.\n\nSet it up now?",
+             (int)jnum(g_settings, "ata_port") >= 1 ? (int)jnum(g_settings, "ata_port") : 1);
+    ata_apply("setup", q);
+    return IUP_DEFAULT;
+}
+
+static int ata_undo(Ihandle *ih)
+{
+    (void)ih;
+    ata_apply("undo", "Put the adapter back the way it was before DreamDial set it up? It restarts.");
+    return IUP_DEFAULT;
+}
+
+static int ata_sound(Ihandle *ih)
+{
+    cJSON *b = cJSON_CreateObject();
+    int g = IupGetInt(lst_ata_gain, "VALUE"), i = IupGetInt(lst_ata_imp, "VALUE");
+    (void)ih;
+    cJSON_AddNumberToObject(b, "ata_gain", GAINS[g >= 1 && g <= NGAINS ? g - 1 : 2]);
+    cJSON_AddStringToObject(b, "ata_impedance", IMPS[i >= 1 && i <= NIMPS ? i - 1 : 0][0]);
+    ata_save(b);
+    sync_settings();
+    ata_apply("setup", "Send the new volume and line type to the adapter? It restarts.");
+    return IUP_DEFAULT;
+}
+
+static int ata_speed_pick(Ihandle *ih, char *text, int item, int state)
+{
+    cJSON *b;
+    (void)ih;
+    (void)text;
+    if (g_syncing || !state || item < 1 || item > NSPEEDS)
+        return IUP_DEFAULT;
+    b = cJSON_CreateObject();
+    cJSON_AddNumberToObject(b, "ata_down_max", SPEEDS[item - 1]);
+    ata_save(b);
+    sync_settings();
+    return IUP_DEFAULT;
+}
+
+static int ata_steps(Ihandle *ih)
+{
+    cJSON *r = api("POST", "/api/ata/steps", NULL), *x;
+    char *text = NULL;
+    size_t len = 0;
+    int n = 0;
+    (void)ih;
+    if (!r || *jstr(r, "error")) {
+        IupMessage("Set it up by hand", r ? jstr(r, "error") : "DreamDial didn't answer.");
+        cJSON_Delete(r);
+        return IUP_DEFAULT;
+    }
+    cJSON_ArrayForEach(x, cJSON_GetObjectItem(r, "steps")) {
+        if (!cJSON_IsString(x))
+            continue;
+        text = realloc(text, len + strlen(x->valuestring) + 16);
+        len += (size_t)sprintf(text + len, "%d. %s\n\n", ++n, x->valuestring);
+    }
+    IupMessage("Set it up by hand", text ? text : "No steps.");
+    free(text);
+    cJSON_Delete(r);
+    return IUP_DEFAULT;
+}
+
+static int ata_web(Ihandle *ih)
+{
+    char url[160];
+    (void)ih;
+    if (!*jstr(g_settings, "ata_host"))
+        return IUP_DEFAULT;
+    snprintf(url, sizeof url, "http://%s/", jstr(g_settings, "ata_host"));
+    IupHelp(url);
+    return IUP_DEFAULT;
+}
+
 static void sync_settings(void)
 {
     Ihandle *t;
@@ -504,7 +915,7 @@ static void sync_settings(void)
     {
         int g, k;
         for (g = 0; g < NGROUPS; g++)
-            for (k = 0; k < 4 && GROUPS[g].items[k].key; k++) {
+            for (k = 0; k < 5 && GROUPS[g].items[k].key; k++) {
                 char hname[64];
                 snprintf(hname, sizeof hname, "tg_%s", GROUPS[g].items[k].key);
                 t = IupGetHandle(hname);
@@ -516,7 +927,7 @@ static void sync_settings(void)
     t = IupGetHandle("tg_listen_always");
     if (t)
         IupSetAttribute(t, "ACTIVE", jbool(g_settings, "handshake_sound") ? "YES" : "NO");
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < NMODEMS; i++)
         if (strcmp(MODEMS[i][0], *modem ? modem : "auto") == 0)
             IupSetInt(lst_modem, "VALUE", i + 1);
     {
@@ -528,7 +939,10 @@ static void sync_settings(void)
     }
     if (IupGetFocus() != txt_device)
         IupSetAttribute(txt_device, "VALUE", jstr(g_settings, "device"));
-    IupSetAttribute(txt_device, "ACTIVE", strcmp(modem, "softv90") == 0 ? "NO" : "YES");
+    /* the softmodem has no serial port; the phone adapter plays its own dial tone */
+    IupSetAttribute(txt_device, "ACTIVE", strcmp(modem, "softv90") && strcmp(modem, "ata") ? "YES" : "NO");
+    IupSetAttribute(lst_tone, "ACTIVE", strcmp(modem, "ata") ? "YES" : "NO");
+    ata_sync();
     IupSetInt(lst_iface, "VALUE", 1);
     if (*jstr(g_settings, "username"))
         snprintf(you, sizeof you, "You: %s on Dreamcast Now", jstr(g_settings, "username"));
@@ -847,7 +1261,7 @@ static void load_games(cJSON *data)
             copystr(item, sizeof item, jstr(g, "name"));
         IupSetAttribute(lst_games, "APPENDITEM", item);
     }
-    IupSetAttribute(lbl_game, "TITLE", g_ngames ? "Pick a game to see its details." : "No games list.");
+    IupSetAttribute(lbl_game, "VALUE", g_ngames ? "Pick a game to see its details." : "No games list.");
 }
 
 static int games_pick(Ihandle *ih, char *text, int item, int state)
@@ -865,7 +1279,7 @@ static int games_pick(Ihandle *ih, char *text, int item, int state)
              (int)jnum(g, "players"), *jstr(g, "host") ? jstr(g, "host") : "-",
              *jstr(g, "features") ? jstr(g, "features") : "-",
              *jstr(g, "note") ? "\n" : "", jstr(g, "note"));
-    IupSetAttribute(lbl_game, "TITLE", buf);
+    IupSetAttribute(lbl_game, "VALUE", buf);
     return IUP_DEFAULT;
 }
 
@@ -990,7 +1404,7 @@ static int modem_pick(Ihandle *ih, char *text, int item, int state)
 {
     (void)ih;
     (void)text;
-    if (g_syncing || !state || item < 1 || item > 3)
+    if (g_syncing || !state || item < 1 || item > NMODEMS)
         return IUP_DEFAULT;
     save_setting_str("modem", MODEMS[item - 1][0]);
     sync_settings();
@@ -1170,6 +1584,18 @@ static void handle(const char *msg)
             cJSON_Delete(s);
             sync_settings();
         }
+    } else if (!strcmp(type, "_ata_find")) {
+        ata_show_found(cJSON_GetObjectItem(m, "data"));
+    } else if (!strcmp(type, "_ata_report")) {
+        ata_busy(0, NULL);
+        ata_show_report(cJSON_GetObjectItem(m, "data"));
+    } else if (!strcmp(type, "_ata_apply")) {
+        v = cJSON_GetObjectItem(m, "data");
+        ata_busy(0, NULL);
+        if (!v || *jstr(v, "error"))
+            ata_set_state(v ? jstr(v, "error") : jstr(m, "error"));
+        else
+            ata_check(NULL);
     } else if (!strcmp(type, "_gone")) {
         IupMessage("DreamDial", "Lost the connection to DreamDial's engine, so this window will close.");
         IupExitLoop();
@@ -1288,13 +1714,17 @@ static Ihandle *build_games_tab(void)
     IupSetAttribute(lst_games, "EXPAND", "YES");
     IupSetAttribute(lst_games, "VISIBLELINES", "8");
     IupSetCallback(lst_games, "ACTION", (Icallback)games_pick);
-    lbl_game = IupLabel("Loading the games list...");
-    IupSetAttribute(lbl_game, "EXPAND", "HORIZONTAL");
+    lbl_game = IupText(NULL);                /* a read-only text box: long details scroll instead of being cut */
+    IupSetAttribute(lbl_game, "MULTILINE", "YES");
+    IupSetAttribute(lbl_game, "READONLY", "YES");
     IupSetAttribute(lbl_game, "WORDWRAP", "YES");
-    IupSetAttribute(lbl_game, "RASTERSIZE", "300x84");
+    IupSetAttribute(lbl_game, "SCROLLBAR", "VERTICAL");
+    IupSetAttribute(lbl_game, "EXPAND", "HORIZONTAL");
+    IupSetAttribute(lbl_game, "VISIBLELINES", "6");
+    IupSetAttribute(lbl_game, "VALUE", "Loading the games list...");
     IupSetAttribute(refresh, "PADDING", "10x2");
     IupSetCallback(refresh, "ACTION", (Icallback)refresh_games);
-    v = IupVbox(lst_games, frame("Details", lbl_game), IupHbox(IupFill(), refresh, NULL), NULL);
+    v = IupVbox(lst_games, IupLabel("Details:"), lbl_game, IupHbox(IupFill(), refresh, NULL), NULL);
     IupSetAttribute(v, "MARGIN", "8x8");
     IupSetAttribute(v, "GAP", "6");
     return v;
@@ -1337,7 +1767,7 @@ static Ihandle *build_settings_tab(void)
         Ihandle *box = IupVbox(NULL);
         IupSetAttribute(box, "MARGIN", "6x3");
         IupSetAttribute(box, "GAP", "2");
-        for (k = 0; k < 4 && GROUPS[g].items[k].key; k++) {
+        for (k = 0; k < 5 && GROUPS[g].items[k].key; k++) {
             const Toggle *t = &GROUPS[g].items[k];
             char hname[64];
             Ihandle *tg = IupToggle(t->label, NULL);
@@ -1353,27 +1783,37 @@ static Ihandle *build_settings_tab(void)
     }
     lst_modem = IupList(NULL);
     IupSetAttribute(lst_modem, "DROPDOWN", "YES");
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < NMODEMS; i++)
         IupSetAttributeId(lst_modem, "", i + 1, MODEMS[i][1]);
     IupSetAttribute(lst_modem, "EXPAND", "HORIZONTAL");
     IupSetAttribute(lst_modem, "TIP", "Auto-detect uses the Apple USB Modem as a softmodem if it is plugged in, "
-                                      "else a voice modem with AT commands, like DreamPi.");
+                                      "else a voice modem with AT commands, like DreamPi. "
+                                      "Phone adapter: set it up in the Phone adapter tab.");
     IupSetCallback(lst_modem, "ACTION", (Icallback)modem_pick);
     txt_device = IupText(NULL);
     IupSetAttribute(txt_device, "EXPAND", "HORIZONTAL");
     IupSetAttribute(txt_device, "VISIBLECOLUMNS", "10");
-    IupSetAttribute(txt_device, "CUEBANNER", "Auto-detect (e.g. /dev/ttyACM0)");
+    IupSetAttribute(txt_device, "CUEBANNER", "Auto (e.g. /dev/ttyACM0)");
     IupSetCallback(txt_device, "KILLFOCUS_CB", (Icallback)device_done);
     lst_tone = IupList(NULL);
     IupSetAttribute(lst_tone, "DROPDOWN", "YES");
     for (i = 0; i < NTONES; i++)
         IupSetAttributeId(lst_tone, "", i + 1, TONES[i][1]);
     IupSetAttribute(lst_tone, "EXPAND", "HORIZONTAL");
-    IupSetAttribute(lst_tone, "TIP", "Pick the dial tone of the Dreamcast's region if it won't dial.");
+    IupSetAttribute(lst_tone, "TIP", "Pick the dial tone of the Dreamcast's region if it won't dial. North America "
+                                     "350 + 440 Hz, United Kingdom 350 + 450 Hz, Europe 425 Hz, France 440 Hz, Japan 400 Hz.");
     IupSetCallback(lst_tone, "ACTION", (Icallback)tone_pick);
     {
-        Ihandle *mb = IupVbox(lst_modem, IupHbox(IupLabel("Device:"), txt_device, NULL),
-                              IupHbox(IupLabel("Dial tone:"), lst_tone, NULL), NULL);
+        Ihandle *grid = IupGridBox(IupLabel("Device:"), txt_device, IupLabel("Dial tone:"), lst_tone, NULL), *mb;
+        IupSetAttribute(grid, "NUMDIV", "2");
+        IupSetAttribute(grid, "SIZECOL", "-1");
+        IupSetAttribute(grid, "SIZELIN", "-1");
+        IupSetAttribute(grid, "GAPLIN", "4");
+        IupSetAttribute(grid, "GAPCOL", "6");
+        IupSetAttribute(grid, "ALIGNMENTLIN", "ACENTER");
+        IupSetAttribute(grid, "EXPANDCHILDREN", "HORIZONTAL");
+        IupSetAttribute(lst_tone, "VISIBLECOLUMNS", "8");    /* don't let the longest name set the width */
+        mb = IupVbox(lst_modem, grid, NULL);
         IupSetAttribute(mb, "MARGIN", "6x3");
         IupSetAttribute(mb, "GAP", "4");
         IupAppend(col[1], frame("Modem", mb));
@@ -1392,6 +1832,8 @@ static Ihandle *build_settings_tab(void)
         IupSetAttribute(note, "RASTERSIZE", "100x32");
         IupSetAttribute(note, "EXPAND", "HORIZONTAL");
         lb = IupVbox(IupHbox(IupLabel("Interface:"), lst_iface, NULL), note, NULL);
+        IupSetAttribute(IupGetChild(lb, 0), "ALIGNMENT", "ACENTER");
+        IupSetAttribute(IupGetChild(lb, 0), "GAP", "6");
         IupSetAttribute(lb, "MARGIN", "6x3");
         IupSetAttribute(lb, "GAP", "4");
         IupAppend(col[0], frame("Look", lb));
@@ -1406,6 +1848,140 @@ static Ihandle *build_settings_tab(void)
     IupSetAttribute(IupGetChild(v, 0), "HOMOGENEOUS", "YES");
     IupSetAttribute(v, "MARGIN", "8x8");
     IupSetAttribute(v, "GAP", "8");
+    return v;
+}
+
+static Ihandle *ata_button(const char *title, Icallback cb)
+{
+    Ihandle *b = IupButton(title, NULL);
+    IupSetAttribute(b, "PADDING", "10x2");
+    IupSetCallback(b, "ACTION", cb);
+    return b;
+}
+
+static Ihandle *ata_list(const char *const *names, int n, Icallback cb)
+{
+    Ihandle *l = IupList(NULL);
+    int i;
+    IupSetAttribute(l, "DROPDOWN", "YES");
+    for (i = 0; i < n; i++)
+        IupSetAttributeId(l, "", i + 1, names[i]);
+    IupSetAttribute(l, "EXPAND", "HORIZONTAL");
+    IupSetAttribute(l, "VISIBLECOLUMNS", "8");
+    if (cb)
+        IupSetCallback(l, "ACTION", cb);
+    return l;
+}
+
+static Ihandle *grid2(Ihandle *g)
+{
+    IupSetAttribute(g, "NUMDIV", "2");
+    IupSetAttribute(g, "SIZECOL", "-1");
+    IupSetAttribute(g, "SIZELIN", "-1");
+    IupSetAttribute(g, "GAPLIN", "4");
+    IupSetAttribute(g, "GAPCOL", "8");
+    IupSetAttribute(g, "MARGIN", "6x3");
+    IupSetAttribute(g, "ALIGNMENTLIN", "ACENTER");
+    IupSetAttribute(g, "EXPANDCHILDREN", "HORIZONTAL");
+    return g;
+}
+
+static Ihandle *build_ata_tab(void)
+{
+    Ihandle *intro, *g1, *g2, *g3, *row, *v, *mid, *st;
+    const char *imp_names[NIMPS];
+    int i;
+    for (i = 0; i < NIMPS; i++)
+        imp_names[i] = IMPS[i][1];
+    intro = IupLabel("Plug the Dreamcast into the adapter's phone port, and the adapter into your router.");
+    IupSetAttribute(intro, "TIP", "A phone adapter (ATA) powers the line and plays the dial tone; the softmodem "
+                                  "talks to it over your home network.");
+
+    /* Adapter: address, what answered, which port */
+    txt_ata_host = IupText(NULL);
+    IupSetAttribute(txt_ata_host, "EXPAND", "HORIZONTAL");
+    IupSetAttribute(txt_ata_host, "VISIBLECOLUMNS", "10");
+    IupSetAttribute(txt_ata_host, "CUEBANNER", "e.g. 192.168.1.20");
+    btn_ata_look = ata_button("Use", (Icallback)ata_look);
+    IupSetAttribute(btn_ata_look, "TIP", "Use the adapter at the address you typed.");
+    btn_ata_find = ata_button("Find on my network", (Icallback)ata_find);
+    IupSetAttribute(btn_ata_find, "TIP", "Look for phone adapters on your home network.");
+    lst_ata_found = IupList(NULL);
+    IupSetAttribute(lst_ata_found, "DROPDOWN", "YES");
+    IupSetAttribute(lst_ata_found, "EXPAND", "HORIZONTAL");
+    IupSetAttribute(lst_ata_found, "VISIBLECOLUMNS", "8");
+    IupSetAttribute(lst_ata_found, "VISIBLE", "NO");       /* shown when Find sees more than one */
+    IupSetAttribute(lst_ata_found, "FLOATING", "IGNORE");
+    IupSetAttribute(lst_ata_found, "TIP", "When Find sees more than one adapter, pick yours here.");
+    IupSetCallback(lst_ata_found, "ACTION", (Icallback)ata_found_pick);
+    lbl_ata_model = IupLabel("-");
+    IupSetAttribute(lbl_ata_model, "EXPAND", "HORIZONTAL");
+    IupSetAttribute(lbl_ata_model, "FONTSTYLE", "Bold");
+    lst_ata_port = IupList(NULL);
+    IupSetAttribute(lst_ata_port, "DROPDOWN", "YES");
+    IupSetAttribute(lst_ata_port, "TIP", "The phone port the Dreamcast is plugged into.");
+    IupSetCallback(lst_ata_port, "ACTION", (Icallback)ata_port_pick);
+    {
+        Ihandle *addr = IupHbox(txt_ata_host, btn_ata_look, btn_ata_find, lst_ata_found, NULL);
+        Ihandle *which = IupHbox(lbl_ata_model, ata_button("Open its web page", (Icallback)ata_web), NULL);
+        IupSetAttribute(addr, "GAP", "4");
+        IupSetAttribute(addr, "ALIGNMENT", "ACENTER");
+        IupSetAttribute(which, "GAP", "6");
+        IupSetAttribute(which, "ALIGNMENT", "ACENTER");
+        g1 = grid2(IupGridBox(IupLabel("Address:"), addr, IupLabel("Adapter:"), which, NULL));
+    }
+
+    /* login | sound and speed */
+    txt_ata_user = IupText(NULL);
+    IupSetAttribute(txt_ata_user, "EXPAND", "HORIZONTAL");
+    IupSetAttribute(txt_ata_user, "VISIBLECOLUMNS", "6");
+    txt_ata_pass = IupText(NULL);
+    IupSetAttribute(txt_ata_pass, "PASSWORD", "YES");
+    IupSetAttribute(txt_ata_pass, "EXPAND", "HORIZONTAL");
+    IupSetAttribute(txt_ata_pass, "VISIBLECOLUMNS", "6");
+    g2 = grid2(IupGridBox(IupLabel("User:"), txt_ata_user, IupLabel("Password:"), txt_ata_pass,
+                          IupFill(), ata_button("Save login", (Icallback)ata_save_login), NULL));
+    lst_ata_gain = ata_list(GAIN_NAMES, NGAINS, NULL);
+    lst_ata_imp = ata_list(imp_names, NIMPS, NULL);
+    IupSetAttribute(lst_ata_imp, "TIP", "600 ohm suits North America; Europe uses 270 + 750 ohm parallel 150 nF.");
+    btn_ata_sound = ata_button("Send to the adapter...", (Icallback)ata_sound);
+    IupSetAttribute(btn_ata_sound, "TIP", "Shared by all phone ports on this adapter. Sending them restarts the "
+                                          "adapter. Lower the volume if calls keep slowing down.");
+    lst_ata_speed = ata_list(SPEED_NAMES, NSPEEDS, (Icallback)ata_speed_pick);
+    IupSetAttribute(lst_ata_speed, "TIP", "Leave it on the highest unless calls drop or slow down after a minute. "
+                                          "Applies from the next call.");
+    g3 = grid2(IupGridBox(IupLabel("Volume:"), lst_ata_gain, IupLabel("Line type:"), lst_ata_imp,
+                          IupFill(), btn_ata_sound, NULL));
+    IupSetAttribute(lst_ata_port, "EXPAND", "HORIZONTAL");
+    IupSetAttribute(lst_ata_port, "VISIBLECOLUMNS", "5");
+    IupAppend(g2, IupLabel("Dreamcast on:"));
+    IupAppend(g2, lst_ata_port);
+    IupAppend(g2, IupLabel("Top speed:"));
+    IupAppend(g2, lst_ata_speed);
+    mid = IupHbox(frame("Login and line", g2), frame("Sound", g3), NULL);
+    IupSetAttribute(mid, "GAP", "8");
+    IupSetAttribute(mid, "HOMOGENEOUS", "YES");
+    IupSetAttribute(mid, "EXPANDCHILDREN", "YES");
+
+    /* setup: state + actions */
+    btn_ata_setup = ata_button("Set it up for the Dreamcast...", (Icallback)ata_setup);
+    btn_ata_check = ata_button("Check", (Icallback)ata_check);
+    btn_ata_undo = ata_button("Undo DreamDial's changes...", (Icallback)ata_undo);
+    btn_ata_steps = ata_button("Show steps", (Icallback)ata_steps);
+    IupSetAttribute(btn_ata_steps, "TIP", "For adapters DreamDial can't set up itself: what to change in its web page.");
+    lbl_ata_state = IupLabel("Press Check to see if the adapter is ready.");
+    IupSetAttribute(lbl_ata_state, "WORDWRAP", "YES");
+    IupSetAttribute(lbl_ata_state, "EXPAND", "HORIZONTAL");
+    IupSetAttribute(lbl_ata_state, "RASTERSIZE", "100x36");
+    row = IupHbox(btn_ata_setup, btn_ata_check, btn_ata_steps, IupFill(), btn_ata_undo, NULL);
+    IupSetAttribute(row, "GAP", "4");
+    st = IupVbox(lbl_ata_state, row, NULL);
+    IupSetAttribute(st, "MARGIN", "6x3");
+    IupSetAttribute(st, "GAP", "4");
+
+    v = IupVbox(intro, frame("Adapter", g1), mid, frame("Setup", st), NULL);
+    IupSetAttribute(v, "MARGIN", "8x8");
+    IupSetAttribute(v, "GAP", "6");
     return v;
 }
 
@@ -1442,6 +2018,9 @@ static int state_action(Ihandle *ih, float px, float py)
     IupSetAttribute(ih, "DRAWSTYLE", "FILL");
     IupSetAttribute(ih, "DRAWCOLOR", txt_bg());
     IupDrawRectangle(ih, 0, 0, w - 1, h - 1);
+    IupSetAttribute(ih, "DRAWSTYLE", "STROKE");
+    IupSetAttribute(ih, "DRAWCOLOR", g_dark ? "80 80 80" : "160 160 160");
+    IupDrawRectangle(ih, 0, 0, w - 1, h - 1);
     IupSetAttribute(ih, "DRAWFONT", big);
     IupSetAttribute(ih, "DRAWCOLOR", g_st_color[0] ? g_st_color : txt_fg());
     IupDrawGetTextSize(ih, g_st_label, (int)strlen(g_st_label), &tw, &th);
@@ -1470,7 +2049,7 @@ static Ihandle *build_dialog(void)
     Ihandle *buttons, *top, *tabs, *sbar, *main_v, *d;
 
     cv_state = IupCanvas(NULL);
-    IupSetAttribute(cv_state, "BORDER", "YES");
+    IupSetAttribute(cv_state, "BORDER", "NO");     /* GTK's border adds an inset; state_action draws one */
     IupSetAttribute(cv_state, "RASTERSIZE", "200x56");
     IupSetAttribute(cv_state, "EXPAND", "HORIZONTAL");
     IupSetCallback(cv_state, "ACTION", (Icallback)state_action);
@@ -1486,16 +2065,18 @@ static Ihandle *build_dialog(void)
     buttons = IupVbox(btn_go, tg_snd, NULL);
     IupSetAttribute(buttons, "GAP", "5");
     top = IupHbox(cv_state, buttons, NULL);
+    IupSetAttribute(top, "MARGIN", "0x8");
     IupSetAttribute(top, "GAP", "10");
     IupSetAttribute(top, "ALIGNMENT", "ACENTER");
 
     tabs = IupTabs(build_status_tab(), build_dcnow_tab(), build_games_tab(), build_vmu_tab(),
-                   build_settings_tab(), NULL);
+                   build_settings_tab(), build_ata_tab(), NULL);
     IupSetAttribute(tabs, "TABTITLE0", "Status");
     IupSetAttribute(tabs, "TABTITLE1", "Dreamcast Now");
     IupSetAttribute(tabs, "TABTITLE2", "Games");
-    IupSetAttribute(tabs, "TABTITLE3", "VMU saves");
+    IupSetAttribute(tabs, "TABTITLE3", "VMU Cloud");
     IupSetAttribute(tabs, "TABTITLE4", "Settings");
+    IupSetAttribute(tabs, "TABTITLE5", "Phone adapter");
 
     sb_main = IupLabel("Offline");
     IupSetAttribute(sb_main, "EXPAND", "HORIZONTAL");
@@ -1518,7 +2099,7 @@ static Ihandle *build_dialog(void)
     IupSetAttribute(main_v, "GAP", "6");
     d = IupDialog(main_v);
     IupSetAttribute(d, "TITLE", "DreamDial");
-    IupSetAttribute(d, "RASTERSIZE", "640x640");
+    IupSetAttribute(d, "RASTERSIZE", "760x700");
     IupSetAttribute(d, "SHRINK", "YES");
     IupSetAttributeHandle(d, "MENU", build_menu());
     IupSetCallback(d, "CLOSE_CB", (Icallback)quit_cb);

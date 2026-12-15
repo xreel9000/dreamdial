@@ -569,6 +569,15 @@ static void end_call(sip_t *s, const char *why)
     rtp_report(&s->rtp, rep, sizeof rep);
     dpc_log(LOG_INFO, "Call ended: %s", why);
     dpc_log(LOG_DEBUG, "%s", rep);
+    /* settings on the adapter that hurt a modem call (sipline.py's warnings) */
+    if (s->rtp.cn)
+        dpc_log(LOG_WARN, "The adapter sent comfort-noise packets: turn off silence suppression (VAD) on it");
+    if (s->rtp.other_pt)
+        dpc_log(LOG_WARN, "The adapter sent %lu packets that aren't G.711 u-law audio (DTMF events or the wrong codec?)",
+                s->rtp.other_pt);
+    if (s->rtp.odd_size)
+        dpc_log(LOG_WARN, "The adapter sent %lu packets of an unexpected size: set its packet time (ptime) to 20 ms",
+                s->rtp.odd_size);
     plat_close(s->rtp.sock);
     s->rtp.sock = PLAT_BADSOCK;
     s->state = SIP_IDLE;

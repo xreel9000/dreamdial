@@ -1,9 +1,12 @@
 /* softdaemon.c - see softdaemon.h. */
+#define _POSIX_C_SOURCE 200809L
+
 #include "softdaemon.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "log.h"
 #include "shaper.h"
@@ -12,6 +15,7 @@
 static const softdaemon_config_t *C;
 static softcall *g_sc;              /* the call in progress (link_run's task hooks drain it) */
 static unsigned g_rate;             /* latest downstream rate the softmodem reported */
+static int g_in_link;               /* link_run is running (its shaper can be re-rated) */
 
 static void status(const char *key, const char *value)
 {
@@ -23,9 +27,117 @@ static void status(const char *key, const char *value)
 static void call_status(void *ctx, const char *key, const char *value)
 {
     (void)ctx;
-    if (!strcmp(key, "speed"))
-        g_rate = (unsigned)strtoul(value, NULL, 10);
+    if (!strcmp(key, "speed")) {
+        unsigned r = (unsigned)strtoul(value, NULL, 10);
+        if (g_in_link && r && r != g_rate && C->shape > 0) {   /* renegotiation / retrain: follow it */
+            unsigned bps = shaper_rate_upto(r, C->shape, 56000);
+            link_shaper_set_rate(bps);
+            dpc_log(LOG_INFO, "Download shaper: %u bit/s (%.2f x line %u)", bps, C->shape, r);
+        }
+        g_rate = r;
+    }
     status(key, value);
+}
+
+/* link.c: the carrier is gone - did the Dreamcast hang up? */
+static int hung_up(void *ctx)
+{
+    (void)ctx;
+    return g_sc && !strncmp(softcall_why(g_sc), "Dreamcast hung up", 17);
+}
+
+/* link.c: the softmodem is retraining (no echo reply can come through) */
+static int line_stopped(void *ctx)
+{
+    (void)ctx;
+    return g_sc && softcall_stopped(g_sc);
+}
+
+/* softcall's end reason -> what to tell the player (dreamdial_engine.py
+ * SOFTV90_DROP_HINTS); the reason itself when no hint fits */
+static const char *drop_hint(const char *why)
+{
+    static const char *const hints[][2] = {
+        { "renegotiation timeout", "the line got noisy and the modems could not retrain" },
+        { "phase 2 failed", "the line got noisy and the modems could not retrain" },
+        { "cleardown", "the Dreamcast's modem ended the connection" },
+        { "timeout", "the modems stopped hearing each other" },
+    };
+    size_t i;
+    for (i = 0; i < sizeof hints / sizeof hints[0]; i++)
+        if (strstr(why, hints[i][0]))
+            return hints[i][1];
+    return why;
+}
+
+static long log_size(void)
+{
+    FILE *f;
+    long n = -1;
+    if (!C->log_path || !(f = fopen(C->log_path, "rb")))
+        return -1;
+    if (fseek(f, 0, SEEK_END) == 0)
+        n = ftell(f);
+    fclose(f);
+    return n;
+}
+
+/* the call's audio + log lines in a new captures_dir/<date>/<time>-dreamdial-core/
+ * (src/hw/captures.py's layout, so the analysis tools read it) */
+static void save_call(softcall *sc, long log_from, int dropped)
+{
+    char dir[900], prefix[1000], date[16], hms[16];
+    time_t t = time(NULL);
+    struct tm tmv;
+    double secs;
+    int k;
+    if (!C->captures_dir || !C->captures_dir[0])
+        return;
+#ifdef _WIN32
+    if (localtime_s(&tmv, &t) != 0)
+        return;
+#else
+    if (!localtime_r(&t, &tmv))
+        return;
+#endif
+    strftime(date, sizeof date, "%Y-%m-%d", &tmv);
+    strftime(hms, sizeof hms, "%H%M%S", &tmv);
+    plat_mkdir(C->captures_dir);
+    snprintf(dir, sizeof dir, "%s/%s", C->captures_dir, date);
+    plat_mkdir(dir);
+    for (k = 1; k < 100; k++) {
+        FILE *probe;
+        if (k == 1)
+            snprintf(dir, sizeof dir, "%s/%s/%s-dreamdial-core", C->captures_dir, date, hms);
+        else
+            snprintf(dir, sizeof dir, "%s/%s/%s-dreamdial-core-%d", C->captures_dir, date, hms, k);
+        snprintf(prefix, sizeof prefix, "%s/call.log", dir);
+        if (!(probe = fopen(prefix, "rb")))
+            break;
+        fclose(probe);
+    }
+    if (plat_mkdir(dir) != 0) {
+        dpc_log(LOG_WARN, "Could not make %s for the call recording", dir);
+        return;
+    }
+    snprintf(prefix, sizeof prefix, "%s/call", dir);
+    secs = softcall_save(sc, prefix);
+    if (log_from >= 0 && C->log_path) {
+        FILE *in = fopen(C->log_path, "rb"), *out;
+        char lp[1010], buf[4096];
+        size_t n;
+        snprintf(lp, sizeof lp, "%s.log", prefix);
+        if (in && fseek(in, log_from, SEEK_SET) == 0 && (out = fopen(lp, "wb"))) {
+            while ((n = fread(buf, 1, sizeof buf, in)) > 0)
+                fwrite(buf, 1, n, out);
+            fclose(out);
+        }
+        if (in)
+            fclose(in);
+    }
+    if (secs > 0)
+        dpc_log(LOG_INFO, "%s: saved its last %.0f s of line audio in %s", dropped ? "Call dropped" : "Call recording",
+                secs, dir);
 }
 
 static void on_up(void *ctx)
@@ -86,6 +198,8 @@ int softdaemon_run(const softdaemon_config_t *cfg)
     lc.on_up = on_up;
     lc.task_fill = task_fill;
     lc.task_done = task_done;
+    lc.hung_up = hung_up;
+    lc.line_stopped = line_stopped;
     sc_cfg.ctx = NULL;
     sc_cfg.status = call_status;
     if (sip_open(&sip, sport, rport, 0) != 0) {
@@ -103,12 +217,14 @@ int softdaemon_run(const softdaemon_config_t *cfg)
         plat_sock sp[2];
         softline line;
         link_end_t why = LINK_END_ERROR;
-        int ran_ppp = 0;
+        int ran_ppp = 0, normal;
+        long log_from;
         char end[160] = "";
 
         status("state", "listening");
         if (wait_for_call(&sip) != 0)
             break;
+        log_from = log_size();
         dpc_log(LOG_INFO, "Dreamcast dialled %s", sip.number[0] ? sip.number : "(no number)");
         status("state", "answering");
         if (plat_sockpair(sp) != 0) {
@@ -139,13 +255,15 @@ int softdaemon_run(const softdaemon_config_t *cfg)
         if (softcall_carrier(g_sc)) {
             plat_serial *ser = plat_serial_from_sock(sp[1], softcall_carrier, g_sc);
             if (ser) {
-                lc.shape_bps = shaper_rate_for(g_rate, cfg->shape);
+                lc.shape_bps = shaper_rate_upto(g_rate, cfg->shape, 56000);   /* V.90 rates are real here */
                 if (lc.shape_bps)
                     dpc_log(LOG_INFO, "Download shaper: %u bit/s (%.2f x line %u)", lc.shape_bps, cfg->shape,
                             g_rate ? g_rate : SHAPER_FALLBACK_RATE);
                 dpc_log(LOG_INFO, "Starting PPP");
                 ran_ppp = 1;
+                g_in_link = 1;
                 why = link_run(ser, &lc);
+                g_in_link = 0;
                 dpc_log(LOG_INFO, "PPP ended: %s", link_end_text(why));
                 softcall_stop(g_sc, why == LINK_END_STOP ? "stopped" : "PPP ended");
                 plat_serial_close(ser);    /* closes sp[1]: the DSP thread sees the end too */
@@ -156,19 +274,39 @@ int softdaemon_run(const softdaemon_config_t *cfg)
         }
         if (sp[1] != PLAT_BADSOCK)
             plat_close(sp[1]);
+        while (!softcall_done(g_sc)) {      /* the DSP thread ends the call (cleardown) */
+            softcall_drain(g_sc);
+            plat_sleep_ms(20);
+        }
+        softcall_drain(g_sc);
+        snprintf(end, sizeof end, "%s", softcall_why(g_sc));
+        /* the Dreamcast hangs up after we ended PPP (it stopped answering, an error):
+         * that is a drop, whoever put the phone down last */
+        normal = (!strncmp(end, "Dreamcast hung up", 17) || !strcmp(end, "stopped") ||
+                  (ran_ppp && why == LINK_END_HANGUP) || why == LINK_END_STOP || plat_stop_requested()) &&
+                 !(ran_ppp && (why == LINK_END_SILENT || why == LINK_END_ERROR));
+        if (softcall_answered(g_sc) && (!normal || C->record_all))
+            save_call(g_sc, log_from, !normal);
         softcall_finish(g_sc, end, sizeof end);
         g_sc = NULL;
         plat_close(sp[0]);
         sip.ev_call = sip.ev_end = 0;   /* sip is ours again */
         calls++;
-        if (!ran_ppp && strncmp(end, "Dreamcast hung up", 17) && strcmp(end, "stopped")) {
-            char msg[200];
-            snprintf(msg, sizeof msg, "The call ended before it connected (%s).", end);
-            status("dropped", msg);
-        }
         if (why == LINK_END_STOP || plat_stop_requested())
             break;
-        status("state", "ended");
+        if (normal) {
+            if (ran_ppp)
+                dpc_log(LOG_INFO, "Call ended, ready for the next one");
+            status("state", "ended");
+        } else {
+            /* "PPP ended": we hung up because PPP did - the link knows why */
+            const char *hint = ran_ppp && (!end[0] || !strcmp(end, "PPP ended") || why == LINK_END_SILENT ||
+                                           why == LINK_END_ERROR) ? link_end_text(why) : drop_hint(end);
+            char msg[240];
+            snprintf(msg, sizeof msg, "%s: %s.", ran_ppp ? "Call dropped" : "Couldn't connect", hint);
+            dpc_log(LOG_WARN, "%s (%s) Ready for the next one.", msg, end);
+            status("dropped", msg);
+        }
         if (cfg->max_calls && calls >= cfg->max_calls)
             break;
     }

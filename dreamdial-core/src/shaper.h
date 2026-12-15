@@ -84,5 +84,9 @@ unsigned shaper_flow_of(const uint8_t *ip, size_t n);
 /* bit/s to shape to: fraction x the CONNECT line rate (0 = unknown ->
  * SHAPER_FALLBACK_RATE). 0 when fraction <= 0 (off). */
 unsigned shaper_rate_for(unsigned line_rate, double fraction);
+/* The same with a higher ceiling: the softmodem's V.90 downstream (up to
+ * 56000) is a real line rate; a hardware modem answering can't send V.90,
+ * so above 33600 its CONNECT number is the serial speed. */
+unsigned shaper_rate_upto(unsigned line_rate, double fraction, unsigned max_line);
 
 #endif

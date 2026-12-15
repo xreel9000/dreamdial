@@ -25,6 +25,8 @@ import queue
 import re
 import secrets
 import shutil
+import shlex
+import signal
 import socket
 import struct
 import subprocess
@@ -114,7 +116,7 @@ ATA_BACKUP_DIR = os.path.join(CONFIG_DIR, "ata")    # adapter settings before Dr
 DIAL_TONE_REGIONS = ("north-america", "uk", "europe", "france", "japan")
 
 DEFAULTS = {
-    "dcnow": True, "fixes": True, "port_forwarding": False,
+    "dcnow": True, "fixes": True, "low_lag": True, "port_forwarding": False,
     "pap": False, "verbose": False, "theme": "console",
     "discord": False, "discord_app_id": "",
     "device": "", "username": "", "email": "", "modem": "auto", "handshake_sound": True,
@@ -1142,6 +1144,8 @@ class Controller:
             args += ["--dcnow-id", self.id]
         if not s["fixes"]:
             args += ["--no-fixes", "--no-redirects"]
+        if not s["low_lag"]:                      # download shaper off: the full line for downloads
+            args += ["--shape", "0"]
         if s["port_forwarding"]:
             args.append("--port-forwarding")
         if s["pap"]:
@@ -1152,6 +1156,17 @@ class Controller:
             args += ["--modem", "ata", "--ata-host", s["ata_host"]]
             if s["ata_down_max"]:
                 args += ["--down-max", str(s["ata_down_max"])]
+            if self.speaker.is_alive():           # always fed: the sound button mutes/unmutes live
+                args += ["--listen", HANDSHAKE_FIFO]
+                if s["listen_always"]:
+                    args.append("--listen-always")
+            if s["record_calls"]:
+                args.append("--record-calls")
+            if os.path.isdir(os.path.dirname(PPPBRIDGE)):     # a source checkout: captures/ like the Python path
+                args += ["--captures-dir", os.path.normpath(os.path.join(HERE, "..", "captures"))]
+            # test switch like DREAMDIAL_ATA_ENGINE: extra engine options for experiments,
+            # e.g. DREAMDIAL_CORE_EXTRA="--info1-add-pwr-red 7"
+            args += shlex.split(os.environ.get("DREAMDIAL_CORE_EXTRA", ""))
         else:
             if s["data_only"]:
                 args.append("--data-only")
@@ -1172,6 +1187,8 @@ class Controller:
             args += ["--dcnow-id", self.id]
         if not s["fixes"]:                        # one switch for all of DreamPi's game patches
             args += ["--no-fixes", "--no-redirects"]
+        if not s["low_lag"]:                      # download shaper off: the full line for downloads
+            args += ["--shape", "0"]
         if s["port_forwarding"]:
             args.append("--port-forwarding")
         if s["pap"]:
@@ -1256,8 +1273,10 @@ class Controller:
             return None
         self.add_log("$ starting the engine (%s)\n" % os.path.basename(exe))
         try:
+            # own session: a signal to the GUI's process group (a kill, a closing terminal) must not cut the
+            # engine off mid-call. It stops by itself when the GUI goes away (its stdin closes) and hangs up first.
             self.proc = subprocess.Popen(self.core_args(exe), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.STDOUT, text=True, bufsize=1)
+                                         stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True)
         except OSError as e:
             self.set_state("error", "Could not start: %s" % e)
             return None
@@ -1775,6 +1794,12 @@ def main():
     if "--no-browser" not in sys.argv:
         open_frontend(SERVER_PORT[0])
     CTRL.last_client_seen = time.monotonic() + 30   # give the browser time to start
+
+    def polite_exit(sig, frame):                    # logout / kill: stop the engine (it hangs up) like Ctrl+C
+        raise KeyboardInterrupt
+    for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+        if sig is not None:
+            signal.signal(sig, polite_exit)
     try:
         while True:
             time.sleep(1)
@@ -1880,7 +1905,8 @@ header .sub{color:var(--muted);font-size:11.5px}
 .view{display:none}.view.on{display:flex;flex-direction:column}
 .sgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;overflow:auto;min-height:0;align-items:start}
 label.f{display:block;font-size:12px;color:var(--muted);font-weight:650;margin:9px 0 4px}
-input[type=text],input[type=email],input[type=password],select{width:100%;background:#fff;border:1px solid var(--edge);border-radius:10px;padding:9px 11px;font:inherit;color:var(--ink);outline:none}
+select{-webkit-appearance:none;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0h10L5 6z' fill='%23555'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;padding-right:30px!important;cursor:pointer}
+input[type=text],input[type=email],input[type=password],select{width:100%;background-color:#fff;border:1px solid var(--edge);border-radius:10px;padding:9px 11px;font:inherit;color:var(--ink);outline:none}
 input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)}
 .idrow{display:flex;gap:8px}.idrow code{flex:1;min-width:0;background:var(--plastic);border:1px solid var(--edge);border-radius:10px;padding:9px 11px;font:12px ui-monospace,monospace;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row{display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap}
@@ -1949,7 +1975,6 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
 .gpl div{display:flex;align-items:center;gap:6px;border:1px solid var(--edge);background:var(--plastic);border-radius:999px;padding:2px 10px 2px 2px;font-size:12px;cursor:pointer}
 .gpl div:hover{border-color:var(--orange2)}.gpl img{width:22px;height:22px;border-radius:50%;object-fit:cover;background:var(--edge)}
 .gpl .on{width:7px;height:7px;border-radius:50%;background:var(--green)}
-body[data-theme=vmu] .pmh .bav,body[data-theme=vmu] .prec img,body[data-theme=vmu] .gpl img{filter:grayscale(1) contrast(1.2) sepia(.4) hue-rotate(60deg)}
 body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-radius:2px}
 /* My play */
 #gp-me.on{display:grid;grid-template-columns:262px minmax(0,1fr);gap:10px}
@@ -2078,9 +2103,7 @@ body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-ra
 .de .gl img{width:44px;height:44px;border-radius:7px;object-fit:cover;border:1px solid var(--edge)}
 .tbakey{opacity:.6;font-style:italic}
 body[data-theme=midnight]{--cellbg:#1d212b} body[data-theme=midnight] .gc:hover{background:rgba(255,255,255,.05)}
-body[data-theme=vmu]{--cellbg:#a9c1a5} body[data-theme=bios]{--cellbg:rgba(255,255,255,.9)}
-body[data-theme=vmu] .gc .cov img,body[data-theme=vmu] .gmh .cov img,body[data-theme=vmu] .de .gl img,body[data-theme=vmu] .gl-row .cov img{filter:grayscale(1) contrast(1.2) sepia(.4) hue-rotate(60deg)}
-body[data-theme=vmu] .ph{filter:grayscale(1)}
+body[data-theme=bios]{--cellbg:rgba(255,255,255,.9)}
 body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme=classic] .de,body[data-theme=classic] .gl-row,body[data-theme=classic] .topband{border-radius:2px}
 /* VMU saves */
 .vbar{display:flex;gap:8px;align-items:center;flex:none;flex-wrap:wrap}
@@ -2102,7 +2125,6 @@ body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme
 .sv .acts button{border:1px solid var(--edge);background:var(--plastic);color:var(--ink);border-radius:7px;padding:2px 8px;font:inherit;font-size:11.5px;font-weight:650;cursor:pointer}
 .sv .acts button:hover{background:#fff} .sv .acts .del{margin-left:auto;color:var(--red)}
 body[data-theme=midnight] .sv{background:#1d212b} body[data-theme=midnight] .sv .acts button:hover{background:#262b37}
-body[data-theme=vmu] .sv{background:#a9c1a5;border-radius:4px} body[data-theme=vmu] .sv .ico{filter:grayscale(1) contrast(1.2) sepia(.4) hue-rotate(60deg)}
 body[data-theme=classic] .sv,body[data-theme=classic] .sv .acts button{border-radius:2px}
 body[data-theme=bios] .sv{background:rgba(255,255,255,.9)}
 /* ===================== themes ===================== */
@@ -2149,7 +2171,7 @@ body[data-theme=classic] .screen .c{color:#000080}body[data-theme=classic] .scre
 body[data-theme=classic] .p{background:#fff;border:0;box-shadow:inset 0 0 0 1px #808080}
 body[data-theme=classic] .p:hover{box-shadow:inset 0 0 0 1px #000080;background:#e8eef8}
 body[data-theme=classic] input[type=text],body[data-theme=classic] input[type=email],body[data-theme=classic] input[type=password],
-body[data-theme=classic] select,body[data-theme=classic] .idrow code{background:#fff;color:#000;border:0;box-shadow:var(--sunken);padding:5px 7px}
+body[data-theme=classic] select,body[data-theme=classic] .idrow code{background-color:#fff;color:#000;border:0;box-shadow:var(--sunken);padding:5px 7px}
 body[data-theme=classic] input:focus{box-shadow:var(--sunken)}
 /* toggle switches become checkboxes */
 body[data-theme=classic] .sw{width:13px;height:13px;align-self:center}
@@ -2184,7 +2206,7 @@ body[data-theme=bios] .p{background:rgba(255,255,255,.9)}
 body[data-theme=bios] .sw input:checked+span{background:#2f6fd0}
 
 /* Midnight: dark, with an amber status display */
-body[data-theme=midnight]{--plastic:#1d212b;--plastic2:#161920;--edge:#2a2f3c;--ink:#e6e8ee;--muted:#8b92a3;--orange:#ff7a1a;
+body[data-theme=midnight]{color-scheme:dark;--plastic:#1d212b;--plastic2:#161920;--edge:#2a2f3c;--ink:#e6e8ee;--muted:#8b92a3;--orange:#ff7a1a;
   --shadow:0 1px 0 rgba(255,255,255,.03) inset;background:#0d0f14}
 body[data-theme=midnight] .lcd{background:#120d05;color:#ffb347;box-shadow:inset 0 0 0 1px #3a2a12,inset 0 0 18px rgba(255,140,0,.12);text-shadow:0 0 6px rgba(255,160,40,.45)}
 body[data-theme=midnight] .lcd::after{opacity:.5}
@@ -2194,27 +2216,13 @@ body[data-theme=midnight] .p{background:#1d212b}
 body[data-theme=midnight] .seg button.on,body[data-theme=midnight] .nav button.on{background:#2a2f3c;color:#fff}
 body[data-theme=midnight] .btn:hover{background:#262b37}
 body[data-theme=midnight] .btn.pri{color:#1a0d00}
-body[data-theme=midnight] input[type=text],body[data-theme=midnight] input[type=email],body[data-theme=midnight] input[type=password],body[data-theme=midnight] select{background:#0d0f14;color:#e6e8ee}
+body[data-theme=midnight] input[type=text],body[data-theme=midnight] input[type=email],body[data-theme=midnight] input[type=password],body[data-theme=midnight] select{background-color:#0d0f14;color:#e6e8ee}
+body[data-theme=midnight] select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0h10L5 6z' fill='%23aab0bf'/%3E%3C/svg%3E")}
+body[data-theme=midnight] select option{background:#161920;color:#e6e8ee}
+body[data-theme=midnight] .snd:hover{background:#262b37}
 body[data-theme=midnight] .screen{background:#090b10;border-color:#1d212b;box-shadow:none}
 body[data-theme=midnight] .sw span{background:#3a4050}
 
-/* VMU: everything on the memory card's green LCD */
-body[data-theme=vmu]{--plastic:#9fb79b;--plastic2:#a9c1a5;--edge:#1e2b1f;--ink:#1e2b1f;--muted:#3f5540;--orange:#1e2b1f;--green:#1e2b1f;--red:#5a1d1d;
-  --shadow:none;background:#8fa78b;font:13px/1.4 ui-monospace,"DejaVu Sans Mono","Liberation Mono",monospace}
-body[data-theme=vmu] .panel{border-width:2px;border-radius:6px}
-body[data-theme=vmu] .panel h2::before{border-radius:1px}
-body[data-theme=vmu] .lcd{box-shadow:none;border:2px solid #1e2b1f;border-radius:4px}
-body[data-theme=vmu] .go,body[data-theme=vmu] .btn.pri{background:#1e2b1f;color:#a9c1a5;border-color:#1e2b1f;box-shadow:none;border-radius:4px}
-body[data-theme=vmu] .go.stop{background:#a9c1a5;color:#1e2b1f;border:2px solid #1e2b1f}
-body[data-theme=vmu] .btn{border-radius:4px;box-shadow:none}
-body[data-theme=vmu] .screen{background:#a9c1a5;color:#1e2b1f;border:2px solid #1e2b1f;box-shadow:none;border-radius:4px}
-body[data-theme=vmu] .screen .w,body[data-theme=vmu] .screen .e,body[data-theme=vmu] .screen .c,body[data-theme=vmu] .screen .g{color:#1e2b1f;font-weight:700}
-body[data-theme=vmu] .p{background:#a9c1a5;border-radius:4px}
-body[data-theme=vmu] .p .av,body[data-theme=vmu] .p .cv{filter:grayscale(1) contrast(1.2) sepia(.4) hue-rotate(60deg);border-radius:3px}
-body[data-theme=vmu] .seg button.on,body[data-theme=vmu] .nav button.on{background:#1e2b1f;color:#a9c1a5}
-body[data-theme=vmu] input[type=text],body[data-theme=vmu] input[type=email],body[data-theme=vmu] input[type=password],body[data-theme=vmu] select{background:#b6ccb2;border-radius:4px}
-body[data-theme=vmu] .sw span{background:#7f977c}body[data-theme=vmu] .sw input:checked+span{background:#1e2b1f}
-body[data-theme=vmu] .sw span::before{background:#b6ccb2}
 /* theme picker */
 .themes{display:flex;gap:8px;flex-wrap:wrap}
 .th{border:1px solid var(--edge);background:var(--plastic);color:var(--ink);border-radius:10px;padding:6px 10px 6px 6px;cursor:pointer;font:inherit;
@@ -2256,7 +2264,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
     <circle cx="37.4" cy="38.3" r="2.6" fill="#2f6fd0"/>
   </svg>
   <div><h1>Dream<span>Dial</span></h1><div class="sub">Dreamcast dial-up from your PC</div></div>
-  <nav class="nav"><button class="on" data-v="home">Home</button><button data-v="games">Games &amp; Events</button><button data-v="vmu">VMU</button><button data-v="sylverant">Sylverant</button><button data-v="settings">Settings</button></nav>
+  <nav class="nav"><button class="on" data-v="home">Home</button><button data-v="games">Games &amp; Events</button><button data-v="vmu">VMU Cloud</button><button data-v="sylverant">Sylverant</button><button data-v="settings">Settings</button></nav>
 </header>
 
 <section class="view on" id="v-home" style="gap:10px">
@@ -2350,7 +2358,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
 
 <section class="view" id="v-vmu">
   <div class="panel" style="flex:1;min-height:0;display:flex;flex-direction:column">
-    <h2>VMU saves</h2>
+    <h2>VMU Cloud</h2>
     <div class="vbar">
       <span class="msg" id="vsum">Loading…</span>
       <button class="btn pri" id="vadd">Add saves…</button>
@@ -2635,6 +2643,7 @@ const TOGGLES={
     ["discord","Show on Discord","Your game as your Discord status."]],
   conn:[
     ["fixes","DreamPi game fixes","DreamPi's patches: packet fixes for GameSpy games, NBA 2K2 and Planet Ring, and redirects from dead game servers to their replacements. Only turn off if you have a reason to, e.g. when you connect something other than a Dreamcast, like an old PC."],
+    ["low_lag","Low lag for games","Keeps downloads just under the line speed, so game packets never wait behind a web page or a download. Turn off for the fastest browsing and downloads."],
     ["port_forwarding","Port forwarding","For peer-to-peer games. Uses UPnP on your router if available."],
     ["pap","Ask for a login (PAP)","Try this if a game fails while logging in."],
     ["data_only","Data-only answer (blind dial)","No dial tone, the modem just answers. Set the Dreamcast to blind dial. Games that can't blind dial (e.g. Quake III Arena) won't connect. Turns on by itself for modems without voice mode."]],
@@ -2681,22 +2690,32 @@ function isErr(line){
   if(/RETRAIN|renegotiation #/.test(line)) return false;   // the modems recovering, not an error
   return ERR_WORDS.test(line);
 }
+// The log follows new lines unless the user scrolled up. Remember that choice instead of measuring
+// "at the bottom?" on every line: while the log is hidden (other tab) or being resized it can't
+// scroll, which used to leave it short of the end and stop the follow until the user scrolled down.
+let logFollow=true, logInit=false;
+function logToEnd(el){ el.scrollTop=el.scrollHeight }
+function logSetup(el){
+  logInit=true;
+  el.addEventListener("scroll",()=>{ if(el.clientHeight) logFollow=el.scrollTop+el.clientHeight>=el.scrollHeight-24 });
+  if(window.ResizeObserver) new ResizeObserver(()=>{ if(logFollow) logToEnd(el) }).observe(el);
+}
 function addLog(line){
-  const el=$("log"), atEnd=el.scrollTop+el.clientHeight>=el.scrollHeight-24, sp=document.createElement("span");
+  const el=$("log"), sp=document.createElement("span");
+  if(!logInit) logSetup(el);
   sp.textContent=line;
   if(isErr(line)) sp.className="e"; else if(/WARNING/.test(line)) sp.className="w";
   else if(line.startsWith("$")) sp.className="c"; else if(/connected|Hearing digits|dialled/i.test(line)) sp.className="g";
   el.appendChild(sp); while(el.childNodes.length>2000) el.removeChild(el.firstChild);
-  if(atEnd) el.scrollTop=el.scrollHeight;
+  if(logFollow) logToEnd(el);
 }
 const THEMES=[
   ["console","Console","linear-gradient(135deg,#f6f5f1 50%,#a9c1a5 50%)"],
   ["classic","Classic","linear-gradient(135deg,#c0c0c0 50%,#000080 50%)"],
   ["bios","System Menu","linear-gradient(135deg,#3f7fd4 50%,#ffffff 50%)"],
-  ["midnight","Midnight","linear-gradient(135deg,#161920 50%,#ffb347 50%)"],
-  ["vmu","VMU","linear-gradient(135deg,#a9c1a5 50%,#1e2b1f 50%)"]
+  ["midnight","Midnight","linear-gradient(135deg,#161920 50%,#ffb347 50%)"]
 ];
-function applyTheme(t){document.body.dataset.theme=t||"console";
+function applyTheme(t){document.body.dataset.theme=THEMES.some(x=>x[0]===t)?t:"console";
   document.querySelectorAll(".th").forEach(b=>b.classList.toggle("on",b.dataset.t===document.body.dataset.theme))}
 function renderThemes(){
   $("themes").innerHTML=THEMES.map(([k,n,sw])=>`<button class="th" data-t="${k}"><i style="background:${sw}"></i>${n}</button>`).join("");
