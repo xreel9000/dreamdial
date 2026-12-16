@@ -730,6 +730,11 @@ extern char **environ;
 
 plat_sock plat_tcp_listen_local(uint16_t port, uint16_t *bound)
 {
+    return plat_tcp_listen_on(0x7f000001u, port, bound);
+}
+
+plat_sock plat_tcp_listen_on(uint32_t ip, uint16_t port, uint16_t *bound)
+{
     struct sockaddr_in sa;
     socklen_t len = sizeof sa;
     int one = 1;
@@ -737,7 +742,7 @@ plat_sock plat_tcp_listen_local(uint16_t port, uint16_t *bound)
     if (fd < 0)
         return PLAT_BADSOCK;
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-    mkaddr(&sa, 0x7f000001u, port);
+    mkaddr(&sa, ip, port);
     if (set_nonblock(fd) < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ||
         bind(fd, (struct sockaddr *)&sa, sizeof sa) < 0 || listen(fd, 16) < 0 ||
         getsockname(fd, (struct sockaddr *)&sa, &len) < 0) {

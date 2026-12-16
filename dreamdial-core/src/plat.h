@@ -114,6 +114,9 @@ int plat_thread_realtime(void);          /* called from inside the thread */
 /* TCP server on 127.0.0.1 only; port 0 = any free one. *bound gets the port.
  * Not inherited by child processes. */
 plat_sock plat_tcp_listen_local(uint16_t port, uint16_t *bound);
+/* The same on one address of this PC (the phone adapter fetches its new
+ * settings from us on the home network). */
+plat_sock plat_tcp_listen_on(uint32_t ip, uint16_t port, uint16_t *bound);
 
 typedef struct plat_mutex plat_mutex;
 plat_mutex *plat_mutex_new(void);

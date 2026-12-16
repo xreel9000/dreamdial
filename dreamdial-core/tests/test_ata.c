@@ -1,0 +1,209 @@
+/* test_ata.c - the phone adapter helpers' pure parts (src/ata.c). Expected
+ * values come from dreamdial/dreamdial_ata.py (the Python version), so the
+ * two stay in step. The network parts are tested end to end in test_gui.py
+ * against tests/fake_spa.py. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../src/ata.h"
+#include "../src/gui.h"
+
+static int fails, checks;
+
+#define CHECK(cond)                                                       \
+    do {                                                                  \
+        checks++;                                                         \
+        if (!(cond)) {                                                    \
+            fails++;                                                      \
+            fprintf(stderr, "%s:%d: FAILED: %s\n", __FILE__, __LINE__, #cond); \
+        }                                                                 \
+    } while (0)
+
+/* ata.c's file helpers live in gui_ctl.c; not needed here */
+char *gui_read_file(const char *path, size_t cap, size_t *len)
+{
+    (void)path, (void)cap, (void)len;
+    return NULL;
+}
+int gui_write_file(const char *path, const char *data, size_t len, int private_file)
+{
+    (void)path, (void)data, (void)len, (void)private_file;
+    return -1;
+}
+
+static void test_hash(void)
+{
+    char h[33];
+    ata_login_hash("admin", h);
+    CHECK(!strcmp(h, "498836900e3cb4d343b96f3f1c578f4a"));
+    ata_login_hash("secret", h);
+    CHECK(!strcmp(h, "2b6ef37dac688467e111c341c54f3949"));
+    ata_login_hash("abcdefghijkl", h);
+    CHECK(!strcmp(h, "e795875a120f0aa0314a710fc3b84650"));
+    ata_login_hash("p@ss w\xc3\xb6rd", h);       /* counts letters, not bytes */
+    CHECK(!strcmp(h, "f5a5c22fff19e6472a11dd4ed8fc2185"));
+    ata_login_hash("", h);
+    CHECK(h[0] == 0);
+}
+
+static void test_uptime(void)
+{
+    CHECK(ata_parse_uptime("3 days and 22:44:37") == 341077);
+    CHECK(ata_parse_uptime("22:44:37") == 81877);
+    CHECK(ata_parse_uptime("1 day 00:00:05") == 86405);
+    CHECK(ata_parse_uptime("uptime 5days, 1:02:03") == 435723);
+    CHECK(ata_parse_uptime("x") == -1);
+    CHECK(ata_parse_uptime("12:3:45") == -1);
+    CHECK(ata_parse_uptime("7 days") == -1);
+    CHECK(ata_parse_uptime("") == -1);
+    CHECK(ata_parse_uptime(NULL) == -1);
+    CHECK(ata_parse_uptime("99999999999999999999:00:00") > 0);    /* no overflow */
+}
+
+static void test_profile(void)
+{
+    char m[64];
+    CHECK(ata_profile_of("Cisco/SPA112-1.4.1(SR5)", m, sizeof m) && !strcmp(m, "Cisco SPA112"));
+    CHECK(ata_profile_of("Linksys/SPA122-1.1", m, sizeof m) && !strcmp(m, "Cisco SPA122"));
+    CHECK(ata_profile_of("cisco/spa112", m, sizeof m) && !strcmp(m, "Cisco SPA112"));
+    CHECK(!ata_profile_of("Cisco/SPA1122", m, sizeof m));
+    CHECK(!ata_profile_of("xCisco/SPA112", m, sizeof m));
+    CHECK(!ata_profile_of("Grandstream HT802", m, sizeof m));
+    CHECK(!ata_profile_of("", m, sizeof m));
+}
+
+static void test_wanted_check(void)
+{
+    static const char *const want[][2] = {
+        {"Modem_Line_2_", "Yes"}, {"Echo_Canc_Enable_2_", "No"}, {"Silence_Supp_Enable_2_", "No"},
+        {"Preferred_Codec_2_", "G711u"}, {"Use_Pref_Codec_Only_2_", "Yes"}, {"FAX_Enable_T38_2_", "No"},
+        {"FAX_Passthru_Method_2_", "None"}, {"FAX_CNG_Detect_Enable_2_", "No"}, {"FAX_V21_Detect_Enable_2_", "No"},
+        {"Network_Jitter_Level_2_", "very high"}, {"Jitter_Buffer_Adjustment_2_", "No"}, {"Proxy_2_", "10.0.0.5"},
+        {"Register_2_", "No"}, {"Make_Call_Without_Reg_2_", "Yes"}, {"Ans_Call_Without_Reg_2_", "Yes"},
+        {"Dial_Plan_2_", "(xx.)"}, {"FXS_Port_Input_Gain", "0"}, {"FXS_Port_Output_Gain", "-6"},
+        {"FXS_Port_Impedance", "900"}, {"RTP_Packet_Size", "0.020"}};
+    json *w = ata_wanted(2, "10.0.0.5", -6, "900"), *cfg, *bad;
+    size_t k;
+    char *xml;
+    CHECK(w && w->len == 20);
+    for (k = 0; w && k < 20 && k < w->len; k++)
+        CHECK(!strcmp(w->keys[k], want[k][0]) && !strcmp(w->items[k].str, want[k][1]));
+
+    /* everything wanted, written the adapter's way (case, numbers) */
+    cfg = json_new(JSON_OBJ);
+    for (k = 0; k < 20; k++)
+        json_set_str(cfg, want[k][0], want[k][1]);
+    json_set_str(cfg, "FXS_Port_Output_Gain", " -6.0 ");
+    json_set_str(cfg, "Modem_Line_2_", "yes");
+    json_set_str(cfg, "RTP_Packet_Size", ".02");
+    bad = ata_check(w, cfg);
+    CHECK(bad && bad->len == 0);
+    json_free(bad);
+    json_set_str(cfg, "Proxy_2_", "10.0.0.6");
+    json_remove(cfg, "Dial_Plan_2_");
+    json_set_str(cfg, "FXS_Port_Impedance", "900x");
+    bad = ata_check(w, cfg);
+    CHECK(bad && bad->len == 3 && !strcmp(bad->items[0].str, "Proxy_2_") && !strcmp(bad->items[1].str, "Dial_Plan_2_") &&
+          !strcmp(bad->items[2].str, "FXS_Port_Impedance"));
+    json_free(bad);
+
+    xml = ata_profile_xml(w);
+    CHECK(xml && strstr(xml, "<Dial_Plan_2_ ua=\"na\">(xx.)</Dial_Plan_2_>") &&
+          strstr(xml, "<flat-profile>\n") && strstr(xml, "</flat-profile>\n"));
+    free(xml);
+    json_set_str(cfg, "X_", "a<b&c>");
+    xml = ata_profile_xml(cfg);
+    CHECK(xml && strstr(xml, ">a&lt;b&amp;c&gt;</X_>"));
+    {   /* and back */
+        json *back = xml ? ata_parse_flat(xml, strlen(xml)) : NULL;
+        CHECK(back && !strcmp(json_get_str(back, "X_", ""), "a<b&c>") && back->len == cfg->len);
+        json_free(back);
+    }
+    free(xml);
+    json_free(cfg);
+    json_free(w);
+}
+
+static void test_parse(void)
+{
+    static const char flat[] =
+        "<flat-profile>\n"
+        "<Line_Enable_1_ ua=\"na\">Yes</Line_Enable_1_>\n"
+        "<Line_Enable_2_ ua=\"na\">Yes</Line_Enable_2_>\n"
+        "<Proxy_1_  ua=\"rw\">sip.example.com&amp;x &#60;&#x3e;</Proxy_1_>\n"
+        "<Dial-Plan ua=\"na\"></Dial-Plan>\n"
+        "<Bad_ ua=\"na\">x</Other_>\n"
+        "<NoUa>y</NoUa>\n"
+        "<Cut_ ua=\"na\">z";
+    static const char status[] =
+        "<status><Elapsed_Time>3 days and 01:00:00</Elapsed_Time><MAC_Address>34:db:fd:00:00:01</MAC_Address>"
+        "<Hook_State_1_ x=\"1\">On</Hook_State_1_><Empty></Empty><Trailing>t";
+    json *f = ata_parse_flat(flat, sizeof flat - 1), *s;
+    CHECK(f && f->len == 4);
+    CHECK(!strcmp(json_get_str(f, "Proxy_1_", ""), "sip.example.com&x <>"));
+    CHECK(json_get(f, "Dial-Plan") && !strcmp(json_get_str(f, "Dial-Plan", "?"), ""));
+    CHECK(!json_get(f, "Bad_") && !json_get(f, "NoUa") && !json_get(f, "Cut_"));
+    CHECK(ata_ports_in(f) == 2);
+    json_set_str(f, "Line_Enable_40_", "Yes");
+    CHECK(ata_ports_in(f) == ATA_MAX_PORTS);
+    json_set_str(f, "Line_Enable_x_", "Yes");
+    CHECK(ata_ports_in(f) == ATA_MAX_PORTS);
+    json_free(f);
+    f = json_new(JSON_OBJ);
+    CHECK(ata_ports_in(f) == 0);
+    json_free(f);
+
+    s = ata_parse_status(status, sizeof status - 1);
+    CHECK(s && ata_parse_uptime(json_get_str(s, "Elapsed_Time", "")) == 3 * 86400 + 3600);
+    CHECK(!strcmp(json_get_str(s, "MAC_Address", ""), "34:db:fd:00:00:01"));
+    CHECK(!strcmp(json_get_str(s, "Hook_State_1_", ""), "On"));
+    CHECK(json_get(s, "Empty") && !json_get(s, "Trailing"));
+    json_free(s);
+    /* nothing at all, and junk */
+    f = ata_parse_flat("", 0);
+    CHECK(f && f->len == 0);
+    json_free(f);
+    f = ata_parse_flat("<<<<a ua=\"", 10);
+    CHECK(f && f->len == 0);
+    json_free(f);
+}
+
+static void test_provider(void)
+{
+    json *c = json_new(JSON_OBJ);
+    char why[300];
+    CHECK(!ata_provider_use(c, "10.0.0.5", why, sizeof why));
+    json_set_str(c, "Register_1_", "Yes");
+    json_set_str(c, "User_ID_1_", "5551234");
+    json_set_str(c, "Proxy_1_", "10.0.0.5:5060");          /* us: fine */
+    CHECK(!ata_provider_use(c, "10.0.0.5", why, sizeof why));
+    json_set_str(c, "Proxy_2_", "voip.example.com");
+    json_set_str(c, "Register_2_", "yes");
+    json_set_str(c, "User_ID_2_", "x");
+    CHECK(ata_provider_use(c, "10.0.0.5", why, sizeof why) &&
+          !strcmp(why, "Phone 2 is signed in to a phone service (voip.example.com)."));
+    json_free(c);
+    c = json_new(JSON_OBJ);
+    json_set_str(c, "Provision_Enable", "Yes");
+    json_set_str(c, "Profile_Rule", "/spa$PSN.cfg");                    /* the factory rule: local */
+    CHECK(!ata_provider_use(c, "10.0.0.5", why, sizeof why));
+    json_set_str(c, "Profile_Rule", " [--key abc] HTTPS://prov.example.com/spa.cfg?mac=1");
+    CHECK(ata_provider_use(c, "10.0.0.5", why, sizeof why) &&
+          !strcmp(why, "Its settings are managed remotely ( [--key abc] HTTPS://prov.example.com/spa.cfg)."));
+    json_set_str(c, "Provision_Enable", "No");
+    CHECK(!ata_provider_use(c, "10.0.0.5", why, sizeof why));
+    json_free(c);
+}
+
+int main(void)
+{
+    test_hash();
+    test_uptime();
+    test_profile();
+    test_wanted_check();
+    test_parse();
+    test_provider();
+    printf("test_ata: %d checks, %d failed\n", checks, fails);
+    return fails ? 1 : 0;
+}

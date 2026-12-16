@@ -127,7 +127,7 @@ $(BUILD)/libdpcore.a: $(OBJS)
 	ar rcs $@ $^
 
 # dreamdial-gui: the app's backend (serves dreamdial/web/index.html, runs dreamdial-core)
-GUI_SRCS := src/json.c src/gui_ctl.c src/gui_http.c src/gui_main.c
+GUI_SRCS := src/json.c src/ata.c src/gui_ctl.c src/gui_http.c src/gui_main.c
 GUI_INFO := $(shell git log -1 --format='%h %cd' --date=short 2>/dev/null)
 GUI_DEFS := -DGUI_BUILD_INFO='"$(GUI_INFO)"'
 
@@ -141,6 +141,16 @@ $(BUILD)/dreamdial-gui-san: $(GUI_SRCS) $(HTTPS_SRCS) src/dnsq.c src/log.c src/p
 $(BUILD)/fake_engine: tests/fake_engine.c
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/fake_engine.c
+
+ATA_TEST_SRCS := src/ata.c src/json.c src/http.c src/plat_posix.c
+
+$(BUILD)/test_ata: tests/test_ata.c $(ATA_TEST_SRCS) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_ata.c $(ATA_TEST_SRCS) $(LIBS)
+
+$(BUILD)/test_ata_san: tests/test_ata.c $(ATA_TEST_SRCS) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_ata.c $(ATA_TEST_SRCS) $(LIBS)
 
 $(BUILD)/test_json: tests/test_json.c src/json.c src/json.h src/buf.h
 	@mkdir -p $(BUILD)
@@ -232,10 +242,13 @@ test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUIL
       $(BUILD)/test_https $(BUILD)/test_https_san $(BUILD)/test_dcnat $(BUILD)/test_dcnat_san \
       $(BUILD)/test_dcnow $(BUILD)/test_dcnow_san $(BUILD)/test_softv90_loop \
       $(BUILD)/test_sip $(BUILD)/test_sip_san $(BUILD)/test_softcall $(BUILD)/test_softcall_san $(BUILD)/test_softcall_tsan \
-      $(BUILD)/test_json $(BUILD)/test_json_san $(BUILD)/dreamdial-gui $(BUILD)/dreamdial-gui-san $(BUILD)/fake_engine
+      $(BUILD)/test_json $(BUILD)/test_json_san $(BUILD)/dreamdial-gui $(BUILD)/dreamdial-gui-san $(BUILD)/fake_engine \
+      $(BUILD)/test_ata $(BUILD)/test_ata_san
 	$(BUILD)/test_plat
 	$(BUILD)/test_json
 	$(BUILD)/test_json_san
+	$(BUILD)/test_ata
+	$(BUILD)/test_ata_san
 	python3 -I tests/test_gui.py $(BUILD)/dreamdial-gui $(BUILD)/fake_engine
 	python3 -I tests/test_gui.py $(BUILD)/dreamdial-gui-san $(BUILD)/fake_engine
 	$(BUILD)/test_sip
@@ -294,11 +307,15 @@ $(BUILD)/fuzz_dcnat: fuzz/fuzz_dcnat.c src/dcnat.c src/dcnat.h
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined $(LWIP_INC) -o $@ fuzz/fuzz_dcnat.c src/dcnat.c
 
+$(BUILD)/fuzz_ata: fuzz/fuzz_ata.c $(ATA_TEST_SRCS) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_ata.c $(ATA_TEST_SRCS) $(LIBS)
+
 $(BUILD)/fuzz_json: fuzz/fuzz_json.c src/json.c src/json.h src/buf.h
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_json.c src/json.c -lm
 
-fuzz: $(BUILD)/fuzz_json $(BUILD)/fuzz_dcnat $(BUILD)/fuzz_lwip_ppp $(BUILD)/fuzz_vmu $(BUILD)/fuzz_upnp $(BUILD)/fuzz_shaper $(BUILD)/fuzz_http
+fuzz: $(BUILD)/fuzz_json $(BUILD)/fuzz_ata $(BUILD)/fuzz_dcnat $(BUILD)/fuzz_lwip_ppp $(BUILD)/fuzz_vmu $(BUILD)/fuzz_upnp $(BUILD)/fuzz_shaper $(BUILD)/fuzz_http
 
 # fuzz_vmu with a read-only save folder holding a few saves (uploads can't write)
 FUZZ_SECS ?= 60

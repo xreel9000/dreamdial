@@ -9,6 +9,7 @@
 #endif
 
 #include "gui.h"
+#include "ata.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -89,6 +90,7 @@ typedef struct conn {
     int done;           /* close once out is sent */
     uint64_t since, last_out;
     uint64_t linger_until;  /* reply sent: reading what the client still sends, then close */
+    unsigned job;           /* waiting for this slow request's reply (0 = none) */
     struct conn *next;
 } conn;
 
@@ -100,6 +102,10 @@ struct gui_server {
     int quit;
     void (*mail_fn)(void *ctx, int kind, unsigned gen, int code);
     void *mail_ctx;
+    /* slow requests (the phone adapter) run on helper threads */
+    unsigned next_job;
+    unsigned changing_ata;      /* the setup/undo job running, 0 = none */
+    struct job_thread { unsigned id; plat_thread *t; } jobs[8];
 };
 
 int gui_authorized(const char *token, const char *got, const char *host)
@@ -296,6 +302,180 @@ static void open_folder_reply(conn *c, const char *dir)
     respond_json(c, 200, v);
 }
 
+/* ---- the phone adapter (Settings > Phone adapter) ---- */
+
+typedef struct {
+    unsigned id;
+    char cmd[16];
+    ata_args args;
+} ata_job;
+
+static void ata_job_run(void *ctx)
+{
+    ata_job *j = ctx;
+    json *r = ata_command(j->cmd, &j->args);
+    char *t = r ? json_dump(r, 0) : NULL;
+    json_free(r);
+    gui_mail_post(MAIL_JOB_DONE, j->id, 0, t ? t : "{\"error\":\"out of memory\"}");
+    free(t);
+    free(j);
+}
+
+static void copy_trim(char *out, size_t cap, const char *v)
+{
+    size_t a = 0, b = strlen(v);
+    while (a < b && (v[a] == ' ' || v[a] == '\t' || v[a] == '\r' || v[a] == '\n'))
+        a++;
+    while (b > a && (v[b - 1] == ' ' || v[b - 1] == '\t' || v[b - 1] == '\r' || v[b - 1] == '\n'))
+        b--;
+    snprintf(out, cap, "%.*s", (int)(b - a), v + a);
+}
+
+static int is_whole(const json *v, int64_t lo, int64_t hi)
+{
+    return v && v->type == JSON_NUM && v->is_int && v->i >= lo && v->i <= hi;
+}
+
+/* "save": what the page picked (adapter, login, port, sound, speed). */
+static void ata_save(gui_ctl *ctl, conn *c, const json *body)
+{
+    static const char *const keys[] = {"ata_host", "ata_model", "ata_profile", "ata_user", "ata_port", "ata_ports",
+                                       "ata_gain", "ata_impedance", "ata_down_max", "modem"};
+    json *ch = json_new(JSON_OBJ), *v;
+    const json *x;
+    size_t k;
+    for (k = 0; ch && k < sizeof keys / sizeof keys[0]; k++)
+        if ((x = json_get(body, keys[k])) != NULL)
+            json_set(ch, keys[k], json_copy(x));
+    if (ch && (x = json_get(body, "ata_pass")) != NULL && x->type == JSON_STR)
+        json_set_str(ch, "ata_pass", x->str);
+    if (!ch) {
+        respond_error(c, 200, "out of memory");
+        return;
+    }
+    if ((x = json_get(ch, "ata_gain")) != NULL) {
+        int ok = 0;
+        for (k = 0; k < ATA_NUM_GAINS; k++)
+            ok |= is_whole(x, ata_gains[k], ata_gains[k]);
+        if (!ok) {
+            json_free(ch);
+            respond_error(c, 200, "unknown volume");
+            return;
+        }
+    }
+    if ((x = json_get(ch, "ata_impedance")) != NULL) {
+        int ok = 0;
+        for (k = 0; x->type == JSON_STR && k < ATA_NUM_IMPEDANCES; k++)
+            ok |= !strcmp(x->str, ata_impedances[k]);
+        if (!ok) {
+            json_free(ch);
+            respond_error(c, 200, "unknown line type");
+            return;
+        }
+    }
+    if ((x = json_get(ch, "ata_port")) != NULL && !is_whole(x, 1, ATA_MAX_PORTS)) {
+        json_free(ch);
+        respond_error(c, 200, "unknown phone port");
+        return;
+    }
+    if ((x = json_get(ch, "ata_ports")) != NULL && x->type != JSON_NULL && !is_whole(x, 1, ATA_MAX_PORTS)) {
+        json_free(ch);
+        respond_error(c, 200, "unknown number of phone ports");
+        return;
+    }
+    ctl_update_settings(ctl, ch);
+    json_free(ch);
+    v = json_new(JSON_OBJ);
+    json_set(v, "settings", ctl_public_settings(ctl));
+    respond_json(c, 200, v);
+}
+
+static void ata_route(gui_server *s, conn *c, const char *cmd, const json *body)
+{
+    gui_ctl *ctl = s->cfg.ctl;
+    const json *set = ctl_settings(ctl);
+    const char *bh = json_get_str(body, "host", "");
+    ata_job *j;
+    size_t slot;
+    int changing;
+    if (!strcmp(cmd, "save")) {
+        ata_save(ctl, c, body);
+        return;
+    }
+    if (strcmp(cmd, "find") && strcmp(cmd, "steps") && strcmp(cmd, "report") && strcmp(cmd, "uptime") &&
+        strcmp(cmd, "setup") && strcmp(cmd, "undo")) {
+        respond_error(c, 200, "unknown request");
+        return;
+    }
+    if (!(j = calloc(1, sizeof *j))) {
+        respond_error(c, 200, "out of memory");
+        return;
+    }
+    snprintf(j->cmd, sizeof j->cmd, "%s", cmd);
+    copy_trim(j->args.host, sizeof j->args.host, bh[0] ? bh : json_get_str(set, "ata_host", ""));
+    if (!strcmp(cmd, "find"))
+        copy_trim(j->args.find_host, sizeof j->args.find_host, bh);
+    snprintf(j->args.user, sizeof j->args.user, "%s", json_get_str(set, "ata_user", "admin"));
+    snprintf(j->args.pass, sizeof j->args.pass, "%s", json_get_str(set, "ata_pass", ""));
+    snprintf(j->args.profile, sizeof j->args.profile, "%s", json_get_str(set, "ata_profile", ""));
+    snprintf(j->args.impedance, sizeof j->args.impedance, "%s", json_get_str(set, "ata_impedance", "600"));
+    j->args.port = (int)json_get_int(set, "ata_port", 1);
+    j->args.gain = (int)json_get_int(set, "ata_gain", -6);
+    snprintf(j->args.backup_dir, sizeof j->args.backup_dir, "%s%cata", ctl_paths(ctl)->config_dir, PLAT_DIRSEP);
+
+    changing = j->args.host[0] && (!strcmp(cmd, "setup") || !strcmp(cmd, "undo"));
+    if (changing && ctl_running(ctl)) {
+        free(j);
+        respond_error(c, 200, "Press Stop first: changing the adapter would cut a call.");
+        return;
+    }
+    if (changing && s->changing_ata) {
+        free(j);
+        respond_error(c, 200, "Already changing the adapter, wait for it to finish.");
+        return;
+    }
+    for (slot = 0; slot < sizeof s->jobs / sizeof s->jobs[0]; slot++)
+        if (!s->jobs[slot].t)
+            break;
+    if (slot == sizeof s->jobs / sizeof s->jobs[0]) {
+        free(j);
+        respond_error(c, 200, "Still busy with the adapter, try again in a moment.");
+        return;
+    }
+    if (++s->next_job == 0)
+        ++s->next_job;
+    j->id = s->next_job;
+    s->jobs[slot].id = j->id;
+    c->job = j->id;
+    if (!(s->jobs[slot].t = plat_thread_start(ata_job_run, j))) {
+        c->job = 0;
+        free(j);
+        respond_error(c, 200, "out of memory");
+        return;
+    }
+    if (changing)
+        s->changing_ata = s->jobs[slot].id;
+}
+
+/* A slow request finished: answer the page that asked (if it's still there). */
+static void job_done(gui_server *s, unsigned id, const char *reply)
+{
+    conn *c;
+    size_t k;
+    for (k = 0; k < sizeof s->jobs / sizeof s->jobs[0]; k++)
+        if (s->jobs[k].t && s->jobs[k].id == id) {
+            plat_thread_join(s->jobs[k].t);     /* it has posted: it's ending */
+            s->jobs[k].t = NULL;
+        }
+    if (s->changing_ata == id)
+        s->changing_ata = 0;
+    for (c = s->conns; c; c = c->next)
+        if (c->job == id) {
+            c->job = 0;
+            respond(c, 200, "application/json", reply, strlen(reply), NULL);
+        }
+}
+
 static void post_route(gui_server *s, conn *c, const request *r)
 {
     gui_ctl *ctl = s->cfg.ctl;
@@ -349,7 +529,9 @@ static void post_route(gui_server *s, conn *c, const request *r)
             respond_error(c, 400, "unknown folder");
     } else if (!strcmp(r->path, "/api/vmu/folder")) {
         open_folder_reply(c, ctl_paths(ctl)->vmu_dir);
-    } else if (starts_with(r->path, "/api/ata/") || !strcmp(r->path, "/api/vmu/import") ||
+    } else if (starts_with(r->path, "/api/ata/")) {
+        ata_route(s, c, r->path + 9, body);
+    } else if (!strcmp(r->path, "/api/vmu/import") ||
                !strcmp(r->path, "/api/vmu/delete") || !strcmp(r->path, "/api/gravatar") ||
                !strcmp(r->path, "/api/dcnow/id") || !strcmp(r->path, "/api/dcnow/profile") ||
                !strcmp(r->path, "/api/profile")) {
@@ -599,7 +781,7 @@ static int conn_read(gui_server *s, conn *c)
 {
     for (;;) {
         long r;
-        if (c->sse || c->done) {            /* nothing more is read: only notice the close */
+        if (c->sse || c->done || c->job) {  /* nothing more is read: only notice the close */
             char tmp[256];
             r = plat_recv(c->s, tmp, sizeof tmp);
             if (r == PLAT_AGAIN)
@@ -683,6 +865,8 @@ static void handle_mail(gui_server *s)
             ctl_engine_line(s->cfg.ctl, m->gen, m->text ? m->text : "");
         else if (m->kind == MAIL_ENGINE_EXIT)
             ctl_engine_exit(s->cfg.ctl, m->gen, m->code);
+        else if (m->kind == MAIL_JOB_DONE)
+            job_done(s, m->gen, m->text ? m->text : "{}");
         else if (m->kind != MAIL_WAKE && s->mail_fn)
             s->mail_fn(s->mail_ctx, m->kind, m->gen, m->code);
         free(m->text);
@@ -727,7 +911,7 @@ void gui_server_run(gui_server *s, void (*tick)(void *ctx), void *ctx)
                 dead = conn_read(s, c) < 0;
             if (!dead && c->out_off < c->out.len)
                 dead = conn_write(c) < 0;
-            if (!dead && !c->sse && !c->done && plat_now_ms() - c->since > REQUEST_TIMEOUT_MS)
+            if (!dead && !c->sse && !c->done && !c->job && plat_now_ms() - c->since > REQUEST_TIMEOUT_MS)
                 dead = 1;
             if (!dead && c->linger_until && plat_now_ms() >= c->linger_until)
                 dead = 1;

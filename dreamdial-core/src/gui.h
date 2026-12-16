@@ -41,7 +41,8 @@ enum {
     MAIL_ENGINE_LINE = 1,       /* gen, text = one line of the engine's output */
     MAIL_ENGINE_EXIT,           /* gen, code */
     MAIL_WINDOW_EXIT,           /* code = the window program's exit code, gen = its number */
-    MAIL_WAKE                   /* nothing: just run the loop (timers changed) */
+    MAIL_WAKE,                  /* nothing: just run the loop (timers changed) */
+    MAIL_JOB_DONE               /* gen = job number, text = the JSON reply (a slow request finished) */
 };
 void gui_mail_post(int kind, unsigned gen, int code, const char *text);
 

@@ -31,7 +31,14 @@ Tests: `make test` (`tests/test_gui.py` against `tests/fake_engine.c`, plain + A
 2. Done 2026-12-15: server, token, `/events`, settings, start/stop, engine `@@`
    lines, About (modem asked with ATI3/AT+GMM), open folders, relaunch, windows,
    quit. Still Python-only (answer "not in the C version yet"): everything below.
-3. Phone adapter setup (`/api/ata/*`: find, report, setup/undo, manual steps).
+3. Done 2026-12-16: phone adapter setup (`/api/ata/*`: find, save, steps, report,
+   uptime, setup, undo) in `src/ata.c` (port of `dreamdial_ata.py`). Slow requests
+   run on a helper thread and answer through the mailbox (`MAIL_JOB_DONE`); one
+   setup/undo at a time, never while the engine runs. Tests: `test_ata` (parsers,
+   login hash, against values from the Python module), `test_gui.py` against
+   `tests/fake_spa.py` (a pretend SPA112: SIP OPTIONS, login, config/status,
+   resync; also compares the report with the Python version's), `fuzz_ata`.
+   Checked read-only on the real SPA112: find + report identical to Python.
 4. VMU tab (`/api/vmu*`, `/vmu/icon`, `/vmu/file`): vmu.c already has the store.
 5. Web feeds over mbedTLS: Sylverant status, games list + popularity, events
    calendar, players, Dreamcast Now profile/ID/gravatar, play log + playtime,
@@ -47,6 +54,10 @@ Tests: `make test` (`tests/test_gui.py` against `tests/fake_engine.c`, plain + A
 - No password prompt path (pkexec/sudo): the C engine needs no root.
 - `ata_ports` takes a number (Python's type check only accepted `null`, so the
   number of ports was never saved there).
+- The adapter's address must be typed as numbers (192.168.1.50); Python also took
+  a host name.
+- status.xml: Python's pattern skipped the first item after the opening tag (the
+  firmware version on the SPA112); fixed in both.
 
 ## To do: logs per call (user idea 2026-12-15)
 

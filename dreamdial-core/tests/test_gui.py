@@ -17,10 +17,13 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DREAMDIAL = os.path.normpath(os.path.join(HERE, "..", "..", "dreamdial"))
+sys.path.insert(0, HERE)
+import fake_spa  # noqa: E402
 
 checks = fails = 0
 
@@ -84,7 +87,7 @@ class Events:
 
 
 class Gui:
-    def __init__(self, exe, fake, tmp, wine):
+    def __init__(self, exe, fake, tmp, wine, spa=None):
         self.tmp, self.wine = tmp, wine
         self.env = dict(os.environ,
                         HOME=tmp,
@@ -94,6 +97,9 @@ class Gui:
                         FAKE_ENGINE_ARGS=os.path.join(tmp, "engine-args.txt"),
                         FAKE_ENGINE_MODE_FILE=os.path.join(tmp, "engine-mode.txt"))
         self.env.pop("DREAMDIAL_CORE_EXTRA", None)
+        if spa:             # the phone adapter tests talk to tests/fake_spa.py
+            self.env["DREAMDIAL_TEST_ATA_HTTP_PORT"] = str(spa.http_port)
+            self.env["DREAMDIAL_TEST_ATA_SIP_PORT"] = str(spa.sip_port)
         cmd = [exe, "--no-window", "--home", DREAMDIAL, "--core", fake]
         if wine:
             # Wine keeps its own %LOCALAPPDATA% (the test prefix's profile)
@@ -118,8 +124,8 @@ class Gui:
         with open(self.unix(self.env["FAKE_ENGINE_ARGS"])) as f:
             return f.read().split("\n")
 
-    def request(self, method, path, body=None, token=True, host=None, headers=None):
-        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+    def request(self, method, path, body=None, token=True, host=None, headers=None, timeout=10):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         h = dict(headers or {})
         if token:
             h["X-Token"] = self.token
@@ -375,6 +381,136 @@ def test_other_routes(g):
     check(b'"theme":"classic"' in reply, "body in pieces")
     s.close()
 
+def ata(g, cmd, body=None, timeout=10):
+    st, r = g.request("POST", "/api/ata/" + cmd, body or {}, timeout=timeout)
+    check(st == 200, "ata %s: HTTP 200 (got %s)" % (cmd, st))
+    return r if isinstance(r, dict) else {}
+
+
+def python_report(spa, port, me, gain, imp):
+    """The Python version's report on the same fake adapter (to compare)."""
+    sys.path.insert(0, DREAMDIAL)
+    sys.path.insert(0, os.path.join(DREAMDIAL, "..", "src", "hw"))
+    import dreamdial_ata
+    return dreamdial_ata.Spa("127.0.0.1:%d" % spa.http_port, spa.user, spa.password).report(port, me, gain, imp)
+
+
+def test_ata(g, spa):
+    # what the page may save
+    for body, err in (({"ata_gain": -5}, "unknown volume"), ({"ata_gain": "-6"}, "unknown volume"),
+                      ({"ata_impedance": "601"}, "unknown line type"), ({"ata_port": 0}, "unknown phone port"),
+                      ({"ata_port": True}, "unknown phone port"), ({"ata_ports": 17}, "unknown number of phone ports")):
+        check(ata(g, "save", body).get("error") == err, "save refuses %s" % body)
+    r = ata(g, "save", {"ata_ports": None, "ata_gain": -3})
+    check("settings" in r and r["settings"].get("ata_gain") == -3, "save: settings back")
+    check(ata(g, "nonsense").get("error") == "unknown request", "unknown command")
+    r = ata(g, "save", {"ata_host": ""})
+    check(ata(g, "report").get("error") == "No phone adapter set up yet.", "report without an adapter")
+
+    # find it (only this address: the test mustn't scan the real network)
+    r = ata(g, "find", {"host": " 127.0.0.1 "})
+    f = r.get("found") or [{}]
+    check(len(r.get("found", [])) == 1 and f[0].get("host") == "127.0.0.1", "find: found it, %s" % r)
+    check(f[0].get("model") == "Cisco SPA112" and f[0].get("profile") == "spa" and f[0].get("ports") == 2,
+          "find: model, profile, ports from its settings")
+    check(f[0].get("agent") == spa.agent and r.get("me") == "127.0.0.1", "find: agent + me")
+    check("Type the adapter" in ata(g, "find", {"host": "spa.local"}).get("error", ""), "find: numbers only")
+
+    r = ata(g, "save", {"ata_host": "127.0.0.1", "ata_model": "Cisco SPA112", "ata_profile": "spa", "ata_port": 1,
+                        "modem": "ata"})
+    check(r.get("settings", {}).get("ata_host") == "127.0.0.1", "save the adapter")
+    r = ata(g, "steps")
+    check(len(r.get("steps", [])) == 7 and "127.0.0.1" in r["steps"][1] and "-3 dB" in r["steps"][5],
+          "manual steps")
+
+    # report, same as the Python version's
+    r = ata(g, "report")
+    py = python_report(spa, 1, "127.0.0.1", -3, "600")
+    check(r.get("total") == 20 and r.get("bad") == py["bad"] and len(r["bad"]) > 5, "report: bad list as Python's")
+    for k in ("firmware", "mac", "provider", "ports", "factory_password", "hook"):
+        check(r.get(k) == py.get(k), "report %s: %r vs Python %r" % (k, r.get(k), py.get(k)))
+    check(isinstance(r.get("uptime"), int) and abs(r["uptime"] - py["uptime"]) <= 2, "report uptime")
+    check(r.get("me") == "127.0.0.1" and r.get("host") == "127.0.0.1", "report me/host")
+    check(isinstance(ata(g, "uptime").get("uptime"), int), "uptime")
+
+    # set it up
+    t0 = time.time()
+    r = ata(g, "setup", timeout=90)
+    check(r.get("total") == 20 and r.get("bad") == [] and isinstance(r.get("uptime_before"), int),
+          "setup: all 20 took, %s" % r)
+    check(spa.resyncs == 1 and spa.cfg["Modem_Line_1_"] == "Yes" and spa.cfg["Proxy_1_"] == "127.0.0.1" and
+          spa.cfg["FXS_Port_Output_Gain"] == "-3" and spa.cfg["Modem_Line_2_"] == "No", "setup: adapter changed")
+    check(time.time() - t0 < 30, "setup took %.1f s" % (time.time() - t0))
+    first = os.path.join(CONFIG, "ata", "34dbfd000001-original.xml")
+    last = os.path.join(CONFIG, "ata", "34dbfd000001-last.xml")
+    check(os.path.exists(first) and os.path.exists(last), "setup: backups saved")
+    if os.path.exists(first):
+        check("<Modem_Line_1_ ua=\"na\">No</Modem_Line_1_>" in open(first).read(), "backup = before")
+        if not g.wine:
+            check(stat.S_IMODE(os.stat(first).st_mode) == 0o600, "backup owner-only")
+    r = ata(g, "report")
+    check(r.get("bad") == [], "report after setup: nothing to fix")
+    ata(g, "save", {"ata_gain": -6})
+    r = ata(g, "setup", timeout=90)
+    check(r.get("bad") == [] and spa.cfg["FXS_Port_Output_Gain"] == "-6", "setup again with -6 dB")
+    if os.path.exists(first):
+        check("<Modem_Line_1_ ua=\"na\">No</Modem_Line_1_>" in open(first).read(), "first backup kept")
+        check("<Modem_Line_1_ ua=\"na\">Yes</Modem_Line_1_>" in open(last).read(), "last backup updated")
+
+    # one change at a time, and never during a call
+    out = {}
+    th = threading.Thread(target=lambda: out.update(r=ata(g, "undo", timeout=90)))
+    th.start()
+    time.sleep(0.3)
+    check(ata(g, "setup").get("error") == "Already changing the adapter, wait for it to finish.", "busy")
+    check(isinstance(ata(g, "uptime").get("uptime"), int), "reading still works while changing")
+    th.join()
+    check(out.get("r", {}).get("bad") == [] and spa.cfg["Modem_Line_1_"] == "No" and spa.cfg["Proxy_1_"] == "" and
+          spa.cfg["FXS_Port_Output_Gain"] == "-3" and spa.cfg["RTP_Packet_Size"] == "0.030", "undo: put back")
+    check(out.get("r", {}).get("total") == 36 and out["r"].get("uptime_before") is None, "undo: 2 ports' names")
+    ev = g.events()
+    ev.wait(lambda e: e["type"] == "snapshot")
+    g.mode("call")
+    g.request("POST", "/api/start", {})
+    ev.state("connected")
+    check(ata(g, "setup").get("error") == "Press Stop first: changing the adapter would cut a call.", "not in a call")
+    g.request("POST", "/api/stop", {})
+    ev.state("stopped", 10)
+    ev.close()
+
+    # never a phone company's adapter
+    spa.cfg.update({"User_ID_2_": "5551234", "Proxy_2_": "voip.example.com:5060"})
+    r = ata(g, "setup")
+    check("in use by a phone company" in r.get("error", "") and "voip.example.com" in r["error"], "refuses provider")
+    check("Phone 2 is signed in" in (ata(g, "report").get("provider") or ""), "report shows provider")
+    check(spa.resyncs == 3, "provider adapter untouched")
+    spa.cfg.update({"User_ID_2_": "", "Proxy_2_": ""})
+
+    # the adapter never fetches (firewall)
+    spa.fetch_ok = False
+    t0 = time.time()
+    r = ata(g, "setup", timeout=90)
+    check("never picked up the new settings" in r.get("error", ""), "firewall message, %s" % r)
+    spa.fetch_ok = True
+
+    # wrong password, nobody there, undo without a backup
+    ata(g, "save", {"ata_pass": "wrong"})
+    check(ata(g, "report").get("error") == "The adapter refused the user name or password.", "wrong password")
+    ata(g, "save", {"ata_pass": "secret"})
+    ata(g, "save", {"ata_host": "127.0.0.2"})
+    r = ata(g, "report")
+    check(r.get("error", "").startswith("Can't reach the adapter at 127.0.0.2 ("), "nobody there: %s" % r)
+    ata(g, "save", {"ata_host": "127.0.0.1"})
+    for name in os.listdir(os.path.join(CONFIG, "ata")):
+        os.remove(os.path.join(CONFIG, "ata", name))
+    check(ata(g, "undo").get("error") == "There's no saved copy of this adapter's old settings.", "undo needs a backup")
+
+    # an adapter DreamDial can't set up: report only says if it's there
+    ata(g, "save", {"ata_profile": ""})
+    r = ata(g, "report")
+    check(r.get("manual") is True and r.get("reachable") is True and r.get("me") == "127.0.0.1", "manual report")
+    ata(g, "save", {"ata_profile": "spa", "modem": "at"})
+
 
 def test_quit(g):
     if g.wine:          # a Unix signal doesn't reach a Windows program as a console event
@@ -412,15 +548,18 @@ def main():
         else:
             CONFIG = os.path.join(tmp, "config", "dreamdial")
         write_settings({"ata_pass": "secret", "modem": "at", "zzz": 1, "verbose": "yes", "ata_gain": -3})
-        g = Gui(exe, fake, tmp, wine)
+        spa = fake_spa.FakeSpa()
+        g = Gui(exe, fake, tmp, wine, spa)
         try:
             test_access(g)
             test_settings(g)
             test_call(g)
             test_failures(g)
             test_other_routes(g)
+            test_ata(g, spa)
             test_quit(g)
         finally:
+            spa.close()
             if g.proc.poll() is None:
                 g.proc.kill()
                 g.proc.wait()

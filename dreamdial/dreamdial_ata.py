@@ -150,7 +150,7 @@ class Spa:
 
     def status(self):
         t = self._admin("/admin/status.xml", "Elapsed_Time")
-        return dict(re.findall(r"<(\w+)[^>]*>([^<]*)<", t))
+        return dict(re.findall(r"<(\w+)[^>]*>([^<]*)(?=<)", t))   # (?=<): don't eat the next tag
 
     def uptime(self):
         try:

@@ -957,6 +957,11 @@ int plat_mac(uint8_t out[6])
 
 plat_sock plat_tcp_listen_local(uint16_t port, uint16_t *bound)
 {
+    return plat_tcp_listen_on(0x7f000001u, port, bound);
+}
+
+plat_sock plat_tcp_listen_on(uint32_t ip, uint16_t port, uint16_t *bound)
+{
     struct sockaddr_in sa;
     int len = sizeof sa;
     BOOL excl = TRUE;
@@ -965,7 +970,7 @@ plat_sock plat_tcp_listen_local(uint16_t port, uint16_t *bound)
         return PLAT_BADSOCK;
     SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0);
     setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&excl, sizeof excl);
-    mkaddr(&sa, 0x7f000001u, port);
+    mkaddr(&sa, ip, port);
     if (set_nonblock(s) < 0 || bind(s, (struct sockaddr *)&sa, sizeof sa) == SOCKET_ERROR ||
         listen(s, 16) == SOCKET_ERROR || getsockname(s, (struct sockaddr *)&sa, &len) == SOCKET_ERROR) {
         closesocket(s);
