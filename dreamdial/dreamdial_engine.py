@@ -1147,11 +1147,19 @@ class DreamcastNow:
         urllib.request.urlopen(req, timeout=15).read()
 
     def _run(self):
+        failing = 0                       # a single slow answer is normal for the site: say so after 2 in a row
         while not self.stop_event.is_set():
             try:
                 self._post()
+                if failing >= 2:
+                    log.info("Dreamcast Now: updates working again")
+                failing = 0
             except Exception as e:
-                log.info("Dreamcast Now update failed: %s", e)
+                failing += 1
+                if failing == 2:
+                    log.info("Dreamcast Now updates failing (2 in a row): %s", e)
+                else:
+                    log.debug("Dreamcast Now update failed: %s", e)
             self.stop_event.wait(self.INTERVAL)
 
 
@@ -1906,7 +1914,7 @@ def main():
                     help="dial tone of a region: %s (default %s)" % (", ".join(DIAL_TONE_REGIONS), DIAL_TONE_DEFAULT))
     ap.add_argument("--tone-level", type=float, default=None, metavar="DBM0",
                     help="dial tone level per tone (default -13, the standard; one-tone regions +3 dB)")
-    ap.add_argument("--shape", type=float, default=SHAPE_DEFAULT, metavar="FRACTION",
+    ap.add_argument("--shape", type=float, default=0.0, metavar="FRACTION",
                     help="hardware modems: shape downloads to FRACTION x the line speed so game packets "
                          "don't wait behind a download (default %(default)s, 0 = off)")
     ap.add_argument("--dns", action="append", help="upstream DNS server (repeatable)")
