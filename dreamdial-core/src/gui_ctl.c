@@ -51,7 +51,7 @@ typedef struct {
 static const sdef DEFAULTS[] = {
     {"dcnow", S_BOOL, NULL, 1}, {"fixes", S_BOOL, NULL, 1}, {"download_shaper", S_BOOL, NULL, 0},
     {"port_forwarding", S_BOOL, NULL, 0}, {"pap", S_BOOL, NULL, 0}, {"verbose", S_BOOL, NULL, 0},
-    {"theme", S_STR, "console", 0},
+    {"theme", S_STR, "console", 0}, {"tab_colors", S_BOOL, NULL, 0},
     {"discord", S_BOOL, NULL, 0}, {"discord_app_id", S_STR, "", 0},
     {"device", S_STR, "", 0}, {"username", S_STR, "", 0}, {"email", S_STR, "", 0},
     {"modem", S_STR, "auto", 0}, {"handshake_sound", S_BOOL, NULL, 1},

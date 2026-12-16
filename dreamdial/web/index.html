@@ -382,12 +382,22 @@ body[data-theme=bios] .sw input:checked+span{background:#2f6fd0}
 /* Midnight: dark, with an amber status display */
 body[data-theme=midnight]{color-scheme:dark;--plastic:#1d212b;--plastic2:#161920;--edge:#2a2f3c;--ink:#e6e8ee;--muted:#8b92a3;--orange:#ff7a1a;
   --shadow:0 1px 0 rgba(255,255,255,.03) inset;background:#0d0f14}
-body[data-theme=midnight] .lcd{background:#120d05;color:#ffb347;box-shadow:inset 0 0 0 1px #3a2a12,inset 0 0 18px rgba(255,140,0,.12);text-shadow:0 0 6px rgba(255,160,40,.45)}
-body[data-theme=midnight] .lcd::after{opacity:.5}
-body[data-theme=midnight] .lcd .ic i{background:#ffb347}
+/* the LCD lights up in the state's colour like the main theme (grey off, amber
+   ready, yellow busy, green connected, red failed), as a glowing display */
+body[data-theme=midnight] .lcd{--vf:#86f5b0;--vfbg:#0f2c19;--vfedge:#2a6342;--vfglow:rgba(134,245,176,.55);
+  background:linear-gradient(160deg,rgba(255,255,255,.06),rgba(0,0,0,.25)),var(--vfbg);color:var(--vf);
+  box-shadow:inset 0 2px 6px rgba(0,0,0,.45),inset 0 0 0 1px var(--vfedge);text-shadow:0 0 5px var(--vfglow)}
+body[data-theme=midnight] .lcd[data-tone=off]{--vf:#c3c9d3;--vfbg:#22262e;--vfedge:#404755;--vfglow:rgba(195,201,211,.18)}
+body[data-theme=midnight] .lcd[data-tone=ready]{--vf:#ffbe5c;--vfbg:#33200a;--vfedge:#6a4614;--vfglow:rgba(255,170,60,.5)}
+body[data-theme=midnight] .lcd[data-tone=busy]{--vf:#ffe873;--vfbg:#2e2809;--vfedge:#645718;--vfglow:rgba(255,226,100,.45)}
+body[data-theme=midnight] .lcd[data-tone=err]{--vf:#ff8585;--vfbg:#330f0f;--vfedge:#6e2626;--vfglow:rgba(255,120,120,.5)}
+body[data-theme=midnight] .lcd::after{background:repeating-linear-gradient(0deg,rgba(0,0,0,.12) 0 1px,transparent 1px 3px),
+  repeating-linear-gradient(90deg,rgba(0,0,0,.09) 0 1px,transparent 1px 3px)}
+body[data-theme=midnight] .lcd .ic i{background:var(--vf)}
 body[data-theme=midnight] .go.stop{background:#262b37;color:#e6e8ee;border-color:#353b4a;box-shadow:0 2px 0 #11141a}
 body[data-theme=midnight] .p{background:#1d212b}
 body[data-theme=midnight] .seg button.on,body[data-theme=midnight] .nav button.on{background:#2a2f3c;color:#fff}
+body[data-theme=midnight] .btn,body[data-theme=midnight] .snd{box-shadow:0 1px 0 rgba(255,255,255,.04) inset}
 body[data-theme=midnight] .btn:hover{background:#262b37}
 body[data-theme=midnight] .btn.pri{color:#1a0d00}
 body[data-theme=midnight] input[type=text],body[data-theme=midnight] input[type=email],body[data-theme=midnight] input[type=password],body[data-theme=midnight] select{background-color:#0d0f14;color:#e6e8ee}
@@ -396,6 +406,43 @@ body[data-theme=midnight] select option{background:#161920;color:#e6e8ee}
 body[data-theme=midnight] .snd:hover{background:#262b37}
 body[data-theme=midnight] .screen{background:#090b10;border-color:#1d212b;box-shadow:none}
 body[data-theme=midnight] .sw span{background:#3a4050}
+
+/* ===================== tab colours (Settings > Look) =====================
+   Each main tab in one of the clear VMU colours Sega sold: Clear Blue (Home),
+   Clear Red (Games), Clear Green (VMU), Clear Yellow (Sylverant), Clear Charcoal
+   (Settings). Same layout: only the active tab and the panel dots change. */
+body{--tab:var(--orange);--tabink:#fff;--tint:47,111,200}
+body[data-tab=home]{--vmu:47,111,200}      body[data-tab=games]{--vmu:206,50,44}
+body[data-tab=vmu]{--vmu:52,160,72}        body[data-tab=sylverant]{--vmu:236,186,20}
+body[data-tab=settings]{--vmu:74,79,88}
+body[data-tabs=on]{--tab:rgb(var(--vmu))}
+body[data-tabs=on][data-tab=sylverant]{--tabink:#2b2100}
+body[data-tabs=on]:not([data-theme=classic]) .nav button.on{background:var(--tab);color:var(--tabink);transition:background .25s}
+body[data-tabs=on]:not([data-theme=classic]) .panel h2::before{background:var(--tab)}
+
+/* ===================== Colors =====================
+   Every page tinted in its tab's clear VMU colour (always, with or without the
+   tab colour switch). Solid panels: no transparency or glass effects. */
+body[data-theme=colors]{--tab:rgb(var(--vmu));--tint:var(--vmu);--plastic:#f3f3f3;--plastic2:#fbfbfb;--edge:rgba(var(--tint),.5);
+  --ink:#1c2430;--muted:#55606e;--shadow:0 6px 18px rgba(25,35,50,.12);
+  background:radial-gradient(ellipse at 25% 0%,rgba(var(--tint),.22),rgba(var(--tint),.10) 55%,rgba(var(--tint),.18)),#e9ecef;
+  transition:background .3s}
+body[data-theme=colors][data-tab=sylverant]{--tabink:#2b2100}
+body[data-theme=colors] .nav button.on{background:var(--tab);color:var(--tabink)}
+body[data-theme=colors] .panel h2::before{background:var(--tab)}
+body[data-theme=colors] .panel,body[data-theme=colors] .nav{
+  background:linear-gradient(rgba(var(--tint),.16),rgba(var(--tint),.16)),#fbfbfb;
+  border:1px solid rgba(var(--tint),.45);box-shadow:var(--shadow);transition:background .3s,border-color .3s}
+body[data-theme=colors] .p,body[data-theme=colors] .cell,body[data-theme=colors] .gc,body[data-theme=colors] .sv{background:#fff}
+body[data-theme=colors] .go.stop{background:#fff;border-color:rgba(var(--tint),.5);box-shadow:0 2px 0 rgba(var(--tint),.4)}
+body[data-theme=colors] .screen{background:#14161b;border-color:#2b2c30}
+body[data-theme=colors] input[type=text],body[data-theme=colors] input[type=email],body[data-theme=colors] input[type=password],body[data-theme=colors] select{background-color:#fff}
+
+/* welcome lines at the top of the log: short log lines, colour on the key bit,
+   a long one wraps under the text (not under the time) */
+#welcome{display:inline}
+#welcome .wl{display:block;padding-left:17ch;text-indent:-17ch}
+#welcome b{font-weight:700}
 
 /* theme picker */
 .themes{display:flex;gap:8px;flex-wrap:wrap}
@@ -594,6 +641,9 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <div class="hint">Modem changes apply the next time you press Start. Pick the dial tone of the Dreamcast's region if it won't dial.</div>
     </div>
     <div class="panel wide"><h2>Look</h2><div class="themes" id="themes"></div>
+      <div class="tg" style="margin-top:10px"><div class="row" style="display:flex;align-items:center;gap:10px"><div style="flex:1"><b>Colour each tab</b>
+        <div class="msg">Each tab in a clear VMU colour: blue, red, green, yellow and charcoal. The Colors look always does this. Not in Classic.</div></div>
+        <label class="sw"><input type="checkbox" id="tabcolors"><span></span></label></div></div>
       <div id="legacyrow" style="display:none;margin-top:10px;align-items:center;gap:10px">
         <button class="btn" id="golegacy">Switch to the legacy app</button>
         <span class="msg">A plain desktop window instead of this one, like old PC programs. A call in progress keeps going.</span>
@@ -887,14 +937,18 @@ const THEMES=[
   ["console","Console","linear-gradient(135deg,#f6f5f1 50%,#a9c1a5 50%)"],
   ["classic","Classic","linear-gradient(135deg,#c0c0c0 50%,#000080 50%)"],
   ["bios","System Menu","linear-gradient(135deg,#3f7fd4 50%,#ffffff 50%)"],
-  ["midnight","Midnight","linear-gradient(135deg,#161920 50%,#ffb347 50%)"]
+  ["midnight","Midnight","linear-gradient(135deg,#161920 50%,#ffb347 50%)"],
+  ["colors","Colors","linear-gradient(90deg,rgba(47,111,200,.55) 20%,rgba(206,50,44,.55) 20% 40%,rgba(52,160,72,.55) 40% 60%,rgba(236,186,20,.6) 60% 80%,rgba(74,79,88,.55) 80%),#eef0f2"]
 ];
-function applyTheme(t){document.body.dataset.theme=THEMES.some(x=>x[0]===t)?t:"console";
+function applyTheme(t){if(t==="clear") t="colors";     // its first name
+  document.body.dataset.theme=THEMES.some(x=>x[0]===t)?t:"console";
   document.querySelectorAll(".th").forEach(b=>b.classList.toggle("on",b.dataset.t===document.body.dataset.theme))}
 function renderThemes(){
   $("themes").innerHTML=THEMES.map(([k,n,sw])=>`<button class="th" data-t="${k}"><i style="background:${sw}"></i>${n}</button>`).join("");
   document.querySelectorAll(".th").forEach(b=>b.onclick=()=>{applyTheme(b.dataset.t); S.settings.theme=b.dataset.t; api("/api/settings",{theme:b.dataset.t})});
   applyTheme(S.settings.theme);
+  document.body.dataset.tabs=S.settings.tab_colors?"on":"off"; $("tabcolors").checked=!!S.settings.tab_colors;
+  $("tabcolors").onchange=()=>{const on=$("tabcolors").checked; document.body.dataset.tabs=on?"on":"off"; setSetting({tab_colors:on})};
 }
 function tgRow([k,t,d,parent],s){
   let on=!!s[k], cls="tg";
@@ -1152,7 +1206,7 @@ function connect(){
     if(m.type==="snapshot"){
       $("legacyrow").style.display=m.legacy_available?"flex":"none";
       S=m; showId(); renderSettings(); renderPlayers();
-      $("log").textContent=""; m.log.forEach(addLog);
+      $("log").textContent=""; showWelcome(); m.log.forEach(addLog);
       ["game","modem","speed","lookup","dcnow","fixes","discord","logfile"].forEach(k=>setInfo(k,m.info[k])); vmuHint();
       setState(m.state,m.detail,m.connected_for,m.running);
     } else if(m.type==="state"){ setState(m.state,m.detail,m.connected_for,m.running); if(m.state==="connected") setTimeout(loadPlayers,20000) }
@@ -1683,8 +1737,10 @@ $("calnext").onclick=()=>{calMonth=new Date(calMonth.getFullYear(),calMonth.getM
 $("caltoday").onclick=()=>{const n=new Date(); calMonth=new Date(n.getFullYear(),n.getMonth(),1); calSel=new Date(n.toDateString()); renderCal()};
 let fitT=null; addEventListener("resize",()=>{clearTimeout(fitT); fitT=setTimeout(()=>{if(gpage==="cal") fitCells()},120)});
 
+document.body.dataset.tab="home";
 document.querySelectorAll(".nav button").forEach(t=>t.onclick=()=>{
   document.querySelectorAll(".nav button").forEach(x=>x.classList.toggle("on",x===t));
+  document.body.dataset.tab=t.dataset.v;
   document.querySelectorAll(".view").forEach(v=>v.classList.toggle("on",v.id==="v-"+t.dataset.v));
   if(t.dataset.v==="sylverant" && (!$("sylframe").src || !$("syldown").hidden)) openSyl(sylUrl);
   if(t.dataset.v==="vmu") loadVmu();
@@ -1695,6 +1751,48 @@ document.querySelectorAll(".nav button").forEach(t=>t.onclick=()=>{
     if(gpage==="cal") renderCal();
   }
 });
+
+/* ---- welcome block at the top of the log: what's going on today ----
+   Lines whose data didn't load are left out (the C backend doesn't serve all of it yet). */
+const WEL={};
+function welcomeRows(){      // each line = [[text, class], ...]
+  const rows=[], now=new Date(), midnight=(now-new Date(now.getFullYear(),now.getMonth(),now.getDate()))/60000;
+  const day=d=>new Date(d.getFullYear(),d.getMonth(),d.getDate()), short=n=>String(n||"").replace(/\s*\(.*\)$/,"");
+  if(WEL.players){
+    const on=WEL.players.online.length, today=on+WEL.players.offline.filter(p=>p.seen_min!=null&&p.seen_min<=midnight).length;
+    rows.push([[`${on} player${on===1?"":"s"} online now`,"g"],[`, ${today} seen today.`,""]]);
+  }
+  if(WEL.events){
+    const nx=WEL.events.filter(e=>!e.tba&&new Date(e.start)>now).sort((a,b)=>new Date(a.start)-new Date(b.start))[0];
+    if(nx){const d=new Date(nx.start), days=Math.round((day(d)-day(now))/864e5), tm=nx.all_day?"":" "+d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"});
+      const when=days===0?(d.getHours()>=17?"Tonight":"Today"):days===1?"Tomorrow":d.toLocaleDateString(undefined,{weekday:"long"});
+      rows.push([[when+tm,"w"],[`: ${nx.title}.`,""]])}
+  }
+  const last=WEL.play&&(WEL.play.recent||[])[0];
+  if(last){const d=new Date(last.start*1000), days=Math.round((day(now)-day(d))/864e5);
+    const when=days===0?"today":days===1?"yesterday":days<7?"on "+d.toLocaleDateString(undefined,{weekday:"long"}):"on "+d.toLocaleDateString(undefined,{month:"short",day:"numeric"});
+    rows.push([[`Last call ${when}: `,""],[fmtDur(last.secs),"g"],[".",""]])}
+  return rows;
+}
+const WEL_AT=new Date().toTimeString().slice(0,8);
+function showWelcome(){
+  const log=$("log"); let w=$("welcome");
+  if(!w){w=document.createElement("span"); w.id="welcome"}
+  if(log.firstChild!==w) log.insertBefore(w,log.firstChild);
+  const pre=`${WEL_AT} INFO    `, name=((S&&S.settings&&S.settings.username)||"").trim(), a=WEL.about;
+  const seg=([t,c])=>c?`<span class="${c}">${esc(t)}</span>`:esc(t);
+  const ver=[[a?`DreamDial version ${a.version}`:"DreamDial",""]];
+  const hello=name?[["Welcome, ",""],[name,"c"],["!",""]]:[["Welcome!",""]];
+  w.innerHTML=[ver,hello,...welcomeRows()].map(parts=>`<span class="wl">${pre}${parts.map(seg).join("")}</span>`).join("");
+  if(logFollow) logToEnd(log);
+}
+(async()=>{
+  const get=p=>api(p).catch(()=>null), set=(k,v)=>{if(v){WEL[k]=v; showWelcome()}};
+  get("/api/about").then(r=>set("about",r&&r.version?r:null));
+  get("/api/players").then(r=>set("players",r&&r.online?r:null));
+  get("/api/events").then(r=>set("events",r&&r.events&&r.events.length?r.events:null));
+  get("/api/playtime").then(r=>set("play",r&&r.recent?r:null));
+})();
 if(location.hash.length>1){const b=document.querySelector(`.nav button[data-v="${location.hash.slice(1)}"]`); if(b) b.click();}
 </script>
 </body></html>
