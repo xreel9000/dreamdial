@@ -950,3 +950,422 @@ int plat_mac(uint8_t out[6])
     memcpy(out, u.Data4 + 2, 6);
     return (out[0] | out[1] | out[2] | out[3] | out[4] | out[5]) ? 0 : -1;
 }
+
+/* ------------------------------------------------------------ the GUI backend */
+
+#include <shellapi.h>
+
+plat_sock plat_tcp_listen_local(uint16_t port, uint16_t *bound)
+{
+    struct sockaddr_in sa;
+    int len = sizeof sa;
+    BOOL excl = TRUE;
+    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (s == INVALID_SOCKET)
+        return PLAT_BADSOCK;
+    SetHandleInformation((HANDLE)s, HANDLE_FLAG_INHERIT, 0);
+    setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&excl, sizeof excl);
+    mkaddr(&sa, 0x7f000001u, port);
+    if (set_nonblock(s) < 0 || bind(s, (struct sockaddr *)&sa, sizeof sa) == SOCKET_ERROR ||
+        listen(s, 16) == SOCKET_ERROR || getsockname(s, (struct sockaddr *)&sa, &len) == SOCKET_ERROR) {
+        closesocket(s);
+        return PLAT_BADSOCK;
+    }
+    if (bound)
+        *bound = ntohs(sa.sin_port);
+    return (plat_sock)s;
+}
+
+struct plat_mutex {
+    CRITICAL_SECTION cs;
+};
+
+plat_mutex *plat_mutex_new(void)
+{
+    plat_mutex *m = calloc(1, sizeof *m);
+    if (m)
+        InitializeCriticalSection(&m->cs);
+    return m;
+}
+
+void plat_mutex_lock(plat_mutex *m) { EnterCriticalSection(&m->cs); }
+void plat_mutex_unlock(plat_mutex *m) { LeaveCriticalSection(&m->cs); }
+
+void plat_mutex_free(plat_mutex *m)
+{
+    if (!m)
+        return;
+    DeleteCriticalSection(&m->cs);
+    free(m);
+}
+
+struct plat_proc {
+    HANDLE proc;
+    HANDLE in, out;     /* our ends; NULL = none */
+};
+
+static int find_program_w(const char *name, char *out, DWORD cap)
+{
+    DWORD n;
+    if (strchr(name, '\\') || strchr(name, '/') || strchr(name, ':')) {
+        DWORD a = GetFileAttributesA(name);
+        if (a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_DIRECTORY) || strlen(name) >= cap)
+            return -1;
+        strcpy(out, name);
+        return 0;
+    }
+    n = SearchPathA(NULL, name, ".exe", cap, out, NULL);
+    return n > 0 && n < cap ? 0 : -1;
+}
+
+int plat_have_program(const char *name)
+{
+    char path[MAX_PATH];
+    return find_program_w(name, path, sizeof path) == 0;
+}
+
+/* One argument quoted the way the C runtime's command line splitter reads it. */
+static void quote_arg(char **o, char *end, const char *a)
+{
+    char *p = *o;
+    int need = !*a || strpbrk(a, " \t\n\v\"") != NULL;
+    if (need && p < end)
+        *p++ = '"';
+    while (*a && p < end) {
+        size_t bs = 0;
+        while (a[bs] == '\\')
+            bs++;
+        if (!a[bs]) {                    /* backslashes at the end: double them before the quote */
+            size_t i;
+            for (i = 0; i < (need ? 2 * bs : bs) && p < end; i++)
+                *p++ = '\\';
+            a += bs;
+            break;
+        }
+        if (a[bs] == '"') {
+            size_t i;
+            for (i = 0; i < 2 * bs + 1 && p < end; i++)
+                *p++ = '\\';
+            if (p < end)
+                *p++ = '"';
+            a += bs + 1;
+            continue;
+        }
+        {
+            size_t i;
+            for (i = 0; i <= bs && p < end; i++)
+                *p++ = a[i];
+            a += bs + 1;
+        }
+    }
+    if (need && p < end)
+        *p++ = '"';
+    *o = p;
+}
+
+/* Our environment + extra entries (same name: the extra one wins), as the
+ * block CreateProcessA takes. */
+static char *env_block(const char *const *extra)
+{
+    char *cur = GetEnvironmentStringsA(), *e, *blk, *w;
+    size_t total = 1, k = 0, i;
+    if (!cur)
+        return NULL;
+    for (e = cur; *e; e += strlen(e) + 1)
+        total += strlen(e) + 1;
+    while (extra && extra[k]) {
+        total += strlen(extra[k]) + 1;
+        k++;
+    }
+    blk = malloc(total + 1);
+    if (!blk) {
+        FreeEnvironmentStringsA(cur);
+        return NULL;
+    }
+    w = blk;
+    for (e = cur; *e; e += strlen(e) + 1) {
+        size_t nl = strcspn(e, "=");
+        int dup = 0;
+        if (nl == 0)                    /* "=C:=C:\..." drive entries */
+            nl = 1 + strcspn(e + 1, "=");
+        for (i = 0; i < k; i++)
+            if (_strnicmp(extra[i], e, nl) == 0 && extra[i][nl] == '=')
+                dup = 1;
+        if (!dup) {
+            strcpy(w, e);
+            w += strlen(e) + 1;
+        }
+    }
+    for (i = 0; i < k; i++) {
+        strcpy(w, extra[i]);
+        w += strlen(extra[i]) + 1;
+    }
+    *w = 0;
+    FreeEnvironmentStringsA(cur);
+    return blk;
+}
+
+/* Vista+: hand the child only its own pipe ends (PROC_THREAD_ATTRIBUTE_HANDLE_LIST),
+ * so pipes and sockets of other children/threads never leak into it. XP: plain
+ * inheritance. Loaded at run time (_WIN32_WINNT is XP's). */
+typedef BOOL(WINAPI *init_attr_fn)(void *, DWORD, DWORD, SIZE_T *);
+typedef BOOL(WINAPI *update_attr_fn)(void *, DWORD, DWORD_PTR, PVOID, SIZE_T, PVOID, SIZE_T *);
+typedef void(WINAPI *delete_attr_fn)(void *);
+#define DD_PROC_THREAD_ATTRIBUTE_HANDLE_LIST 0x20002
+#define DD_EXTENDED_STARTUPINFO_PRESENT 0x00080000
+
+typedef struct {
+    STARTUPINFOA StartupInfo;
+    void *lpAttributeList;
+} dd_startupinfoex;
+
+plat_proc *plat_proc_start(const char *const *argv, const char *const *env, int pipes,
+                           char *err, size_t errlen)
+{
+    static init_attr_fn init_attr;
+    static update_attr_fn update_attr;
+    static delete_attr_fn delete_attr;
+    static int looked;
+    char path[MAX_PATH], *cmd = NULL, *o, *envb = NULL;
+    size_t cmdcap = 32768, i;
+    HANDLE in_r = NULL, in_w = NULL, out_r = NULL, out_w = NULL;
+    SECURITY_ATTRIBUTES sa;
+    dd_startupinfoex si;
+    PROCESS_INFORMATION pi;
+    void *attrs = NULL;
+    DWORD flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
+    plat_proc *p = NULL;
+    BOOL ok;
+
+    if (err && errlen)
+        err[0] = 0;
+    if (!looked) {
+        HMODULE k32 = GetModuleHandleA("kernel32.dll");
+        looked = 1;
+        if (k32) {
+            init_attr = (init_attr_fn)(void (*)(void))GetProcAddress(k32, "InitializeProcThreadAttributeList");
+            update_attr = (update_attr_fn)(void (*)(void))GetProcAddress(k32, "UpdateProcThreadAttribute");
+            delete_attr = (delete_attr_fn)(void (*)(void))GetProcAddress(k32, "DeleteProcThreadAttributeList");
+        }
+    }
+    if (!argv || !argv[0] || find_program_w(argv[0], path, sizeof path) != 0) {
+        if (err && errlen)
+            snprintf(err, errlen, "%s: not found", argv && argv[0] ? argv[0] : "?");
+        return NULL;
+    }
+    cmd = malloc(cmdcap);
+    p = calloc(1, sizeof *p);
+    if (!cmd || !p)
+        goto fail;
+    o = cmd;
+    quote_arg(&o, cmd + cmdcap - 2, path);
+    for (i = 1; argv[i]; i++) {
+        *o++ = ' ';
+        quote_arg(&o, cmd + cmdcap - 2, argv[i]);
+        if (o >= cmd + cmdcap - 2) {
+            if (err && errlen)
+                snprintf(err, errlen, "command line too long");
+            goto fail;
+        }
+    }
+    *o = 0;
+    if (env && env[0] && !(envb = env_block(env)))
+        goto fail;
+
+    memset(&si, 0, sizeof si);
+    si.StartupInfo.cb = sizeof si.StartupInfo;
+    if (pipes) {
+        sa.nLength = sizeof sa;
+        sa.lpSecurityDescriptor = NULL;
+        sa.bInheritHandle = TRUE;
+        if (!CreatePipe(&in_r, &in_w, &sa, 0) || !CreatePipe(&out_r, &out_w, &sa, 0))
+            goto fail;
+        SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdInput = in_r;
+        si.StartupInfo.hStdOutput = out_w;
+        si.StartupInfo.hStdError = out_w;
+        if (init_attr && update_attr && delete_attr) {
+            SIZE_T sz = 0;
+            HANDLE list[2];
+            list[0] = in_r;
+            list[1] = out_w;
+            init_attr(NULL, 1, 0, &sz);
+            attrs = malloc(sz);
+            if (attrs && init_attr(attrs, 1, 0, &sz) &&
+                update_attr(attrs, 0, DD_PROC_THREAD_ATTRIBUTE_HANDLE_LIST, list, sizeof list, NULL, NULL)) {
+                si.StartupInfo.cb = sizeof si;
+                si.lpAttributeList = attrs;
+                flags |= DD_EXTENDED_STARTUPINFO_PRESENT;
+            } else {
+                free(attrs);
+                attrs = NULL;
+            }
+        }
+    }
+    ok = CreateProcessA(path, cmd, NULL, NULL, pipes ? TRUE : FALSE, flags, envb, NULL,
+                        &si.StartupInfo, &pi);
+    if (attrs) {
+        delete_attr(attrs);
+        free(attrs);
+    }
+    if (!ok)
+        goto fail;
+    CloseHandle(pi.hThread);
+    p->proc = pi.hProcess;
+    if (pipes) {
+        CloseHandle(in_r);
+        CloseHandle(out_w);
+        p->in = in_w;
+        p->out = out_r;
+    }
+    free(cmd);
+    free(envb);
+    return p;
+
+fail:
+    if (err && errlen && !err[0])
+        snprintf(err, errlen, "%s: can't start it (error %lu)", path, (unsigned long)GetLastError());
+    if (in_r) CloseHandle(in_r);
+    if (in_w) CloseHandle(in_w);
+    if (out_r) CloseHandle(out_r);
+    if (out_w) CloseHandle(out_w);
+    free(cmd);
+    free(envb);
+    free(p);
+    return NULL;
+}
+
+long plat_proc_read(plat_proc *p, void *buf, size_t n)
+{
+    DWORD got = 0;
+    if (!p->out)
+        return 0;
+    if (n > 0x10000)
+        n = 0x10000;
+    if (!ReadFile(p->out, buf, (DWORD)n, &got, NULL))
+        return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
+    return (long)got;
+}
+
+long plat_proc_write(plat_proc *p, const void *buf, size_t n)
+{
+    size_t done = 0;
+    if (!p->in)
+        return -1;
+    while (done < n) {
+        DWORD put = 0;
+        DWORD chunk = (DWORD)(n - done > 0x10000 ? 0x10000 : n - done);
+        if (!WriteFile(p->in, (const char *)buf + done, chunk, &put, NULL))
+            return -1;
+        done += put;
+    }
+    return (long)done;
+}
+
+void plat_proc_close_stdin(plat_proc *p)
+{
+    if (p->in) {
+        CloseHandle(p->in);
+        p->in = NULL;
+    }
+}
+
+int plat_proc_wait(plat_proc *p)
+{
+    DWORD code = (DWORD)-1;
+    if (!p->proc)
+        return -1;
+    WaitForSingleObject(p->proc, INFINITE);
+    GetExitCodeProcess(p->proc, &code);
+    CloseHandle(p->proc);
+    p->proc = NULL;
+    return (int)code;
+}
+
+void plat_proc_free(plat_proc *p)
+{
+    if (!p)
+        return;
+    plat_proc_close_stdin(p);
+    if (p->out)
+        CloseHandle(p->out);
+    if (p->proc)
+        CloseHandle(p->proc);
+    free(p);
+}
+
+int plat_run_capture(const char *const *argv, char *out, size_t cap, unsigned timeout_ms)
+{
+    plat_proc *p = plat_proc_start(argv, NULL, 1, NULL, 0);
+    uint64_t end = plat_now_ms() + timeout_ms;
+    size_t len = 0;
+    int code = -1;
+    if (cap)
+        out[0] = 0;
+    if (!p)
+        return -1;
+    plat_proc_close_stdin(p);
+    while (plat_now_ms() < end) {
+        DWORD avail = 0;
+        char tmp[512];
+        if (!PeekNamedPipe(p->out, NULL, 0, NULL, &avail, NULL))
+            break;                              /* output ended */
+        if (!avail) {
+            Sleep(10);
+            continue;
+        }
+        {
+            long r = plat_proc_read(p, tmp, avail < sizeof tmp ? avail : sizeof tmp);
+            if (r <= 0)
+                break;
+            if (cap && len + 1 < cap) {
+                size_t k = (size_t)r < cap - 1 - len ? (size_t)r : cap - 1 - len;
+                memcpy(out + len, tmp, k);
+                len += k;
+                out[len] = 0;
+            }
+        }
+    }
+    {
+        uint64_t now = plat_now_ms();
+        DWORD left = now < end ? (DWORD)(end - now) : 0;
+        if (WaitForSingleObject(p->proc, left) == WAIT_OBJECT_0) {
+            code = plat_proc_wait(p);
+        } else {
+            TerminateProcess(p->proc, 1);
+            plat_proc_wait(p);
+            code = -1;
+        }
+    }
+    plat_proc_free(p);
+    return code;
+}
+
+int plat_exe_dir(char *out, size_t cap)
+{
+    char path[MAX_PATH];
+    char *slash;
+    DWORD n = GetModuleFileNameA(NULL, path, sizeof path);
+    if (n == 0 || n >= sizeof path)
+        return -1;
+    slash = strrchr(path, '\\');
+    if (!slash)
+        return -1;
+    *slash = 0;
+    if (strlen(path) >= cap)
+        return -1;
+    strcpy(out, path);
+    return 0;
+}
+
+int plat_open_folder(const char *path)
+{
+    return (INT_PTR)ShellExecuteA(NULL, "open", path, NULL, NULL, SW_SHOWNORMAL) > 32 ? 0 : -1;
+}
+
+int plat_open_url(const char *url)
+{
+    return (INT_PTR)ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL) > 32 ? 0 : -1;
+}

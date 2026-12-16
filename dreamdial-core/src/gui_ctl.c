@@ -1,0 +1,1388 @@
+/* gui_ctl.c - the GUI backend's controller: a port of dreamdial_gui.py's
+ * Controller (settings, the engine's state, what the page is told). See gui.h.
+ *
+ * Not here yet (later steps of docs/gui-c-backend-plan.md): the play log,
+ * the Dreamcast Now watch and profile push, Discord, the handshake speaker. */
+#if !defined(_WIN32)
+#define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE 1
+#endif
+
+#include "gui.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "dcnow.h"
+
+#ifdef _WIN32
+#include <windows.h>
+#include <io.h>
+#else
+#include <dirent.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/stat.h>
+#include <sys/utsname.h>
+#include <unistd.h>
+#endif
+
+#ifndef GUI_BUILD_INFO
+#define GUI_BUILD_INFO ""
+#endif
+
+#define LOG_KEEP 1000
+#define LOG_SNAPSHOT 400
+
+/* ------------------------------------------------------------------ */
+/* settings: same keys, types and defaults as dreamdial_gui.py DEFAULTS */
+/* ------------------------------------------------------------------ */
+
+typedef enum { S_BOOL, S_STR, S_INT, S_LIST, S_INT_OR_NULL } stype;
+typedef struct {
+    const char *key;
+    stype type;
+    const char *s;      /* S_STR default */
+    int i;              /* S_BOOL / S_INT default */
+} sdef;
+
+static const sdef DEFAULTS[] = {
+    {"dcnow", S_BOOL, NULL, 1}, {"fixes", S_BOOL, NULL, 1}, {"download_shaper", S_BOOL, NULL, 0},
+    {"port_forwarding", S_BOOL, NULL, 0}, {"pap", S_BOOL, NULL, 0}, {"verbose", S_BOOL, NULL, 0},
+    {"theme", S_STR, "console", 0},
+    {"discord", S_BOOL, NULL, 0}, {"discord_app_id", S_STR, "", 0},
+    {"device", S_STR, "", 0}, {"username", S_STR, "", 0}, {"email", S_STR, "", 0},
+    {"modem", S_STR, "auto", 0}, {"handshake_sound", S_BOOL, NULL, 1},
+    {"listen_always", S_BOOL, NULL, 0}, {"record_calls", S_BOOL, NULL, 0}, {"data_only", S_BOOL, NULL, 0},
+    {"dial_tone", S_STR, "north-america", 0},
+    {"friends", S_LIST, NULL, 0},
+    {"dcnow_id", S_STR, "", 0},
+    {"interface", S_STR, "modern", 0},
+    {"ata_host", S_STR, "", 0}, {"ata_model", S_STR, "", 0}, {"ata_profile", S_STR, "", 0},
+    {"ata_user", S_STR, "admin", 0}, {"ata_pass", S_STR, "", 0},
+    {"ata_port", S_INT, NULL, 1},
+    {"ata_ports", S_INT_OR_NULL, NULL, 0},
+    {"ata_gain", S_INT, NULL, -6},
+    {"ata_impedance", S_STR, "600", 0},
+    {"ata_down_max", S_INT, NULL, 0},
+};
+#define NDEFAULTS (sizeof DEFAULTS / sizeof DEFAULTS[0])
+
+static const char *const SECRET_SETTINGS[] = {"ata_pass"};
+static const char *const DIAL_TONE_REGIONS[] = {"north-america", "uk", "europe", "france", "japan"};
+
+static const sdef *find_def(const char *key)
+{
+    size_t i;
+    for (i = 0; i < NDEFAULTS; i++)
+        if (!strcmp(DEFAULTS[i].key, key))
+            return &DEFAULTS[i];
+    return NULL;
+}
+
+static json *default_value(const sdef *d)
+{
+    switch (d->type) {
+    case S_BOOL: return json_new_bool(d->i);
+    case S_STR: return json_new_str(d->s);
+    case S_INT: return json_new_int(d->i);
+    case S_LIST: return json_new(JSON_ARR);
+    default: return json_new(JSON_NULL);
+    }
+}
+
+static int type_ok(const sdef *d, const json *v)
+{
+    switch (d->type) {
+    case S_BOOL: return v->type == JSON_BOOL;
+    case S_STR: return v->type == JSON_STR;
+    case S_INT: return v->type == JSON_NUM && v->is_int && v->i >= -1000000000 && v->i <= 1000000000;
+    case S_LIST: return v->type == JSON_ARR;
+    case S_INT_OR_NULL:
+        return v->type == JSON_NULL || (v->type == JSON_NUM && v->is_int && v->i >= 0 && v->i <= 1000);
+    }
+    return 0;
+}
+
+/* Python's str.strip(): ASCII whitespace at both ends (enough for our fields). */
+static json *stripped(const char *s, size_t n, size_t max_chars)
+{
+    size_t a = 0, b = n, i, chars = 0;
+    while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\n' || s[a] == '\r' || s[a] == '\f' || s[a] == '\v'))
+        a++;
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\n' || s[b - 1] == '\r' ||
+                     s[b - 1] == '\f' || s[b - 1] == '\v'))
+        b--;
+    if (max_chars) {            /* cut at max_chars characters (UTF-8 aware) */
+        for (i = a; i < b; i++) {
+            if (((unsigned char)s[i] & 0xC0) != 0x80) {
+                if (chars == max_chars) {
+                    b = i;
+                    break;
+                }
+                chars++;
+            }
+        }
+    }
+    return json_new_strn(s + a, b - a);
+}
+
+/* A value the page sent, cleaned like update_settings does, or NULL. */
+static json *clean_value(const sdef *d, const json *v)
+{
+    size_t i;
+    if (!type_ok(d, v))
+        return NULL;
+    if (d->type == S_STR)
+        return stripped(v->str, v->len, 0);
+    if (d->type == S_LIST) {
+        json *out = json_new(JSON_ARR);
+        for (i = 0; out && i < v->len && out->len < 500; i++) {
+            const json *x = &v->items[i];
+            json *s;
+            if (x->type != JSON_STR)
+                continue;
+            s = stripped(x->str, x->len, 64);
+            if (s && s->len)
+                json_push(out, s);
+            else
+                json_free(s);
+        }
+        return out;
+    }
+    return json_copy(v);
+}
+
+/* ------------------------------------------------------------------ */
+/* files                                                               */
+/* ------------------------------------------------------------------ */
+
+char *gui_read_file(const char *path, size_t cap, size_t *len)
+{
+    FILE *f = fopen(path, "rb");
+    char *buf;
+    size_t n = 0, have = 4096;
+    if (len)
+        *len = 0;
+    if (!f)
+        return NULL;
+    buf = malloc(have + 1);
+    while (buf) {
+        size_t r;
+        if (n == have) {
+            char *nb;
+            if (have >= cap)
+                break;
+            have = have * 2 > cap ? cap : have * 2;
+            nb = realloc(buf, have + 1);
+            if (!nb) {
+                free(buf);
+                buf = NULL;
+                break;
+            }
+            buf = nb;
+        }
+        r = fread(buf + n, 1, have - n, f);
+        n += r;
+        if (r == 0)
+            break;
+    }
+    fclose(f);
+    if (!buf)
+        return NULL;
+    buf[n] = 0;
+    if (len)
+        *len = n;
+    return buf;
+}
+
+int gui_write_file(const char *path, const char *data, size_t len, int private_file)
+{
+    char tmp[GUI_PATH + 8];
+    FILE *f;
+    int ok;
+    if ((size_t)snprintf(tmp, sizeof tmp, "%s.tmp", path) >= sizeof tmp)
+        return -1;
+#ifdef _WIN32
+    (void)private_file;     /* %LOCALAPPDATA% is already the user's own */
+    f = fopen(tmp, "wb");
+#else
+    {
+        int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, private_file ? 0600 : 0644);
+        if (fd < 0)
+            return -1;
+        if (private_file)
+            fchmod(fd, 0600);
+        f = fdopen(fd, "wb");
+        if (!f) {
+            close(fd);
+            return -1;
+        }
+    }
+#endif
+    if (!f)
+        return -1;
+    ok = fwrite(data, 1, len, f) == len;
+    ok = (fclose(f) == 0) && ok;
+    if (!ok || plat_replace_file(tmp, path) != 0) {
+        remove(tmp);
+        return -1;
+    }
+    return 0;
+}
+
+/* dir + name; -1 (and "") if it doesn't fit, so a cut-off path is never used. */
+static int join_path(char *out, size_t cap, const char *dir, const char *name)
+{
+    int n = snprintf(out, cap, "%s%c%s", dir, PLAT_DIRSEP, name);
+    if (n < 0 || (size_t)n >= cap) {
+        out[0] = 0;
+        return -1;
+    }
+    return 0;
+}
+
+/* mkdir -p for our own folders (the parents normally exist). */
+static void make_dirs(const char *path)
+{
+    char p[GUI_PATH];
+    size_t i;
+    snprintf(p, sizeof p, "%s", path);
+    for (i = 1; p[i]; i++) {
+        if (p[i] == '/' || p[i] == '\\') {
+            char c = p[i];
+            if (i == 2 && p[1] == ':')
+                continue;       /* C:\ */
+            p[i] = 0;
+            plat_mkdir(p);
+            p[i] = c;
+        }
+    }
+    plat_mkdir(p);
+}
+
+/* ------------------------------------------------------------------ */
+/* the controller                                                      */
+/* ------------------------------------------------------------------ */
+
+struct gui_ctl {
+    gui_paths paths;
+    void (*emit)(void *ctx, const char *ev);
+    void *emit_ctx;
+
+    json *settings;
+    char own_id[DCNOW_ID_LEN + 1];
+    char id[DCNOW_ID_LEN + 1];
+
+    plat_proc *proc;
+    plat_thread *reader;
+    unsigned gen;               /* engine run number: messages of older runs are dropped */
+    char state[24];
+    char *detail;
+    char *last_drop;
+    int stop_asked;
+    json *info;
+    time_t connected_since;     /* 0 = not connected */
+
+    char *log[LOG_KEEP];
+    size_t log_start, log_count;
+
+    json *learned;              /* learned_games.json: host suffix -> game */
+    char last_game_host[256];
+
+    char modem_cache_port[GUI_PATH];
+    char modem_cache_chip[256];
+    int modem_cached;
+};
+
+static void set_str(char **dst, const char *s)
+{
+    char *n = malloc(strlen(s) + 1);
+    if (!n)
+        return;
+    strcpy(n, s);
+    free(*dst);
+    *dst = n;
+}
+
+static void emit_json(gui_ctl *c, json *ev)
+{
+    char *text;
+    if (!ev)
+        return;
+    text = json_dump(ev, 0);
+    json_free(ev);
+    if (text && c->emit)
+        c->emit(c->emit_ctx, text);
+    free(text);
+}
+
+static json *event(const char *type)
+{
+    json *ev = json_new(JSON_OBJ);
+    json_set_str(ev, "type", type);
+    return ev;
+}
+
+static void save_settings(gui_ctl *c)
+{
+    char path[GUI_PATH];
+    char *text;
+    make_dirs(c->paths.config_dir);
+    if (join_path(path, sizeof path, c->paths.config_dir, "settings.json") != 0)
+        return;
+    text = json_dump(c->settings, 2);
+    if (text)
+        gui_write_file(path, text, strlen(text), 1);
+    free(text);
+}
+
+static void load_settings(gui_ctl *c)
+{
+    char path[GUI_PATH];
+    size_t i, n;
+    char *text;
+    json *file = NULL;
+    c->settings = json_new(JSON_OBJ);
+    if (join_path(path, sizeof path, c->paths.config_dir, "settings.json") == 0 &&
+        (text = gui_read_file(path, 1 << 20, &n)) != NULL) {
+        file = json_parse(text, n, NULL, 0);
+        free(text);
+    }
+    for (i = 0; i < NDEFAULTS; i++) {
+        const json *v = json_get(file, DEFAULTS[i].key);
+        json *val = v ? clean_value(&DEFAULTS[i], v) : NULL;
+        json_set(c->settings, DEFAULTS[i].key, val ? val : default_value(&DEFAULTS[i]));
+    }
+    json_free(file);
+}
+
+static const char *S(const gui_ctl *c, const char *key)
+{
+    return json_get_str(c->settings, key, "");
+}
+
+static int B(const gui_ctl *c, const char *key)
+{
+    return json_get_bool(c->settings, key, 0);
+}
+
+static void update_id(gui_ctl *c)
+{
+    const char *v = S(c, "dcnow_id");
+    size_t i;
+    if (strlen(v) == DCNOW_ID_LEN && dcnow_valid_id(v)) {
+        for (i = 0; i <= DCNOW_ID_LEN; i++)
+            c->id[i] = (char)((v[i] >= 'A' && v[i] <= 'F') ? v[i] - 'A' + 'a' : v[i]);
+    } else {
+        memcpy(c->id, c->own_id, sizeof c->id);
+    }
+}
+
+static void load_learned(gui_ctl *c)
+{
+    char path[GUI_PATH];
+    size_t n;
+    char *text;
+    text = join_path(path, sizeof path, c->paths.config_dir, "learned_games.json") == 0
+               ? gui_read_file(path, 1 << 20, &n) : NULL;
+    c->learned = text ? json_parse(text, n, NULL, 0) : NULL;
+    free(text);
+    if (!c->learned || c->learned->type != JSON_OBJ) {
+        json_free(c->learned);
+        c->learned = json_new(JSON_OBJ);
+    }
+}
+
+static void log_file_path(const gui_ctl *c, char *out, size_t cap)
+{
+    join_path(out, cap, c->paths.state_dir, "dreamdial-core.log");     /* "" if too long */
+}
+
+gui_ctl *ctl_new(const gui_paths *paths, void (*emit)(void *ctx, const char *ev), void *ctx)
+{
+    gui_ctl *c = calloc(1, sizeof *c);
+    char lf[GUI_PATH];
+    if (!c)
+        return NULL;
+    c->paths = *paths;
+    c->emit = emit;
+    c->emit_ctx = ctx;
+    load_settings(c);
+    if (dcnow_default_id(c->own_id) != 0)
+        memset(c->own_id, '0', DCNOW_ID_LEN);       /* no network adapter at all */
+    c->own_id[DCNOW_ID_LEN] = 0;
+    update_id(c);
+    strcpy(c->state, "stopped");
+    set_str(&c->detail, "");
+    set_str(&c->last_drop, "");
+    c->info = json_new(JSON_OBJ);
+    log_file_path(c, lf, sizeof lf);
+    json_set_str(c->info, "logfile", lf);
+    load_learned(c);
+    if (!c->settings || !c->info || !c->detail || !c->last_drop || !c->learned) {
+        ctl_free(c);
+        return NULL;
+    }
+    return c;
+}
+
+void ctl_free(gui_ctl *c)
+{
+    size_t i;
+    if (!c)
+        return;
+    if (c->reader)
+        plat_thread_join(c->reader);
+    plat_proc_free(c->proc);
+    for (i = 0; i < c->log_count; i++)
+        free(c->log[(c->log_start + i) % LOG_KEEP]);
+    json_free(c->settings);
+    json_free(c->info);
+    json_free(c->learned);
+    free(c->detail);
+    free(c->last_drop);
+    free(c);
+}
+
+const gui_paths *ctl_paths(const gui_ctl *c) { return &c->paths; }
+const json *ctl_settings(const gui_ctl *c) { return c->settings; }
+const char *ctl_dcnow_id(const gui_ctl *c) { return c->id; }
+int ctl_own_id(const gui_ctl *c) { return strcmp(c->id, c->own_id) == 0; }
+int ctl_running(const gui_ctl *c) { return c->proc != NULL; }
+
+json *ctl_public_settings(const gui_ctl *c)
+{
+    json *out = json_copy(c->settings);
+    size_t i;
+    for (i = 0; i < sizeof SECRET_SETTINGS / sizeof SECRET_SETTINGS[0]; i++)
+        json_remove(out, SECRET_SETTINGS[i]);
+    json_set_bool(out, "ata_has_pass", S(c, "ata_pass")[0] != 0);
+    return out;
+}
+
+void ctl_update_settings(gui_ctl *c, const json *changes)
+{
+    size_t i;
+    if (!changes || changes->type != JSON_OBJ)
+        return;
+    for (i = 0; i < changes->len; i++) {
+        const sdef *d = find_def(changes->keys[i]);
+        json *v = d ? clean_value(d, &changes->items[i]) : NULL;
+        if (v)
+            json_set(c->settings, d->key, v);
+    }
+    save_settings(c);
+    update_id(c);
+}
+
+static json *int_or_null(time_t since)
+{
+    return since ? json_new_int((int64_t)(time(NULL) - since)) : json_new(JSON_NULL);
+}
+
+int ctl_legacy_available(const gui_ctl *c)
+{
+    return c->paths.legacy_app[0] && plat_have_program(c->paths.legacy_app);
+}
+
+json *ctl_snapshot(gui_ctl *c)
+{
+    json *ev = event("snapshot"), *log = json_new(JSON_ARR);
+    size_t i, from = c->log_count > LOG_SNAPSHOT ? c->log_count - LOG_SNAPSHOT : 0;
+    json_set_str(ev, "state", c->state);
+    json_set_str(ev, "detail", c->detail);
+    json_set(ev, "info", json_copy(c->info));
+    json_set(ev, "settings", ctl_public_settings(c));
+    json_set_str(ev, "id", c->id);
+    json_set_bool(ev, "own_id", ctl_own_id(c));
+    json_set(ev, "connected_for", int_or_null(c->connected_since));
+    for (i = from; i < c->log_count; i++)
+        json_push(log, json_new_str(c->log[(c->log_start + i) % LOG_KEEP]));
+    json_set(ev, "log", log);
+    json_set_bool(ev, "running", ctl_running(c));
+    json_set_bool(ev, "legacy_available", ctl_legacy_available(c));
+    return ev;
+}
+
+void ctl_add_log(gui_ctl *c, const char *line)
+{
+    char *copy = malloc(strlen(line) + 1);
+    json *ev;
+    if (!copy)
+        return;
+    strcpy(copy, line);
+    if (c->log_count == LOG_KEEP) {
+        free(c->log[c->log_start]);
+        c->log[c->log_start] = copy;
+        c->log_start = (c->log_start + 1) % LOG_KEEP;
+    } else {
+        c->log[(c->log_start + c->log_count++) % LOG_KEEP] = copy;
+    }
+    ev = event("log");
+    json_set_str(ev, "line", line);
+    emit_json(c, ev);
+}
+
+static void set_info(gui_ctl *c, const char *key, const char *value)
+{
+    json *ev;
+    json_set_str(c->info, key, value);
+    ev = event("info");
+    json_set_str(ev, "key", key);
+    json_set_str(ev, "value", value);
+    emit_json(c, ev);
+}
+
+static int is_one_of(const char *s, const char *const *list, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++)
+        if (!strcmp(s, list[i]))
+            return 1;
+    return 0;
+}
+
+static void emit_state(gui_ctl *c, int running)
+{
+    json *ev = event("state");
+    json_set_str(ev, "state", c->state);
+    json_set_str(ev, "detail", c->detail);
+    json_set(ev, "connected_for", int_or_null(c->connected_since));
+    json_set_bool(ev, "running", running);
+    emit_json(c, ev);
+}
+
+static void set_state(gui_ctl *c, const char *state, const char *detail)
+{
+    static const char *const CLEARS_DROP[] = {"answering", "connected", "stopped"};
+    static const char *const OFFLINE[] = {"listening", "stopped", "ended", "dropped", "error"};
+    char det[1200];
+    snprintf(det, sizeof det, "%s", detail ? detail : "");
+    if (!strcmp(state, "stopped") && !strcmp(c->state, "error") && !c->stop_asked) {
+        /* The engine cleans up and reports "stopped" right after an error; keep
+         * the error on the LCD so it doesn't vanish in a fraction of a second. */
+        state = "error";
+        snprintf(det, sizeof det, "%s", c->detail);
+    }
+    if (!strcmp(state, "error") && det[0] && (strcmp(state, c->state) || strcmp(det, c->detail))) {
+        char line[1300], hms[16];
+        time_t now = time(NULL);
+        struct tm tmv;
+#ifdef _WIN32
+        localtime_s(&tmv, &now);
+#else
+        localtime_r(&now, &tmv);
+#endif
+        strftime(hms, sizeof hms, "%H:%M:%S", &tmv);
+        snprintf(line, sizeof line, "%s ERROR   %s\n", hms, det);     /* LCD text, kept in red */
+        ctl_add_log(c, line);
+    }
+    if (!strcmp(state, "dropped"))
+        set_str(&c->last_drop, det);
+    else if (is_one_of(state, CLEARS_DROP, 3))
+        set_str(&c->last_drop, "");
+    if (!strcmp(state, "answering") && json_get_str(c->info, "speed", "")[0])
+        set_info(c, "speed", "");   /* a new call: don't show the last call's speed */
+    else if (!strcmp(state, "listening") && !det[0] && c->last_drop[0])
+        snprintf(det, sizeof det, "%s Connect again from the Dreamcast.", c->last_drop);
+    snprintf(c->state, sizeof c->state, "%s", state);
+    set_str(&c->detail, det);
+    if (!strcmp(state, "connected")) {
+        c->connected_since = time(NULL);
+    } else if (is_one_of(state, OFFLINE, 5)) {
+        c->connected_since = 0;
+        if (json_get_str(c->info, "game", "")[0]) {
+            json *ev = event("info");
+            json_remove(c->info, "game");
+            json_set_str(ev, "key", "game");
+            json_set_str(ev, "value", "");
+            emit_json(c, ev);
+        }
+        c->last_game_host[0] = 0;
+    }
+    emit_state(c, ctl_running(c));
+}
+
+/* ---- which game: from the Dreamcast's DNS lookups ---- */
+
+static const char *const KNOWN_GAME_HOSTS[][2] = {
+    {"sylverant.net", "Phantasy Star Online (Sylverant)"},
+    {"schtserv.com", "Phantasy Star Online (Schthack)"},
+};
+/* lookups that say nothing about which game is running */
+static const char *const GENERIC_HOSTS[] = {"appspot.com", "gamespy.com", "dreamcast.online",
+                                            "dreamcastlive.net", "google", "gstatic", "msftncsi", "ntp."};
+
+static void lower(char *s)
+{
+    for (; *s; s++)
+        if (*s >= 'A' && *s <= 'Z')
+            *s = (char)(*s - 'A' + 'a');
+}
+
+static int host_matches(const char *host, const char *suffix)
+{
+    size_t h = strlen(host), s = strlen(suffix);
+    if (!strcmp(host, suffix))
+        return 1;
+    return h > s && host[h - s - 1] == '.' && !strcmp(host + h - s, suffix);
+}
+
+static const char *game_for_host(const gui_ctl *c, const char *name)
+{
+    char host[256];
+    size_t i, n;
+    snprintf(host, sizeof host, "%s", name);
+    lower(host);
+    n = strlen(host);
+    if (n && host[n - 1] == '.')
+        host[n - 1] = 0;
+    for (i = 0; i < sizeof KNOWN_GAME_HOSTS / sizeof KNOWN_GAME_HOSTS[0]; i++)
+        if (host_matches(host, KNOWN_GAME_HOSTS[i][0]))
+            return KNOWN_GAME_HOSTS[i][1];
+    for (i = 0; i < c->learned->len; i++)
+        if (c->learned->items[i].type == JSON_STR && host_matches(host, c->learned->keys[i]))
+            return c->learned->items[i].str;
+    return NULL;
+}
+
+static void saw_lookup(gui_ctl *c, const char *host)
+{
+    char low[256];
+    const char *game;
+    size_t i;
+    set_info(c, "lookup", host);
+    snprintf(low, sizeof low, "%s", host);
+    lower(low);
+    for (i = 0; i < sizeof GENERIC_HOSTS / sizeof GENERIC_HOSTS[0]; i++)
+        if (strstr(low, GENERIC_HOSTS[i]))
+            return;
+    snprintf(c->last_game_host, sizeof c->last_game_host, "%s", host);
+    if ((game = game_for_host(c, host)) != NULL)
+        set_info(c, "game", game);
+}
+
+static void on_status(gui_ctl *c, const char *text)
+{
+    char key[32];
+    const char *sp = strchr(text, ' ');
+    const char *value = sp ? sp + 1 : "";
+    size_t kl = sp ? (size_t)(sp - text) : strlen(text);
+    if (kl >= sizeof key)
+        return;
+    memcpy(key, text, kl);
+    key[kl] = 0;
+    if (!strcmp(key, "state"))
+        set_state(c, value, "");
+    else if (!strcmp(key, "error"))
+        set_state(c, "error", value);
+    else if (!strcmp(key, "dropped"))
+        set_state(c, "dropped", value);
+    else if (!strcmp(key, "modem") || !strcmp(key, "speed") || !strcmp(key, "dcnow"))
+        set_info(c, key, value);
+    else if (!strcmp(key, "dns"))
+        saw_lookup(c, value);
+    else if (!strcmp(key, "fixes"))
+        set_info(c, "fixes", !strcmp(value, "on") ? "Active" : "Unavailable on this kernel");
+    else if (!strcmp(key, "vmu_url"))
+        set_info(c, "vmu", value);
+    else if (!strcmp(key, "vmu")) {
+        json *ev = event("vmu");
+        json_set_str(ev, "what", value);
+        emit_json(c, ev);
+    }
+}
+
+void ctl_engine_line(gui_ctl *c, unsigned gen, const char *line)
+{
+    if (gen != c->gen || !c->proc)
+        return;
+    if (line[0] == '@' && line[1] == '@') {
+        char t[2048];
+        size_t n;
+        snprintf(t, sizeof t, "%s", line + 2);
+        n = strlen(t);
+        while (n && (t[n - 1] == '\n' || t[n - 1] == '\r' || t[n - 1] == ' ' || t[n - 1] == '\t'))
+            t[--n] = 0;
+        on_status(c, t[0] == ' ' ? t + 1 : t);
+        return;
+    }
+    ctl_add_log(c, line);
+}
+
+void ctl_engine_exit(gui_ctl *c, unsigned gen, int code)
+{
+    if (gen != c->gen || !c->proc)
+        return;
+    if (c->reader) {
+        plat_thread_join(c->reader);        /* it posted this as its last act */
+        c->reader = NULL;
+    }
+    plat_proc_free(c->proc);
+    c->proc = NULL;
+    if (code != 0 && strcmp(c->state, "stopped") && strcmp(c->state, "error"))
+        set_state(c, "error", "DreamDial's engine exited with an error - see the log");
+    else if (strcmp(c->state, "error"))
+        set_state(c, "stopped", "");
+    else
+        emit_state(c, 0);
+}
+
+/* ---- the engine ---- */
+
+typedef struct {
+    plat_proc *proc;
+    unsigned gen;
+} reader_arg;
+
+/* Helper thread: the engine's output, line by line, into the event loop. */
+static void reader_main(void *a)
+{
+    reader_arg ra = *(reader_arg *)a;
+    char buf[4096], line[4096];
+    size_t ll = 0;
+    long n;
+    free(a);
+    while ((n = plat_proc_read(ra.proc, buf, sizeof buf)) > 0) {
+        long i;
+        for (i = 0; i < n; i++) {
+            line[ll++] = buf[i];
+            if (buf[i] == '\n' || ll == sizeof line - 1) {
+                if (ll >= 2 && line[ll - 2] == '\r' && line[ll - 1] == '\n')
+                    line[--ll - 1] = '\n';     /* Windows programs end lines with \r\n */
+                line[ll] = 0;
+                gui_mail_post(MAIL_ENGINE_LINE, ra.gen, 0, line);
+                ll = 0;
+            }
+        }
+    }
+    if (ll) {
+        line[ll++] = '\n';
+        line[ll] = 0;
+        gui_mail_post(MAIL_ENGINE_LINE, ra.gen, 0, line);
+    }
+    gui_mail_post(MAIL_ENGINE_EXIT, ra.gen, plat_proc_wait(ra.proc), NULL);
+}
+
+/* dreamdial_engine.py's --modem auto: the Apple USB Modem (softmodem) when it is
+ * plugged in and no voice modem port was picked by hand. */
+static int apple_modem_present(void)
+{
+#ifdef __linux__
+    DIR *d = opendir("/sys/bus/usb/devices");
+    struct dirent *e;
+    int found = 0;
+    if (!d)
+        return 0;
+    while (!found && (e = readdir(d)) != NULL) {
+        char p[512], *v, *pr;
+        if (e->d_name[0] == '.')
+            continue;
+        snprintf(p, sizeof p, "/sys/bus/usb/devices/%s/idVendor", e->d_name);
+        v = gui_read_file(p, 64, NULL);
+        snprintf(p, sizeof p, "/sys/bus/usb/devices/%s/idProduct", e->d_name);
+        pr = gui_read_file(p, 64, NULL);
+        found = v && pr && !strncmp(v, "05ac", 4) && !strncmp(pr, "1401", 4);
+        free(v);
+        free(pr);
+    }
+    closedir(d);
+    return found;
+#else
+    return 0;
+#endif
+}
+
+static int uses_apple_softmodem(const gui_ctl *c)
+{
+    const char *m = S(c, "modem");
+    return !strcmp(m, "softv90") || (!strcmp(m, "auto") && !S(c, "device")[0] && apple_modem_present());
+}
+
+typedef struct {
+    char **v;
+    size_t n, cap;
+} argv_t;
+
+static void arg(argv_t *a, const char *s)
+{
+    char *copy;
+    if (a->n + 2 > a->cap) {
+        size_t nc = a->cap ? a->cap * 2 : 32;
+        char **nv = realloc(a->v, nc * sizeof *nv);
+        if (!nv)
+            return;
+        a->v = nv;
+        a->cap = nc;
+    }
+    copy = malloc(strlen(s) + 1);
+    if (!copy)
+        return;
+    strcpy(copy, s);
+    a->v[a->n++] = copy;
+    a->v[a->n] = NULL;
+}
+
+/* Split like shlex.split for simple cases: spaces, '...' and "..." quotes. */
+static void split_extra(argv_t *a, const char *s)
+{
+    char word[1024];
+    size_t w = 0;
+    int have = 0;
+    char q = 0;
+    for (;; s++) {
+        char ch = *s;
+        if (!ch || (!q && (ch == ' ' || ch == '\t' || ch == '\n'))) {
+            if (have) {
+                word[w] = 0;
+                arg(a, word);
+            }
+            w = 0;
+            have = 0;
+            if (!ch)
+                break;
+            continue;
+        }
+        if (q) {
+            if (ch == q) {
+                q = 0;
+                continue;
+            }
+            if (q == '"' && ch == '\\' && (s[1] == '"' || s[1] == '\\'))
+                ch = *++s;
+        } else if (ch == '\'' || ch == '"') {
+            q = ch;
+            have = 1;
+            continue;
+        } else if (ch == '\\' && s[1]) {
+            ch = *++s;
+        }
+        if (w < sizeof word - 1)
+            word[w++] = ch;
+        have = 1;
+    }
+}
+
+char **ctl_core_args(gui_ctl *c)
+{
+    argv_t a = {NULL, 0, 0};
+    char num[32];
+    const char *extra;
+    arg(&a, c->paths.core);
+    arg(&a, "--gui");
+    if (!B(c, "dcnow")) {
+        arg(&a, "--no-dcnow");
+    } else if (!ctl_own_id(c)) {
+        arg(&a, "--dcnow-id");
+        arg(&a, c->id);
+    }
+    if (!B(c, "fixes")) {
+        arg(&a, "--no-fixes");
+        arg(&a, "--no-redirects");
+    }
+    /* download shaper (experimental, off by default): downloads at 0.85 x the line speed */
+    arg(&a, "--shape");
+    arg(&a, B(c, "download_shaper") ? "0.85" : "0");
+    if (B(c, "port_forwarding"))
+        arg(&a, "--port-forwarding");
+    if (B(c, "pap"))
+        arg(&a, "--pap");
+    if (B(c, "verbose"))
+        arg(&a, "-v");
+    if (!strcmp(S(c, "modem"), "ata")) {        /* the adapter plays the dial tone and hears the number */
+        arg(&a, "--modem");
+        arg(&a, "ata");
+        arg(&a, "--ata-host");
+        arg(&a, S(c, "ata_host"));
+        if (json_get_int(c->settings, "ata_down_max", 0)) {
+            snprintf(num, sizeof num, "%lld", (long long)json_get_int(c->settings, "ata_down_max", 0));
+            arg(&a, "--down-max");
+            arg(&a, num);
+        }
+        if (B(c, "record_calls"))
+            arg(&a, "--record-calls");
+        if (c->paths.captures_dir[0]) {
+            arg(&a, "--captures-dir");
+            arg(&a, c->paths.captures_dir);
+        }
+        /* test switch: extra engine options, e.g. DREAMDIAL_CORE_EXTRA="--retrain-at 600" */
+        if ((extra = getenv("DREAMDIAL_CORE_EXTRA")) != NULL)
+            split_extra(&a, extra);
+    } else {
+        if (B(c, "data_only"))
+            arg(&a, "--data-only");
+        if (is_one_of(S(c, "dial_tone"), DIAL_TONE_REGIONS, sizeof DIAL_TONE_REGIONS / sizeof DIAL_TONE_REGIONS[0])) {
+            arg(&a, "--dial-tone");
+            arg(&a, S(c, "dial_tone"));
+        }
+        if (S(c, "device")[0]) {
+            arg(&a, "--device");
+            arg(&a, S(c, "device"));
+        }
+    }
+    make_dirs(c->paths.vmu_dir);
+    arg(&a, "--vmu-dir");
+    arg(&a, c->paths.vmu_dir);
+    return a.v;
+}
+
+void ctl_free_args(char **args)
+{
+    size_t i;
+    if (!args)
+        return;
+    for (i = 0; args[i]; i++)
+        free(args[i]);
+    free(args);
+}
+
+static void reset_for_start(gui_ctl *c)
+{
+    char lf[GUI_PATH];
+    json_free(c->info);
+    c->info = json_new(JSON_OBJ);
+    c->stop_asked = 0;
+    emit_json(c, event("info_reset"));
+    log_file_path(c, lf, sizeof lf);
+    set_info(c, "logfile", lf);
+}
+
+void ctl_start(gui_ctl *c)
+{
+    char **args, err[300];
+    reader_arg *ra;
+    if (ctl_running(c))
+        return;
+    if (!strcmp(S(c, "modem"), "ata") && !S(c, "ata_host")[0]) {
+        set_state(c, "error", "Set up the phone adapter first (Settings \xE2\x80\xBA Phone adapter)");
+        return;
+    }
+    reset_for_start(c);
+    if (uses_apple_softmodem(c)) {
+        ctl_add_log(c, "The Apple USB Modem's softmodem isn't in this version yet: use the Python app "
+                       "(dreamdial_gui.py) for it, or pick another modem in Settings.\n");
+        set_state(c, "error", "The Apple USB Modem needs the Python app for now - see the log");
+        return;
+    }
+    if (!c->paths.core[0]) {
+        ctl_add_log(c, "The C engine isn't built yet: run  make -C dreamdial-core  in the project folder.\n");
+        set_state(c, "error", "The engine is missing - see the log");
+        return;
+    }
+    ctl_add_log(c, "$ starting the engine (dreamdial-core)\n");
+    args = ctl_core_args(c);
+    if (!args) {
+        set_state(c, "error", "Could not start: out of memory");
+        return;
+    }
+    /* own session: a signal to the GUI's process group must not cut the engine off
+     * mid-call. It stops by itself when we go away (its stdin closes), hanging up first. */
+    c->proc = plat_proc_start((const char *const *)args, NULL, 1, err, sizeof err);
+    ctl_free_args(args);
+    if (!c->proc) {
+        char msg[400];
+        snprintf(msg, sizeof msg, "Could not start: %s", err);
+        set_state(c, "error", msg);
+        return;
+    }
+    c->gen++;
+    ra = malloc(sizeof *ra);
+    if (ra) {
+        ra->proc = c->proc;
+        ra->gen = c->gen;
+        c->reader = plat_thread_start(reader_main, ra);
+    }
+    if (!c->reader) {
+        free(ra);
+        plat_proc_close_stdin(c->proc);      /* it stops; nobody reads it, so wait here */
+        plat_proc_wait(c->proc);
+        plat_proc_free(c->proc);
+        c->proc = NULL;
+        set_state(c, "error", "Could not start: no thread");
+        return;
+    }
+    set_state(c, "starting", "");
+}
+
+void ctl_stop(gui_ctl *c)
+{
+    static const char stop_line[] = "stop\n";
+    if (!ctl_running(c))
+        return;
+    c->stop_asked = 1;
+    set_str(&c->detail, "Stopping and cleaning up\xE2\x80\xA6");
+    emit_state(c, 1);
+    plat_proc_write(c->proc, stop_line, sizeof stop_line - 1);
+    plat_proc_close_stdin(c->proc);
+}
+
+void ctl_tick(gui_ctl *c)
+{
+    (void)c;
+}
+
+/* ------------------------------------------------------------------ */
+/* Settings > About                                                    */
+/* ------------------------------------------------------------------ */
+
+#ifndef _WIN32
+/* The port dreamdial-core's auto-detection picks: first ttyACM*, then ttyUSB*. */
+static int first_modem_port(char *out, size_t cap)
+{
+    static const char *const kinds[] = {"ttyACM", "ttyUSB"};
+    size_t k;
+    for (k = 0; k < 2; k++) {
+        DIR *d = opendir("/sys/class/tty");
+        struct dirent *e;
+        long best = -1;
+        if (!d)
+            return -1;
+        while ((e = readdir(d)) != NULL) {
+            size_t kl = strlen(kinds[k]);
+            char *end;
+            long n;
+            if (strncmp(e->d_name, kinds[k], kl) || !e->d_name[kl])
+                continue;
+            n = strtol(e->d_name + kl, &end, 10);
+            if (*end || n < 0)
+                continue;
+            if (best < 0 || n < best)
+                best = n;
+        }
+        closedir(d);
+        if (best >= 0) {
+            snprintf(out, cap, "/dev/%s%ld", kinds[k], best);
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static void sysfs_line(const char *path, char *out, size_t cap)
+{
+    char *t = gui_read_file(path, 512, NULL);
+    size_t n;
+    out[0] = 0;
+    if (!t)
+        return;
+    snprintf(out, cap, "%s", t);
+    free(t);
+    n = strlen(out);
+    while (n && (out[n - 1] == '\n' || out[n - 1] == ' ' || out[n - 1] == '\r'))
+        out[--n] = 0;
+}
+
+/* "Manufacturer Product" of the USB device above a tty, or "". */
+static void usb_name(const char *port, char *out, size_t cap)
+{
+    char p[GUI_PATH], real[PATH_MAX];
+    const char *base = strrchr(port, '/');
+    out[0] = 0;
+    if (snprintf(p, sizeof p, "/sys/class/tty/%s/device", base ? base + 1 : port) >= (int)sizeof p ||
+        !realpath(p, real))
+        return;
+    while (strcmp(real, "/") && strcmp(real, "/sys")) {
+        char probe[PATH_MAX + 16], man[128], prod[128];
+        char *slash;
+        snprintf(probe, sizeof probe, "%s/idVendor", real);
+        if (access(probe, F_OK) == 0) {
+            snprintf(probe, sizeof probe, "%s/manufacturer", real);
+            sysfs_line(probe, man, sizeof man);
+            snprintf(probe, sizeof probe, "%s/product", real);
+            sysfs_line(probe, prod, sizeof prod);
+            snprintf(out, cap, "%s%s%s", man, man[0] && prod[0] ? " " : "", prod);
+            return;
+        }
+        slash = strrchr(real, '/');
+        if (!slash)
+            return;
+        *slash = 0;
+        if (!real[0])
+            return;
+    }
+}
+#endif
+
+/* Send one AT command, collect the reply. 0 = the reply ends with an OK line;
+ * its other lines (not the echo) joined with " | " go to out. */
+static int at_cmd(plat_serial *s, const char *cmd, char *out, size_t cap, unsigned wait_ms)
+{
+    char buf[1024], tx[64];
+    size_t n = 0, ol = 0;
+    uint64_t end = plat_now_ms() + wait_ms;
+    char *line, *last = NULL;
+    snprintf(tx, sizeof tx, "%s\r", cmd);
+    if (plat_serial_write(s, tx, strlen(tx)) < 0)
+        return -1;
+    out[0] = 0;
+    while (plat_now_ms() < end && n < sizeof buf - 1) {
+        int got = 0;
+        long r;
+        plat_poll_serial(NULL, 0, s, PLAT_READ, &got, 30);
+        r = plat_serial_read(s, buf + n, sizeof buf - 1 - n);
+        if (r > 0) {
+            n += (size_t)r;
+            buf[n] = 0;
+            if ((n >= 6 && !strcmp(buf + n - 6, "\r\nOK\r\n")) || (n >= 9 && !strcmp(buf + n - 9, "\r\nERROR\r\n")))
+                break;
+        }
+    }
+    buf[n] = 0;
+    for (line = strtok(buf, "\r\n"); line; line = strtok(NULL, "\r\n")) {
+        size_t tl;
+        while (*line == ' ' || *line == '\t')
+            line++;
+        tl = strlen(line);
+        while (tl && (line[tl - 1] == ' ' || line[tl - 1] == '\t'))
+            line[--tl] = 0;
+        if (!tl)
+            continue;
+        last = line;
+        if (!strcmp(line, "OK") || !strcmp(line, cmd) || ol + tl + 4 >= cap)
+            continue;
+        if (ol) {
+            memcpy(out + ol, " | ", 3);
+            ol += 3;
+        }
+        memcpy(out + ol, line, tl);
+        ol += tl;
+        out[ol] = 0;
+    }
+    return last && !strcmp(last, "OK") ? 0 : -1;
+}
+
+/* Ask a modem who it is (ATI3, then AT+GMM), only while DreamDial isn't using it. */
+static void at_identify(const char *port, char *chip, size_t cap)
+{
+    char err[200], reply[256];
+    plat_serial *s = plat_serial_open(port, 115200, err, sizeof err);
+    uint64_t end = plat_now_ms() + 3000;
+    static const char *const cmds[] = {"ATI3", "AT+GMM"};
+    size_t i;
+    chip[0] = 0;
+    if (!s)
+        return;
+    plat_serial_flush_input(s);
+    if (at_cmd(s, "ATE0", reply, sizeof reply, 1000) == 0) {
+        for (i = 0; i < 2 && plat_now_ms() < end && !chip[0]; i++)
+            if (at_cmd(s, cmds[i], reply, sizeof reply, 1000) == 0 && reply[0])
+                snprintf(chip, cap, "%s", reply);
+    }
+    plat_serial_close(s);
+}
+
+/* "+GMM: CX93001-EIS_V0.2002-V92" -> "CX93001" (like dreamdial_gui.py). */
+static void clean_chip(char *chip)
+{
+    char *p = chip, *dash;
+    size_t i = 0;
+    if (*p == '+') {
+        char *colon = p + 1;
+        while ((*colon >= 'A' && *colon <= 'Z') || (*colon >= 'a' && *colon <= 'z') ||
+               (*colon >= '0' && *colon <= '9') || *colon == '_')
+            colon++;
+        if (*colon == ':' && colon > p + 1) {
+            p = colon + 1;
+            while (*p == ' ')
+                p++;
+        }
+    }
+    memmove(chip, p, strlen(p) + 1);
+    while (chip[i] >= 'A' && chip[i] <= 'Z' && i < 4)
+        i++;
+    if (i >= 1 && chip[i] >= '0' && chip[i] <= '9' && (dash = strchr(chip, '-')) != NULL)
+        *dash = 0;
+}
+
+static int contains_nocase(const char *hay, const char *needle)
+{
+    size_t n = strlen(needle), i, j;
+    for (i = 0; hay[i]; i++) {
+        for (j = 0; j < n && hay[i + j]; j++) {
+            char a = hay[i + j], b = needle[j];
+            if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+            if (a != b)
+                break;
+        }
+        if (j == n)
+            return 1;
+    }
+    return n == 0;
+}
+
+/* The modem in plain words, with its chip when it told us (asked once, only while stopped). */
+static void modem_model(gui_ctl *c, char *out, size_t cap)
+{
+    char port[GUI_PATH], name[300] = "", text[600];
+    if (!strcmp(S(c, "modem"), "ata")) {
+        snprintf(out, cap, "%s phone adapter (softmodem)", S(c, "ata_model")[0] ? S(c, "ata_model") : "SIP");
+        return;
+    }
+    if (uses_apple_softmodem(c)) {
+        snprintf(out, cap, "Apple USB Modem (softmodem)");
+        return;
+    }
+    snprintf(port, sizeof port, "%s", S(c, "device"));
+#ifndef _WIN32
+    if (!port[0] && first_modem_port(port, sizeof port) != 0) {
+        snprintf(out, cap, "No modem found");
+        return;
+    }
+    usb_name(port, name, sizeof name);
+#else
+    if (!port[0]) {
+        snprintf(out, cap, "Modem (found when you press Start)");
+        return;
+    }
+#endif
+    if ((!c->modem_cached || strcmp(c->modem_cache_port, port)) && !ctl_running(c)) {
+        at_identify(port, c->modem_cache_chip, sizeof c->modem_cache_chip);
+        clean_chip(c->modem_cache_chip);
+        snprintf(c->modem_cache_port, sizeof c->modem_cache_port, "%s", port);
+        c->modem_cached = 1;
+    }
+    snprintf(text, sizeof text, "%s", name[0] ? name : "Modem");
+    if (c->modem_cached && !strcmp(c->modem_cache_port, port) && c->modem_cache_chip[0] &&
+        !contains_nocase(text, c->modem_cache_chip)) {
+        size_t l = strlen(text);
+        snprintf(text + l, sizeof text - l, " (%s)", c->modem_cache_chip);
+    }
+    snprintf(out, cap, "%s on %s", text, port);
+}
+
+static void os_name(char *out, size_t cap)
+{
+#ifdef _WIN32
+    typedef LONG(WINAPI * rtl_ver_fn)(OSVERSIONINFOW *);
+    OSVERSIONINFOW v;
+    HMODULE nt = GetModuleHandleA("ntdll.dll");
+    rtl_ver_fn fn = nt ? (rtl_ver_fn)(void (*)(void))GetProcAddress(nt, "RtlGetVersion") : NULL;
+    memset(&v, 0, sizeof v);
+    v.dwOSVersionInfoSize = sizeof v;
+    if (fn && fn(&v) == 0) {
+        const char *name = "Windows";
+        if (v.dwMajorVersion == 10 && v.dwBuildNumber >= 22000)
+            name = "Windows 11";
+        else if (v.dwMajorVersion == 10)
+            name = "Windows 10";
+        else if (v.dwMajorVersion == 6 && v.dwMinorVersion == 1)
+            name = "Windows 7";
+        else if (v.dwMajorVersion == 5)
+            name = "Windows XP";
+        snprintf(out, cap, "%s (Windows %lu.%lu build %lu)", name, (unsigned long)v.dwMajorVersion,
+                 (unsigned long)v.dwMinorVersion, (unsigned long)v.dwBuildNumber);
+    } else {
+        snprintf(out, cap, "Windows");
+    }
+#else
+    char *rel = gui_read_file("/etc/os-release", 1 << 16, NULL);
+    char pretty[200] = "";
+    struct utsname u;
+    if (rel) {
+        char *p = strstr(rel, "PRETTY_NAME=");
+        if (p && (p == rel || p[-1] == '\n')) {
+            size_t n;
+            p += 12;
+            if (*p == '"')
+                p++;
+            n = strcspn(p, "\"\n");
+            snprintf(pretty, sizeof pretty, "%.*s", (int)n, p);
+        }
+        free(rel);
+    }
+    if (uname(&u) == 0)
+        snprintf(out, cap, "%s (%s %s)", pretty[0] ? pretty : u.sysname, u.sysname, u.release);
+    else
+        snprintf(out, cap, "%s", pretty[0] ? pretty : "Unknown");
+#endif
+}
+
+static void date_of(int64_t t, char *out, size_t cap)
+{
+    time_t tt = (time_t)t;
+    struct tm tmv;
+    if (t < 0) {
+        snprintf(out, cap, "?");
+        return;
+    }
+#ifdef _WIN32
+    localtime_s(&tmv, &tt);
+#else
+    localtime_r(&tt, &tmv);
+#endif
+    strftime(out, cap, "%Y-%m-%d", &tmv);
+}
+
+json *ctl_about(gui_ctl *c)
+{
+    json *a = json_new(JSON_OBJ);
+    char text[2400], path[GUI_PATH], date[32];
+    size_t i, n, lines = 0;
+    char *t;
+    json *games = NULL;
+
+    json_set_str(a, "version", GUI_APP_VERSION);
+    json_set_str(a, "build", GUI_BUILD_INFO);
+    json_set_str(a, "dreampi", GUI_DREAMPI_COMPARED);
+    modem_model(c, text, sizeof text);
+    json_set_str(a, "modem", text);
+    if (uses_apple_softmodem(c))
+        snprintf(text, sizeof text, "Apple USB Modem softmodem: not in the C version yet");
+    else if (c->paths.core[0])
+        snprintf(text, sizeof text, "C engine (dreamdial-core %s)", GUI_APP_VERSION);
+    else
+        snprintf(text, sizeof text, "C engine: not built yet");
+    json_set_str(a, "engine", text);
+    os_name(text, sizeof text);
+    json_set_str(a, "os", text);
+
+    /* the user's games.json first, then the shipped one */
+    for (i = 0; i < 2 && !games; i++) {
+        if (join_path(path, sizeof path, i ? c->paths.here : c->paths.config_dir, "games.json") != 0)
+            continue;
+        if ((t = gui_read_file(path, 8 << 20, &n)) != NULL) {
+            games = json_parse(t, n, NULL, 0);
+            free(t);
+            if (games && !(json_get(games, "games") && json_get(games, "games")->type == JSON_ARR)) {
+                json_free(games);
+                games = NULL;
+            }
+        }
+    }
+    if (games) {
+        snprintf(text, sizeof text, "%lu games, updated %s", (unsigned long)json_get(games, "games")->len,
+                 json_get_str(games, "updated", "?"));
+        json_free(games);
+    } else {
+        snprintf(text, sizeof text, "?");
+    }
+    json_set_str(a, "games", text);
+
+    if (join_path(path, sizeof path, c->paths.here, "dcnat.txt") == 0 &&
+        (t = gui_read_file(path, 4 << 20, &n)) != NULL) {
+        char *line = t;
+        while (line && *line) {
+            char *nl = strchr(line, '\n');
+            char *p = line;
+            int blank = 1;
+            for (; p < (nl ? nl : line + strlen(line)); p++)
+                if (*p != ' ' && *p != '\t' && *p != '\r')
+                    blank = 0;
+            if (!blank && line[0] != '#')
+                lines++;
+            line = nl ? nl + 1 : NULL;
+        }
+        free(t);
+    }
+    date_of(plat_file_mtime(path), date, sizeof date);
+    snprintf(text, sizeof text, "%lu server addresses, updated %s", (unsigned long)lines, date);
+    json_set_str(a, "servers", text);
+    json_set_str(a, "logs", c->paths.state_dir);
+    json_set_str(a, "config", c->paths.config_dir);
+    json_set_str(a, "vmu", c->paths.vmu_dir);
+    return a;
+}

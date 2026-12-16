@@ -110,26 +110,50 @@ plat_thread *plat_thread_start(void (*fn)(void *ctx), void *ctx);
 void plat_thread_join(plat_thread *t);   /* waits for it and frees it */
 int plat_thread_realtime(void);          /* called from inside the thread */
 
+/* ---- for the GUI backend (dreamdial-gui) ---- */
+/* TCP server on 127.0.0.1 only; port 0 = any free one. *bound gets the port.
+ * Not inherited by child processes. */
+plat_sock plat_tcp_listen_local(uint16_t port, uint16_t *bound);
+
+typedef struct plat_mutex plat_mutex;
+plat_mutex *plat_mutex_new(void);
+void plat_mutex_lock(plat_mutex *m);
+void plat_mutex_unlock(plat_mutex *m);
+void plat_mutex_free(plat_mutex *m);
+
+/* A child program. argv[0] is its path (a bare name is looked up in PATH).
+ * env: extra "NAME=value" entries on top of ours (NULL-terminated, may be
+ * NULL): secrets go there, never on the command line. pipes = 1: its stdin
+ * and stdout (stderr too) are pipes to us; 0: they go to the null device.
+ * It runs in its own session / process group (a signal to ours doesn't hit
+ * it) and without a console window. NULL + err on failure. */
+typedef struct plat_proc plat_proc;
+plat_proc *plat_proc_start(const char *const *argv, const char *const *env, int pipes,
+                           char *err, size_t errlen);
+long plat_proc_read(plat_proc *p, void *buf, size_t n);   /* blocking; 0 = its output ended */
+long plat_proc_write(plat_proc *p, const void *buf, size_t n);   /* -1 = failed */
+void plat_proc_close_stdin(plat_proc *p);
+int plat_proc_wait(plat_proc *p);      /* blocking; its exit code (killed: 128 + signal) */
+void plat_proc_free(plat_proc *p);     /* after wait (or to leave it running unwatched) */
+/* Run argv, wait at most timeout_ms; its output (stdout + stderr) into out
+ * (NUL-terminated, cut at cap). Returns the exit code, -1 if it couldn't run
+ * or took too long (then it is killed). */
+int plat_run_capture(const char *const *argv, char *out, size_t cap, unsigned timeout_ms);
+/* 1 if name runs as a program (in PATH when it has no directory part). */
+int plat_have_program(const char *name);
+
+/* The folder this program's file is in, without the trailing separator. */
+int plat_exe_dir(char *out, size_t cap);
+/* Show a folder in the file manager / open a web address in the browser.
+ * 0 = asked the desktop to do it. */
+int plat_open_folder(const char *path);
+int plat_open_url(const char *url);
+
 /* ---- files (the VMU save folder) ---- */
 #ifdef _WIN32
 #define PLAT_DIRSEP '\\'
 #else
 #define PLAT_DIRSEP '/'
-/* ---- for the HTTPS client ---- */
-/* The OS's DNS servers (IPv4, host order), up to max. Returns how many. */
-size_t plat_system_dns(uint32_t *out, size_t max);
-/* The OS's trusted root certificates. fn gets each blob, which is either a
- * PEM bundle (NUL-terminated, n counts the NUL, as mbedTLS wants) or one DER
- * certificate. Returns how many blobs, 0 if none were found. Linux: the
- * distro bundle file (SSL_CERT_FILE overrides). Windows: the ROOT store. */
-int plat_ca_certs(void (*fn)(void *ctx, const uint8_t *data, size_t n), void *ctx);
-
-/* This PC's MAC address for its default Dreamcast Now ID, picked like
- * Python's uuid.getnode() (so dreamdial_engine.py and this program report the
- * same ID): the first factory-assigned (universally administered) address
- * in interface order, else the first non-zero one. -1 if none. */
-int plat_mac(uint8_t out[6]);
-
 #endif
 int plat_mkdir(const char *path);             /* 0 = made or already there */
 /* fn gets each entry name in dir (not "." / ".."); -1 if dir can't be read. */

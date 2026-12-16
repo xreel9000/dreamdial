@@ -93,7 +93,7 @@ $(BUILD)/test_lwip_ppp_san: tests/test_lwip_ppp.c $(LWIP_SRCS) $(NOSV_SRCS)
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_lwip_ppp.c $(LWIP_SRCS) $(NOSV_SRCS) $(LIBS)
 
-all: $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/libsoftv90.a $(BUILD)/dreamdial-core
+all: $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/libsoftv90.a $(BUILD)/dreamdial-core $(BUILD)/dreamdial-gui
 
 # SoftV90, the softmodem (../src: dsp, modem, api), plus our menus (src/softv90.c).
 # Its own warning set: api.c is the ctypes export list, so no prototypes there.
@@ -125,6 +125,30 @@ $(BUILD)/%.o: src/%.c $(HDRS)
 $(BUILD)/libdpcore.a: $(OBJS)
 	rm -f $@
 	ar rcs $@ $^
+
+# dreamdial-gui: the app's backend (serves dreamdial/web/index.html, runs dreamdial-core)
+GUI_SRCS := src/json.c src/gui_ctl.c src/gui_http.c src/gui_main.c
+GUI_INFO := $(shell git log -1 --format='%h %cd' --date=short 2>/dev/null)
+GUI_DEFS := -DGUI_BUILD_INFO='"$(GUI_INFO)"'
+
+$(BUILD)/dreamdial-gui: $(GUI_SRCS) $(HDRS) $(HTTPS_LIBS) $(BUILD)/libdpcore.a
+	$(CC) $(CFLAGS) $(MBEDTLS_INC) $(GUI_DEFS) $(LDFLAGS) -o $@ $(GUI_SRCS) $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(LIBS)
+
+$(BUILD)/dreamdial-gui-san: $(GUI_SRCS) $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ $(GUI_SRCS) $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
+
+$(BUILD)/fake_engine: tests/fake_engine.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/fake_engine.c
+
+$(BUILD)/test_json: tests/test_json.c src/json.c src/json.h src/buf.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_json.c src/json.c -lm
+
+$(BUILD)/test_json_san: tests/test_json.c src/json.c src/json.h src/buf.h
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_json.c src/json.c -lm
 
 $(BUILD)/test_nat: tests/test_nat.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a
 	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ $< $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(LIBS)
@@ -207,8 +231,13 @@ test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUIL
       $(BUILD)/test_shaper $(BUILD)/test_shaper_san $(BUILD)/test_http $(BUILD)/test_http_san \
       $(BUILD)/test_https $(BUILD)/test_https_san $(BUILD)/test_dcnat $(BUILD)/test_dcnat_san \
       $(BUILD)/test_dcnow $(BUILD)/test_dcnow_san $(BUILD)/test_softv90_loop \
-      $(BUILD)/test_sip $(BUILD)/test_sip_san $(BUILD)/test_softcall $(BUILD)/test_softcall_san $(BUILD)/test_softcall_tsan
+      $(BUILD)/test_sip $(BUILD)/test_sip_san $(BUILD)/test_softcall $(BUILD)/test_softcall_san $(BUILD)/test_softcall_tsan \
+      $(BUILD)/test_json $(BUILD)/test_json_san $(BUILD)/dreamdial-gui $(BUILD)/dreamdial-gui-san $(BUILD)/fake_engine
 	$(BUILD)/test_plat
+	$(BUILD)/test_json
+	$(BUILD)/test_json_san
+	python3 -I tests/test_gui.py $(BUILD)/dreamdial-gui $(BUILD)/fake_engine
+	python3 -I tests/test_gui.py $(BUILD)/dreamdial-gui-san $(BUILD)/fake_engine
 	$(BUILD)/test_sip
 	$(BUILD)/test_sip_san
 	$(BUILD)/test_softv90_loop
@@ -265,7 +294,11 @@ $(BUILD)/fuzz_dcnat: fuzz/fuzz_dcnat.c src/dcnat.c src/dcnat.h
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined $(LWIP_INC) -o $@ fuzz/fuzz_dcnat.c src/dcnat.c
 
-fuzz: $(BUILD)/fuzz_dcnat $(BUILD)/fuzz_lwip_ppp $(BUILD)/fuzz_vmu $(BUILD)/fuzz_upnp $(BUILD)/fuzz_shaper $(BUILD)/fuzz_http
+$(BUILD)/fuzz_json: fuzz/fuzz_json.c src/json.c src/json.h src/buf.h
+	@mkdir -p $(BUILD)
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_json.c src/json.c -lm
+
+fuzz: $(BUILD)/fuzz_json $(BUILD)/fuzz_dcnat $(BUILD)/fuzz_lwip_ppp $(BUILD)/fuzz_vmu $(BUILD)/fuzz_upnp $(BUILD)/fuzz_shaper $(BUILD)/fuzz_http
 
 # fuzz_vmu with a read-only save folder holding a few saves (uploads can't write)
 FUZZ_SECS ?= 60
@@ -284,7 +317,7 @@ WIN_SRCS := $(filter-out src/plat_posix.c,$(SRCS)) src/plat_win32.c src/main.c s
 WIN_CFLAGS := -std=c99 -O2 -mcrtdll=msvcrt-os -fstack-protector-strong -D_FORTIFY_SOURCE=2 -D_WIN32_WINNT=0x0501 \
               -D__USE_MINGW_ANSI_STDIO=1 $(LWIP_INC) -I../src -Wall -Wno-address
 WIN_LDFLAGS := -static -mcrtdll=msvcrt-os -Wl,--dynamicbase,--nxcompat
-WIN_LIBS := -lws2_32 -liphlpapi -lrpcrt4 -lwinmm -ladvapi32 -lcrypt32 -lssp
+WIN_LIBS := -lws2_32 -liphlpapi -lrpcrt4 -lwinmm -ladvapi32 -lcrypt32 -lshell32 -lssp
 
 build/win64/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h build/win64/libmbedtls.a
 	@mkdir -p build/win64
@@ -293,6 +326,24 @@ build/win64/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h
 build/win32/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h build/win32/libmbedtls.a
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_SRCS) $(LWIP_SRCS) build/win32/libmbedtls.a $(WIN_LIBS)
+
+WIN_GUI_SRCS := $(GUI_SRCS) $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_win32.c
+
+build/win64/fake_engine.exe: tests/fake_engine.c
+	@mkdir -p build/win64
+	$(WIN64CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/fake_engine.c
+
+build/win32/fake_engine.exe: tests/fake_engine.c
+	@mkdir -p build/win32
+	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/fake_engine.c
+
+build/win64/dreamdial-gui.exe: $(WIN_GUI_SRCS) $(HDRS) build/win64/libmbedtls.a
+	@mkdir -p build/win64
+	$(WIN64CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(GUI_DEFS) $(WIN_LDFLAGS) -Wl,--high-entropy-va -o $@ $(WIN_GUI_SRCS) build/win64/libmbedtls.a $(WIN_LIBS)
+
+build/win32/dreamdial-gui.exe: $(WIN_GUI_SRCS) $(HDRS) build/win32/libmbedtls.a
+	@mkdir -p build/win32
+	$(WIN32CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(GUI_DEFS) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_GUI_SRCS) build/win32/libmbedtls.a $(WIN_LIBS)
 
 build/win64/test_plat.exe: tests/test_plat.c src/plat_win32.c src/plat.h
 	@mkdir -p build/win64
@@ -330,7 +381,7 @@ endef
 $(eval $(call WIN_TLS,win64,WIN64CC))
 $(eval $(call WIN_TLS,win32,WIN32CC))
 
-win: build/win64/test_https.exe build/win32/test_https.exe build/win64/dreamdial-core.exe build/win32/dreamdial-core.exe build/win64/test_plat.exe build/win32/test_plat.exe \
+win: build/win64/dreamdial-gui.exe build/win32/dreamdial-gui.exe build/win64/fake_engine.exe build/win32/fake_engine.exe build/win64/test_https.exe build/win32/test_https.exe build/win64/dreamdial-core.exe build/win32/dreamdial-core.exe build/win64/test_plat.exe build/win32/test_plat.exe \
      build/win64/test_vmu.exe build/win32/test_vmu.exe
 
 # Windows checks under Wine, in a private prefix (build/wineprefix): the
@@ -350,6 +401,8 @@ wintest: win $(BUILD)/test_daemon
 	$(WINE_ENV) wine build/win32/test_https.exe
 	$(WINE_ENV) $(call WINE_CALL,build/win64/dreamdial-core.exe)
 	$(WINE_ENV) $(call WINE_CALL,build/win32/dreamdial-core.exe)
+	$(WINE_ENV) python3 -I tests/test_gui.py --wine build/win64/dreamdial-gui.exe build/win64/fake_engine.exe
+	$(WINE_ENV) python3 -I tests/test_gui.py --wine build/win32/dreamdial-gui.exe build/win32/fake_engine.exe
 
 clean:
 	rm -rf $(BUILD)

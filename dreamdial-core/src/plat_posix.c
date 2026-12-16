@@ -715,3 +715,424 @@ int plat_mac(uint8_t out[6])
     memcpy(out, best[k], 6);
     return 0;
 }
+
+/* ------------------------------------------------------------------ */
+/* the GUI backend: loopback server, mutex, child programs             */
+/* ------------------------------------------------------------------ */
+
+#include <limits.h>
+#include <sys/wait.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
+
+extern char **environ;
+
+plat_sock plat_tcp_listen_local(uint16_t port, uint16_t *bound)
+{
+    struct sockaddr_in sa;
+    socklen_t len = sizeof sa;
+    int one = 1;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0)
+        return PLAT_BADSOCK;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    mkaddr(&sa, 0x7f000001u, port);
+    if (set_nonblock(fd) < 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ||
+        bind(fd, (struct sockaddr *)&sa, sizeof sa) < 0 || listen(fd, 16) < 0 ||
+        getsockname(fd, (struct sockaddr *)&sa, &len) < 0) {
+        close(fd);
+        return PLAT_BADSOCK;
+    }
+    if (bound)
+        *bound = ntohs(sa.sin_port);
+    return fd;
+}
+
+struct plat_mutex {
+    pthread_mutex_t m;
+};
+
+plat_mutex *plat_mutex_new(void)
+{
+    plat_mutex *m = calloc(1, sizeof *m);
+    if (m && pthread_mutex_init(&m->m, NULL) != 0) {
+        free(m);
+        return NULL;
+    }
+    return m;
+}
+
+void plat_mutex_lock(plat_mutex *m) { pthread_mutex_lock(&m->m); }
+void plat_mutex_unlock(plat_mutex *m) { pthread_mutex_unlock(&m->m); }
+
+void plat_mutex_free(plat_mutex *m)
+{
+    if (!m)
+        return;
+    pthread_mutex_destroy(&m->m);
+    free(m);
+}
+
+struct plat_proc {
+    pid_t pid;
+    int in, out;        /* our ends: its stdin, its stdout; -1 = none */
+};
+
+/* name -> a runnable path (name itself when it has a '/'). */
+static int find_program(const char *name, char *out, size_t cap)
+{
+    const char *path, *p;
+    if (strchr(name, '/')) {
+        if (strlen(name) >= cap || access(name, X_OK) != 0)
+            return -1;
+        strcpy(out, name);
+        return 0;
+    }
+    path = getenv("PATH");
+    if (!path || !*path)
+        path = "/usr/local/bin:/usr/bin:/bin";
+    for (p = path; *p;) {
+        const char *e = strchr(p, ':');
+        size_t n = e ? (size_t)(e - p) : strlen(p);
+        if (n && n + 1 + strlen(name) < cap) {
+            struct stat st;
+            memcpy(out, p, n);
+            out[n] = '/';
+            strcpy(out + n + 1, name);
+            if (access(out, X_OK) == 0 && stat(out, &st) == 0 && S_ISREG(st.st_mode))
+                return 0;
+        }
+        p += n;
+        if (*p == ':')
+            p++;
+    }
+    return -1;
+}
+
+int plat_have_program(const char *name)
+{
+    char path[PATH_MAX];
+    return find_program(name, path, sizeof path) == 0;
+}
+
+/* Our environment with extra overriding entries of the same name. */
+static char **merged_env(const char *const *extra)
+{
+    size_t n = 0, k = 0, i, j;
+    char **env;
+    while (environ && environ[n])
+        n++;
+    while (extra && extra[k])
+        k++;
+    env = calloc(n + k + 1, sizeof *env);
+    if (!env)
+        return NULL;
+    for (i = 0, j = 0; i < n; i++) {
+        size_t m, nl = strcspn(environ[i], "=");
+        int dup = 0;
+        for (m = 0; m < k; m++)
+            if (strncmp(extra[m], environ[i], nl) == 0 && extra[m][nl] == '=')
+                dup = 1;
+        if (!dup)
+            env[j++] = environ[i];
+    }
+    for (i = 0; i < k; i++)
+        env[j++] = (char *)extra[i];
+    env[j] = NULL;
+    return env;
+}
+
+static void close_from(int first)
+{
+#if defined(__linux__) && defined(SYS_close_range)
+    if (syscall(SYS_close_range, (unsigned)first, ~0u, 0) == 0)
+        return;
+#endif
+    {
+        long max = sysconf(_SC_OPEN_MAX);
+        int fd;
+        if (max < 0 || max > 65536)
+            max = 65536;
+        for (fd = first; fd < max; fd++)
+            close(fd);
+    }
+}
+
+plat_proc *plat_proc_start(const char *const *argv, const char *const *env, int pipes,
+                           char *err, size_t errlen)
+{
+    char path[PATH_MAX];
+    int in[2] = {-1, -1}, out[2] = {-1, -1}, ep[2] = {-1, -1};
+    int child_err = 0;
+    char **envp;
+    plat_proc *p;
+    pid_t pid;
+    ssize_t r;
+
+    if (err && errlen)
+        err[0] = 0;
+    if (!argv || !argv[0] || find_program(argv[0], path, sizeof path) != 0) {
+        if (err && errlen)
+            snprintf(err, errlen, "%s: not found", argv && argv[0] ? argv[0] : "?");
+        return NULL;
+    }
+    p = calloc(1, sizeof *p);
+    envp = merged_env(env);
+    if (!p || !envp)
+        goto fail;
+    p->in = p->out = -1;
+    if ((pipes && (pipe(in) < 0 || pipe(out) < 0)) || pipe(ep) < 0)
+        goto fail;
+    if (pipes) {        /* our ends stay out of other children */
+        fcntl(in[1], F_SETFD, FD_CLOEXEC);
+        fcntl(out[0], F_SETFD, FD_CLOEXEC);
+    }
+    fcntl(ep[0], F_SETFD, FD_CLOEXEC);
+    fcntl(ep[1], F_SETFD, FD_CLOEXEC);
+    pid = fork();
+    if (pid < 0)
+        goto fail;
+    if (pid == 0) {
+        /* child: only async-signal-safe calls from here */
+        int nul, e;
+        sigset_t none;
+        setsid();
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, NULL);
+        signal(SIGPIPE, SIG_DFL);
+        if (pipes) {
+            dup2(in[0], 0);
+            dup2(out[1], 1);
+            dup2(out[1], 2);
+        } else if ((nul = open("/dev/null", O_RDWR)) >= 0) {
+            dup2(nul, 0);
+            dup2(nul, 1);
+            dup2(nul, 2);
+        }
+        if (ep[1] != 3) {
+            dup2(ep[1], 3);
+            ep[1] = 3;
+        }
+        fcntl(3, F_SETFD, FD_CLOEXEC);
+        close_from(4);
+        execve(path, (char *const *)argv, envp);
+        e = errno;
+        if (write(3, &e, sizeof e) < 0) {
+            /* nothing more to do */
+        }
+        _exit(127);
+    }
+    close(ep[1]);
+    ep[1] = -1;
+    do
+        r = read(ep[0], &child_err, sizeof child_err);
+    while (r < 0 && errno == EINTR);
+    close(ep[0]);
+    ep[0] = -1;
+    if (r == (ssize_t)sizeof child_err) {
+        waitpid(pid, NULL, 0);
+        if (err && errlen)
+            snprintf(err, errlen, "%s: %s", path, strerror(child_err));
+        goto fail_quiet;
+    }
+    p->pid = pid;
+    if (pipes) {
+        close(in[0]);
+        close(out[1]);
+        p->in = in[1];
+        p->out = out[0];
+    }
+    free(envp);
+    return p;
+
+fail:
+    if (err && errlen && !err[0])
+        snprintf(err, errlen, "%s: %s", path, strerror(errno));
+fail_quiet:
+    if (in[0] >= 0) close(in[0]);
+    if (in[1] >= 0) close(in[1]);
+    if (out[0] >= 0) close(out[0]);
+    if (out[1] >= 0) close(out[1]);
+    if (ep[0] >= 0) close(ep[0]);
+    if (ep[1] >= 0) close(ep[1]);
+    free(envp);
+    free(p);
+    return NULL;
+}
+
+long plat_proc_read(plat_proc *p, void *buf, size_t n)
+{
+    ssize_t r;
+    if (p->out < 0)
+        return 0;
+    do
+        r = read(p->out, buf, n);
+    while (r < 0 && errno == EINTR);
+    return r < 0 ? -1 : (long)r;
+}
+
+long plat_proc_write(plat_proc *p, const void *buf, size_t n)
+{
+    size_t done = 0;
+    if (p->in < 0)
+        return -1;
+    while (done < n) {
+        ssize_t r = write(p->in, (const char *)buf + done, n - done);
+        if (r < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;      /* EPIPE: SIGPIPE is ignored by plat_stop_watch / the GUI */
+        }
+        done += (size_t)r;
+    }
+    return (long)done;
+}
+
+void plat_proc_close_stdin(plat_proc *p)
+{
+    if (p->in >= 0) {
+        close(p->in);
+        p->in = -1;
+    }
+}
+
+static int exit_code(int st)
+{
+    if (WIFEXITED(st))
+        return WEXITSTATUS(st);
+    if (WIFSIGNALED(st))
+        return 128 + WTERMSIG(st);
+    return -1;
+}
+
+int plat_proc_wait(plat_proc *p)
+{
+    int st;
+    pid_t r;
+    if (p->pid <= 0)
+        return -1;
+    do
+        r = waitpid(p->pid, &st, 0);
+    while (r < 0 && errno == EINTR);
+    p->pid = 0;
+    return r < 0 ? -1 : exit_code(st);
+}
+
+void plat_proc_free(plat_proc *p)
+{
+    if (!p)
+        return;
+    plat_proc_close_stdin(p);
+    if (p->out >= 0)
+        close(p->out);
+    free(p);
+}
+
+int plat_run_capture(const char *const *argv, char *out, size_t cap, unsigned timeout_ms)
+{
+    char err[64];
+    plat_proc *p = plat_proc_start(argv, NULL, 1, err, sizeof err);
+    uint64_t end = plat_now_ms() + timeout_ms;
+    size_t len = 0;
+    int code = -1, st;
+    if (cap)
+        out[0] = 0;
+    if (!p)
+        return -1;
+    plat_proc_close_stdin(p);
+    for (;;) {
+        struct pollfd pf;
+        char tmp[512];
+        ssize_t r;
+        uint64_t now = plat_now_ms();
+        if (now >= end)
+            break;
+        pf.fd = p->out;
+        pf.events = POLLIN;
+        if (poll(&pf, 1, (int)(end - now)) <= 0)
+            continue;
+        r = read(p->out, tmp, sizeof tmp);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0) {
+            /* output ended: wait for it to exit (within the same time) */
+            while (plat_now_ms() < end) {
+                pid_t w = waitpid(p->pid, &st, WNOHANG);
+                if (w == p->pid) {
+                    code = exit_code(st);
+                    p->pid = 0;
+                    break;
+                }
+                if (w < 0 && errno != EINTR)
+                    break;
+                plat_sleep_ms(5);
+            }
+            break;
+        }
+        if (cap && len + 1 < cap) {
+            size_t n = (size_t)r < cap - 1 - len ? (size_t)r : cap - 1 - len;
+            memcpy(out + len, tmp, n);
+            len += n;
+            out[len] = 0;
+        }
+    }
+    if (p->pid > 0) {               /* took too long: stop it */
+        kill(p->pid, SIGKILL);
+        waitpid(p->pid, NULL, 0);
+        code = -1;
+    }
+    plat_proc_free(p);
+    return code;
+}
+
+int plat_exe_dir(char *out, size_t cap)
+{
+    char path[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", path, sizeof path - 1);
+    char *slash;
+    if (n <= 0)
+        return -1;
+    path[n] = 0;
+    slash = strrchr(path, '/');
+    if (!slash)
+        return -1;
+    *slash = 0;
+    if (strlen(path) >= cap)
+        return -1;
+    strcpy(out, path[0] ? path : "/");
+    return 0;
+}
+
+static void *reap_thread(void *arg)
+{
+    plat_proc *p = arg;
+    plat_proc_wait(p);
+    plat_proc_free(p);
+    return NULL;
+}
+
+/* Start a desktop helper and collect it when it's done (no zombie). */
+static int run_detached(const char *const *argv)
+{
+    pthread_t th;
+    plat_proc *p = plat_proc_start(argv, NULL, 0, NULL, 0);
+    if (!p)
+        return -1;
+    if (pthread_create(&th, NULL, reap_thread, p) != 0)
+        return 0;           /* runs anyway; it just stays a zombie until we quit */
+    pthread_detach(th);
+    return 0;
+}
+
+int plat_open_folder(const char *path)
+{
+    const char *argv[] = {"xdg-open", path, NULL};
+    return run_detached(argv);
+}
+
+int plat_open_url(const char *url)
+{
+    const char *argv[] = {"xdg-open", url, NULL};
+    return run_detached(argv);
+}

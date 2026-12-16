@@ -41,6 +41,10 @@ packets through `src/buf.h`.
 | `src/main.c`, `src/glue.c` | the `dreamdial-core` program: options, `@@status` lines, lwIP glue |
 | `src/dnsq.c` | one DNS lookup (public IP for the Planet Ring voice fix) |
 | `src/log.c` | the shared logger |
+| `src/gui_main.c`, `src/gui_http.c`, `src/gui_ctl.c` | `dreamdial-gui`: the app's backend in C (serves `dreamdial/web/index.html` on 127.0.0.1 behind a token, runs `dreamdial-core`, settings, window); plan in `docs/gui-c-backend-plan.md` |
+| `src/json.c` | JSON reader/writer for the GUI backend (through buf.h; depth/size caps) |
+| `tests/test_json.c`, `fuzz/fuzz_json.c` | JSON edge cases; anything in, what's accepted must write back out stably |
+| `tests/test_gui.py`, `tests/fake_engine.c` | `dreamdial-gui` end to end against a scripted engine: token/Host checks, settings file, start/stop, crashes, quitting (also under Wine) |
 | `src/vmu.c` | the VMU saves page for the Dreamcast's browser (http://vmu.local), a port of dreamdial_vmu.py's Dreamcast side; same save folder |
 | `tests/test_vmu.c`, `tests/vmu_crosscheck.py` | page checks, and a byte-for-byte comparison with dreamdial_vmu.py (icons, page, downloads, VMI files) |
 | `fuzz/fuzz_vmu.c` | libFuzzer: requests into the page, VMS bytes into the icon maker (`make fuzz-vmu-run`) |
