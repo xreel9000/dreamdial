@@ -33,6 +33,7 @@ static int failures, checks, verbose;
 #define FAR 0x5DB8D822u        /* 93.184.216.34: "the internet", redirected to 127.0.0.1 */
 #define FAR2 0x5DB8D823u       /* redirected to a closed port */
 #define LO 0x7F000001u
+#define LO2 0x7F000002u     /* 127.0.0.2: the second upstream DNS server */
 
 /* ------------------------------------------------------------ lwIP glue */
 
@@ -51,7 +52,13 @@ uint32_t dpc_rand(void) { return plat_random32(); }
 
 static char last_dns[256];
 static void on_dns(void *ctx, const char *name) { (void)ctx; snprintf(last_dns, sizeof last_dns, "%s", name); }
-static void on_log(void *ctx, int level, const char *msg) { (void)ctx; (void)level; if (verbose) fprintf(stderr, "  [nat] %s\n", msg); }
+static char last_log[256];
+static void on_log(void *ctx, int level, const char *msg)
+{
+    (void)ctx; (void)level;
+    snprintf(last_log, sizeof last_log, "%s", msg);
+    if (verbose) fprintf(stderr, "  [nat] %s\n", msg);
+}
 
 /* --------------------------------------------- the Dreamcast's receive side */
 
@@ -303,7 +310,9 @@ static void *udp_echo(void *arg)
     }
 }
 
-/* fake DNS server: answers anything with the query echoed and QR set */
+/* fake DNS server: answers anything with the query echoed and QR set (the first one can be muted) */
+static volatile int dns1_mute;
+static int dns1_fd, dns2_fd;
 static void *dns_srv(void *arg)
 {
     int fd = *(int *)arg;
@@ -314,6 +323,8 @@ static void *dns_srv(void *arg)
         ssize_t n = recvfrom(fd, buf, sizeof buf, 0, (struct sockaddr *)&from, &l);
         if (n < 12)
             return NULL;
+        if (dns1_mute && arg == &dns1_fd)
+            continue;
         buf[2] |= 0x80;
         sendto(fd, buf, (size_t)n, 0, (struct sockaddr *)&from, l);
     }
@@ -386,8 +397,20 @@ int main(int argc, char **argv)
     ufd = bind_udp(&udp_echo_port);
     pthread_create(&th, NULL, udp_echo, &ufd);
     dns_port = 0;
-    dfd = bind_udp(&dns_port);
-    pthread_create(&th, NULL, dns_srv, &dfd);
+    dns1_fd = dfd = bind_udp(&dns_port);
+    pthread_create(&th, NULL, dns_srv, &dns1_fd);
+    {                                        /* the second DNS server: same port on 127.0.0.2 */
+        struct sockaddr_in sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sin_family = AF_INET; sa.sin_addr.s_addr = htonl(LO2); sa.sin_port = htons((uint16_t)dns_port);
+        dns2_fd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (bind(dns2_fd, (struct sockaddr *)&sa, sizeof sa) == 0)
+            pthread_create(&th, NULL, dns_srv, &dns2_fd);
+        else {
+            close(dns2_fd);
+            dns2_fd = -1;
+        }
+    }
     zfd = listen_tcp(&closed_port);
     close(zfd);                              /* nothing listens there now */
     local_port_allowed = (uint16_t)tcp_echo_port;
@@ -398,6 +421,7 @@ int main(int argc, char **argv)
     cfg.local_ip = LOCAL;
     cfg.dc_ip = DC;
     cfg.dns[0] = LO;
+    cfg.dns[1] = dns2_fd >= 0 ? LO2 : 0;
     cfg.dns_port = (uint16_t)dns_port;
     cfg.public_ip = 0xC0A80A0Au;             /* 192.168.10.10 */
     cfg.fixes = 1;
@@ -580,6 +604,33 @@ int main(int argc, char **argv)
         CHECK(strcmp(last_dns, "game.dreamcast.com") == 0);
         r = find_udp(mark, LOCAL, 53, 40001);
         CHECK(r && (r->d[28 + 2] & 0x80));
+    }
+
+    /* --- DNS fallback: the first server stops answering -> the query goes to the second after
+     *     2.5 s, and the second is asked first from then on */
+    if (dns2_fd < 0) {
+        printf("can't bind 127.0.0.2 here; skipping the DNS fallback check\n");
+    } else {
+        static uint8_t q[] = { 0x43, 0x21, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+                               4, 'g', 'a', 'm', 'e', 9, 'd', 'r', 'e', 'a', 'm', 'c', 'a', 's', 't',
+                               3, 'c', 'o', 'm', 0, 0, 1, 0, 1 };
+        int mark = nrx;
+        const pkt_t *r;
+        dns1_mute = 1;
+        dc_udp(LOCAL, 40011, 53, q, sizeof q);
+        pump(1000);
+        CHECK(find_udp(mark, LOCAL, 53, 40011) == NULL);     /* still waiting for the first server */
+        pump(2000);
+        r = find_udp(mark, LOCAL, 53, 40011);
+        CHECK(r && r->d[28] == 0x43 && r->d[29] == 0x21 && (r->d[28 + 2] & 0x80));
+        CHECK(strstr(last_log, "using 127.0.0.2 first") != NULL);
+        q[1] = 0x22;
+        mark = nrx;
+        dc_udp(LOCAL, 40012, 53, q, sizeof q);
+        pump(50);
+        r = find_udp(mark, LOCAL, 53, 40012);                /* straight from the second one now */
+        CHECK(r && r->d[29] == 0x22);
+        dns1_mute = 0;
     }
 
     /* --- dcvoip (1285 <-> 1285): public address written out, the sender's

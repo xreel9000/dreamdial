@@ -109,6 +109,7 @@ struct softcall {
     /* the last cfg.ring_secs of line audio (softcall_save) */
     int16_t *ring_rx, *ring_tx;
     size_t ring_cap, ring_w, ring_len;
+    int forced;                     /* the --retrain-at / --reneg-at test has fired */
     int stopped;                    /* in data mode but the line isn't moving data (retrain, renegotiation) */
     unsigned long stale;            /* downstream bytes thrown away while it was stopped */
     /* modem speaker (cfg.listen) */
@@ -319,10 +320,11 @@ static void check_v90(softcall *sc, long rt)
     if (sc->data && sc->data_rt != rt) {
         sc->data_rt = rt;
         sc->down_rate = cp_rate(p4);
-        slog(sc, LOG_INFO, "SoftV90: back in DATA MODE after retrain #%ld, downstream %ld bit/s, upstream %.0f bit/s",
-             rt, sc->down_rate, up[SV_UP_RATE]);
         if (up[SV_UP_ON] > 0)
             sc->up_rate = (long)up[SV_UP_RATE];
+        /* the upstream decoder may not be on yet: show the rate the CONNECT line shows */
+        slog(sc, LOG_INFO, "SoftV90: back in DATA MODE after retrain #%ld, downstream %ld bit/s, upstream %ld bit/s",
+             rt, sc->down_rate, sc->up_rate);
         speed(sc, " (after retrain)");
     }
     if (!sc->data) {
@@ -592,6 +594,29 @@ static int flowing(softcall *sc)
         return v[SV_V34_TSTATE] == SV_V34_DATA && v[SV_V34_UP_ON] && !v[SV_V34_RENEG];
     }
     return 0;
+}
+
+/* Test option (--retrain-at / --reneg-at): once per call, force_at seconds
+ * after data mode first came up, ask for a full retrain (new echo canceller
+ * and equaliser on both sides) or a rate renegotiation. Waits while the line
+ * is already retraining / renegotiating. */
+static void forced_test(softcall *sc)
+{
+    int ok;
+    if (!sc->cfg.force_at || sc->forced || !sc->data)
+        return;
+    if (sc->n - sc->data_n < (long)sc->cfg.force_at * FS || !flowing(sc))
+        return;
+    sc->forced = 1;
+    if (sc->cfg.force_kind == 1) {
+        ok = sv_sess_retrain(sc->sess);
+        slog(sc, LOG_INFO, "TEST: forcing a full retrain %u s into the call, downstream was %ld bit/s (%s)",
+             sc->cfg.force_at, sc->down_rate, ok ? "started" : "not possible now");
+    } else {
+        ok = sv_sess_reneg(sc->sess);
+        slog(sc, LOG_INFO, "TEST: forcing a rate renegotiation %u s into the call, downstream was %ld bit/s (%s)",
+             sc->cfg.force_at, sc->down_rate, ok ? "started" : "not possible now");
+    }
 }
 
 /* While the line is stopped, PPP keeps sending at the shaper's rate: after an
@@ -942,6 +967,7 @@ static void dsp_main(void *a)
         check(sc);
         data_io(sc);
         auto_reneg(sc);
+        forced_test(sc);
         report(sc);
         if (sc->ended && sc->end_at == 0)
             sc->end_at = sc->n;

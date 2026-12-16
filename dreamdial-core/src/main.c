@@ -467,6 +467,8 @@ static void usage(void)
            "  --ata-host IP        the adapter's address (for the log)\n"
            "  --down-max BPS       cap the downstream (33600 or less = V.34 only)\n"
            "  --info1-add-pwr-red DB  experiment: let the client transmit up to DB (0-7) dB quieter\n"
+           "  --retrain-at SECS    test: force one full retrain SECS seconds into each call\n"
+           "  --reneg-at SECS      test: force one rate renegotiation SECS seconds into each call\n"
            "  --listen FIFO        phone adapter: write the call's handshake audio (8 kHz mono\n"
            "                       s16) to this FIFO, like a modem speaker (the GUI plays it)\n"
            "  --listen-always      keep that on for the whole call\n"
@@ -482,7 +484,8 @@ static void usage(void)
            "  --dc-ip IP           Dreamcast end (default 10.250.250.2)\n"
            "  --pap                ask the Dreamcast for a login (any name works)\n"
            "  --shape FRACTION     shape downloads to FRACTION x the line speed so game packets\n"
-           "                       don't wait behind a download (default 0.85, 0 = off)\n"
+           "                       don't wait behind a download (experimental; default 0 = off,\n"
+           "                       0.85 suggested)\n"
            "  --port-forwarding    let other players reach the Dreamcast's game ports\n"
            "                       (asks the router by UPnP)\n"
            "  --no-upnp            ... but don't ask the router (you forwarded them by hand)\n"
@@ -551,7 +554,7 @@ int main(int argc, char **argv)
     sd.call.v42 = sd.call.v42bis = 1;
     dc.dial_tone = 1;
     dc.tone_dbm0 = MODEM_DIAL_TONE_DBM0;
-    dc.shape = SHAPER_DEFAULT_FRACTION;
+    dc.shape = 0;                               /* shaper off unless asked (experimental) */
     nc->local_ip = 0x0AFAFA01;   /* 10.250.250.1 */
     nc->dc_ip = 0x0AFAFA02;      /* 10.250.250.2 */
 
@@ -675,6 +678,17 @@ int main(int argc, char **argv)
                 sd.call.v34_only = 1;       /* V.90's lowest rates are above this: V.34 only */
             else
                 sd.call.down_max = (int)bps;
+        } else if (!strcmp(a, "--retrain-at") || !strcmp(a, "--reneg-at")) {
+            char *end;
+            long secs;
+            NEED_VALUE();
+            secs = strtol(v, &end, 10);
+            if (end == v || *end || secs < 1 || secs > 86400) {
+                fprintf(stderr, "%s: seconds, 1-86400\n", a);
+                return 2;
+            }
+            sd.call.force_at = (unsigned)secs;
+            sd.call.force_kind = strcmp(a, "--retrain-at") ? 2 : 1;
         } else if (!strcmp(a, "--info1-add-pwr-red")) {
             char *end;
             long db;

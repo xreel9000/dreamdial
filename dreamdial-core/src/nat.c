@@ -28,6 +28,8 @@
 #define LISTEN_IDLE_MS 60000
 #define UDP_IDLE_MS 120000
 #define PING_TIMEOUT_MS 10000
+#define DNS_PEND 16         /* Dreamcast DNS queries waiting for an answer (for the fallback) */
+#define DNS_RETRY_MS 2500   /* no answer this long -> ask the other upstream server (as the Python engine) */
 
 #define LOCALHOST 0x7F000001u
 #define DCVOIP_PORT 1285
@@ -102,6 +104,16 @@ typedef struct {
 } svc_conn;
 
 typedef struct {
+    int used;
+    uint16_t dc_port, id;         /* the Dreamcast's source port + DNS message ID */
+    int server;                   /* index into cfg.dns asked last */
+    int tries;
+    uint64_t sent;
+    size_t n;
+    uint8_t q[512];
+} dns_pend;
+
+typedef struct {
     int kind;                     /* 1 tcp, 2 udp, 3 icmp, 4 game-port listener */
     int idx;
 } poll_owner;
@@ -114,6 +126,8 @@ static struct {
     tcp_listener lis[MAX_LISTEN];
     udp_flow udp[MAX_UDP];
     ping_ent ping[MAX_PING];
+    dns_pend dnsp[DNS_PEND];
+    int dns_pref;                 /* upstream DNS server tried first (moves to the one that answers) */
     svc_conn svc[MAX_SVC];
     tcp_fwd_lis fwd[MAX_TCP_FWD];
     int nfwd;
@@ -1071,6 +1085,94 @@ static int dns_local(const uint8_t *q, size_t n, uint16_t dc_port)
     return 1;
 }
 
+/* ---- DNS fallback: an upstream server that doesn't answer in DNS_RETRY_MS gets the query
+ * passed to the other one, which is then tried first (dreamdial_engine.py DnsProxy) */
+
+static int dns_first(void)
+{
+    return N.dns_pref == 1 && N.cfg.dns[1] ? 1 : 0;
+}
+
+static void dns_remember(uint16_t dc_port, const uint8_t *q, size_t n, int server)
+{
+    dns_pend *e = NULL, *old = NULL;
+    int i;
+    if (n < 12 || n > sizeof N.dnsp[0].q || !N.cfg.dns[1])
+        return;                         /* only one server: nothing to fall back to */
+    for (i = 0; i < DNS_PEND; i++) {
+        dns_pend *d = &N.dnsp[i];
+        if (d->used && d->dc_port == dc_port && d->id == (uint16_t)(q[0] << 8 | q[1])) {
+            e = d;                      /* the Dreamcast resent it: start over */
+            break;
+        }
+        if (!d->used && !e)
+            e = d;
+        if (d->used && (!old || d->sent < old->sent))
+            old = d;
+    }
+    if (!e)
+        e = old;                        /* full: forget the oldest */
+    e->used = 1;
+    e->dc_port = dc_port;
+    e->id = (uint16_t)(q[0] << 8 | q[1]);
+    e->server = server;
+    e->tries = 1;
+    e->sent = N.now;
+    e->n = n;
+    memcpy(e->q, q, n);
+}
+
+static void dns_answered(uint16_t dc_port, const uint8_t *a, size_t n, uint32_t from)
+{
+    int i;
+    if (n < 2)
+        return;
+    for (i = 0; i < DNS_PEND; i++) {
+        dns_pend *d = &N.dnsp[i];
+        if (d->used && d->dc_port == dc_port && d->id == (uint16_t)(a[0] << 8 | a[1])) {
+            d->used = 0;
+            /* only the fallback's answer moves the preference (a late one from the slow server doesn't) */
+            if (d->tries >= 2 && from == N.cfg.dns[d->server] && d->server != dns_first()) {
+                char x[16], y[16];
+                nlog(1, "DNS server %s didn't answer: using %s first now", ipstr(N.cfg.dns[dns_first()], x),
+                     ipstr(from, y));
+                N.dns_pref = d->server;
+            }
+            return;
+        }
+    }
+}
+
+static void dns_tick(void)
+{
+    int i;
+    for (i = 0; i < DNS_PEND; i++) {
+        dns_pend *d = &N.dnsp[i];
+        udp_flow *f;
+        uint32_t real;
+        uint16_t port = N.cfg.dns_port ? N.cfg.dns_port : 53;
+        if (!d->used || N.now - d->sent < DNS_RETRY_MS)
+            continue;
+        if (d->tries >= 2) {
+            nlog(1, "DNS: no answer from either server");
+            d->used = 0;
+            continue;
+        }
+        f = find_flow(d->dc_port);
+        if (!f) {
+            d->used = 0;
+            continue;
+        }
+        d->server = 1 - d->server;
+        d->tries++;
+        d->sent = N.now;
+        real = N.cfg.dns[d->server];
+        flow_map(f, N.cfg.local_ip, 53, real, port);
+        if (plat_sendto(f->s, d->q, d->n, real, port) >= 0)
+            N.st.udp_tx++;
+    }
+}
+
 static void udp_from_dc(const uint8_t *ip, size_t iplen, size_t ihl)
 {
     rd_t r = rd_init(ip + ihl, iplen - ihl);
@@ -1102,8 +1204,9 @@ static void udp_from_dc(const uint8_t *ip, size_t iplen, size_t ihl)
             N.st.dropped++;
             return;
         }
-        real = N.cfg.dns[0];
+        real = N.cfg.dns[dns_first()];
         real_port = N.cfg.dns_port ? N.cfg.dns_port : 53;   /* answers map back to local_ip:53 */
+        dns_remember(sport, payload, plen, dns_first());
     } else {
         redirect(17, &real, dport);
     }
@@ -1155,8 +1258,10 @@ static void udp_poll_done(udp_flow *f)
             if (off >= 0)
                 put32(buf + 8 + off, vis_ip);
         }
-        if (vis_port == 53 && vis_ip == N.cfg.local_ip)
+        if (vis_port == 53 && vis_ip == N.cfg.local_ip) {
             report_dns_answer(buf + 8, (size_t)n);
+            dns_answered(f->dc_port, buf + 8, (size_t)n, ip);
+        }
         w = wr_init(buf, 8);
         wr_u16(&w, vis_port);
         wr_u16(&w, f->dc_port);
@@ -1380,6 +1485,7 @@ void nat_tick(uint64_t now)
 {
     int i;
     N.now = now;
+    dns_tick();
     for (i = 0; i < MAX_TCP; i++) {
         tcp_relay *r = &N.tcp[i];
         if (r->used && r->connecting && now - r->started > CONNECT_TIMEOUT_MS) {

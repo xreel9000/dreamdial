@@ -28,6 +28,8 @@ typedef struct {
     int v42, v42bis;            /* V.42 error correction / + V.42bis compression */
     int no_auto_reneg;          /* don't renegotiate after an upstream collapse */
     int info1_add_pwr_red;      /* INFO1d bits 15:17: extra power reduction the client may apply (dB, 0-7) */
+    unsigned force_at;          /* test: force_kind this many seconds after data mode first came up; 0 = off */
+    int force_kind;             /* 1 = full retrain, 2 = rate renegotiation; once per call */
     unsigned answer_delay_ms;   /* silence after the adapter answered; 0 = 2500 */
     unsigned max_secs;          /* call limit after answering; 0 = none */
     unsigned max_queue;         /* downstream bytes queued in SoftV90; 0 = 512 */

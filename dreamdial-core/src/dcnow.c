@@ -183,21 +183,30 @@ static void start_request(dcnow *d)
         d->next_at = plat_now_ms() + d->interval_ms;    /* out of memory: try later */
 }
 
+/* failures in a row before the log (and GUI) say so */
+#define DCNOW_SHOW_AFTER 2
+
 static void finished(dcnow *d)
 {
     int st = https_state(d->req), code = https_status(d->req);
     char why[200];
     if (st == HTTPS_DONE && code >= 200 && code < 300) {
-        if (d->failing)
+        /* one slow answer now and then is normal for the site: only a run of failures was shown */
+        if (d->failing >= DCNOW_SHOW_AFTER)
             dpc_log(LOG_INFO, "Dreamcast Now: updates working again");
+        else if (d->failing)
+            dpc_log(LOG_DEBUG, "Dreamcast Now: next update went through");
         d->failing = 0;
     } else {
         if (st == HTTPS_DONE)
             snprintf(why, sizeof why, "server said %d", code);
         else
             snprintf(why, sizeof why, "%s", https_error(d->req));
-        dpc_log(d->failing ? LOG_DEBUG : LOG_INFO, "Dreamcast Now update failed: %s", why);
         d->failing++;
+        if (d->failing == DCNOW_SHOW_AFTER)
+            dpc_log(LOG_INFO, "Dreamcast Now updates failing (%d in a row): %s", d->failing, why);
+        else
+            dpc_log(LOG_DEBUG, "Dreamcast Now update failed: %s", why);
     }
     if (d->on_reply)
         d->on_reply(d->ctx, st == HTTPS_DONE ? code : -1, st == HTTPS_DONE ? https_body(d->req, NULL) : "");
