@@ -284,10 +284,11 @@ body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme
 .vbar .msg{margin-right:auto}
 .vhint{flex:none;font-size:12px;color:var(--muted);margin:8px 2px}
 .vhint b{color:var(--ink)} .vhint code{font:12px ui-monospace,monospace;background:var(--plastic);border:1px solid var(--edge);border-radius:6px;padding:1px 5px}
-.vtiles{position:relative;flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));grid-auto-rows:max-content;
+.vtiles{--vw:clamp(56px,11vh,124px);position:relative;flex:1;min-height:0;overflow:auto;display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(calc(var(--vw) + 58px),1fr));grid-auto-rows:max-content;
   gap:12px;align-content:start;padding:4px 4px 12px;border-radius:12px;outline:2px dashed transparent;outline-offset:-2px;transition:outline-color .15s}
 .vtiles.drop{outline-color:var(--orange)}
-.vt{display:flex;flex-direction:column;align-items:center;gap:5px;padding:14px 10px 11px;border-radius:14px;background:var(--cellbg,#fff);border:1px solid var(--edge);
+.vt{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 8px 9px;border-radius:14px;background:var(--cellbg,#fff);border:1px solid var(--edge);
   cursor:pointer;transition:transform .15s,box-shadow .15s,border-color .15s,opacity .2s;min-width:0;position:relative}
 .vt:hover{transform:translateY(-2px);box-shadow:0 6px 16px rgba(60,50,30,.15);border-color:var(--orange2)}
 .vt.on{border-color:var(--orange);box-shadow:0 0 0 2px var(--orange) inset}
@@ -295,47 +296,52 @@ body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme
 .vtiles.has-open .vt:hover{opacity:1}
 .vt.drop{border-color:var(--orange);border-style:dashed;background:color-mix(in srgb,var(--orange) 8%,var(--cellbg,#fff));opacity:1!important}
 .vt.nofit{border-color:var(--red);border-style:dashed;background:color-mix(in srgb,var(--red) 8%,var(--cellbg,#fff));opacity:1!important}
-.vt img{width:92px;height:133px;object-fit:contain;filter:drop-shadow(0 4px 5px rgba(0,0,0,.25));pointer-events:none;transition:transform .2s}
+.vt img{width:var(--vw);height:calc(var(--vw) * 1.445);object-fit:contain;filter:drop-shadow(0 4px 5px rgba(0,0,0,.25));pointer-events:none;transition:transform .2s}
 .vt.on img{transform:scale(1.05)}
 .vt .nm{font-weight:750;font-size:13px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
 .vt .us{font-size:11.5px;color:var(--muted);line-height:1.3}
-.vt.new{background:transparent;border:2px dashed var(--edge);color:var(--muted);font-weight:700;justify-content:center;min-height:210px}
+.vt.new{background:transparent;border:2px dashed var(--edge);color:var(--muted);font-weight:700;justify-content:center;min-height:calc(var(--vw) * 1.445 + 74px)}
 .vt.new:hover{border-color:var(--orange);color:var(--orange);box-shadow:none}
 .vt.new b{font-size:30px;line-height:1}
-.vtray{width:92px;height:133px;border:2px dashed var(--edge);border-radius:12px;display:grid;place-items:center;color:var(--muted);font-size:26px;pointer-events:none;flex:none}
+.vtray{width:var(--vw);height:calc(var(--vw) * 1.445);border:2px dashed var(--edge);border-radius:12px;display:grid;place-items:center;color:var(--muted);font-size:26px;pointer-events:none;flex:none}
 .vmeter{width:100%;height:6px;border-radius:4px;background:color-mix(in srgb,var(--ink) 12%,transparent);overflow:hidden;display:flex}
 .vmeter i{display:block;height:100%;background:var(--green)}
 .vmeter i.hi{background:var(--yellow)} .vmeter i.full{background:var(--red)} .vmeter i.nolimit{background:#9a978f}
-.vmeter.big{height:12px;border-radius:6px}
 .vxp{grid-column:1/-1;position:relative;overflow:hidden;border-radius:14px;margin-top:4px}
 .vxp .box{position:relative;margin-top:9px;background:var(--cellbg,#fff);border:1px solid var(--orange);border-radius:14px;box-shadow:0 8px 24px rgba(60,50,30,.15);
-  display:grid;grid-template-columns:220px minmax(0,1fr);gap:16px;padding:14px 16px 16px}
-.vxp .box.capped{grid-template-rows:minmax(0,1fr)}
+  display:flex;flex-direction:column;gap:10px;padding:12px 14px 12px}
 .vxp .ptr{position:absolute;top:2px;left:var(--px,50%);width:16px;height:16px;margin-left:-8px;background:var(--cellbg,#fff);border-left:1px solid var(--orange);border-top:1px solid var(--orange);transform:rotate(45deg);z-index:1}
-.vinfo{display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding-right:10px;scrollbar-width:thin}
-.vinfo .head{display:flex;align-items:center;gap:10px}
-.vinfo .head img{width:64px;height:92px;object-fit:contain;filter:drop-shadow(0 3px 4px rgba(0,0,0,.25));flex:none}
-.vinfo .head .vtray{width:44px;height:62px;font-size:18px}
-.vname{width:100%;min-width:0;border:1px solid transparent;background:transparent;border-radius:8px;padding:4px 6px;font:inherit;font-size:15px;font-weight:750;color:var(--ink)}
+/* row 1: picture, name, blocks, Add saves, close; row 2: size, colour, delete */
+.vhd,.vhd2{display:flex;align-items:center;gap:12px;flex:none;min-width:0}
+.vhd2{flex-wrap:wrap;gap:8px 14px;padding-bottom:10px;border-bottom:1px dashed var(--edge)}
+.vhd img{width:36px;height:52px;object-fit:contain;filter:drop-shadow(0 2px 3px rgba(0,0,0,.25));flex:none}
+.vhd .vtray{width:36px;height:52px;font-size:15px;border-radius:7px}
+.vname{flex:0 1 230px;min-width:90px;border:1px solid transparent;background:transparent;border-radius:8px;padding:4px 6px;font:inherit;font-size:15px;font-weight:750;color:var(--ink)}
 .vname:hover{border-color:var(--edge)} .vname:focus{outline:none;border-color:var(--orange);background:var(--cellbg,#fff);box-shadow:0 0 0 3px rgba(240,102,28,.15)}
-.vlbl{font-size:11px;letter-spacing:1.1px;text-transform:uppercase;color:var(--muted);font-weight:750;margin:0 0 5px}
-.vnums{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:4px}
+.vuse{flex:1 1 120px;min-width:100px;max-width:320px}
+.vnums{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--muted);margin-top:3px;white-space:nowrap}
 .vnums b{color:var(--ink)}
-.vinfo select{padding:6px 28px 6px 9px;border-radius:9px}
-.vinfo .d{font-size:11.5px;color:var(--muted);margin-top:4px}
-.vcols{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
-.vcols button{border:1px solid var(--edge);background:var(--cellbg,#fff);border-radius:8px;padding:3px 0 1px;cursor:pointer}
-.vcols button img{width:24px;height:35px;object-fit:contain;display:block;margin:0 auto}
-.vcols button.on{outline:2px solid var(--orange);outline-offset:1px}
-.vside{display:flex;flex-direction:column;gap:6px}
-.vside .btn{width:100%;text-align:left}
-.vside .btn small{display:block;font-weight:400;color:var(--muted);font-size:11px}
-.vside .btn.vdel{color:var(--red)}
-.vxs{min-width:0;min-height:0;display:flex;flex-direction:column}
-.vxs .top{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex:none}
-.vxs .top .msg{margin-right:auto}
-.vxs .vhelp{font-size:11.5px;color:var(--muted);margin-top:10px;flex:none}
-.vlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:8px;align-content:start;min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;padding:1px 4px 1px 1px}
+.vhd .btn{padding:5px 11px;flex:none;margin-left:auto}
+.vlbl{font-size:11px;letter-spacing:1.1px;text-transform:uppercase;color:var(--muted);font-weight:750}
+.vsize{display:flex;align-items:center;gap:8px;min-width:0}
+.vsize select{width:auto;padding:5px 28px 5px 9px;border-radius:9px}
+.vsize .d{font-size:11.5px;color:var(--muted);max-width:260px;line-height:1.3}
+.vdots{display:flex;align-items:center;gap:6px}
+.vdots button{width:20px;height:20px;border-radius:50%;border:1px solid rgba(0,0,0,.25);cursor:pointer;padding:0;background:var(--c)}
+.vdots button.clear{background:linear-gradient(135deg,var(--c) 0 50%,color-mix(in srgb,var(--c) 45%,transparent) 50%)}
+.vdots button.on{outline:2px solid var(--orange);outline-offset:2px}
+.vhd2 .vdel{margin-left:auto;border:1px solid var(--edge);background:var(--plastic);color:var(--red);border-radius:8px;padding:4px 10px;font:inherit;font-size:12px;font-weight:650;cursor:pointer}
+.vhd2 .vdel:hover{background:var(--cellbg,#fff)}
+.vhd2 .note{font-size:12px;color:var(--muted)}
+/* compact save cards in the open VMU: icon | text | buttons */
+.vlist .sv{padding:6px 8px;gap:9px;align-items:center}
+.vlist .sv .ico{width:48px;height:48px;border-radius:7px}
+.vlist .sv .bd{gap:0}
+.vlist .sv .acts{flex-direction:column;align-items:stretch;gap:4px;margin:0;padding:0;flex:none}
+.vlist .sv .acts .r2{display:flex;gap:4px}
+.vlist .sv .acts .del{margin-left:0}
+.vlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:8px;align-content:start;min-height:0;flex:1 1 auto;overflow:auto;overscroll-behavior:contain;padding:1px 4px 1px 1px}
+.vxp .vhelp{font-size:11.5px;color:var(--muted);flex:none}
 .vx{border:0;background:var(--plastic);border-radius:8px;width:30px;height:30px;font-size:16px;cursor:pointer;color:var(--muted);flex:none}
 .vx:hover{background:var(--edge);color:var(--ink)}
 .sv{cursor:grab}.sv.dragging{opacity:.45}
@@ -353,7 +359,6 @@ body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme
 .vtoast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#2a2a2c;color:#fff;border-radius:10px;padding:8px 14px;font-size:12.5px;
   opacity:0;transition:opacity .2s;pointer-events:none;z-index:60}
 .vtoast.on{opacity:.95}
-@media (max-width:760px){.vxp .box{grid-template-columns:minmax(0,1fr)}}
 @media (prefers-reduced-motion:reduce){.vt,.vt img{transition:none}}
 .sv{display:flex;gap:10px;background:#fff;border:1px solid var(--edge);border-radius:10px;padding:8px;min-width:0}
 .sv .ico{width:64px;height:64px;flex:none;border-radius:8px;background:var(--plastic);image-rendering:pixelated;object-fit:contain}
@@ -1558,8 +1563,8 @@ function renderVmu(anim){
   const p=vpanel(); last.after(p);
   p.style.setProperty("--px",(t.offsetLeft+t.offsetWidth/2-p.offsetLeft)+"px");
   // never taller than the visible area: long lists scroll inside the panel (and stop there)
-  const box=p.querySelector(".box"), maxH=Math.max(300,g.clientHeight-140);
-  if(box.offsetHeight>maxH){box.style.height=maxH+"px"; box.classList.add("capped")}
+  const box=p.querySelector(".box"), maxH=Math.max(260,g.clientHeight-110);
+  if(box.offsetHeight>maxH) box.style.height=maxH+"px";
   const nl=p.querySelector(".vlist"); nl.dataset.id=vcur; if(olId===vcur) nl.scrollTop=olTop;
   g.scrollTop=top;          // after the panel is back, or the page is too short to scroll there
   if(!anim) return;
@@ -1585,28 +1590,34 @@ async function vedit(v,patch){
   if(r.error) tell("Couldn't change "+v.name,r.error);
   loadVmu();
 }
+// colour dots: the body colour of each VMU (clear ones drawn half see-through)
+const VDOT={white:"#e9e6df",black:"#1d1d20",crystal:"#cfd6d8",smoke:"#3b3e4c",blue:"#3346b8",aqua:"#1597cf",green:"#16a34a",yellow:"#e9c41a",red:"#d8232c",rose:"#ec8cb6"};
 function vpanel(){
   const v=vcur===""?null:vfind(vcur), list=vsaves(vcur);
   const p=vel("div","vxp"), box=vel("div","box"); p.append(vel("div","ptr"),box);
-  const info=vel("div","vinfo");
+  // row 1: picture, name, blocks, Add saves, close
+  const hd=vel("div","vhd");
+  const add=vel("button","btn","Add saves…"); add.onclick=()=>$("vfile").click();
+  const x=vel("button","vx","✕"); x.title="Close (Esc)"; x.onclick=vclose;
+  const hd2=vel("div","vhd2");
   if(v){
-    const u=v.blocks;
-    const head=vel("div","head"), im=vel("img"); im.src=VART(v.colour); im.alt="";
+    const u=v.blocks, im=vel("img"); im.src=VART(v.colour); im.alt="";
     const nm=vel("input","vname"); nm.value=v.name; nm.maxLength=24; nm.title="Rename"; nm.spellcheck=false;
     nm.onchange=()=>vedit(v,{name:nm.value}); nm.onkeydown=e=>{if(e.key==="Enter") nm.blur()};
-    head.append(im,nm);
-    const blk=vel("div"); blk.append(vel("div","vlbl","Blocks"),vmeter(u,v,true));
+    const use=vel("div","vuse"); use.append(vmeter(u,v));
     const nums=vel("div","vnums"); nums.innerHTML=v.size?`<span><b>${u}</b> used</span><span><b>${Math.max(0,v.size-u)}</b> free of ${v.size}</span>`:`<span><b>${u}</b> blocks</span><span>no limit</span>`;
-    blk.append(nums);
-    const sz=vel("div"); sz.append(vel("div","vlbl","Size"));
+    use.append(nums);
+    hd.append(im,nm,use,add,x);
+    // row 2: size, colour, delete
+    const sz=vel("div","vsize"); sz.append(vel("span","vlbl","Size"));
     const sel=vel("select"); VSIZES.forEach(([n,label])=>sel.append(new Option(label,n))); sel.value=v.size;
     sel.onchange=()=>vedit(v,{size:+sel.value});
-    sz.append(sel,vel("div","d",(VSIZES.find(x=>x[0]===v.size)||VSIZES[0])[2]+" This only limits what DreamDial keeps here; your real VMU isn't touched."));
-    const col=vel("div"); col.append(vel("div","vlbl","Colour"));
-    const cg=vel("div","vcols"); VCOLOURS.forEach(([k,label])=>{const b=vel("button",v.colour===k?"on":""); b.title=label;
-      const i=vel("img"); i.src=VART(k); i.alt=label; b.append(i); b.onclick=()=>vedit(v,{colour:k}); cg.append(b)}); col.append(cg);
-    const side=vel("div","vside"), del=vel("button","btn vdel");
-    del.innerHTML="Delete this VMU…<small>Its saves move to Unsorted</small>";
+    const why=(VSIZES.find(x=>x[0]===v.size)||VSIZES[0])[2];
+    sz.append(sel,vel("span","d",why+" Only limits what DreamDial keeps; your real VMU isn't touched."));
+    const col=vel("div","vdots"); col.append(vel("span","vlbl","Colour"));
+    VCOLOURS.forEach(([k,label])=>{const b=vel("button",(v.colour===k?"on ":"")+(["white","black"].includes(k)?"":"clear")); b.title=label;
+      b.style.setProperty("--c",VDOT[k]); b.setAttribute("aria-label",label); b.onclick=()=>vedit(v,{colour:k}); col.append(b)});
+    const del=vel("button","vdel","Delete VMU…"); del.title="Its saves move to Unsorted";
     del.onclick=async()=>{
       const n=v.saves.length;
       if(!await vask(`Delete ${v.name}?`,n?`Its ${vpl(n,"save")} move to <b>Unsorted</b>; nothing else is deleted.`:"It's empty.",
@@ -1615,22 +1626,18 @@ function vpanel(){
       if(!r.ok) tell("Couldn't delete "+v.name,"It may already be gone.");
       else vtoast(n?`Deleted ${v.name}. Its saves are in Unsorted.`:`Deleted ${v.name}.`);
       vcur=null; loadVmu()};
-    side.append(del);
-    info.append(head,blk,sz,col,side);
+    hd2.append(sz,col,del);
   }else{
-    info.innerHTML=`<div class="head"><div class="vtray">▤</div><b style="font-size:15px">Unsorted</b></div>
-      <div class="hint" style="margin:0">Saves that aren't in any VMU: backups from the Dreamcast, older saves from before VMUs, files added from the PC, and saves from deleted VMUs.</div>`;
+    const nm=vel("b",null,"Unsorted"); nm.style.fontSize="15px";
+    const cnt=vel("span","msg",vpl(list.length,"save")); cnt.style.flex="1";
+    hd.append(vel("div","vtray","▤"),nm,cnt,add,x);
+    hd2.append(vel("span","note","Saves that aren't in any VMU: backups from the Dreamcast, older saves from before VMUs, files added from the PC, and saves from deleted VMUs."));
   }
-  const xs=vel("div","vxs"), top=vel("div","top");
-  top.append(vel("span","msg",v?`${vpl(list.length,"save")} on ${v.name}`:vpl(list.length,"save")));
-  const add=vel("button","btn","Add saves…"); add.style.padding="5px 11px"; add.onclick=()=>$("vfile").click();
-  const x=vel("button","vx","✕"); x.title="Close (Esc)"; x.onclick=vclose;
-  top.append(add,x);
   const g=vel("div","vlist");
   if(!list.length) g.append(vel("div","empty",v?"This VMU is empty. Drag saves onto it, or add save files from the PC.":"Nothing here."));
   list.forEach(s=>g.append(vsaveCard(s)));
-  xs.append(top,g,vel("div","vhelp","Drag a save onto any VMU above or below to move or copy it there."));
-  box.append(info,xs);
+  box.append(hd,hd2,g);
+  if(list.length) box.append(vel("div","vhelp","Drag a save onto any VMU above or below to move or copy it there."));
   return p;
 }
 function vsaveCard(s){
@@ -1660,7 +1667,8 @@ function vsaveCard(s){
   del.onclick=async()=>{
     if(!await vask("Delete this save?",`${vrow(s,"")}It will be removed from this PC. This can't be undone.`,[["Delete",1,"danger"],["Cancel",null]])) return;
     await api("/api/vmu/delete",{id:s.id}); vtoast(`Deleted ${vtitle(s)}.`); loadVmu()};
-  a.append(mv,dl,del); bd.append(t,nm,m,a); d.append(img,bd);
+  const row=vel("div","r2"); row.append(dl,del);
+  a.append(mv,row); bd.append(t,nm,m); d.append(img,bd,a);
   return d;
 }
 // move or copy a save; the backend checks room, file names and the one mini-game rule
