@@ -321,7 +321,16 @@ body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme
 /* top strip: back + every VMU as a chip */
 .vstrip{display:flex;align-items:center;gap:8px;flex:none;min-width:0}
 .vstrip .btn{flex:none;padding:5px 12px}
-.vchips{flex:1;min-width:0;display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;padding:2px}
+.vchipwrap{flex:1;min-width:0;display:flex;align-items:center;gap:4px}
+.vchips{position:relative;flex:1;min-width:0;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding:2px;--fl:0px;--fr:0px;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 var(--fl),#000 calc(100% - var(--fr)),transparent 100%);
+  mask-image:linear-gradient(90deg,transparent 0,#000 var(--fl),#000 calc(100% - var(--fr)),transparent 100%)}
+.vchips::-webkit-scrollbar{display:none}
+.varr{flex:none;width:24px;height:24px;padding:0;border-radius:50%;border:1px solid var(--edge);background:var(--cellbg,#fff);color:inherit;
+  font-size:15px;line-height:1;cursor:pointer;visibility:hidden}
+.varr.show{visibility:visible}
+.varr:hover:not(:disabled){border-color:var(--orange2)}
+.varr:disabled{opacity:.35;cursor:default}
 .vchip{flex:none;display:flex;align-items:center;gap:6px;padding:2px 11px 2px 4px;border:1px solid var(--edge);border-radius:999px;background:var(--cellbg,#fff);
   font:inherit;font-size:12px;font-weight:650;color:var(--ink);cursor:pointer;white-space:nowrap;max-width:170px}
 .vchip img{width:17px;height:25px;object-fit:contain;flex:none}
@@ -1583,11 +1592,18 @@ function renderVmu(anim){
   const n=vel("div","vt new"); n.append(vel("b",null,"+"),vel("div",null,"New VMU")); n.onclick=vnew; g.append(n);
   g.scrollTop=top;
   const o=$("vopenv"), ol=o.querySelector(".vlist"), olTop=ol?ol.scrollTop:0, olId=ol?ol.dataset.id:null;
+  const oc=o.querySelector(".vchips"), ocLeft=oc?oc.scrollLeft:null;      // keep the VMU row where it was
   $("vroot").classList.toggle("open",vcur!==null);
   if(vcur===null){o.innerHTML=""; return}
   o.innerHTML=""; o.append(vstrip(),vview());
   const nl=o.querySelector(".vlist"); nl.dataset.id=vcur; if(olId===vcur) nl.scrollTop=olTop;
-  const chip=o.querySelector(".vchip.on"); if(chip) chip.scrollIntoView({block:"nearest",inline:"nearest"});
+  const nc=o.querySelector(".vchips"), chip=o.querySelector(".vchip.on");
+  if(ocLeft!==null){
+    nc.scrollLeft=ocLeft;
+    // move only if the chosen VMU is (partly) out of sight
+    if(chip&&(chip.offsetLeft<nc.scrollLeft||chip.offsetLeft+chip.offsetWidth>nc.scrollLeft+nc.clientWidth))
+      nc.scrollTo({left:chip.offsetLeft-(nc.clientWidth-chip.offsetWidth)/2,behavior:"smooth"});
+  } else if(chip) nc.scrollLeft=chip.offsetLeft-(nc.clientWidth-chip.offsetWidth)/2;   // just opened: centred
   if(!anim||matchMedia("(prefers-reduced-motion:reduce)").matches) return;
   // grow out of the VMU's tile
   const t=[...g.querySelectorAll(".vt")].find(x=>x.dataset.id===vcur), r=$("vroot").getBoundingClientRect();
@@ -1615,7 +1631,34 @@ function vstrip(){
     c.append(vel("span",null,label)); c.onclick=()=>vopen(id); vdropTarget(c,id); return c};
   VS.vmus.forEach(v=>ch.append(chip(v.id,v.name,VART(v.colour))));
   ch.append(chip("","Unsorted",null));
-  st.append(back,ch);
+  let goal=null, gliding=false;
+  // no scrollbar (it covered the chips): faded edges + arrows when they don't all fit, the wheel scrolls sideways
+  const arr=(dir,txt)=>{const a=vel("button","varr",txt); a.title=dir<0?"Earlier VMUs":"More VMUs";
+    a.onclick=()=>{goal=null; ch.scrollBy({left:dir*ch.clientWidth*0.7,behavior:"smooth"})};
+    a.ondragover=e=>{e.preventDefault(); goal=null; ch.scrollLeft+=dir*14}; return a};
+  const al=arr(-1,"‹"), ar=arr(1,"›");
+  const edges=()=>{const l=ch.scrollLeft>1, r=ch.scrollLeft+ch.clientWidth<ch.scrollWidth-1;
+    ch.style.setProperty("--fl",l?"28px":"0px"); ch.style.setProperty("--fr",r?"28px":"0px");
+    al.classList.toggle("show",l||r); ar.classList.toggle("show",l||r); al.disabled=!l; ar.disabled=!r};
+  ch.addEventListener("scroll",edges,{passive:true});
+  // the wheel glides: each notch moves a target, the row eases after it (notches in a row add up)
+  const glide=()=>{
+    if(goal===null||!ch.isConnected){gliding=false; return}          // an arrow took over, or the strip was redrawn
+    const d=goal-ch.scrollLeft, was=ch.scrollLeft;
+    if(Math.abs(d)<0.5){ch.scrollLeft=goal; goal=null; gliding=false; return}
+    ch.scrollLeft+=d*0.18;
+    if(ch.scrollLeft===was){goal=null; gliding=false; return}         // can't get there (window resized)
+    requestAnimationFrame(glide)};
+  ch.addEventListener("wheel",e=>{if(ch.scrollWidth<=ch.clientWidth||Math.abs(e.deltaX)>Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    const step=e.deltaY*(e.deltaMode===1?40:e.deltaMode===2?ch.clientWidth:1);
+    goal=Math.max(0,Math.min(ch.scrollWidth-ch.clientWidth,(goal??ch.scrollLeft)+step));
+    if(matchMedia("(prefers-reduced-motion:reduce)").matches){ch.scrollLeft=goal; goal=null; return}
+    if(!gliding){gliding=true; requestAnimationFrame(glide)}},{passive:false});
+  new ResizeObserver(edges).observe(ch);
+  requestAnimationFrame(edges);
+  const wrap=vel("div","vchipwrap"); wrap.append(al,ch,ar);
+  st.append(back,wrap);
   return st;
 }
 async function vedit(v,patch){
