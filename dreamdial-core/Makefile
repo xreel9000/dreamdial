@@ -7,7 +7,7 @@
 
 CC      ?= cc
 BUILD   := build
-SRCS    := src/hdlc.c src/nat.c src/plat_posix.c src/log.c src/modem.c src/link.c src/daemon.c src/dnsq.c src/vmu.c src/upnp.c src/shaper.c src/dcnat.c src/sip.c src/softcall.c src/softdaemon.c
+SRCS    := src/hdlc.c src/nat.c src/plat_posix.c src/log.c src/modem.c src/link.c src/daemon.c src/dnsq.c src/vmu.c src/json.c src/upnp.c src/shaper.c src/dcnat.c src/sip.c src/softcall.c src/softdaemon.c
 LIBS    := -lpthread -lm
 OBJS    := $(SRCS:src/%.c=$(BUILD)/%.o)
 # without the softmodem (tests that build the core from source and don't need SoftV90)
@@ -177,9 +177,9 @@ $(BUILD)/test_daemon_san: tests/test_daemon.c src/glue.c $(LWIP_SRCS) $(NOSV_SRC
 $(BUILD)/test_vmu: tests/test_vmu.c $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(BUILD)/libdpcore.a $(LIBS)
 
-$(BUILD)/test_vmu_san: tests/test_vmu.c src/vmu.c src/log.c src/plat_posix.c $(HDRS)
+$(BUILD)/test_vmu_san: tests/test_vmu.c src/vmu.c src/json.c src/log.c src/plat_posix.c $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_vmu.c src/vmu.c src/log.c src/plat_posix.c $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_vmu.c src/vmu.c src/json.c src/log.c src/plat_posix.c $(LIBS)
 
 $(BUILD)/test_upnp: tests/test_upnp.c src/upnp.c src/plat_posix.c src/upnp.h src/plat.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_upnp.c src/upnp.c src/plat_posix.c $(LIBS)
@@ -287,9 +287,9 @@ $(BUILD)/fuzz_lwip_ppp: fuzz/fuzz_lwip_ppp.c $(FUZZ_SRCS) $(HDRS) $(LWIP_SRCS) p
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -DLWIP_TESTMODE=1 $(LWIP_INC) -Wno-address -o $@ fuzz/fuzz_lwip_ppp.c $(FUZZ_SRCS) $(LWIP_SRCS)
 
-$(BUILD)/fuzz_vmu: fuzz/fuzz_vmu.c src/vmu.c src/log.c src/plat_posix.c $(HDRS)
+$(BUILD)/fuzz_vmu: fuzz/fuzz_vmu.c src/vmu.c src/json.c src/log.c src/plat_posix.c $(HDRS)
 	@mkdir -p $(BUILD)
-	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_vmu.c src/vmu.c src/log.c src/plat_posix.c
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_vmu.c src/vmu.c src/json.c src/log.c src/plat_posix.c -lm
 
 $(BUILD)/fuzz_upnp: fuzz/fuzz_upnp.c src/upnp.c fuzz/plat_fake.c src/upnp.h
 	@mkdir -p $(BUILD)
@@ -321,9 +321,12 @@ fuzz: $(BUILD)/fuzz_json $(BUILD)/fuzz_ata $(BUILD)/fuzz_dcnat $(BUILD)/fuzz_lwi
 FUZZ_SECS ?= 60
 fuzz-vmu-run: $(BUILD)/fuzz_vmu
 	mkdir -p $(BUILD)/fuzz-vmu $(BUILD)/fuzz-vmu-corpus
-	chmod 755 $(BUILD)/fuzz-vmu
+	chmod -R u+w $(BUILD)/fuzz-vmu
+	mkdir -p $(BUILD)/fuzz-vmu/Main
 	cp tests/vmu-saves/*.VM? $(BUILD)/fuzz-vmu/
-	chmod 555 $(BUILD)/fuzz-vmu
+	cp tests/vmu-saves/*.VM? $(BUILD)/fuzz-vmu/Main/
+	printf '{"name": "Main", "colour": "blue", "size": 200}' > $(BUILD)/fuzz-vmu/Main/vmu.json
+	chmod -R a-w $(BUILD)/fuzz-vmu
 	$(BUILD)/fuzz_vmu -max_total_time=$(FUZZ_SECS) -max_len=8192 $(BUILD)/fuzz-vmu-corpus fuzz/vmu-seeds
 
 # ---- Windows: MinGW-w64 cross build. Headers at the XP API level, so nothing
@@ -370,13 +373,13 @@ build/win32/test_plat.exe: tests/test_plat.c src/plat_win32.c src/plat.h
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_plat.c src/plat_win32.c $(WIN_LIBS)
 
-build/win64/test_vmu.exe: tests/test_vmu.c src/vmu.c src/log.c src/plat_win32.c $(HDRS)
+build/win64/test_vmu.exe: tests/test_vmu.c src/vmu.c src/json.c src/log.c src/plat_win32.c $(HDRS)
 	@mkdir -p build/win64
-	$(WIN64CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_vmu.c src/vmu.c src/log.c src/plat_win32.c $(WIN_LIBS)
+	$(WIN64CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_vmu.c src/vmu.c src/json.c src/log.c src/plat_win32.c $(WIN_LIBS)
 
-build/win32/test_vmu.exe: tests/test_vmu.c src/vmu.c src/log.c src/plat_win32.c $(HDRS)
+build/win32/test_vmu.exe: tests/test_vmu.c src/vmu.c src/json.c src/log.c src/plat_win32.c $(HDRS)
 	@mkdir -p build/win32
-	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_vmu.c src/vmu.c src/log.c src/plat_win32.c $(WIN_LIBS)
+	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_vmu.c src/vmu.c src/json.c src/log.c src/plat_win32.c $(WIN_LIBS)
 
 # mbedTLS + the HTTPS client, per Windows target
 define WIN_TLS

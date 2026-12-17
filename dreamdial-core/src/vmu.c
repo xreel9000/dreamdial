@@ -16,6 +16,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "json.h"
 #include "log.h"
 #include "plat.h"
 
@@ -497,6 +498,13 @@ static int parse_vmi(const uint8_t *d, size_t n, vmi_t *v)
 
 /* ---------------------------------------------------- the folder of saves */
 
+/* Saves are NAME.VMS + NAME.VMI in the store's folder ("Unsorted") or in a
+ * VMU: a subfolder with a vmu.json (name, colour, size) written by the app.
+ * Save ids: "STEM" or "VMUID/STEM" (dreamdial_vmu.py's split_id). */
+
+#define PATH_CAP 640
+#define VMU_NAME_MAX 24
+
 void vmu_init(vmu_store *st, const char *dir)
 {
     memset(st, 0, sizeof *st);
@@ -538,13 +546,13 @@ static void collect(void *ctx, const char *name)
         snprintf(l->names[l->n++], 64, "%s", name);
 }
 
-/* the folder's file names (malloc'd list) */
-static name_list list_files(const vmu_store *st)
+/* a folder's file names (malloc'd list) */
+static name_list list_files(const char *dir)
 {
     name_list l;
     l.n = 0;
     l.names = malloc(sizeof *l.names * MAX_FILES);
-    if (l.names && plat_list_dir(st->dir, collect, &l) < 0)
+    if (l.names && plat_list_dir(dir, collect, &l) < 0)
         l.n = 0;
     return l;
 }
@@ -553,19 +561,6 @@ static int join(char *out, size_t cap, const char *dir, const char *name)
 {
     int n = snprintf(out, cap, "%s%c%s", dir, PLAT_DIRSEP, name);
     return n > 0 && (size_t)n < cap ? 0 : -1;
-}
-
-/* path of STEM+EXT in the folder, any case; -1 if not there */
-static int find_file(const vmu_store *st, const name_list *l, const char *stem, const char *ext,
-                     char *path, size_t cap)
-{
-    char want[80];
-    size_t i;
-    snprintf(want, sizeof want, "%s%s", stem, ext);
-    for (i = 0; i < l->n; i++)
-        if (ieq(l->names[i], want))
-            return join(path, cap, st->dir, l->names[i]);
-    return -1;
 }
 
 static uint8_t *read_file(const char *path, size_t *len)
@@ -586,8 +581,58 @@ static uint8_t *read_file(const char *path, size_t *len)
     return buf;
 }
 
+/* The folder of a VMU id ("" = the store's own folder); -1 if there's no such VMU. */
+static int vmu_dir(const vmu_store *st, const char *vmu, char *out, size_t cap)
+{
+    char meta[PATH_CAP];
+    FILE *f;
+    if (!vmu[0]) {
+        snprintf(out, cap, "%s", st->dir);
+        return 0;
+    }
+    if (!valid_stem(vmu) || join(out, cap, st->dir, vmu) < 0 || join(meta, sizeof meta, out, "vmu.json") < 0)
+        return -1;
+    if (!(f = fopen(meta, "rb")))
+        return -1;
+    fclose(f);
+    return 0;
+}
+
+/* "STEM" or "VMUID/STEM" -> vmu ("" for Unsorted) + stem. 0 ok. */
+static int split_id(const char *id, char *vmu, char *stem)
+{
+    const char *slash = strchr(id, '/');
+    vmu[0] = stem[0] = 0;
+    if (!slash) {
+        if (strlen(id) > VMU_MAX_STEM)
+            return -1;
+        snprintf(stem, VMU_MAX_STEM + 1, "%s", id);
+        return valid_stem(stem) ? 0 : -1;
+    }
+    if (slash == id || (size_t)(slash - id) > VMU_MAX_STEM || strlen(slash + 1) > VMU_MAX_STEM)
+        return -1;
+    memcpy(vmu, id, (size_t)(slash - id));
+    vmu[slash - id] = 0;
+    snprintf(stem, VMU_MAX_STEM + 1, "%s", slash + 1);
+    return valid_stem(vmu) && valid_stem(stem) ? 0 : -1;
+}
+
+/* path of STEM+EXT in a folder, any case; -1 if not there */
+static int find_file(const char *dir, const name_list *l, const char *stem, const char *ext,
+                     char *path, size_t cap)
+{
+    char want[80];
+    size_t i;
+    snprintf(want, sizeof want, "%s%s", stem, ext);
+    for (i = 0; i < l->n; i++)
+        if (ieq(l->names[i], want))
+            return join(path, cap, dir, l->names[i]);
+    return -1;
+}
+
 typedef struct {
     char stem[VMU_MAX_STEM + 1];
+    char id[2 * VMU_MAX_STEM + 2];        /* "STEM" or "VMUID/STEM" */
     uint8_t *vms;
     size_t len;
     vmi_t vmi;
@@ -602,14 +647,18 @@ static void unload(loaded_t *s)
     memset(s, 0, sizeof *s);
 }
 
-static int load(const vmu_store *st, const name_list *l, const char *stem, loaded_t *out)
+static int load(const char *dir, const char *vmu, const name_list *l, const char *stem, loaded_t *out)
 {
-    char vmi_p[560], vms_p[560];
+    char vmi_p[PATH_CAP], vms_p[PATH_CAP];
     memset(out, 0, sizeof *out);
-    if (!valid_stem(stem) || find_file(st, l, stem, ".VMI", vmi_p, sizeof vmi_p) < 0 ||
-        find_file(st, l, stem, ".VMS", vms_p, sizeof vms_p) < 0)
+    if (!valid_stem(stem) || find_file(dir, l, stem, ".VMI", vmi_p, sizeof vmi_p) < 0 ||
+        find_file(dir, l, stem, ".VMS", vms_p, sizeof vms_p) < 0)
         return -1;
     snprintf(out->stem, sizeof out->stem, "%s", stem);
+    if (vmu[0])
+        snprintf(out->id, sizeof out->id, "%s/%s", vmu, stem);
+    else
+        snprintf(out->id, sizeof out->id, "%s", stem);
     out->vmi_raw = read_file(vmi_p, &out->vmi_len);
     out->vms = read_file(vms_p, &out->len);
     if (!out->vmi_raw || !out->vms || parse_vmi(out->vmi_raw, out->vmi_len, &out->vmi) < 0) {
@@ -619,6 +668,108 @@ static int load(const vmu_store *st, const name_list *l, const char *stem, loade
     if (!out->vmi.when.year)
         time_from(&out->vmi.when, (time_t)plat_file_mtime(vmi_p));
     return 0;
+}
+
+/* load a save by id ("STEM" or "VMUID/STEM") */
+static int load_id(const vmu_store *st, const char *id, loaded_t *out)
+{
+    char vmu[VMU_MAX_STEM + 1], stem[VMU_MAX_STEM + 1], dir[PATH_CAP];
+    name_list l;
+    int r;
+    memset(out, 0, sizeof *out);
+    if (split_id(id, vmu, stem) < 0 || vmu_dir(st, vmu, dir, sizeof dir) < 0)
+        return -1;
+    l = list_files(dir);
+    if (!l.names)
+        return -1;
+    r = load(dir, vmu, &l, stem, out);
+    free(l.names);
+    return r;
+}
+
+/* ---- VMUs (the app makes them; the Dreamcast's page only lists them) ---- */
+
+typedef struct {
+    char id[VMU_MAX_STEM + 1];
+    char name[VMU_MAX_STEM + 1];          /* the id when vmu.json has no name */
+    char key[VMU_MAX_STEM + 1];           /* name in lower case, for sorting */
+} vmu_folder;
+
+/* the same as dreamdial_vmu.py's clean_vmu_name: printable ASCII, one space between words, 24 chars */
+static void clean_name(const char *in, char *out)
+{
+    char tmp[256];
+    size_t i, k = 0;
+    int space = 0;
+    for (i = 0; in[i] && k + 1 < sizeof tmp; i++) {
+        unsigned char c = (unsigned char)in[i];
+        if (c < 0x20 || c > 0x7E)
+            continue;
+        if (c == ' ') {
+            space = 1;
+            continue;
+        }
+        if (space && k)
+            tmp[k++] = ' ';
+        space = 0;
+        tmp[k++] = (char)c;
+    }
+    tmp[k] = 0;
+    if (k > VMU_NAME_MAX)
+        k = VMU_NAME_MAX;
+    while (k && tmp[k - 1] == ' ')
+        k--;
+    memcpy(out, tmp, k);
+    out[k] = 0;
+}
+
+static int folder_cmp(const void *a, const void *b)
+{
+    const vmu_folder *x = a, *y = b;
+    int c = strcmp(x->key, y->key);
+    return c ? c : strcmp(x->id, y->id);
+}
+
+/* all VMUs, by name then id (malloc'd) */
+static vmu_folder *list_vmus(const vmu_store *st, size_t *count)
+{
+    name_list l = list_files(st->dir);
+    vmu_folder *v;
+    size_t i, n = 0;
+    *count = 0;
+    if (!l.names)
+        return NULL;
+    v = calloc(l.n ? l.n : 1, sizeof *v);
+    for (i = 0; v && i < l.n; i++) {
+        char dir[PATH_CAP], meta[PATH_CAP];
+        uint8_t *raw;
+        size_t len, k;
+        json *j;
+        if (!valid_stem(l.names[i]) || vmu_dir(st, l.names[i], dir, sizeof dir) < 0 ||
+            join(meta, sizeof meta, dir, "vmu.json") < 0)
+            continue;
+        snprintf(v[n].id, sizeof v[n].id, "%s", l.names[i]);
+        v[n].name[0] = 0;
+        if ((raw = read_file(meta, &len)) != NULL) {
+            if ((j = json_parse((const char *)raw, len, NULL, 0)) != NULL) {
+                if (j->type == JSON_OBJ)
+                    clean_name(json_get_str(j, "name", ""), v[n].name);
+                json_free(j);
+            }
+            free(raw);
+        }
+        if (!v[n].name[0])
+            snprintf(v[n].name, sizeof v[n].name, "%s", v[n].id);
+        for (k = 0; v[n].name[k]; k++)
+            v[n].key[k] = (char)tolower((unsigned char)v[n].name[k]);
+        v[n].key[k] = 0;
+        n++;
+    }
+    free(l.names);
+    if (v)
+        qsort(v, n, sizeof *v, folder_cmp);
+    *count = n;
+    return v;
 }
 
 static int mkdirs(const char *path)
@@ -638,11 +789,11 @@ static int mkdirs(const char *path)
     return plat_mkdir(tmp);
 }
 
-static int write_file(const vmu_store *st, const char *name, const uint8_t *d, size_t n)
+static int write_file(const char *dir, const char *name, const uint8_t *d, size_t n)
 {
-    char path[560], tmp[570];
+    char path[PATH_CAP], tmp[PATH_CAP + 8];
     FILE *f;
-    if (join(path, sizeof path, st->dir, name) < 0)
+    if (join(path, sizeof path, dir, name) < 0)
         return -1;
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     if (!(f = fopen(tmp, "wb")))
@@ -699,6 +850,7 @@ static int new_stem(const name_list *l, const char *vmu_name, char *out, size_t 
     return -1;
 }
 
+/* Uploads from the Dreamcast always go to the store's own folder (Unsorted). */
 int vmu_add(vmu_store *st, const vmu_save *s, char *stem, size_t stemcap)
 {
     char name[13], fname[48];
@@ -719,16 +871,16 @@ int vmu_add(vmu_store *st, const vmu_save *s, char *stem, size_t stemcap)
     vms_info(s->vms, s->len, s->game, name, &in);
     desc = in.longd[0] ? in.longd : in.shortd[0] ? in.shortd : name;
     mkdirs(st->dir);
-    l = list_files(st);
+    l = list_files(st->dir);
     if (!l.names)
         return -1;
     if (new_stem(&l, name, stem, stemcap) == 0) {
         vmu_make_vmi(vmi, stem, name, (uint32_t)s->len, &s->when, s->game, s->protect,
                      (const uint8_t *)desc, strlen(desc));
         snprintf(fname, sizeof fname, "%s.VMS", stem);
-        if (write_file(st, fname, s->vms, s->len) == 0) {
+        if (write_file(st->dir, fname, s->vms, s->len) == 0) {
             snprintf(fname, sizeof fname, "%s.VMI", stem);
-            r = write_file(st, fname, vmi, sizeof vmi);
+            r = write_file(st->dir, fname, vmi, sizeof vmi);
         }
     }
     free(l.names);
@@ -738,20 +890,20 @@ int vmu_add(vmu_store *st, const vmu_save *s, char *stem, size_t stemcap)
     return r;
 }
 
-int vmu_delete(vmu_store *st, const char *stem)
+int vmu_delete(vmu_store *st, const char *id)
 {
     static const char *const exts[] = { ".VMI", ".VMS", ".gif" };
-    char path[560];
+    char vmu[VMU_MAX_STEM + 1], stem[VMU_MAX_STEM + 1], dir[PATH_CAP], path[PATH_CAP];
     name_list l;
     size_t i;
     int gone = 0;
-    if (!valid_stem(stem))
+    if (split_id(id, vmu, stem) < 0 || vmu_dir(st, vmu, dir, sizeof dir) < 0)
         return 0;
-    l = list_files(st);
+    l = list_files(dir);
     if (!l.names)
         return 0;
     for (i = 0; i < 3; i++)
-        if (find_file(st, &l, stem, exts[i], path, sizeof path) == 0 && remove(path) == 0)
+        if (find_file(dir, &l, stem, exts[i], path, sizeof path) == 0 && remove(path) == 0)
             gone = 1;
     free(l.names);
     return gone;
@@ -1052,10 +1204,10 @@ static int entry_cmp(const void *a, const void *b)
     return x->key < y->key ? 1 : x->key > y->key ? -1 : strcmp(x->s.stem, y->s.stem);
 }
 
-/* all saves, newest first (malloc'd; free with free_entries) */
-static entry_t *load_entries(const vmu_store *st, size_t *count)
+/* a folder's saves, newest first (malloc'd; free with free_entries) */
+static entry_t *load_entries(const char *dir, const char *vmu, size_t *count)
 {
-    name_list l = list_files(st);
+    name_list l = list_files(dir);
     entry_t *e;
     size_t i, n = 0;
     *count = 0;
@@ -1069,7 +1221,7 @@ static entry_t *load_entries(const vmu_store *st, size_t *count)
             continue;
         memcpy(stem, l.names[i], fl - 4);
         stem[fl - 4] = 0;
-        if (load(st, &l, stem, &e[n].s) < 0)
+        if (load(dir, vmu, &l, stem, &e[n].s) < 0)
             continue;
         vms_info(e[n].s.vms, e[n].s.len, e[n].s.vmi.game, e[n].s.vmi.vmu_name, &e[n].in);
         e[n].key = time_key(&e[n].s.vmi.when);
@@ -1095,12 +1247,11 @@ static unsigned blocks_of(size_t len)
     return (unsigned)((len + VMU_BLOCK - 1) / VMU_BLOCK);
 }
 
-static void dc_page(const vmu_store *st, const char *message, sb_t *b)
+/* one table per save (dreamdial_vmu.py's _dc_rows); returns the blocks used */
+static unsigned dc_rows(const entry_t *e, size_t n, sb_t *rows)
 {
-    size_t n, i;
+    size_t i;
     unsigned used = 0;
-    entry_t *e = load_entries(st, &n);
-    sb_t rows = { 0 };
     for (i = 0; i < n; i++) {
         const entry_t *x = &e[i];
         const vmu_time *w = &x->s.vmi.when;
@@ -1108,27 +1259,74 @@ static void dc_page(const vmu_store *st, const char *message, sb_t *b)
         const char *kind = is_icondata(x->s.vmi.vmu_name) ? "ICON" : x->s.vmi.game ? "GAME" : "DATA";
         unsigned blocks = blocks_of(x->s.len);
         used += blocks;
-        sb_printf(&rows, "<table width='598' cellspacing='0' cellpadding='2' border='0'><tr%s>"
+        sb_printf(rows, "<table width='598' cellspacing='0' cellpadding='2' border='0'><tr%s>"
                   "<td width='68' align='center'>", i % 2 == 0 ? " bgcolor='#eeeeee'" : "");
         if (x->in.nframes)
-            sb_printf(&rows, "<img src='/icon/%s.gif' width='64' height='64' alt='' border='0'>", x->s.stem);
+            sb_printf(rows, "<img src='/icon/%s.gif' width='64' height='64' alt='' border='0'>", x->s.id);
         else
-            sb_puts(&rows, "&nbsp;");
-        sb_puts(&rows, "</td><td><table width='100%' cellspacing='0' cellpadding='0' border='0'><tr><td>");
-        sb_esc(&rows, title);
-        sb_printf(&rows, " <font size='2' color='#666666'>%s</font></td></tr><tr><td><strong>", kind);
-        sb_esc(&rows, x->s.vmi.vmu_name);
-        sb_puts(&rows, "</strong> <font size='2'>");
-        sb_esc(&rows, x->in.shortd);
-        sb_printf(&rows, "</font></td></tr><tr><td><font size='2'>%04d-%02d-%02d %02d:%02d (%s) &nbsp; %u block%s</font>"
+            sb_puts(rows, "&nbsp;");
+        sb_puts(rows, "</td><td><table width='100%' cellspacing='0' cellpadding='0' border='0'><tr><td>");
+        sb_esc(rows, title);
+        sb_printf(rows, " <font size='2' color='#666666'>%s</font></td></tr><tr><td><strong>", kind);
+        sb_esc(rows, x->s.vmi.vmu_name);
+        sb_puts(rows, "</strong> <font size='2'>");
+        sb_esc(rows, x->in.shortd);
+        sb_printf(rows, "</font></td></tr><tr><td><font size='2'>%04d-%02d-%02d %02d:%02d (%s) &nbsp; %u block%s</font>"
                   "</td></tr></table></td><td width='70' align='right'>"
                   "<form method='get' action='/dl/%s.VMI'><input type='submit' value='Save'></form>"
                   "<form method='get' action='/delete'><input type='hidden' name='f' value='%s'>"
                   "<input type='submit' value='Delete'></form></td></tr></table>",
                   w->year, w->month, w->day, w->hour, w->minute, WEEKDAYS[weekday(w->year, w->month, w->day)],
-                  blocks, blocks == 1 ? "" : "s", x->s.stem, x->s.stem);
+                  blocks, blocks == 1 ? "" : "s", x->s.id, x->s.id);
     }
-    if (!n)
+    return used;
+}
+
+/* a VMU's name and totals above its saves (dreamdial_vmu.py's _dc_heading) */
+static void dc_heading(const char *name, const entry_t *e, size_t n, sb_t *rows)
+{
+    size_t i;
+    unsigned blocks = 0;
+    for (i = 0; i < n; i++)
+        blocks += blocks_of(e[i].s.len);
+    sb_puts(rows, "<table width='598' cellspacing='0' cellpadding='4' border='0'><tr><td bgcolor='#dcdcdc'><b>");
+    sb_esc(rows, name);
+    sb_printf(rows, "</b> <font size='2'>%u save%s, %u block%s</font></td></tr></table>",
+              (unsigned)n, n == 1 ? "" : "s", blocks, blocks == 1 ? "" : "s");
+}
+
+static void dc_page(const vmu_store *st, const char *message, sb_t *b)
+{
+    size_t nv = 0, nu = 0, total = 0, i;
+    unsigned used = 0;
+    vmu_folder *vmus = list_vmus(st, &nv);
+    entry_t *loose = load_entries(st->dir, "", &nu);
+    sb_t rows = { 0 };
+    if (nv) {
+        /* one group per VMU, then Unsorted */
+        for (i = 0; i < nv; i++) {
+            char dir[PATH_CAP];
+            size_t n = 0;
+            entry_t *e = vmu_dir(st, vmus[i].id, dir, sizeof dir) == 0 ? load_entries(dir, vmus[i].id, &n) : NULL;
+            dc_heading(vmus[i].name, e, n, &rows);
+            if (n)
+                used += dc_rows(e, n, &rows);
+            else
+                sb_puts(&rows, "<p><font size='2'>No saves.</font></p>");
+            sb_puts(&rows, "<br>");
+            total += n;
+            free_entries(e, n);
+        }
+        if (nu) {
+            dc_heading("Unsorted", loose, nu, &rows);
+            used += dc_rows(loose, nu, &rows);
+            sb_puts(&rows, "<br>");
+        }
+    } else {
+        used += dc_rows(loose, nu, &rows);
+    }
+    total += nu;
+    if (!total)
         sb_puts(&rows, "<p>No saves yet. Upload one from your VMU above.</p>");
     sb_printf(b, "<html><head><meta http-equiv='Content-Type' content='text/html; charset=Shift_JIS'>"
               "<title>DreamDial VMU</title></head>"
@@ -1136,7 +1334,7 @@ static void dc_page(const vmu_store *st, const char *message, sb_t *b)
               "<center><table width='598' cellpadding='4' cellspacing='0'><tr><td>"
               "<h1><font size='7' color='#f0661c'>DreamDial VMU</font></h1>"
               "<font size='2'>Saves kept on your PC. %u save%s, %u blocks.</font>"
-              "</td></tr></table>", (unsigned)n, n == 1 ? "" : "s", used);
+              "</td></tr></table>", (unsigned)total, total == 1 ? "" : "s", used);
     if (message && message[0]) {
         sb_puts(b, "<table width='598' cellpadding='4'><tr><td bgcolor='#ffffcc'>");
         sb_esc(b, message);
@@ -1152,20 +1350,18 @@ static void dc_page(const vmu_store *st, const char *message, sb_t *b)
         b->err = 1;
     sb_puts(b, "</center></body></html>");
     free(rows.p);
-    free_entries(e, n);
+    free_entries(loose, nu);
+    free(vmus);
 }
 
-static void dc_confirm_page(const vmu_store *st, const char *stem, sb_t *b)
+static void dc_confirm_page(const vmu_store *st, const char *id, sb_t *b)
 {
-    name_list l = list_files(st);
     loaded_t s;
     vms_info_t in;
-    if (!l.names || load(st, &l, stem, &s) < 0) {
-        free(l.names);
+    if (load_id(st, id, &s) < 0) {
         dc_page(st, "That save is gone.", b);
         return;
     }
-    free(l.names);
     vms_info(s.vms, s.len, s.vmi.game, s.vmi.vmu_name, &in);
     sb_puts(b, "<html><head><meta http-equiv='Content-Type' content='text/html; charset=Shift_JIS'>"
             "<title>Delete save?</title></head><body bgcolor='#f0ffff'><center>"
@@ -1176,7 +1372,7 @@ static void dc_confirm_page(const vmu_store *st, const char *stem, sb_t *b)
     sb_esc(b, s.vmi.vmu_name);
     sb_puts(b, ") from the PC?</p>"
             "<table><tr><td><form method='post' action='/delete'><input type='hidden' name='f' value='");
-    sb_esc(b, stem);
+    sb_esc(b, id);
     sb_puts(b, "'><input type='submit' value='Delete'></form></td>"
             "<td><form method='get' action='/'><input type='submit' value='Cancel'></form></td></tr></table>"
             "</td></tr></table></center></body></html>");
@@ -1228,7 +1424,8 @@ static int redirect_to(const char *where, uint8_t **reply, size_t *reply_len)
     return respond(302, HTML_MIME, (const uint8_t *)body, sizeof body - 1, 0, where, reply, reply_len);
 }
 
-/* "/dl/STEM.VMI" etc. (prefix compared without case, like the Python regex) */
+/* "/dl/STEM.VMI" or "/dl/VMUID/STEM.VMI" etc. (prefix compared without case, like the
+ * Python regex); stem gets the save id */
 static int match_file(const char *path, const char *prefix, const char *ext1, const char *ext2,
                       char *stem, char *ext)
 {
@@ -1246,12 +1443,15 @@ static int match_file(const char *path, const char *prefix, const char *ext1, co
             return 0;
     }
     sl = (size_t)(dot - path) - pl;
-    if (sl < 1 || sl > VMU_MAX_STEM)
+    if (sl < 1 || sl > 2 * VMU_MAX_STEM + 1)
         return 0;
     memcpy(stem, path + pl, sl);
     stem[sl] = 0;
-    if (!valid_stem(stem))
-        return 0;
+    {
+        char v[VMU_MAX_STEM + 1], s2[VMU_MAX_STEM + 1];
+        if (split_id(stem, v, s2) < 0)
+            return 0;
+    }
     if (ieq(dot + 1, ext1))
         snprintf(ext, 4, "%s", ext1);
     else if (ext2 && ieq(dot + 1, ext2))
@@ -1342,7 +1542,7 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
     dpc_log(LOG_DEBUG, "VMU web: %s %s", method, target);
 
     if (!strcmp(method, "GET") || head_only) {
-        char stem[VMU_MAX_STEM + 1], ext[4];
+        char stem[2 * VMU_MAX_STEM + 2], ext[4];
         if (!strcmp(path, "/") || !strcmp(path, "/index.html") || !strcmp(path, "/index.php")) {
             const char *msg = "";
             form_str((const uint8_t *)query, strlen(query), "m", value, sizeof value);
@@ -1354,16 +1554,14 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
         }
         if (!strncmp(path, "/icon/", 6) && match_file(path, "/icon/", "gif", NULL, stem, ext) &&
             !strcmp(strrchr(path, '.'), ".gif")) {
-            name_list l = list_files(st);
             loaded_t s;
             uint8_t *gif = NULL;
             size_t gl = 0;
             int r;
-            if (l.names && load(st, &l, stem, &s) == 0) {
+            if (load_id(st, stem, &s) == 0) {
                 gif = vmu_icon_gif(s.vms, s.len, s.vmi.game, s.vmi.vmu_name, 2, PAGE_BG, &gl);
                 unload(&s);
             }
-            free(l.names);
             if (!gif)
                 return respond(404, "image/gif", NULL, 0, head_only, NULL, reply, reply_len);
             r = respond(200, "image/gif", gif, gl, head_only, NULL, reply, reply_len);
@@ -1371,15 +1569,11 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
             return r;
         }
         if (match_file(path, "/dl/", "VMI", "VMS", stem, ext) || match_file(path, "/uploads/", "VMI", "VMS", stem, ext)) {
-            name_list l = list_files(st);
             loaded_t s;
             int r;
-            if (!l.names || load(st, &l, stem, &s) < 0) {
-                free(l.names);
+            if (load_id(st, stem, &s) < 0)
                 return simple_page(st, 404, "That save is gone.", head_only, reply, reply_len);
-            }
-            free(l.names);
-            dpc_log(LOG_INFO, "VMU: Dreamcast downloading %s.%s", s.stem, ext);
+            dpc_log(LOG_INFO, "VMU: Dreamcast downloading %s.%s", s.id, ext);
             if (!strcmp(ext, "VMS"))
                 r = respond(200, VMS_MIME, s.vms, s.len, head_only, NULL, reply, reply_len);
             else
@@ -1449,18 +1643,18 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
             if (!strcmp(path, "/delete") || !strcmp(path, "/delete.php")) {
                 const uint8_t *v = NULL;
                 long vl;
-                char stem[64] = "";
+                char stem[2 * VMU_MAX_STEM + 2] = "";
                 if (multipart) {
                     vl = multipart_get(ctype, body, (size_t)length, "f", &v);
                     if (vl < 0)
                         vl = multipart_get(ctype, body, (size_t)length, "file", &v);
-                    if (vl > 0)
-                        snprintf(stem, sizeof stem, "%.*s", (int)(vl < 63 ? vl : 63), (const char *)v);
+                    if (vl > 0 && (size_t)vl < sizeof stem)
+                        snprintf(stem, sizeof stem, "%.*s", (int)vl, (const char *)v);
                 } else if (form_str(body, (size_t)length, "f", stem, sizeof stem) < 0) {
                     form_str(body, (size_t)length, "file", stem, sizeof stem);
                 }
                 if (vmu_delete(st, stem)) {
-                    char what[96];
+                    char what[112];
                     dpc_log(LOG_INFO, "VMU: Dreamcast deleted %s", stem);
                     if (st->on_change) {
                         snprintf(what, sizeof what, "deleted %s", stem);

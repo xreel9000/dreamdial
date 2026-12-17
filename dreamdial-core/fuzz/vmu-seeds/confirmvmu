@@ -1,0 +1,2 @@
+GET /delete?f=Main/ANIMSAVE HTTP/1.0
+

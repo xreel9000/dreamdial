@@ -279,14 +279,82 @@ body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-ra
 body[data-theme=midnight]{--cellbg:#1d212b} body[data-theme=midnight] .gc:hover{background:rgba(255,255,255,.05)}
 body[data-theme=bios]{--cellbg:rgba(255,255,255,.9)}
 body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme=classic] .de,body[data-theme=classic] .gl-row,body[data-theme=classic] .topband{border-radius:2px}
-/* VMU saves */
+/* VMU Cloud: a grid of VMUs (folders); one opens in a panel under its row */
 .vbar{display:flex;gap:8px;align-items:center;flex:none;flex-wrap:wrap}
 .vbar .msg{margin-right:auto}
 .vhint{flex:none;font-size:12px;color:var(--muted);margin:8px 2px}
 .vhint b{color:var(--ink)} .vhint code{font:12px ui-monospace,monospace;background:var(--plastic);border:1px solid var(--edge);border-radius:6px;padding:1px 5px}
-.vgrid{flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;align-content:start;
-  border-radius:12px;padding:2px;outline:2px dashed transparent;outline-offset:-2px;transition:outline-color .15s}
-.vgrid.drop{outline-color:var(--orange);background:rgba(240,102,28,.06)}
+.vtiles{position:relative;flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));grid-auto-rows:max-content;
+  gap:12px;align-content:start;padding:4px 4px 12px;border-radius:12px;outline:2px dashed transparent;outline-offset:-2px;transition:outline-color .15s}
+.vtiles.drop{outline-color:var(--orange)}
+.vt{display:flex;flex-direction:column;align-items:center;gap:5px;padding:14px 10px 11px;border-radius:14px;background:var(--cellbg,#fff);border:1px solid var(--edge);
+  cursor:pointer;transition:transform .15s,box-shadow .15s,border-color .15s,opacity .2s;min-width:0;position:relative}
+.vt:hover{transform:translateY(-2px);box-shadow:0 6px 16px rgba(60,50,30,.15);border-color:var(--orange2)}
+.vt.on{border-color:var(--orange);box-shadow:0 0 0 2px var(--orange) inset}
+.vtiles.has-open .vt:not(.on):not(.new){opacity:.8}
+.vtiles.has-open .vt:hover{opacity:1}
+.vt.drop{border-color:var(--orange);border-style:dashed;background:color-mix(in srgb,var(--orange) 8%,var(--cellbg,#fff));opacity:1!important}
+.vt.nofit{border-color:var(--red);border-style:dashed;background:color-mix(in srgb,var(--red) 8%,var(--cellbg,#fff));opacity:1!important}
+.vt img{width:92px;height:133px;object-fit:contain;filter:drop-shadow(0 4px 5px rgba(0,0,0,.25));pointer-events:none;transition:transform .2s}
+.vt.on img{transform:scale(1.05)}
+.vt .nm{font-weight:750;font-size:13px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.vt .us{font-size:11.5px;color:var(--muted);line-height:1.3}
+.vt.new{background:transparent;border:2px dashed var(--edge);color:var(--muted);font-weight:700;justify-content:center;min-height:210px}
+.vt.new:hover{border-color:var(--orange);color:var(--orange);box-shadow:none}
+.vt.new b{font-size:30px;line-height:1}
+.vtray{width:92px;height:133px;border:2px dashed var(--edge);border-radius:12px;display:grid;place-items:center;color:var(--muted);font-size:26px;pointer-events:none;flex:none}
+.vmeter{width:100%;height:6px;border-radius:4px;background:color-mix(in srgb,var(--ink) 12%,transparent);overflow:hidden;display:flex}
+.vmeter i{display:block;height:100%;background:var(--green)}
+.vmeter i.hi{background:var(--yellow)} .vmeter i.full{background:var(--red)} .vmeter i.nolimit{background:#9a978f}
+.vmeter.big{height:12px;border-radius:6px}
+.vxp{grid-column:1/-1;position:relative;overflow:hidden;border-radius:14px;margin-top:4px}
+.vxp .box{position:relative;margin-top:9px;background:var(--cellbg,#fff);border:1px solid var(--orange);border-radius:14px;box-shadow:0 8px 24px rgba(60,50,30,.15);
+  display:grid;grid-template-columns:220px minmax(0,1fr);gap:16px;padding:14px 16px 16px}
+.vxp .box.capped{grid-template-rows:minmax(0,1fr)}
+.vxp .ptr{position:absolute;top:2px;left:var(--px,50%);width:16px;height:16px;margin-left:-8px;background:var(--cellbg,#fff);border-left:1px solid var(--orange);border-top:1px solid var(--orange);transform:rotate(45deg);z-index:1}
+.vinfo{display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;padding-right:10px;scrollbar-width:thin}
+.vinfo .head{display:flex;align-items:center;gap:10px}
+.vinfo .head img{width:64px;height:92px;object-fit:contain;filter:drop-shadow(0 3px 4px rgba(0,0,0,.25));flex:none}
+.vinfo .head .vtray{width:44px;height:62px;font-size:18px}
+.vname{width:100%;min-width:0;border:1px solid transparent;background:transparent;border-radius:8px;padding:4px 6px;font:inherit;font-size:15px;font-weight:750;color:var(--ink)}
+.vname:hover{border-color:var(--edge)} .vname:focus{outline:none;border-color:var(--orange);background:var(--cellbg,#fff);box-shadow:0 0 0 3px rgba(240,102,28,.15)}
+.vlbl{font-size:11px;letter-spacing:1.1px;text-transform:uppercase;color:var(--muted);font-weight:750;margin:0 0 5px}
+.vnums{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:4px}
+.vnums b{color:var(--ink)}
+.vinfo select{padding:6px 28px 6px 9px;border-radius:9px}
+.vinfo .d{font-size:11.5px;color:var(--muted);margin-top:4px}
+.vcols{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.vcols button{border:1px solid var(--edge);background:var(--cellbg,#fff);border-radius:8px;padding:3px 0 1px;cursor:pointer}
+.vcols button img{width:24px;height:35px;object-fit:contain;display:block;margin:0 auto}
+.vcols button.on{outline:2px solid var(--orange);outline-offset:1px}
+.vside{display:flex;flex-direction:column;gap:6px}
+.vside .btn{width:100%;text-align:left}
+.vside .btn small{display:block;font-weight:400;color:var(--muted);font-size:11px}
+.vside .btn.vdel{color:var(--red)}
+.vxs{min-width:0;min-height:0;display:flex;flex-direction:column}
+.vxs .top{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex:none}
+.vxs .top .msg{margin-right:auto}
+.vxs .vhelp{font-size:11.5px;color:var(--muted);margin-top:10px;flex:none}
+.vlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:8px;align-content:start;min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;padding:1px 4px 1px 1px}
+.vx{border:0;background:var(--plastic);border-radius:8px;width:30px;height:30px;font-size:16px;cursor:pointer;color:var(--muted);flex:none}
+.vx:hover{background:var(--edge);color:var(--ink)}
+.sv{cursor:grab}.sv.dragging{opacity:.45}
+.sv .acts{flex-wrap:wrap}
+.sv .acts select{border:1px solid var(--edge);background-color:var(--plastic);color:var(--ink);border-radius:7px;padding:2px 22px 2px 8px;font:inherit;font-size:11.5px;font-weight:650;width:auto;background-position:right 7px center}
+.vdlg .mb{font-size:13px;line-height:1.5}
+.vdlg .row{justify-content:flex-end}
+.vcmp{display:grid;grid-template-columns:110px 1fr;column-gap:8px;background:var(--cellbg,#fff);border:1px solid var(--edge);border-radius:9px;padding:6px 9px;margin:8px 0}
+.vcmp .lb{grid-row:span 2;color:var(--muted);font-size:11.5px;align-self:center}
+.vcmp .lb:empty{display:none}.vcmp:has(.lb:empty){grid-template-columns:1fr}
+.vcmp span:last-child{color:var(--muted);font-size:12px}
+.vfn{font:12px ui-monospace,monospace;color:var(--muted)}
+.vnew{font-style:normal;font-weight:700;color:var(--green)}
+.btn.danger{color:#fff;background:var(--red);border-color:#a92d2d;box-shadow:0 2px 0 #8f2323}
+.vtoast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#2a2a2c;color:#fff;border-radius:10px;padding:8px 14px;font-size:12.5px;
+  opacity:0;transition:opacity .2s;pointer-events:none;z-index:60}
+.vtoast.on{opacity:.95}
+@media (max-width:760px){.vxp .box{grid-template-columns:minmax(0,1fr)}}
+@media (prefers-reduced-motion:reduce){.vt,.vt img{transition:none}}
 .sv{display:flex;gap:10px;background:#fff;border:1px solid var(--edge);border-radius:10px;padding:8px;min-width:0}
 .sv .ico{width:64px;height:64px;flex:none;border-radius:8px;background:var(--plastic);image-rendering:pixelated;object-fit:contain}
 .sv .bd{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
@@ -582,7 +650,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <input type="file" id="vfile" multiple accept=".vms,.vmi,.dci,.VMS,.VMI,.DCI" style="display:none">
     </div>
     <div class="vhint" id="vhint"></div>
-    <div class="vgrid" id="vgrid"></div>
+    <div class="vtiles" id="vtiles"></div>
   </div>
 </section>
 
@@ -823,6 +891,13 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
   <div class="hint" id="askm" style="margin-top:0;white-space:pre-wrap"></div>
   <div class="row"><button class="btn pri" id="askok">OK</button><button class="btn" id="askno">Cancel</button></div>
 </div></div>
+
+<div class="modal" id="vdlg"><div class="panel vdlg">
+  <h2 id="vdt"></h2>
+  <div class="mb" id="vdm"></div>
+  <div class="row" id="vdb"></div>
+</div></div>
+<div class="vtoast" id="vtoast"></div>
 
 <div class="modal" id="pw"><div class="panel">
   <h2>Administrator password</h2>
@@ -1398,61 +1473,241 @@ async function loadSylverant(){
 loadSylverant(); setInterval(loadSylverant,60000);
 document.querySelectorAll("[data-syl]").forEach(b=>b.onclick=()=>openSyl(b.dataset.syl));
 $("sylretry").onclick=()=>openSyl(sylUrl);
-// ---- VMU saves ----
-let VS={saves:[],dir:""};
+// ---- VMU Cloud ----
+// VMUs are folders of saves (200 / 241 blocks or no limit). A VMU opens in a
+// panel under its row of tiles; saves drag onto any tile to move or copy.
+const VCOLOURS=[["white","White"],["black","Black"],["crystal","Clear"],["smoke","Clear black"],["blue","Clear blue"],
+  ["aqua","Clear aqua"],["green","Clear green"],["yellow","Clear yellow"],["red","Clear red"],["rose","Clear pink"]];
+const VSIZES=[[200,"200 blocks","Fits any VMU."],[241,"241 blocks","Fits a VMU that has its 41 extra blocks unlocked."],
+  [0,"No limit","Too big to copy onto one VMU in one go."]];
+const VART=c=>`/vmu-art/vmu-${c}.png?t=${T}`;
+let VS={vmus:[],unsorted:[],saves:[],dir:""}, vcur=null, vdrag=null, vbusy=false;   // vcur: VMU id, "" = Unsorted, null = closed
+const vel=(t,c,txt)=>{const e=document.createElement(t); if(c) e.className=c; if(txt!=null) e.textContent=txt; return e};
+const vpl=(n,w)=>`${n} ${w}${n===1?"":"s"}`;
+const vesc=t=>String(t).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const vfind=id=>VS.vmus.find(v=>v.id===id);
+const vsaves=id=>id===""?VS.unsorted:(vfind(id)||{saves:[]}).saves;
+const vwhere=id=>id===""?"Unsorted":(vfind(id)||{name:"?"}).name;
+const vcap=v=>v.size||Infinity;
+const vlevel=(u,c)=>u>=c?"full":u/c>.85?"hi":"";
+const vtitle=s=>s.long||s.short||s.vmu_name;
+let vtt; function vtoast(t){$("vtoast").textContent=t; $("vtoast").classList.add("on"); clearTimeout(vtt); vtt=setTimeout(()=>$("vtoast").classList.remove("on"),2800)}
+// a dialog with any buttons: [label, value, class]; Esc / outside click = null
+function vask(title,html,buttons){
+  return new Promise(res=>{
+    const m=$("vdlg"); $("vdt").textContent=title; $("vdm").innerHTML=html; const b=$("vdb"); b.innerHTML="";
+    const done=v=>{m.classList.remove("on"); m.onclick=null; document.removeEventListener("keydown",key,true); res(v)};
+    const key=e=>{if(e.key==="Escape"){e.preventDefault(); e.stopPropagation(); done(null)}};
+    buttons.forEach(([label,val,cls])=>{const x=vel("button","btn"+(cls?" "+cls:""),label); x.onclick=()=>done(val); b.append(x)});
+    m.onclick=e=>{if(e.target===m) done(null)};
+    document.addEventListener("keydown",key,true);
+    m.classList.add("on"); setTimeout(()=>(b.querySelector(".pri,.danger")||b.firstChild).focus(),30);
+  });
+}
+const vrow=(s,label,newer)=>`<div class="vcmp"><span class="lb">${label}</span><b>${vesc(vtitle(s))}</b><span>${vesc(s.date)} · ${vpl(s.blocks,"block")}${newer?' · <em class="vnew">newer</em>':""}</span></div>`;
+
 function vmuHint(){
   const url=S.running&&(S.info||{}).vmu;
-  $("vhint").innerHTML=url?`Dreamcast page is up: open <code>${url.replace(/[<>&]/g,"")}</code> in the Dreamcast's web browser to back up or restore saves.`
-    :'While the Dreamcast is connected, open <code>http://vmu.local</code> in its web browser to back up or restore saves. Or drop <b>.VMS</b>/<b>.VMI</b>/<b>.DCI</b> files here.';
+  $("vhint").innerHTML=(url?`Dreamcast page is up: open <code>${vesc(url)}</code> in the Dreamcast's web browser to back up or restore saves.`
+    :'While the Dreamcast is connected, open <code>http://vmu.local</code> in its web browser to back up or restore saves.')
+    +' Saves backed up there land in <b>Unsorted</b>. Click a VMU to open it; drag a save onto any VMU to move it there.';
 }
 async function loadVmu(){
   const r=await api("/api/vmu").catch(e=>({error:String(e)}));
   if(r.error){$("vsum").textContent="Couldn't read the saves folder"; return}
-  VS=r; renderVmu();
+  VS=r; if(vcur!==null&&vcur!==""&&!vfind(vcur)) vcur=null;
+  renderVmu(false);
 }
-function renderVmu(){
-  const n=VS.saves.length;
-  $("vsum").textContent=n?`${n} save${n===1?"":"s"} · ${VS.blocks} blocks (a VMU holds 200)`:"No saves yet";
-  $("vsum").title=VS.dir;
-  const g=$("vgrid"); g.innerHTML="";
-  if(!n){g.innerHTML='<div class="empty" style="grid-column:1/-1">No saves yet. Upload one from the Dreamcast\'s browser, or drop save files here.</div>'; return}
-  VS.saves.forEach(s=>{
-    const d=document.createElement("div"); d.className="sv";
-    const img=document.createElement("img"); img.className="ico"; img.alt="";
-    if(s.frames) img.src=`/vmu/icon/${s.id}.gif?t=${T}&v=${s.mtime}`;
-    const bd=document.createElement("div"); bd.className="bd";
-    const t=document.createElement("div"); t.className="t"; t.textContent=s.long||s.short||s.vmu_name; t.title=t.textContent;
-    const nm=document.createElement("div"); nm.className="n"; nm.textContent=s.vmu_name;
-    const tag=document.createElement("span"); tag.className="tag"+(s.type==="game"?" game":""); tag.textContent=s.type.toUpperCase(); nm.append(tag);
-    if(s.protected){const l=document.createElement("span"); l.className="tag lock"; l.textContent="NO COPY"; l.title="Copy-protected: the game may refuse it on another VMU"; nm.append(l)}
-    const m=document.createElement("div"); m.className="m"; m.textContent=`${s.date} · ${s.blocks} block${s.blocks===1?"":"s"}`;
-    const a=document.createElement("div"); a.className="acts";
-    const b=(label,title,fn,cls)=>{const x=document.createElement("button"); x.textContent=label; x.title=title; if(cls) x.className=cls; x.onclick=fn; a.append(x)};
-    const dl=f=>{const l=document.createElement("a"); l.href=`/vmu/file/${s.id}.${f}?t=${T}`; l.download=""; document.body.append(l); l.click(); l.remove()};
-    b("DCI","Download as .DCI (DreamShell, emulators)",()=>dl("dci"));
-    b("VMS+VMI","Download the .VMS and .VMI pair",()=>{dl("vms"); setTimeout(()=>dl("vmi"),300)});
-    b("Delete","Delete from this PC",async()=>{ if(!await ask("Delete this save?",`${s.vmu_name} (${t.textContent}) will be removed from this PC.`,"Delete","Cancel")) return;
-      await api("/api/vmu/delete",{id:s.id}); loadVmu(); },"del");
-    bd.append(t,nm,m,a); d.append(img,bd); g.append(d);
-  });
+function vmeter(u,v,big){
+  const m=vel("div","vmeter"+(big?" big":"")), i=vel("i",v&&v.size?vlevel(u,v.size):"nolimit");
+  i.style.width=(v&&v.size?Math.min(100,u/v.size*100):100)+"%"; m.append(i); return m;
 }
-async function importFiles(list){
+function vtile(v){
+  const d=vel("div","vt"+(vcur===v.id?" on":"")); d.title=v.name; d.dataset.id=v.id;
+  const img=vel("img"); img.src=VART(v.colour); img.alt="";
+  d.append(img,vel("div","nm",v.name),vmeter(v.blocks,v),
+    vel("div","us",v.size?`${v.blocks} / ${v.size} blocks`:`${v.blocks} blocks · no limit`),vel("div","us",vpl(v.saves.length,"save")));
+  d.onclick=()=>vtoggle(v.id); vdropTarget(d,v.id);
+  return d;
+}
+function vdropTarget(d,id){
+  d.ondragover=e=>{
+    if(vdrag){e.preventDefault(); e.stopPropagation(); const v=vfind(id);
+      d.classList.add(v&&v.size&&v.blocks+vdrag.s.blocks>v.size&&vdrag.from!==id?"nofit":"drop")}
+    else if(e.dataTransfer.types.includes("Files")){e.preventDefault(); e.stopPropagation(); d.classList.add("drop")}};
+  d.ondragleave=()=>d.classList.remove("drop","nofit");
+  d.ondrop=e=>{e.preventDefault(); e.stopPropagation(); d.classList.remove("drop","nofit"); $("vtiles").classList.remove("drop");
+    if(vdrag){const x=vdrag; vdrag=null; vtransfer(x.s,id)} else if(e.dataTransfer.files.length) vimport(e.dataTransfer.files,id)};
+}
+function renderVmu(anim){
+  const total=VS.saves.length;
+  $("vsum").textContent=`${vpl(VS.vmus.length,"VMU")} · ${vpl(total,"save")}`; $("vsum").title=VS.dir;
+  const g=$("vtiles"), top=g.scrollTop, ol=g.querySelector(".vlist"), olTop=ol?ol.scrollTop:0, olId=ol?ol.dataset.id:null;
+  g.innerHTML="";
+  VS.vmus.forEach(v=>g.append(vtile(v)));
+  const l=vel("div","vt"+(vcur===""?" on":"")); l.dataset.id="";
+  l.append(vel("div","vtray","▤"),vel("div","nm","Unsorted"),vel("div","us",vpl(VS.unsorted.length,"save")));
+  l.title="Saves that aren't in any VMU"; l.onclick=()=>vtoggle(""); vdropTarget(l,""); g.append(l);
+  const n=vel("div","vt new"); n.append(vel("b",null,"+"),vel("div",null,"New VMU")); n.onclick=vnew; g.append(n);
+  g.classList.toggle("has-open",vcur!==null);
+  if(vcur===null){g.scrollTop=top; return}
+  // the panel goes after the last tile on the open tile's row
+  const tiles=[...g.querySelectorAll(".vt")], t=tiles.find(x=>x.dataset.id===vcur);
+  if(!t){vcur=null; g.scrollTop=top; return}
+  let last=t; tiles.forEach(x=>{if(x.offsetTop===t.offsetTop) last=x});
+  const p=vpanel(); last.after(p);
+  p.style.setProperty("--px",(t.offsetLeft+t.offsetWidth/2-p.offsetLeft)+"px");
+  // never taller than the visible area: long lists scroll inside the panel (and stop there)
+  const box=p.querySelector(".box"), maxH=Math.max(300,g.clientHeight-140);
+  if(box.offsetHeight>maxH){box.style.height=maxH+"px"; box.classList.add("capped")}
+  const nl=p.querySelector(".vlist"); nl.dataset.id=vcur; if(olId===vcur) nl.scrollTop=olTop;
+  g.scrollTop=top;          // after the panel is back, or the page is too short to scroll there
+  if(!anim) return;
+  const target=Math.max(0,p.offsetTop+p.offsetHeight/2-g.clientHeight/2);   // centre the panel
+  if(matchMedia("(prefers-reduced-motion:reduce)").matches){g.scrollTop=target; return}
+  p.animate([{height:"0px",opacity:0},{height:p.offsetHeight+"px",opacity:1}],{duration:340,easing:"cubic-bezier(.2,.8,.2,1)"});
+  const from=g.scrollTop, t0=performance.now(), ease=x=>1-Math.pow(1-x,3);
+  (function step(now){const k=Math.min(1,(now-t0)/420); g.scrollTop=from+(target-from)*ease(k); if(k<1) requestAnimationFrame(step)})(t0);
+}
+function vtoggle(id){ if(vbusy) return; if(vcur===id) vclose(); else {vcur=id; renderVmu(true)} }
+function vclose(){
+  const p=$("vtiles").querySelector(".vxp");
+  if(!p||matchMedia("(prefers-reduced-motion:reduce)").matches){vcur=null; renderVmu(false); return}
+  vbusy=true;
+  p.animate([{height:p.offsetHeight+"px",opacity:1},{height:"0px",opacity:0}],{duration:240,easing:"ease-in"}).onfinish=()=>{vbusy=false; vcur=null; renderVmu(false)};
+}
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape"&&vcur!==null&&$("v-vmu").classList.contains("on")&&!document.querySelector(".modal.on")) vclose()});
+addEventListener("resize",()=>{if(vcur!==null&&$("v-vmu").classList.contains("on")) renderVmu(false)});
+
+async function vedit(v,patch){
+  const r=await api("/api/vmu/edit",Object.assign({vmu:v.id},patch)).catch(e=>({error:String(e)}));
+  if(r.error) tell("Couldn't change "+v.name,r.error);
+  loadVmu();
+}
+function vpanel(){
+  const v=vcur===""?null:vfind(vcur), list=vsaves(vcur);
+  const p=vel("div","vxp"), box=vel("div","box"); p.append(vel("div","ptr"),box);
+  const info=vel("div","vinfo");
+  if(v){
+    const u=v.blocks;
+    const head=vel("div","head"), im=vel("img"); im.src=VART(v.colour); im.alt="";
+    const nm=vel("input","vname"); nm.value=v.name; nm.maxLength=24; nm.title="Rename"; nm.spellcheck=false;
+    nm.onchange=()=>vedit(v,{name:nm.value}); nm.onkeydown=e=>{if(e.key==="Enter") nm.blur()};
+    head.append(im,nm);
+    const blk=vel("div"); blk.append(vel("div","vlbl","Blocks"),vmeter(u,v,true));
+    const nums=vel("div","vnums"); nums.innerHTML=v.size?`<span><b>${u}</b> used</span><span><b>${Math.max(0,v.size-u)}</b> free of ${v.size}</span>`:`<span><b>${u}</b> blocks</span><span>no limit</span>`;
+    blk.append(nums);
+    const sz=vel("div"); sz.append(vel("div","vlbl","Size"));
+    const sel=vel("select"); VSIZES.forEach(([n,label])=>sel.append(new Option(label,n))); sel.value=v.size;
+    sel.onchange=()=>vedit(v,{size:+sel.value});
+    sz.append(sel,vel("div","d",(VSIZES.find(x=>x[0]===v.size)||VSIZES[0])[2]+" This only limits what DreamDial keeps here; your real VMU isn't touched."));
+    const col=vel("div"); col.append(vel("div","vlbl","Colour"));
+    const cg=vel("div","vcols"); VCOLOURS.forEach(([k,label])=>{const b=vel("button",v.colour===k?"on":""); b.title=label;
+      const i=vel("img"); i.src=VART(k); i.alt=label; b.append(i); b.onclick=()=>vedit(v,{colour:k}); cg.append(b)}); col.append(cg);
+    const side=vel("div","vside"), del=vel("button","btn vdel");
+    del.innerHTML="Delete this VMU…<small>Its saves move to Unsorted</small>";
+    del.onclick=async()=>{
+      const n=v.saves.length;
+      if(!await vask(`Delete ${v.name}?`,n?`Its ${vpl(n,"save")} move to <b>Unsorted</b>; nothing else is deleted.`:"It's empty.",
+        [["Delete VMU",1,"danger"],["Cancel",null]])) return;
+      const r=await api("/api/vmu/remove",{vmu:v.id}).catch(()=>({}));
+      if(!r.ok) tell("Couldn't delete "+v.name,"It may already be gone.");
+      else vtoast(n?`Deleted ${v.name}. Its saves are in Unsorted.`:`Deleted ${v.name}.`);
+      vcur=null; loadVmu()};
+    side.append(del);
+    info.append(head,blk,sz,col,side);
+  }else{
+    info.innerHTML=`<div class="head"><div class="vtray">▤</div><b style="font-size:15px">Unsorted</b></div>
+      <div class="hint" style="margin:0">Saves that aren't in any VMU: backups from the Dreamcast, older saves from before VMUs, files added from the PC, and saves from deleted VMUs.</div>`;
+  }
+  const xs=vel("div","vxs"), top=vel("div","top");
+  top.append(vel("span","msg",v?`${vpl(list.length,"save")} on ${v.name}`:vpl(list.length,"save")));
+  const add=vel("button","btn","Add saves…"); add.style.padding="5px 11px"; add.onclick=()=>$("vfile").click();
+  const x=vel("button","vx","✕"); x.title="Close (Esc)"; x.onclick=vclose;
+  top.append(add,x);
+  const g=vel("div","vlist");
+  if(!list.length) g.append(vel("div","empty",v?"This VMU is empty. Drag saves onto it, or add save files from the PC.":"Nothing here."));
+  list.forEach(s=>g.append(vsaveCard(s)));
+  xs.append(top,g,vel("div","vhelp","Drag a save onto any VMU above or below to move or copy it there."));
+  box.append(info,xs);
+  return p;
+}
+function vsaveCard(s){
+  const d=vel("div","sv"); d.draggable=true;
+  d.ondragstart=e=>{vdrag={s,from:vcur}; d.classList.add("dragging"); e.dataTransfer.effectAllowed="copyMove"; e.dataTransfer.setData("text/plain",s.id)};
+  d.ondragend=()=>{vdrag=null; d.classList.remove("dragging")};
+  const img=vel("img","ico"); img.alt="";
+  if(s.frames) img.src=`/vmu/icon/${s.id}.gif?t=${T}&v=${s.mtime}`;
+  const bd=vel("div","bd");
+  const t=vel("div","t",vtitle(s)); t.title=t.textContent;
+  const nm=vel("div","n",s.vmu_name);
+  nm.append(vel("span","tag"+(s.type==="game"?" game":""),s.type.toUpperCase()));
+  if(s.protected){const l=vel("span","tag lock","NO COPY"); l.title="Copy-protected: the game may refuse it on another VMU"; nm.append(l)}
+  const m=vel("div","m",`${s.date} · ${vpl(s.blocks,"block")}`);
+  const a=vel("div","acts");
+  const mv=vel("select"); mv.title="Move or copy to another VMU"; mv.append(new Option("Move to…",""));
+  VS.vmus.filter(x=>x.id!==s.vmu).forEach(x=>mv.append(new Option(x.name,"v:"+x.id)));
+  if(s.vmu!=="") mv.append(new Option("Unsorted","v:"));
+  mv.onchange=()=>{const to=mv.value.slice(2); mv.value=""; vtransfer(s,to)};
+  const dl=vel("button",null,"Download"); dl.title="Save it on this PC as a file";
+  dl.onclick=async()=>{
+    const f=await vask("Download "+vtitle(s),`<b>DCI</b>: one file, for DreamShell and emulators.<br><b>VMS + VMI</b>: the pair of files the Dreamcast's browser uses.`,
+      [["DCI","dci","pri"],["VMS + VMI","pair"],["Cancel",null]]);
+    const get=x=>{const l=document.createElement("a"); l.href=`/vmu/file/${s.id}.${x}?t=${T}`; l.download=""; document.body.append(l); l.click(); l.remove()};
+    if(f==="dci") get("dci"); else if(f==="pair"){get("vms"); setTimeout(()=>get("vmi"),300)}};
+  const del=vel("button","del","Delete");
+  del.onclick=async()=>{
+    if(!await vask("Delete this save?",`${vrow(s,"")}It will be removed from this PC. This can't be undone.`,[["Delete",1,"danger"],["Cancel",null]])) return;
+    await api("/api/vmu/delete",{id:s.id}); vtoast(`Deleted ${vtitle(s)}.`); loadVmu()};
+  a.append(mv,dl,del); bd.append(t,nm,m,a); d.append(img,bd);
+  return d;
+}
+// move or copy a save; the backend checks room, file names and the one mini-game rule
+async function vtransfer(s,to){
+  if(s.vmu===to) return;
+  const dname=vwhere(to);
+  const mode=await vask("Move or copy?",`<b>${vesc(vtitle(s))}</b> <span class="vfn">${vesc(s.vmu_name)}</span><br>from <b>${vesc(vwhere(s.vmu))}</b> to <b>${vesc(dname)}</b>`,
+    [["Move","move","pri"],["Copy","copy"],["Cancel",null]]);
+  if(!mode) return;
+  let r=await api("/api/vmu/transfer",{id:s.id,to,mode}).catch(e=>({error:String(e)}));
+  if(r.clash){
+    const c=r.clash;
+    const ok=await vask(`${dname} already has ${s.vmu_name}`,
+      `A VMU can't hold two saves with the same file name.${vrow(c,"On "+vesc(dname),c.sort>s.sort)}${vrow(s,mode==="move"?"Moving":"Copying",s.sort>c.sort)}
+       Replace it? The one on <b>${vesc(dname)}</b> will be deleted.`,[["Replace",1,"danger"],["Cancel",null]]);
+    if(!ok) return;
+    r=await api("/api/vmu/transfer",{id:s.id,to,mode,replace:true}).catch(e=>({error:String(e)}));
+  }
+  if(r.error) await vask("Couldn't "+mode+" it",vesc(r.error),[["OK",null,"pri"]]);
+  else vtoast(`${mode==="move"?"Moved":"Copied"} ${vtitle(s)} to ${dname}.`);
+  loadVmu();
+}
+async function vnew(){
+  const taken=VS.vmus.map(v=>v.colour), c=(VCOLOURS.find(([k])=>!taken.includes(k))||VCOLOURS[0])[0];
+  const r=await api("/api/vmu/new",{name:"VMU "+(VS.vmus.length+1),colour:c}).catch(()=>({}));
+  if(!r.id) return tell("Couldn't make a VMU","The saves folder may not be writable.");
+  vcur=r.id; await loadVmu(); renderVmu(true);
+  setTimeout(()=>{const n=document.querySelector(".vxp .vname"); if(n){n.focus(); n.select()}},360);
+}
+async function vimport(list,to){
   const files=await Promise.all([...list].map(f=>f.arrayBuffer().then(buf=>{
     let bin=""; const u=new Uint8Array(buf); for(let i=0;i<u.length;i+=8192) bin+=String.fromCharCode.apply(null,u.subarray(i,i+8192));
     return {name:f.name,data:btoa(bin)};})));
   if(!files.length) return;
   $("vsum").textContent="Adding…";
-  const r=await api("/api/vmu/import",{files}).catch(e=>({errors:[String(e)],added:[]}));
+  const r=await api("/api/vmu/import",{files,vmu:to||""}).catch(e=>({errors:[String(e)],added:[]}));
   await loadVmu();
   if(r.errors&&r.errors.length) tell("Some files weren't added",(r.added.length?`Added ${r.added.length}. `:"")+"Couldn't add:\n"+r.errors.join("\n"));
+  else if(r.added.length) vtoast(`Added ${vpl(r.added.length,"save")} to ${vwhere(to||"")}.`);
 }
 $("vadd").onclick=()=>$("vfile").click();
-$("vfile").onchange=()=>{importFiles($("vfile").files); $("vfile").value=""};
+$("vfile").onchange=()=>{vimport($("vfile").files,vcur||""); $("vfile").value=""};
 $("vfolder").onclick=()=>api("/api/vmu/folder",{}).then(r=>{if(!r.ok) tell("VMU saves folder",r.dir)});
-(()=>{const g=$("vgrid");
-  g.ondragover=e=>{e.preventDefault(); g.classList.add("drop")};
+(()=>{const g=$("vtiles");   // files dropped outside a tile go to the open VMU (or Unsorted)
+  g.ondragover=e=>{if(!vdrag&&e.dataTransfer.types.includes("Files")){e.preventDefault(); g.classList.add("drop")}};
   g.ondragleave=e=>{if(!g.contains(e.relatedTarget)) g.classList.remove("drop")};
-  g.ondrop=e=>{e.preventDefault(); g.classList.remove("drop"); importFiles(e.dataTransfer.files)};
+  g.ondrop=e=>{e.preventDefault(); g.classList.remove("drop"); if(!vdrag&&e.dataTransfer.files.length) vimport(e.dataTransfer.files,vcur||"")};
 })();
 loadVmu();
 

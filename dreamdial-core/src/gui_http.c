@@ -284,7 +284,7 @@ static void get_route(gui_server *s, conn *c, const request *r)
     } else if (!strcmp(r->path, "/api/sylverant") || !strcmp(r->path, "/api/games") ||
                !strcmp(r->path, "/api/events") || !strcmp(r->path, "/api/playtime") ||
                !strcmp(r->path, "/api/players") || !strcmp(r->path, "/api/vmu") ||
-               starts_with(r->path, "/vmu/")) {
+               starts_with(r->path, "/vmu/") || starts_with(r->path, "/vmu-art/")) {
         /* later steps; the page shows its "couldn't load" text */
         static const char msg[] = "not in the C version yet";
         respond(c, 501, "text/plain; charset=utf-8", msg, sizeof msg - 1, NULL);
@@ -531,8 +531,10 @@ static void post_route(gui_server *s, conn *c, const request *r)
         open_folder_reply(c, ctl_paths(ctl)->vmu_dir);
     } else if (starts_with(r->path, "/api/ata/")) {
         ata_route(s, c, r->path + 9, body);
-    } else if (!strcmp(r->path, "/api/vmu/import") ||
-               !strcmp(r->path, "/api/vmu/delete") || !strcmp(r->path, "/api/gravatar") ||
+    } else if (!strcmp(r->path, "/api/vmu/import") || !strcmp(r->path, "/api/vmu/delete") ||
+               !strcmp(r->path, "/api/vmu/new") || !strcmp(r->path, "/api/vmu/edit") ||
+               !strcmp(r->path, "/api/vmu/remove") || !strcmp(r->path, "/api/vmu/transfer") ||
+               !strcmp(r->path, "/api/gravatar") ||
                !strcmp(r->path, "/api/dcnow/id") || !strcmp(r->path, "/api/dcnow/profile") ||
                !strcmp(r->path, "/api/profile")) {
         respond_error(c, 200, "This isn't in the C version of DreamDial yet: use the Python app (dreamdial_gui.py) for it.");

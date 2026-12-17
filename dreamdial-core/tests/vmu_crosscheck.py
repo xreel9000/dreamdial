@@ -120,5 +120,33 @@ for e in cs.entries():
     with open(os.path.join(cdir, e["id"] + ".VMI"), "rb") as f:
         same("VMI written by C for %s" % e["id"], py, f.read())
 
+# VMU folders: the page groups saves by VMU (sorted by name, then id), then Unsorted
+first = store.entries()[:2]
+hunter = store.create_vmu("PSO - Hunter", "blue")
+odd = store.create_vmu("  zeta \u00e9  two  spaces ", "red")
+store.create_vmu("Empty one")
+for e in first:
+    vms, vmi = store.load(e["id"])
+    store.add(vms, vmi["vmu_name"], vmi["when"], vmi["game"], vmi["protected"], vmu=hunter)
+vms, vmi = store.load(first[0]["id"])
+store.add(vms, vmi["vmu_name"], vmi["when"], vmi["game"], vmi["protected"], vmu=odd)
+os.makedirs(os.path.join(work, "Nameless"))
+with open(os.path.join(work, "Nameless", "vmu.json"), "w") as f:
+    f.write('{"name": 5}')
+os.makedirs(os.path.join(work, "not-a-vmu"))            # no vmu.json: ignored
+same("page with VMUs", V.dc_page(store), run("page", work))
+for v in store.vmus():
+    for e in store.entries(v["id"]):
+        for ext in ("VMS", "VMI"):
+            body = run("get", work, "/dl/%s.%s" % (e["id"], ext)).split(b"\r\n\r\n", 1)[1]
+            same("download %s.%s" % (e["id"], ext), store.export(e["stem"], ext.lower(), v["id"])[2], body)
+        same("confirm %s" % e["id"], V.dc_confirm_page(store, e["id"]),
+             run("get", work, "/delete?f=" + e["id"]).split(b"\r\n\r\n", 1)[1])
+        gif = run("get", work, "/icon/%s.gif" % e["id"]).split(b"\r\n\r\n", 1)[1]
+        same("icon %s" % e["id"], store.icon(e["stem"], 2, V.PAGE_BG, v["id"]) or b"", gif)
+for bad in ("/dl/../x.VMI", "/dl/%s/../%s.VMI" % (hunter, first[0]["id"]), "/dl/nope/X.VMI", "/dl/a/b/c.VMI"):
+    got = run("get", work, bad)
+    same("refused %s" % bad, b"404", got.split(b" ", 2)[1])
+
 print("vmu_crosscheck: %d comparisons (%d real save files), %d mismatched" % (checked, copied, fails))
 sys.exit(1 if fails else 0)

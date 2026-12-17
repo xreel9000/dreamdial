@@ -26,6 +26,7 @@ import datetime
 import email.parser
 import email.policy
 import html
+import json
 import logging
 import math
 import os
@@ -384,37 +385,81 @@ def decode_upload(text):
 # The folder of saves
 # --------------------------------------------------------------------------- #
 
+# A "VMU" is a subfolder of the store with a vmu.json (name, colour, size); its
+# saves are NAME.VMS + NAME.VMI inside it, the same layout as the top folder.
+# Saves in the top folder are "Unsorted". Save ids: "STEM" (Unsorted) or
+# "VMUID/STEM".
+VMU_META = "vmu.json"
+VMU_COLOURS = ("white", "black", "crystal", "smoke", "blue", "aqua", "green", "yellow", "red", "rose")
+VMU_SIZES = (200, 241, 0)      # 0 = no limit; 241 = a VMU with its 41 extra blocks unlocked
+VMU_NAME_MAX = 24
+
+
+def clean_vmu_name(name):
+    """Printable ASCII only (the Dreamcast's page is Shift-JIS), one space between words."""
+    name = re.sub(r"[^\x20-\x7E]", "", str(name or ""))
+    return re.sub(r"\s+", " ", name).strip()[:VMU_NAME_MAX].strip()
+
+
+def split_id(sid):
+    """'STEM' or 'VMUID/STEM' -> (vmu, stem); (None, None) if malformed."""
+    parts = str(sid or "").split("/")
+    if len(parts) == 1:
+        parts = [""] + parts
+    if len(parts) != 2 or (len(str(sid).split("/")) == 2 and not parts[0]) \
+            or (parts[0] and not VmuStore.valid_stem(parts[0])) or not VmuStore.valid_stem(parts[1]):
+        return None, None
+    return parts[0], parts[1]
+
+
+def join_id(vmu, stem):
+    return "%s/%s" % (vmu, stem) if vmu else stem
+
+
 class VmuStore:
     def __init__(self, path):
         self.path = path
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self._icons = {}
 
     def ensure(self):
         os.makedirs(self.path, exist_ok=True)
 
-    def _files(self):
+    # ---- folders ----
+    def _dir(self, vmu=""):
+        """The folder for a VMU id ('' = the top folder, Unsorted); None if there's no such VMU."""
+        if not vmu:
+            return self.path
+        if not self.valid_stem(vmu):
+            return None
+        d = os.path.join(self.path, vmu)
+        return d if os.path.isfile(os.path.join(d, VMU_META)) else None
+
+    def _files(self, vmu=""):
+        d = self._dir(vmu)
         try:
-            return os.listdir(self.path)
+            return os.listdir(d) if d else []
         except OSError:
             return []
 
-    def _find(self, stem, ext):
+    def _find(self, stem, ext, vmu=""):
         want = (stem + ext).upper()
-        for f in self._files():
+        d = self._dir(vmu)
+        for f in self._files(vmu):
             if f.upper() == want:
-                return os.path.join(self.path, f)
+                return os.path.join(d, f)
         return None
 
     @staticmethod
     def valid_stem(stem):
         return bool(re.fullmatch(r"[A-Za-z0-9_\-]{1,32}", stem or ""))
 
-    def load(self, stem):
+    # ---- saves ----
+    def load(self, stem, vmu=""):
         """(vms bytes, vmi dict) or None."""
         if not self.valid_stem(stem):
             return None
-        vmi_p, vms_p = self._find(stem, ".VMI"), self._find(stem, ".VMS")
+        vmi_p, vms_p = self._find(stem, ".VMI", vmu), self._find(stem, ".VMS", vmu)
         if not vmi_p or not vms_p:
             return None
         try:
@@ -429,13 +474,13 @@ class VmuStore:
         vmi["mtime"] = os.path.getmtime(vms_p)
         return vms, vmi
 
-    def entries(self):
+    def entries(self, vmu=""):
         out = []
-        for f in self._files():
+        for f in self._files(vmu):
             if not f.upper().endswith(".VMI"):
                 continue
             stem = f[:-4]
-            got = self.load(stem)
+            got = self.load(stem, vmu)
             if not got:
                 continue
             vms, vmi = got
@@ -443,7 +488,8 @@ class VmuStore:
             kind = ("icon" if vmi["vmu_name"].upper() == "ICONDATA_VMS"
                     else "game" if vmi["game"] else "data")
             out.append({
-                "id": stem, "vmu_name": vmi["vmu_name"], "type": kind,
+                "id": join_id(vmu, stem), "stem": stem, "vmu": vmu,
+                "vmu_name": vmi["vmu_name"], "type": kind,
                 "protected": vmi["protected"], "short": info["short"], "long": info["long"],
                 "blocks": math.ceil(len(vms) / BLOCK), "size": len(vms),
                 "frames": len(info["frames"]),
@@ -454,33 +500,34 @@ class VmuStore:
         out.sort(key=lambda e: e["sort"], reverse=True)
         return out
 
-    def icon(self, stem, scale=1, bg=None):
-        got = self.load(stem)
+    def icon(self, stem, scale=1, bg=None, vmu=""):
+        got = self.load(stem, vmu)
         if not got:
             return None
         vms, vmi = got
-        key = (stem, vmi["mtime"], scale, bg)
+        key = (vmu, stem, vmi["mtime"], scale, bg)
         if key not in self._icons:
             if len(self._icons) > 500:
                 self._icons.clear()
             self._icons[key] = icon_gif(vms_info(vms, vmi["game"], vmi["vmu_name"]), scale, bg)
         return self._icons[key]
 
-    def _write(self, name, data):
-        path = os.path.join(self.path, name)
+    def _write(self, name, data, vmu=""):
+        d = self._dir(vmu)
+        path = os.path.join(d, name)
         tmp = path + ".tmp"
         with open(tmp, "wb") as f:
             f.write(data)
         if os.geteuid() == 0:
             # Running as root (dreamdial_engine.py): keep the files owned by the folder's owner.
-            st = os.stat(self.path)
+            st = os.stat(d)
             os.chown(tmp, st.st_uid, st.st_gid)
         os.chmod(tmp, 0o644)
         os.replace(tmp, path)
 
-    def _new_stem(self, vmu_name):
+    def _new_stem(self, vmu_name, vmu=""):
         base = re.sub(r"[^A-Z0-9]", "", vmu_name.upper())[:8] or "SAVE"
-        taken = {f[:-4].upper() for f in self._files() if f.upper().endswith((".VMI", ".VMS"))}
+        taken = {f[:-4].upper() for f in self._files(vmu) if f.upper().endswith((".VMI", ".VMS"))}
         if base not in taken:
             return base
         for n in range(1, 10 ** 6):
@@ -489,35 +536,59 @@ class VmuStore:
                 return s
         raise ValueError("too many saves with this name")
 
-    def add(self, vms, vmu_name, when, game=False, protected=False):
-        """Store one save. Returns its id (the file stem)."""
+    def _check_room(self, vmu, vmu_name, blocks, game, replacing=None):
+        """For a VMU (not Unsorted): ValueError if a save can't go in. replacing =
+        the stem of a save with the same file name that will be replaced."""
+        if not vmu:
+            return
+        meta = self.vmu_meta(vmu)
+        if meta is None:
+            raise ValueError("that VMU is gone")
+        here = [e for e in self.entries(vmu) if e["stem"] != replacing]
+        if any(e["vmu_name"] == vmu_name for e in here):
+            raise ValueError("%s already has a save named %s" % (meta["name"], vmu_name))
+        if game and any(e["type"] == "game" for e in here):
+            raise ValueError("%s already has a mini-game; a VMU holds only one" % meta["name"])
+        used = sum(e["blocks"] for e in here)
+        if meta["size"] and used + blocks > meta["size"]:
+            raise ValueError("doesn't fit: needs %d block%s, %s has %d free" % (
+                blocks, "" if blocks == 1 else "s", meta["name"], max(0, meta["size"] - used)))
+
+    def add(self, vms, vmu_name, when, game=False, protected=False, vmu="", replacing=None):
+        """Store one save (in a VMU: checked for room, name clash and the one
+        mini-game rule). Returns its id."""
         if not vms or len(vms) > MAX_SAVE:
             raise ValueError("save is empty or too large")
         vmu_name = re.sub(r"[^\x20-\x7E]", "_", vmu_name or "")[:12] or "SAVE"
         info = vms_info(vms, game, vmu_name)
         desc = (info["long"] or info["short"] or vmu_name).encode("shift_jis", "replace")
         with self.lock:
+            if vmu and self._dir(vmu) is None:
+                raise ValueError("that VMU is gone")
+            self._check_room(vmu, vmu_name, math.ceil(len(vms) / BLOCK), game, replacing)
             self.ensure()
-            stem = self._new_stem(vmu_name)
-            self._write(stem + ".VMS", vms)
+            stem = self._new_stem(vmu_name, vmu)
+            self._write(stem + ".VMS", vms, vmu)
             self._write(stem + ".VMI", make_vmi(stem, vmu_name, len(vms), when, game,
-                                                protected, desc))
-        log.info("VMU: stored %s (%s, %d blocks)", vmu_name, stem, math.ceil(len(vms) / BLOCK))
-        return stem
+                                                protected, desc), vmu)
+            if replacing:
+                self.delete(replacing, vmu)
+        log.info("VMU: stored %s (%s, %d blocks)", vmu_name, join_id(vmu, stem), math.ceil(len(vms) / BLOCK))
+        return join_id(vmu, stem)
 
-    def delete(self, stem):
+    def delete(self, stem, vmu=""):
         if not self.valid_stem(stem):
             return False
         gone = False
         with self.lock:
             for ext in (".VMI", ".VMS", ".gif"):
-                p = self._find(stem, ext)
+                p = self._find(stem, ext, vmu)
                 if p:
                     os.remove(p)
                     gone = True
         return gone
 
-    def import_files(self, files):
+    def import_files(self, files, vmu=""):
         """files: [(filename, bytes)] from the PC. Takes .DCI files and
         .VMS (+ matching .VMI). Returns (ids added, error strings)."""
         added, errors = [], []
@@ -529,17 +600,17 @@ class VmuStore:
             try:
                 if ".DCI" in parts:
                     d = parse_dci(parts[".DCI"][1])
-                    added.append(self.add(d["vms"], d["vmu_name"], d["when"], d["game"], d["protected"]))
+                    added.append(self.add(d["vms"], d["vmu_name"], d["when"], d["game"], d["protected"], vmu))
                 elif ".VMS" in parts:
                     vms = parts[".VMS"][1]
                     if ".VMI" in parts:
                         v = parse_vmi(parts[".VMI"][1])
                         added.append(self.add(vms, v["vmu_name"] or stem, v["when"] or datetime.datetime.now(),
-                                              v["game"], v["protected"]))
+                                              v["game"], v["protected"], vmu))
                     else:
                         # No VMI: guess. Game files have their header in the second block.
                         game = not looks_like_header(vms, 0) and looks_like_header(vms, BLOCK)
-                        added.append(self.add(vms, stem[:12], datetime.datetime.now(), game))
+                        added.append(self.add(vms, stem[:12], datetime.datetime.now(), game, False, vmu))
                 elif ".VMI" in parts:
                     errors.append("%s: needs its .VMS file too" % parts[".VMI"][0])
                 else:
@@ -550,22 +621,154 @@ class VmuStore:
                 errors.append("%s: %s" % (first, e))
         return added, errors
 
-    def export(self, stem, fmt):
+    def export(self, stem, fmt, vmu=""):
         """(filename, mime, bytes) for 'vms', 'vmi' or 'dci'."""
-        got = self.load(stem)
+        got = self.load(stem, vmu)
         if not got:
             return None
         vms, vmi = got
         if fmt == "vms":
             return stem + ".VMS", VMS_MIME, vms
         if fmt == "vmi":
-            with open(self._find(stem, ".VMI"), "rb") as f:
+            with open(self._find(stem, ".VMI", vmu), "rb") as f:
                 return stem + ".VMI", VMI_MIME, f.read()
         if fmt == "dci":
             name = re.sub(r"[^A-Za-z0-9_\-]", "_", vmi["vmu_name"]) or stem
             return name + ".DCI", "application/octet-stream", make_dci(
                 vms, vmi["vmu_name"], vmi["when"], vmi["game"], vmi["protected"])
         return None
+
+    # ---- VMUs ----
+    def vmu_meta(self, vmu):
+        """{'id', 'name', 'colour', 'size'} or None."""
+        d = self._dir(vmu) if vmu else None
+        if not d:
+            return None
+        try:
+            with open(os.path.join(d, VMU_META), encoding="utf-8") as f:
+                m = json.load(f)
+            if not isinstance(m, dict):
+                m = {}
+        except (OSError, ValueError):
+            m = {}
+        size = m.get("size")
+        return {"id": vmu,
+                "name": clean_vmu_name(m.get("name") if isinstance(m.get("name"), str) else "") or vmu,
+                "colour": m.get("colour") if m.get("colour") in VMU_COLOURS else "white",
+                "size": size if size in VMU_SIZES else VMU_BLOCKS}
+
+    def vmus(self):
+        """All VMUs, by name (then id)."""
+        try:
+            names = os.listdir(self.path)
+        except OSError:
+            names = []
+        out = [m for m in (self.vmu_meta(n) for n in names if self.valid_stem(n)) if m]
+        out.sort(key=lambda m: (m["name"].lower(), m["id"]))
+        return out
+
+    def overview(self):
+        """Everything the app's VMU tab shows."""
+        vmus = []
+        for m in self.vmus():
+            saves = self.entries(m["id"])
+            vmus.append(dict(m, saves=saves, blocks=sum(e["blocks"] for e in saves)))
+        unsorted = self.entries()
+        every = [e for v in vmus for e in v["saves"]] + unsorted
+        return {"dir": self.path, "vmus": vmus, "unsorted": unsorted,
+                "saves": every, "blocks": sum(e["blocks"] for e in every)}
+
+    def _write_meta(self, vmu, meta):
+        d = os.path.join(self.path, vmu)
+        tmp = os.path.join(d, VMU_META + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"name": meta["name"], "colour": meta["colour"], "size": meta["size"]}, f)
+        os.replace(tmp, os.path.join(d, VMU_META))
+
+    def create_vmu(self, name, colour="white"):
+        """New empty VMU. Returns its id (a folder name made from the name)."""
+        name = clean_vmu_name(name) or "VMU"
+        colour = colour if colour in VMU_COLOURS else "white"
+        base = re.sub(r"-+", "-", re.sub(r"[^A-Za-z0-9_\-]", "-", name)).strip("-")[:24] or "VMU"
+        with self.lock:
+            self.ensure()
+            vid, n = base, 1
+            while os.path.exists(os.path.join(self.path, vid)):
+                n += 1
+                vid = "%s-%d" % (base, n)
+            os.makedirs(os.path.join(self.path, vid))
+            self._write_meta(vid, {"name": name, "colour": colour, "size": VMU_BLOCKS})
+        log.info("VMU: new VMU %s (%s)", name, vid)
+        return vid
+
+    def edit_vmu(self, vmu, name=None, colour=None, size=None):
+        """Change a VMU's name, colour or size. Returns an error string or None."""
+        with self.lock:
+            meta = self.vmu_meta(vmu)
+            if meta is None:
+                return "That VMU is gone."
+            if name is not None:
+                meta["name"] = clean_vmu_name(name) or meta["name"]
+            if colour is not None:
+                if colour not in VMU_COLOURS:
+                    return "Unknown colour."
+                meta["colour"] = colour
+            if size is not None:
+                if size not in VMU_SIZES:
+                    return "Unknown size."
+                used = sum(e["blocks"] for e in self.entries(vmu))
+                if size and used > size:
+                    return "Move %d blocks of saves out first: this one has %d." % (used - size, used)
+                meta["size"] = size
+            self._write_meta(vmu, meta)
+        return None
+
+    def remove_vmu(self, vmu):
+        """Delete a VMU; its saves move to Unsorted. False if there's no such VMU."""
+        with self.lock:
+            if self.vmu_meta(vmu) is None:
+                return False
+            for e in self.entries(vmu):
+                vms, vmi = self.load(e["stem"], vmu)
+                self.add(vms, vmi["vmu_name"], vmi["when"], vmi["game"], vmi["protected"])
+                self.delete(e["stem"], vmu)
+            d = os.path.join(self.path, vmu)
+            os.remove(os.path.join(d, VMU_META))
+            try:
+                os.rmdir(d)
+            except OSError:
+                pass        # something else was in there: leave the folder
+        log.info("VMU: removed VMU %s", vmu)
+        return True
+
+    def transfer(self, sid, to, mode="move", replace=False):
+        """Move or copy a save to a VMU ('' = Unsorted).
+        -> {"id": new id} | {"clash": the save already there} | {"error": text}"""
+        vmu, stem = split_id(sid)
+        if stem is None or mode not in ("move", "copy"):
+            return {"error": "Bad request."}
+        if to and self._dir(to) is None:
+            return {"error": "That VMU is gone."}
+        if to == vmu:
+            return {"id": sid}
+        with self.lock:
+            got = self.load(stem, vmu)
+            if not got:
+                return {"error": "That save is gone."}
+            vms, vmi = got
+            clash = None
+            if to:
+                clash = next((e for e in self.entries(to) if e["vmu_name"] == vmi["vmu_name"]), None)
+                if clash and not replace:
+                    return {"clash": clash}
+            try:
+                new = self.add(vms, vmi["vmu_name"], vmi["when"], vmi["game"], vmi["protected"], to,
+                               replacing=clash["stem"] if clash else None)
+            except (ValueError, OSError) as e:
+                return {"error": str(e)[:1].upper() + str(e)[1:] + "."}
+            if mode == "move":
+                self.delete(stem, vmu)
+        return {"id": new}
 
 
 # --------------------------------------------------------------------------- #
@@ -580,10 +783,8 @@ def _e(s):
     return html.escape(s, quote=True)
 
 
-def dc_page(store, message=""):
+def _dc_rows(entries):
     rows = []
-    entries = store.entries()
-    used = sum(e["blocks"] for e in entries)
     for n, e in enumerate(entries):
         bg = " bgcolor='#eeeeee'" if n % 2 == 0 else ""
         title = e["long"] or e["short"] or e["vmu_name"]
@@ -606,7 +807,31 @@ def dc_page(store, message=""):
                 bg, icon, _e(title), kind, _e(e["vmu_name"]), _e(e["short"]),
                 e["date"], e["weekday"], e["blocks"], "" if e["blocks"] == 1 else "s",
                 e["id"], e["id"]))
-    if not rows:
+    return rows
+
+
+def _dc_heading(name, entries):
+    n, blocks = len(entries), sum(e["blocks"] for e in entries)
+    return ("<table width='598' cellspacing='0' cellpadding='4' border='0'><tr><td bgcolor='#dcdcdc'>"
+            "<b>%s</b> <font size='2'>%d save%s, %d block%s</font></td></tr></table>" % (
+                _e(name), n, "" if n == 1 else "s", blocks, "" if blocks == 1 else "s"))
+
+
+def dc_page(store, message=""):
+    vmus = [(m["name"], store.entries(m["id"])) for m in store.vmus()]
+    unsorted = store.entries()
+    every = [e for _, es in vmus for e in es] + unsorted
+    used = sum(e["blocks"] for e in every)
+    rows = []
+    if vmus:
+        # one group per VMU, then Unsorted
+        for name, es in vmus + ([("Unsorted", unsorted)] if unsorted else []):
+            rows.append(_dc_heading(name, es))
+            rows.extend(_dc_rows(es) or ["<p><font size='2'>No saves.</font></p>"])
+            rows.append("<br>")
+    else:
+        rows = _dc_rows(unsorted)
+    if not every:
         rows.append("<p>No saves yet. Upload one from your VMU above.</p>")
     msg = ("<table width='598' cellpadding='4'><tr><td bgcolor='#ffffcc'>%s</td></tr></table>" % _e(message)
            if message else "")
@@ -624,12 +849,13 @@ def dc_page(store, message=""):
         "<input type='submit' value='Upload'></form>"
         "</td></tr></table><br>%s"
         "</center></body></html>" % (
-            len(entries), "" if len(entries) == 1 else "s", used, msg, "".join(rows))
+            len(every), "" if len(every) == 1 else "s", used, msg, "".join(rows))
     ).encode("shift_jis", "replace")
 
 
-def dc_confirm_page(store, stem):
-    got = store.load(stem)
+def dc_confirm_page(store, sid):
+    vmu, stem = split_id(sid)
+    got = store.load(stem, vmu) if stem else None
     if not got:
         return dc_page(store, "That save is gone.")
     vms, vmi = got
@@ -643,7 +869,7 @@ def dc_confirm_page(store, stem):
         "<input type='submit' value='Delete'></form></td>"
         "<td><form method='get' action='/'><input type='submit' value='Cancel'></form></td></tr></table>"
         "</td></tr></table></center></body></html>" % (
-            _e(info["long"] or info["short"] or vmi["vmu_name"]), _e(vmi["vmu_name"]), _e(stem))
+            _e(info["long"] or info["short"] or vmi["vmu_name"]), _e(vmi["vmu_name"]), _e(sid))
     ).encode("shift_jis", "replace")
 
 
@@ -685,13 +911,15 @@ class _DcHandler(BaseHTTPRequestHandler):
         if path in ("/", "/index.html", "/index.php"):
             msg = {"ok": "Saved to the PC.", "del": "Deleted."}.get((q.get("m") or [""])[0], "")
             return self._send(200, dc_page(store, msg))
-        m = re.fullmatch(r"/icon/([A-Za-z0-9_\-]+)\.gif", path)
+        m = re.fullmatch(r"/icon/((?:[A-Za-z0-9_\-]+/)?[A-Za-z0-9_\-]+)\.gif", path)
         if m:
-            gif = store.icon(m.group(1), 2, PAGE_BG)
+            vmu, stem = split_id(m.group(1))
+            gif = store.icon(stem, 2, PAGE_BG, vmu) if stem else None
             return self._send(200, gif, "image/gif") if gif else self._send(404, b"", "image/gif")
-        m = re.fullmatch(r"/(?:dl|uploads)/([A-Za-z0-9_\-]+)\.(VMI|VMS)", path, re.I)
+        m = re.fullmatch(r"/(?:dl|uploads)/((?:[A-Za-z0-9_\-]+/)?[A-Za-z0-9_\-]+)\.(VMI|VMS)", path, re.I)
         if m:
-            got = store.export(m.group(1), m.group(2).lower())
+            vmu, stem = split_id(m.group(1))
+            got = store.export(stem, m.group(2).lower(), vmu) if stem else None
             if not got:
                 return self._send(404, dc_page(store, "That save is gone."))
             name, mime, data = got
@@ -726,11 +954,12 @@ class _DcHandler(BaseHTTPRequestHandler):
                 self.server.on_change("uploaded " + stem)
             return self._redirect("/?m=ok")
         if path in ("/delete", "/delete.php"):
-            stem = (fields.get("f") or fields.get("file") or b"").decode("latin-1")
-            if store.delete(stem):
-                log.info("VMU: Dreamcast deleted %s", stem)
+            sid = (fields.get("f") or fields.get("file") or b"").decode("latin-1")
+            vmu, stem = split_id(sid)
+            if stem and store.delete(stem, vmu):
+                log.info("VMU: Dreamcast deleted %s", sid)
                 if self.server.on_change:
-                    self.server.on_change("deleted " + stem)
+                    self.server.on_change("deleted " + sid)
             return self._redirect("/?m=del")
         self._send(404, dc_page(store, "Page not found."))
 

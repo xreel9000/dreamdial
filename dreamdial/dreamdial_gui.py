@@ -1460,12 +1460,12 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").split(":")[0]
         return secrets.compare_digest(tok, TOKEN) and host in ("127.0.0.1", "localhost")
 
-    def _send(self, code, body, ctype="application/json", download=None):
+    def _send(self, code, body, ctype="application/json", download=None, cache=False):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "private, max-age=3600" if cache else "no-store")
         if download:
             self.send_header("Content-Disposition", 'attachment; filename="%s"' % download)
         self.end_headers()
@@ -1510,16 +1510,20 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/about":
             return self._send(200, about_info(CTRL))
         if path == "/api/vmu":
-            saves = VMU_STORE.entries()
-            return self._send(200, {"dir": VMU_STORE.path, "saves": saves,
-                                    "blocks": sum(e["blocks"] for e in saves)})
-        m = re.fullmatch(r"/vmu/icon/([A-Za-z0-9_\-]+)\.gif", path)
+            return self._send(200, VMU_STORE.overview())
+        m = re.fullmatch(r"/vmu-art/vmu-([a-z]+)\.png", path)
+        if m and m.group(1) in VMU.VMU_COLOURS:
+            with open(os.path.join(HERE, "web", "vmu", "vmu-%s.png" % m.group(1)), "rb") as fh:
+                return self._send(200, fh.read(), "image/png", cache=True)
+        m = re.fullmatch(r"/vmu/icon/((?:[A-Za-z0-9_\-]+/)?[A-Za-z0-9_\-]+)\.gif", path)
         if m:
-            gif = VMU_STORE.icon(m.group(1))
+            vmu, stem = VMU.split_id(m.group(1))
+            gif = VMU_STORE.icon(stem, vmu=vmu) if stem else None
             return self._send(200, gif, "image/gif") if gif else self._send(404, {"error": "no icon"})
-        m = re.fullmatch(r"/vmu/file/([A-Za-z0-9_\-]+)\.(vms|vmi|dci)", path)
+        m = re.fullmatch(r"/vmu/file/((?:[A-Za-z0-9_\-]+/)?[A-Za-z0-9_\-]+)\.(vms|vmi|dci)", path)
         if m:
-            got = VMU_STORE.export(m.group(1), m.group(2))
+            vmu, stem = VMU.split_id(m.group(1))
+            got = VMU_STORE.export(stem, m.group(2), vmu) if stem else None
             if not got:
                 return self._send(404, {"error": "no such save"})
             name, mime, data = got
@@ -1565,10 +1569,28 @@ class Handler(BaseHTTPRequestHandler):
                     files.append((str(f["name"]), base64.b64decode(f["data"])))
                 except (KeyError, TypeError, ValueError):
                     pass
-            added, errors = VMU_STORE.import_files(files)
+            vmu = str(body.get("vmu") or "")
+            if vmu and VMU_STORE.vmu_meta(vmu) is None:
+                return self._send(200, {"added": [], "errors": ["That VMU is gone."]})
+            added, errors = VMU_STORE.import_files(files, vmu)
             return self._send(200, {"added": added, "errors": errors})
         if path == "/api/vmu/delete":
-            return self._send(200, {"ok": VMU_STORE.delete(str(body.get("id", "")))})
+            vmu, stem = VMU.split_id(body.get("id"))
+            return self._send(200, {"ok": bool(stem) and VMU_STORE.delete(stem, vmu)})
+        if path == "/api/vmu/new":
+            return self._send(200, {"id": VMU_STORE.create_vmu(body.get("name"), body.get("colour"))})
+        if path == "/api/vmu/edit":
+            size = body.get("size")
+            err = VMU_STORE.edit_vmu(str(body.get("vmu") or ""), name=body.get("name"),
+                                     colour=body.get("colour"),
+                                     size=size if isinstance(size, int) and not isinstance(size, bool) else
+                                     (None if size is None else -1))
+            return self._send(200, {"error": err} if err else {"ok": True})
+        if path == "/api/vmu/remove":
+            return self._send(200, {"ok": VMU_STORE.remove_vmu(str(body.get("vmu") or ""))})
+        if path == "/api/vmu/transfer":
+            return self._send(200, VMU_STORE.transfer(body.get("id"), str(body.get("to") or ""),
+                                                      body.get("mode"), bool(body.get("replace"))))
         if path == "/api/about/folder":
             where = {"logs": STATE_DIR, "config": CONFIG_DIR}.get(body.get("which"))
             if not where:

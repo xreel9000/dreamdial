@@ -39,7 +39,11 @@ Tests: `make test` (`tests/test_gui.py` against `tests/fake_engine.c`, plain + A
    `tests/fake_spa.py` (a pretend SPA112: SIP OPTIONS, login, config/status,
    resync; also compares the report with the Python version's), `fuzz_ata`.
    Checked read-only on the real SPA112: find + report identical to Python.
-4. VMU tab (`/api/vmu*`, `/vmu/icon`, `/vmu/file`): vmu.c already has the store.
+4. VMU tab (`/api/vmu*`, `/vmu/icon`, `/vmu/file`, `/vmu-art`): vmu.c already reads the
+   store, VMU folders included (the Dreamcast's page). Still to port from
+   dreamdial_vmu.py's VmuStore: overview, create/edit/remove VMU, transfer (move/copy
+   with the name-clash, size and one-mini-game checks), import into a VMU. Save ids
+   are "STEM" or "VMUID/STEM"; a VMU is a subfolder with vmu.json (name, colour, size).
 5. Web feeds over mbedTLS: Sylverant status, games list + popularity, events
    calendar, players, Dreamcast Now profile/ID/gravatar, play log + playtime,
    the Dreamcast Now watch (game learning), profile push after connect.
