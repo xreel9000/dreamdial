@@ -1528,6 +1528,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, {"error": "no such save"})
             name, mime, data = got
             return self._send(200, data, mime, download=name)
+        m = re.fullmatch(r"/vmu/image/([A-Za-z0-9_\-]+)\.bin", path)
+        if m:
+            if VMU_STORE.vmu_meta(m.group(1)) is None:
+                return self._send(404, {"error": "no such VMU"})
+            try:
+                name, data = VMU_STORE.export_image(m.group(1))
+            except ValueError as e:
+                return self._send(409, {"error": str(e)})
+            return self._send(200, data, "application/octet-stream", download=name)
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
@@ -1572,8 +1581,20 @@ class Handler(BaseHTTPRequestHandler):
             vmu = str(body.get("vmu") or "")
             if vmu and VMU_STORE.vmu_meta(vmu) is None:
                 return self._send(200, {"added": [], "errors": ["That VMU is gone."]})
-            added, errors = VMU_STORE.import_files(files, vmu)
-            return self._send(200, {"added": added, "errors": errors})
+            # whole-VMU files (.bin/.vmu/.dcm) each become a new VMU
+            images = [f for f in files if os.path.splitext(f[0])[1].lower() in (".bin", ".vmu", ".dcm")]
+            files = [f for f in files if f not in images]
+            added, errors = VMU_STORE.import_files(files, vmu) if files else ([], [])
+            vmus = []
+            for name, data in images:
+                try:
+                    vid, got, errs = VMU_STORE.import_image(name, data)
+                    vmus.append(vid)
+                    added += got
+                    errors += ["%s: %s" % (name, e) for e in errs]
+                except ValueError as e:
+                    errors.append("%s: %s" % (name, e))
+            return self._send(200, {"added": added, "errors": errors, "vmus": vmus})
         if path == "/api/vmu/delete":
             vmu, stem = VMU.split_id(body.get("id"))
             return self._send(200, {"ok": bool(stem) and VMU_STORE.delete(stem, vmu)})

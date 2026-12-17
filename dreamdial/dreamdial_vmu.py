@@ -171,6 +171,115 @@ def parse_dci(data):
 
 
 # --------------------------------------------------------------------------- #
+# Whole VMU images: 256 blocks of 512 bytes (raw .bin/.vmu; .dcm = the same,
+# byte-swapped in 32-bit words like a DCI). Block 255 = root, 254 = FAT
+# (256 little-endian u16: 0xFFFC free, 0xFFFA end of chain), 253..241 =
+# directory (32-byte entries laid out like a DCI header). A mini-game starts
+# at block 0; data files are placed from the top of the user area down.
+# --------------------------------------------------------------------------- #
+
+IMAGE_SIZE = 256 * BLOCK
+FAT_FREE, FAT_END = 0xFFFC, 0xFFFA
+ROOT_BLOCK, FAT_BLOCK, DIR_BLOCK, DIR_BLOCKS = 255, 254, 253, 13
+
+
+def _image_ok(d):
+    root = d[ROOT_BLOCK * BLOCK:]
+    return (root[:16] == b"\x55" * 16 and
+            struct.unpack_from("<HH", root, 0x46) == (FAT_BLOCK, 1) and
+            struct.unpack_from("<HH", root, 0x4A) == (DIR_BLOCK, DIR_BLOCKS))
+
+
+def parse_vmu_image(data):
+    """The saves in a whole-VMU file, as dicts like parse_dci's."""
+    if len(data) != IMAGE_SIZE:
+        raise ValueError("not a VMU file (a VMU file is exactly 128 KB)")
+    if not _image_ok(data):
+        data = _swap32(data)                       # .dcm (Nexus)
+        if not _image_ok(data):
+            raise ValueError("not a VMU file (no VMU file system in it)")
+    fat = struct.unpack_from("<256H", data, FAT_BLOCK * BLOCK)
+    saves = []
+    for b in range(DIR_BLOCK, DIR_BLOCK - DIR_BLOCKS, -1):
+        for i in range(BLOCK // 32):
+            e = data[b * BLOCK + i * 32:b * BLOCK + i * 32 + 32]
+            if e[0] not in (0x33, 0xCC):
+                continue
+            first, = struct.unpack_from("<H", e, 2)
+            size, = struct.unpack_from("<H", e, 24)
+            chain, blk = [], first
+            while blk < 256 and len(chain) < size:
+                if blk in chain:
+                    break
+                chain.append(blk)
+                blk = fat[blk]
+            if not size or len(chain) != size:
+                raise ValueError("damaged VMU file (a save's blocks are missing)")
+            name = e[4:16].split(b"\0", 1)[0].decode("ascii", "replace")
+            t = [_unbcd(x) for x in e[16:23]]
+            try:
+                when = datetime.datetime(t[0] * 100 + t[1], t[2], t[3], t[4], t[5], t[6])
+            except ValueError:
+                when = datetime.datetime.now()
+            saves.append({"vms": b"".join(data[c * BLOCK:(c + 1) * BLOCK] for c in chain),
+                          "vmu_name": name, "when": when, "game": e[0] == 0xCC,
+                          "protected": e[1] == 0xFF})
+    return saves
+
+
+def make_vmu_image(saves, now=None):
+    """A raw 128 KB VMU file holding saves (dicts with vms, vmu_name, when,
+    game, protected). 200 user blocks, or 241 if it needs the extra ones."""
+    need = sum(math.ceil(len(x["vms"]) / BLOCK) for x in saves)
+    if need > 241:
+        raise ValueError("too big for one VMU (%d blocks, a VMU holds at most 241)" % need)
+    if len(saves) > DIR_BLOCKS * BLOCK // 32:
+        raise ValueError("too many saves for one VMU")
+    if sum(1 for x in saves if x["game"]) > 1:
+        raise ValueError("a VMU holds only one mini-game")
+    user = VMU_BLOCKS if need <= VMU_BLOCKS else 241
+    img = bytearray(IMAGE_SIZE)
+    fat = [FAT_FREE] * 256
+    fat[ROOT_BLOCK] = fat[FAT_BLOCK] = FAT_END
+    for b in range(DIR_BLOCK, DIR_BLOCK - DIR_BLOCKS, -1):
+        fat[b] = b - 1 if b > DIR_BLOCK - DIR_BLOCKS + 1 else FAT_END
+    now = now or datetime.datetime.now()
+    stamp = bytes([_bcd(now.year // 100), _bcd(now.year % 100), _bcd(now.month), _bcd(now.day),
+                   _bcd(now.hour), _bcd(now.minute), _bcd(now.second), now.weekday()])
+    root = bytearray(BLOCK)
+    root[:16] = b"\x55" * 16
+    root[0x30:0x38] = stamp
+    struct.pack_into("<12H", root, 0x40, 255, 0, 255, FAT_BLOCK, 1, DIR_BLOCK, DIR_BLOCKS,
+                     0, user, 31, 0, 128)
+    img[ROOT_BLOCK * BLOCK:] = root
+    top, slot = user - 1, 0
+    for x in sorted(saves, key=lambda x: not x["game"]):        # the mini-game first
+        vms = x["vms"] + b"\0" * (-len(x["vms"]) % BLOCK)
+        n = len(vms) // BLOCK
+        if x["game"]:
+            blocks = list(range(n))                              # blocks 0.. in a row
+        else:
+            blocks = list(range(top, top - n, -1))
+            top -= n
+        for k, blk in enumerate(blocks):
+            img[blk * BLOCK:(blk + 1) * BLOCK] = vms[k * BLOCK:(k + 1) * BLOCK]
+            fat[blk] = blocks[k + 1] if k + 1 < n else FAT_END
+        w = x["when"]
+        entry = struct.pack("<BBH12s8BHH4s", 0xCC if x["game"] else 0x33,
+                            0xFF if x["protected"] else 0x00, blocks[0], fixed(x["vmu_name"], 12),
+                            _bcd(w.year // 100), _bcd(w.year % 100), _bcd(w.month), _bcd(w.day),
+                            _bcd(w.hour), _bcd(w.minute), _bcd(w.second), w.weekday(),
+                            n, 1 if x["game"] else 0, b"\0" * 4)
+        at = (DIR_BLOCK - slot // 16) * BLOCK + (slot % 16) * 32
+        img[at:at + 32] = entry
+        slot += 1
+    if top < sum(math.ceil(len(x["vms"]) / BLOCK) for x in saves if x["game"]) - 1:
+        raise ValueError("doesn't fit in one VMU")
+    struct.pack_into("<256H", img, FAT_BLOCK * BLOCK, *fat)
+    return bytes(img)
+
+
+# --------------------------------------------------------------------------- #
 # VMS header: descriptions and icon
 # --------------------------------------------------------------------------- #
 
@@ -637,6 +746,41 @@ class VmuStore:
             return name + ".DCI", "application/octet-stream", make_dci(
                 vms, vmi["vmu_name"], vmi["when"], vmi["game"], vmi["protected"])
         return None
+
+    def import_image(self, filename, data):
+        """A whole-VMU file from the PC becomes a new VMU named after the file.
+        Returns (vmu id, ids added, error strings)."""
+        saves = parse_vmu_image(data)
+        used = sum(math.ceil(len(x["vms"]) / BLOCK) for x in saves)
+        stem = os.path.splitext(os.path.basename(filename))[0]
+        name = clean_vmu_name(re.sub(r"[_]+", " ", stem)) or "Imported VMU"
+        with self.lock:
+            vid = self.create_vmu(name, "white")
+            if used > VMU_BLOCKS:
+                self.edit_vmu(vid, size=241 if used <= 241 else 0)
+            added, errors = [], []
+            for x in saves:
+                try:
+                    added.append(self.add(x["vms"], x["vmu_name"], x["when"], x["game"],
+                                          x["protected"], vid))
+                except ValueError as e:
+                    errors.append("%s: %s" % (x["vmu_name"], e))
+        return vid, added, errors
+
+    def export_image(self, vmu):
+        """(filename, bytes) of a VMU as one raw VMU file, or raises ValueError."""
+        meta = self.vmu_meta(vmu)
+        if meta is None:
+            raise ValueError("that VMU is gone")
+        saves = []
+        for e in self.entries(vmu):
+            got = self.load(e["stem"], vmu)
+            if got:
+                vms, vmi = got
+                saves.append({"vms": vms, "vmu_name": vmi["vmu_name"], "when": vmi["when"],
+                              "game": vmi["game"], "protected": vmi["protected"]})
+        name = re.sub(r"[^A-Za-z0-9_\-]", "_", meta["name"]).strip("_") or "VMU"
+        return name + ".bin", make_vmu_image(saves)
 
     # ---- VMUs ----
     def vmu_meta(self, vmu):

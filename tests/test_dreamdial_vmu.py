@@ -142,3 +142,51 @@ def test_dreamcast_page(tmp_path):
     assert "value='%s'" % sid in conf
     name, _, data = st.export(sid.split("/")[1], "vmi", v)
     assert data[80:88].rstrip(b"\0").decode() == sid.split("/")[1]   # the VMI names its .VMS
+
+
+def test_whole_vmu_file_round_trip(tmp_path):
+    st = V.VmuStore(str(tmp_path))
+    vid = st.create_vmu("Main")
+    game = bytes(V.BLOCK) + save(b"Mini game", 3)          # a game's header sits in its second block
+    st.add(game, "CHAO", WHEN, game=True, vmu=vid)
+    st.add(save(b"Save one", 10), "SONIC2___S01", WHEN, vmu=vid)
+    st.add(save(b"Save two", 2), "PSO______SYS", WHEN, protected=True, vmu=vid)
+    name, img = st.export_image(vid)
+    assert name == "Main.bin" and len(img) == 128 * 1024
+    got = {x["vmu_name"]: x for x in V.parse_vmu_image(img)}
+    assert set(got) == {"CHAO", "SONIC2___S01", "PSO______SYS"}
+    assert got["CHAO"]["game"] and got["CHAO"]["vms"] == game
+    assert got["PSO______SYS"]["protected"] and got["SONIC2___S01"]["when"] == WHEN
+    # the mini-game starts at block 0; data files sit at the top of the 200 blocks
+    fat = struct.unpack_from("<256H", img, 254 * V.BLOCK)
+    assert fat[0] == 1 and fat[199] != V.FAT_FREE and fat[200] == V.FAT_FREE
+    assert sum(1 for x in fat[:200] if x == V.FAT_FREE) == 200 - 4 - 10 - 2
+    # .dcm (byte-swapped) reads the same; importing makes a new VMU named after the file
+    assert len(V.parse_vmu_image(V._swap32(img))) == 3
+    nv, added, errors = st.import_image("vmu_save_A1.dcm", V._swap32(img))
+    assert st.vmu_meta(nv)["name"] == "vmu save A1" and len(added) == 3 and not errors
+
+
+def test_whole_vmu_file_limits(tmp_path):
+    st = V.VmuStore(str(tmp_path))
+    try:
+        V.parse_vmu_image(bytes(1000))
+        assert False
+    except ValueError as e:
+        assert "128 KB" in str(e)
+    try:
+        V.parse_vmu_image(bytes(128 * 1024))
+        assert False
+    except ValueError as e:
+        assert "file system" in str(e)
+    big = [{"vms": save(b"x", 100), "vmu_name": "A%d" % i, "when": WHEN, "game": False, "protected": False}
+           for i in range(2)]
+    img = V.make_vmu_image(big + [dict(big[0], vmu_name="B", vms=save(b"x", 20))])   # 220 blocks: unlocked
+    assert struct.unpack_from("<H", img, 255 * V.BLOCK + 0x50)[0] == 241
+    vid, added, _ = st.import_image("big.bin", img)
+    assert st.vmu_meta(vid)["size"] == 241 and len(added) == 3
+    try:
+        V.make_vmu_image(big * 2)
+        assert False
+    except ValueError as e:
+        assert "241" in str(e)

@@ -292,8 +292,6 @@ body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme
   cursor:pointer;transition:transform .15s,box-shadow .15s,border-color .15s,opacity .2s;min-width:0;position:relative}
 .vt:hover{transform:translateY(-2px);box-shadow:0 6px 16px rgba(60,50,30,.15);border-color:var(--orange2)}
 .vt.on{border-color:var(--orange);box-shadow:0 0 0 2px var(--orange) inset}
-.vtiles.has-open .vt:not(.on):not(.new){opacity:.8}
-.vtiles.has-open .vt:hover{opacity:1}
 .vt.drop{border-color:var(--orange);border-style:dashed;background:color-mix(in srgb,var(--orange) 8%,var(--cellbg,#fff));opacity:1!important}
 .vt.nofit{border-color:var(--red);border-style:dashed;background:color-mix(in srgb,var(--red) 8%,var(--cellbg,#fff));opacity:1!important}
 .vt img{width:var(--vw);height:calc(var(--vw) * 1.445);object-fit:contain;filter:drop-shadow(0 4px 5px rgba(0,0,0,.25));pointer-events:none;transition:transform .2s}
@@ -307,43 +305,65 @@ body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme
 .vmeter{width:100%;height:6px;border-radius:4px;background:color-mix(in srgb,var(--ink) 12%,transparent);overflow:hidden;display:flex}
 .vmeter i{display:block;height:100%;background:var(--green)}
 .vmeter i.hi{background:var(--yellow)} .vmeter i.full{background:var(--red)} .vmeter i.nolimit{background:#9a978f}
-.vxp{grid-column:1/-1;position:relative;overflow:hidden;border-radius:14px;margin-top:4px}
-.vxp .box{position:relative;margin-top:9px;background:var(--cellbg,#fff);border:1px solid var(--orange);border-radius:14px;box-shadow:0 8px 24px rgba(60,50,30,.15);
-  display:flex;flex-direction:column;gap:10px;padding:12px 14px 12px}
-.vxp .ptr{position:absolute;top:2px;left:var(--px,50%);width:16px;height:16px;margin-left:-8px;background:var(--cellbg,#fff);border-left:1px solid var(--orange);border-top:1px solid var(--orange);transform:rotate(45deg);z-index:1}
-/* row 1: picture, name, blocks, Add saves, close; row 2: size, colour, delete */
-.vhd,.vhd2{display:flex;align-items:center;gap:12px;flex:none;min-width:0}
-.vhd2{flex-wrap:wrap;gap:8px 14px;padding-bottom:10px;border-bottom:1px dashed var(--edge)}
-.vhd img{width:36px;height:52px;object-fit:contain;filter:drop-shadow(0 2px 3px rgba(0,0,0,.25));flex:none}
-.vhd .vtray{width:36px;height:52px;font-size:15px;border-radius:7px}
-.vname{flex:0 1 230px;min-width:90px;border:1px solid transparent;background:transparent;border-radius:8px;padding:4px 6px;font:inherit;font-size:15px;font-weight:750;color:var(--ink)}
+/* an open VMU covers the whole tab; the grid stays laid out under it and comes back while a save is dragged */
+#vroot{position:relative}
+.vgridv{flex:1;min-height:0;display:flex;flex-direction:column}
+.vopenv{position:absolute;inset:0;background:var(--plastic2);border-radius:12px;padding:10px 12px;display:none;flex-direction:column;gap:10px;z-index:2;transition:opacity .12s}
+#vroot.open .vgridv{visibility:hidden}
+#vroot.open .vopenv{display:flex}
+#vroot.dragging .vgridv{visibility:visible}
+#vroot.dragging .vopenv{opacity:0;pointer-events:none}
+.vdragmsg{display:none;flex:none;font-size:13px;font-weight:650;color:var(--orange);margin:2px 2px 8px}
+#vroot.dragging .vdragmsg{display:block}
+#vroot.dragging .vbar,#vroot.dragging .vhint{display:none}
+#vroot.dragging .vt.on{opacity:.45}
+/* top strip: back + every VMU as a chip */
+.vstrip{display:flex;align-items:center;gap:8px;flex:none;min-width:0}
+.vstrip .btn{flex:none;padding:5px 12px}
+.vchips{flex:1;min-width:0;display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin;padding:2px}
+.vchip{flex:none;display:flex;align-items:center;gap:6px;padding:2px 11px 2px 4px;border:1px solid var(--edge);border-radius:999px;background:var(--cellbg,#fff);
+  font:inherit;font-size:12px;font-weight:650;color:var(--ink);cursor:pointer;white-space:nowrap;max-width:170px}
+.vchip img{width:17px;height:25px;object-fit:contain;flex:none}
+.vchip .tr{width:17px;height:23px;border:1.5px dashed var(--edge);border-radius:4px;flex:none}
+.vchip span{overflow:hidden;text-overflow:ellipsis}
+.vchip:hover{border-color:var(--orange2)}
+.vchip.on{border-color:var(--orange);box-shadow:0 0 0 1px var(--orange) inset}
+.vchip.drop{border-color:var(--orange);border-style:dashed}
+.vchip.nofit{border-color:var(--red);border-style:dashed}
+/* body: VMU settings on the left, saves on the right */
+.vbody{flex:1;min-height:0;display:grid;grid-template-columns:minmax(190px,230px) 1fr;gap:14px}
+.vside{display:flex;flex-direction:column;gap:9px;min-height:0;overflow:auto;scrollbar-width:thin;padding:2px 6px 2px 2px}
+.vbig{width:clamp(64px,16vh,150px);height:calc(clamp(64px,16vh,150px) * 1.445);object-fit:contain;align-self:center;filter:drop-shadow(0 5px 7px rgba(0,0,0,.28));flex:none}
+.vside .vtray{width:clamp(64px,16vh,150px);height:calc(clamp(64px,16vh,150px) * 1.2);align-self:center}
+.vname{width:100%;border:1px solid transparent;background:transparent;border-radius:8px;padding:4px 6px;font:inherit;font-size:16px;font-weight:750;color:var(--ink);text-align:center}
 .vname:hover{border-color:var(--edge)} .vname:focus{outline:none;border-color:var(--orange);background:var(--cellbg,#fff);box-shadow:0 0 0 3px rgba(240,102,28,.15)}
-.vuse{flex:1 1 120px;min-width:100px;max-width:320px}
 .vnums{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--muted);margin-top:3px;white-space:nowrap}
 .vnums b{color:var(--ink)}
-.vhd .btn{padding:5px 11px;flex:none;margin-left:auto}
-.vlbl{font-size:11px;letter-spacing:1.1px;text-transform:uppercase;color:var(--muted);font-weight:750}
-.vsize{display:flex;align-items:center;gap:8px;min-width:0}
-.vsize select{width:auto;padding:5px 28px 5px 9px;border-radius:9px}
-.vsize .d{font-size:11.5px;color:var(--muted);max-width:260px;line-height:1.3}
-.vdots{display:flex;align-items:center;gap:6px}
-.vdots button{width:20px;height:20px;border-radius:50%;border:1px solid rgba(0,0,0,.25);cursor:pointer;padding:0;background:var(--c)}
+.vlbl{font-size:11px;letter-spacing:1.1px;text-transform:uppercase;color:var(--muted);font-weight:750;margin-bottom:4px}
+.vsize select{width:100%;padding:5px 28px 5px 9px;border-radius:9px}
+.vsize .d{font-size:11.5px;color:var(--muted);line-height:1.3;margin-top:4px}
+.vdots{display:grid;grid-template-columns:repeat(5,22px);gap:8px}
+.vdots button{width:22px;height:22px;border-radius:50%;border:1px solid color-mix(in srgb,var(--ink) 35%,transparent);cursor:pointer;padding:0;background:var(--c)}
 .vdots button.clear{background:linear-gradient(135deg,var(--c) 0 50%,color-mix(in srgb,var(--c) 45%,transparent) 50%)}
 .vdots button.on{outline:2px solid var(--orange);outline-offset:2px}
-.vhd2 .vdel{margin-left:auto;border:1px solid var(--edge);background:var(--plastic);color:var(--red);border-radius:8px;padding:4px 10px;font:inherit;font-size:12px;font-weight:650;cursor:pointer}
-.vhd2 .vdel:hover{background:var(--cellbg,#fff)}
-.vhd2 .note{font-size:12px;color:var(--muted)}
-/* compact save cards in the open VMU: icon | text | buttons */
+.vside .acts2{display:flex;flex-direction:column;gap:6px;margin-top:auto;padding-top:4px}
+.vside .acts2 .btn{padding:5px 10px;font-size:12.5px}
+.vside .acts2 .vdel{color:var(--red);background:transparent;box-shadow:none}
+.vside .acts2 .vdel:hover{background:color-mix(in srgb,var(--red) 8%,transparent)}
+.vside .note{font-size:12px;color:var(--muted);line-height:1.4;text-align:center}
+.vmain{display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0}
+.vmain .hd{display:flex;align-items:center;gap:8px;flex:none}
+.vmain .hd .msg{margin-right:auto}
+.vmain .hd .btn{padding:5px 11px}
+.vlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:8px;align-content:start;min-height:0;flex:1 1 auto;overflow:auto;overscroll-behavior:contain;padding:1px 4px 1px 1px}
 .vlist .sv{padding:6px 8px;gap:9px;align-items:center}
 .vlist .sv .ico{width:48px;height:48px;border-radius:7px}
 .vlist .sv .bd{gap:0}
 .vlist .sv .acts{flex-direction:column;align-items:stretch;gap:4px;margin:0;padding:0;flex:none}
 .vlist .sv .acts .r2{display:flex;gap:4px}
 .vlist .sv .acts .del{margin-left:0}
-.vlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:8px;align-content:start;min-height:0;flex:1 1 auto;overflow:auto;overscroll-behavior:contain;padding:1px 4px 1px 1px}
-.vxp .vhelp{font-size:11.5px;color:var(--muted);flex:none}
-.vx{border:0;background:var(--plastic);border-radius:8px;width:30px;height:30px;font-size:16px;cursor:pointer;color:var(--muted);flex:none}
-.vx:hover{background:var(--edge);color:var(--ink)}
+.vlist .empty{grid-column:1/-1}
+.vmain .vhelp{font-size:11.5px;color:var(--muted);flex:none}
 .sv{cursor:grab}.sv.dragging{opacity:.45}
 .sv .acts{flex-wrap:wrap}
 .sv .acts select{border:1px solid var(--edge);background-color:var(--plastic);color:var(--ink);border-radius:7px;padding:2px 22px 2px 8px;font:inherit;font-size:11.5px;font-weight:650;width:auto;background-position:right 7px center}
@@ -646,16 +666,22 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
 </section>
 
 <section class="view" id="v-vmu">
-  <div class="panel" style="flex:1;min-height:0;display:flex;flex-direction:column">
-    <h2>VMU Cloud</h2>
-    <div class="vbar">
-      <span class="msg" id="vsum">Loading…</span>
-      <button class="btn pri" id="vadd">Add saves…</button>
-      <button class="btn" id="vfolder">Open folder</button>
-      <input type="file" id="vfile" multiple accept=".vms,.vmi,.dci,.VMS,.VMI,.DCI" style="display:none">
+  <div class="panel" id="vroot" style="flex:1;min-height:0;display:flex;flex-direction:column">
+    <div class="vgridv">
+      <h2>VMU Cloud</h2>
+      <div class="vbar">
+        <span class="msg" id="vsum">Loading…</span>
+        <button class="btn pri" id="vadd">Add saves…</button>
+        <button class="btn" id="vaddvmu" title="A whole VMU file (.bin, .vmu or .dcm, e.g. from an emulator) becomes a new VMU here">Add a whole VMU…</button>
+        <button class="btn" id="vfolder">Open folder</button>
+        <input type="file" id="vfile" multiple accept=".vms,.vmi,.dci,.VMS,.VMI,.DCI" style="display:none">
+        <input type="file" id="vimg" multiple accept=".bin,.vmu,.dcm,.BIN,.VMU,.DCM" style="display:none">
+      </div>
+      <div class="vhint" id="vhint"></div>
+      <div class="vdragmsg" id="vdragmsg">Drop it on a VMU to move or copy it there.</div>
+      <div class="vtiles" id="vtiles"></div>
     </div>
-    <div class="vhint" id="vhint"></div>
-    <div class="vtiles" id="vtiles"></div>
+    <div class="vopenv" id="vopenv"></div>
   </div>
 </section>
 
@@ -1515,7 +1541,7 @@ function vmuHint(){
   const url=S.running&&(S.info||{}).vmu;
   $("vhint").innerHTML=(url?`Dreamcast page is up: open <code>${vesc(url)}</code> in the Dreamcast's web browser to back up or restore saves.`
     :'While the Dreamcast is connected, open <code>http://vmu.local</code> in its web browser to back up or restore saves.')
-    +' Saves backed up there land in <b>Unsorted</b>. Click a VMU to open it; drag a save onto any VMU to move it there.';
+    +' Saves backed up there land in <b>Unsorted</b>. Click a VMU to open it.';
 }
 async function loadVmu(){
   const r=await api("/api/vmu").catch(e=>({error:String(e)}));
@@ -1542,49 +1568,55 @@ function vdropTarget(d,id){
     else if(e.dataTransfer.types.includes("Files")){e.preventDefault(); e.stopPropagation(); d.classList.add("drop")}};
   d.ondragleave=()=>d.classList.remove("drop","nofit");
   d.ondrop=e=>{e.preventDefault(); e.stopPropagation(); d.classList.remove("drop","nofit"); $("vtiles").classList.remove("drop");
-    if(vdrag){const x=vdrag; vdrag=null; vtransfer(x.s,id)} else if(e.dataTransfer.files.length) vimport(e.dataTransfer.files,id)};
+    if(vdrag){const x=vdrag; vdrag=null; $("vroot").classList.remove("dragging"); vtransfer(x.s,id)} else if(e.dataTransfer.files.length) vimport(e.dataTransfer.files,id)};
 }
 function renderVmu(anim){
   const total=VS.saves.length;
   $("vsum").textContent=`${vpl(VS.vmus.length,"VMU")} · ${vpl(total,"save")}`; $("vsum").title=VS.dir;
-  const g=$("vtiles"), top=g.scrollTop, ol=g.querySelector(".vlist"), olTop=ol?ol.scrollTop:0, olId=ol?ol.dataset.id:null;
+  const g=$("vtiles"), top=g.scrollTop;
   g.innerHTML="";
   VS.vmus.forEach(v=>g.append(vtile(v)));
   const l=vel("div","vt"+(vcur===""?" on":"")); l.dataset.id="";
   l.append(vel("div","vtray","▤"),vel("div","nm","Unsorted"),vel("div","us",vpl(VS.unsorted.length,"save")));
-  l.title="Saves that aren't in any VMU"; l.onclick=()=>vtoggle(""); vdropTarget(l,""); g.append(l);
+  l.title="Saves that aren't in any VMU"; l.onclick=()=>vopen(""); vdropTarget(l,""); g.append(l);
   const n=vel("div","vt new"); n.append(vel("b",null,"+"),vel("div",null,"New VMU")); n.onclick=vnew; g.append(n);
-  g.classList.toggle("has-open",vcur!==null);
-  if(vcur===null){g.scrollTop=top; return}
-  // the panel goes after the last tile on the open tile's row
-  const tiles=[...g.querySelectorAll(".vt")], t=tiles.find(x=>x.dataset.id===vcur);
-  if(!t){vcur=null; g.scrollTop=top; return}
-  let last=t; tiles.forEach(x=>{if(x.offsetTop===t.offsetTop) last=x});
-  const p=vpanel(); last.after(p);
-  p.style.setProperty("--px",(t.offsetLeft+t.offsetWidth/2-p.offsetLeft)+"px");
-  // never taller than the visible area: long lists scroll inside the panel (and stop there)
-  const box=p.querySelector(".box"), maxH=Math.max(260,g.clientHeight-110);
-  if(box.offsetHeight>maxH) box.style.height=maxH+"px";
-  const nl=p.querySelector(".vlist"); nl.dataset.id=vcur; if(olId===vcur) nl.scrollTop=olTop;
-  g.scrollTop=top;          // after the panel is back, or the page is too short to scroll there
-  if(!anim) return;
-  const target=Math.max(0,p.offsetTop+p.offsetHeight/2-g.clientHeight/2);   // centre the panel
-  if(matchMedia("(prefers-reduced-motion:reduce)").matches){g.scrollTop=target; return}
-  p.animate([{height:"0px",opacity:0},{height:p.offsetHeight+"px",opacity:1}],{duration:340,easing:"cubic-bezier(.2,.8,.2,1)"});
-  const from=g.scrollTop, t0=performance.now(), ease=x=>1-Math.pow(1-x,3);
-  (function step(now){const k=Math.min(1,(now-t0)/420); g.scrollTop=from+(target-from)*ease(k); if(k<1) requestAnimationFrame(step)})(t0);
+  g.scrollTop=top;
+  const o=$("vopenv"), ol=o.querySelector(".vlist"), olTop=ol?ol.scrollTop:0, olId=ol?ol.dataset.id:null;
+  $("vroot").classList.toggle("open",vcur!==null);
+  if(vcur===null){o.innerHTML=""; return}
+  o.innerHTML=""; o.append(vstrip(),vview());
+  const nl=o.querySelector(".vlist"); nl.dataset.id=vcur; if(olId===vcur) nl.scrollTop=olTop;
+  const chip=o.querySelector(".vchip.on"); if(chip) chip.scrollIntoView({block:"nearest",inline:"nearest"});
+  if(!anim||matchMedia("(prefers-reduced-motion:reduce)").matches) return;
+  // grow out of the VMU's tile
+  const t=[...g.querySelectorAll(".vt")].find(x=>x.dataset.id===vcur), r=$("vroot").getBoundingClientRect();
+  if(t){const tr=t.getBoundingClientRect(); o.style.transformOrigin=`${tr.left+tr.width/2-r.left}px ${tr.top+tr.height/2-r.top}px`}
+  o.animate([{transform:"scale(.9)",opacity:0},{transform:"none",opacity:1}],{duration:230,easing:"cubic-bezier(.2,.8,.2,1)"});
 }
-function vtoggle(id){ if(vbusy) return; if(vcur===id) vclose(); else {vcur=id; renderVmu(true)} }
+function vopen(id){ if(vbusy) return; const was=vcur; vcur=id; renderVmu(was===null) }
+function vtoggle(id){ vopen(id) }
 function vclose(){
-  const p=$("vtiles").querySelector(".vxp");
-  if(!p||matchMedia("(prefers-reduced-motion:reduce)").matches){vcur=null; renderVmu(false); return}
+  const o=$("vopenv");
+  if(vcur===null) return;
+  if(matchMedia("(prefers-reduced-motion:reduce)").matches){vcur=null; renderVmu(false); return}
   vbusy=true;
-  p.animate([{height:p.offsetHeight+"px",opacity:1},{height:"0px",opacity:0}],{duration:240,easing:"ease-in"}).onfinish=()=>{vbusy=false; vcur=null; renderVmu(false)};
+  o.animate([{transform:"none",opacity:1},{transform:"scale(.94)",opacity:0}],{duration:160,easing:"ease-in"}).onfinish=()=>{vbusy=false; vcur=null; renderVmu(false)};
 }
 document.addEventListener("keydown",e=>{
-  if(e.key==="Escape"&&vcur!==null&&$("v-vmu").classList.contains("on")&&!document.querySelector(".modal.on")) vclose()});
-addEventListener("resize",()=>{if(vcur!==null&&$("v-vmu").classList.contains("on")) renderVmu(false)});
-
+  if(e.key==="Escape"&&vcur!==null&&$("v-vmu").classList.contains("on")&&!document.querySelector(".modal.on")&&document.activeElement.tagName!=="SELECT") vclose()});
+// the strip at the top of an open VMU: back, then every VMU to jump to
+function vstrip(){
+  const st=vel("div","vstrip");
+  const back=vel("button","btn","‹ All VMUs"); back.title="Back to all VMUs (Esc)"; back.onclick=vclose;
+  const ch=vel("div","vchips");
+  const chip=(id,label,pic)=>{const c=vel("button","vchip"+(vcur===id?" on":"")); c.title=label;
+    if(pic){const i=vel("img"); i.src=pic; i.alt=""; c.append(i)} else c.append(vel("i","tr"));
+    c.append(vel("span",null,label)); c.onclick=()=>vopen(id); vdropTarget(c,id); return c};
+  VS.vmus.forEach(v=>ch.append(chip(v.id,v.name,VART(v.colour))));
+  ch.append(chip("","Unsorted",null));
+  st.append(back,ch);
+  return st;
+}
 async function vedit(v,patch){
   const r=await api("/api/vmu/edit",Object.assign({vmu:v.id},patch)).catch(e=>({error:String(e)}));
   if(r.error) tell("Couldn't change "+v.name,r.error);
@@ -1592,32 +1624,33 @@ async function vedit(v,patch){
 }
 // colour dots: the body colour of each VMU (clear ones drawn half see-through)
 const VDOT={white:"#e9e6df",black:"#1d1d20",crystal:"#cfd6d8",smoke:"#3b3e4c",blue:"#3346b8",aqua:"#1597cf",green:"#16a34a",yellow:"#e9c41a",red:"#d8232c",rose:"#ec8cb6"};
-function vpanel(){
+function vview(){
   const v=vcur===""?null:vfind(vcur), list=vsaves(vcur);
-  const p=vel("div","vxp"), box=vel("div","box"); p.append(vel("div","ptr"),box);
-  // row 1: picture, name, blocks, Add saves, close
-  const hd=vel("div","vhd");
-  const add=vel("button","btn","Add saves…"); add.onclick=()=>$("vfile").click();
-  const x=vel("button","vx","✕"); x.title="Close (Esc)"; x.onclick=vclose;
-  const hd2=vel("div","vhd2");
+  const body=vel("div","vbody"), side=vel("div","vside"), main=vel("div","vmain");
   if(v){
-    const u=v.blocks, im=vel("img"); im.src=VART(v.colour); im.alt="";
+    const u=v.blocks, im=vel("img","vbig"); im.src=VART(v.colour); im.alt="";
     const nm=vel("input","vname"); nm.value=v.name; nm.maxLength=24; nm.title="Rename"; nm.spellcheck=false;
     nm.onchange=()=>vedit(v,{name:nm.value}); nm.onkeydown=e=>{if(e.key==="Enter") nm.blur()};
-    const use=vel("div","vuse"); use.append(vmeter(u,v));
+    const use=vel("div"); use.append(vmeter(u,v));
     const nums=vel("div","vnums"); nums.innerHTML=v.size?`<span><b>${u}</b> used</span><span><b>${Math.max(0,v.size-u)}</b> free of ${v.size}</span>`:`<span><b>${u}</b> blocks</span><span>no limit</span>`;
     use.append(nums);
-    hd.append(im,nm,use,add,x);
-    // row 2: size, colour, delete
-    const sz=vel("div","vsize"); sz.append(vel("span","vlbl","Size"));
+    const sz=vel("div","vsize"); sz.append(vel("div","vlbl","Size"));
     const sel=vel("select"); VSIZES.forEach(([n,label])=>sel.append(new Option(label,n))); sel.value=v.size;
     sel.onchange=()=>vedit(v,{size:+sel.value});
     const why=(VSIZES.find(x=>x[0]===v.size)||VSIZES[0])[2];
-    sz.append(sel,vel("span","d",why+" Only limits what DreamDial keeps; your real VMU isn't touched."));
-    const col=vel("div","vdots"); col.append(vel("span","vlbl","Colour"));
+    sz.append(sel,vel("div","d",why+" This only limits what DreamDial keeps here; your real VMU isn't touched."));
+    const col=vel("div"); col.append(vel("div","vlbl","Colour"));
+    const dots=vel("div","vdots");
     VCOLOURS.forEach(([k,label])=>{const b=vel("button",(v.colour===k?"on ":"")+(["white","black"].includes(k)?"":"clear")); b.title=label;
-      b.style.setProperty("--c",VDOT[k]); b.setAttribute("aria-label",label); b.onclick=()=>vedit(v,{colour:k}); col.append(b)});
-    const del=vel("button","vdel","Delete VMU…"); del.title="Its saves move to Unsorted";
+      b.style.setProperty("--c",VDOT[k]); b.setAttribute("aria-label",label); b.onclick=()=>vedit(v,{colour:k}); dots.append(b)});
+    col.append(dots);
+    const acts=vel("div","acts2");
+    const exp=vel("button","btn","Download as a VMU file"); exp.title="One .bin file with all its saves, for emulators or a VMU tool";
+    exp.onclick=()=>{
+      if(!list.length) return vask("Nothing to download",`${vesc(v.name)} is empty.`,[["OK",null,"pri"]]);
+      if(u>241) return vask("Too big for one VMU file",`${vesc(v.name)} uses ${u} blocks; a VMU file holds at most 241. Move some saves out first.`,[["OK",null,"pri"]]);
+      const l=document.createElement("a"); l.href=`/vmu/image/${v.id}.bin?t=${T}`; l.download=""; document.body.append(l); l.click(); l.remove()};
+    const del=vel("button","btn vdel","Delete VMU…"); del.title="Its saves move to Unsorted";
     del.onclick=async()=>{
       const n=v.saves.length;
       if(!await vask(`Delete ${v.name}?`,n?`Its ${vpl(n,"save")} move to <b>Unsorted</b>; nothing else is deleted.`:"It's empty.",
@@ -1626,24 +1659,29 @@ function vpanel(){
       if(!r.ok) tell("Couldn't delete "+v.name,"It may already be gone.");
       else vtoast(n?`Deleted ${v.name}. Its saves are in Unsorted.`:`Deleted ${v.name}.`);
       vcur=null; loadVmu()};
-    hd2.append(sz,col,del);
+    acts.append(exp,del);
+    side.append(im,nm,use,sz,col,acts);
   }else{
-    const nm=vel("b",null,"Unsorted"); nm.style.fontSize="15px";
-    const cnt=vel("span","msg",vpl(list.length,"save")); cnt.style.flex="1";
-    hd.append(vel("div","vtray","▤"),nm,cnt,add,x);
-    hd2.append(vel("span","note","Saves that aren't in any VMU: backups from the Dreamcast, older saves from before VMUs, files added from the PC, and saves from deleted VMUs."));
+    side.append(vel("div","vtray","▤"),vel("div","vname","Unsorted"),
+      vel("div","note","Saves that aren't in any VMU: backups from the Dreamcast, older saves from before VMUs, files added from the PC, and saves from deleted VMUs."));
   }
+  const hd=vel("div","hd");
+  const add=vel("button","btn","Add saves…"); add.onclick=()=>$("vfile").click();
+  hd.append(vel("span","msg",v?`${vpl(list.length,"save")} on ${v.name}`:vpl(list.length,"save")),add);
   const g=vel("div","vlist");
   if(!list.length) g.append(vel("div","empty",v?"This VMU is empty. Drag saves onto it, or add save files from the PC.":"Nothing here."));
   list.forEach(s=>g.append(vsaveCard(s)));
-  box.append(hd,hd2,g);
-  if(list.length) box.append(vel("div","vhelp","Drag a save onto any VMU above or below to move or copy it there."));
-  return p;
+  main.append(hd,g);
+  if(list.length) main.append(vel("div","vhelp","Drag a save to move or copy it: all VMUs show up so you can drop it on one."));
+  body.append(side,main);
+  return body;
 }
 function vsaveCard(s){
   const d=vel("div","sv"); d.draggable=true;
-  d.ondragstart=e=>{vdrag={s,from:vcur}; d.classList.add("dragging"); e.dataTransfer.effectAllowed="copyMove"; e.dataTransfer.setData("text/plain",s.id)};
-  d.ondragend=()=>{vdrag=null; d.classList.remove("dragging")};
+  // while a save is dragged the grid of VMUs shows (the open VMU comes back after)
+  d.ondragstart=e=>{vdrag={s,from:vcur}; d.classList.add("dragging"); e.dataTransfer.effectAllowed="copyMove"; e.dataTransfer.setData("text/plain",s.id);
+    setTimeout(()=>{if(vdrag) $("vroot").classList.add("dragging")},0)};
+  d.ondragend=()=>{vdrag=null; d.classList.remove("dragging"); $("vroot").classList.remove("dragging")};
   const img=vel("img","ico"); img.alt="";
   if(s.frames) img.src=`/vmu/icon/${s.id}.gif?t=${T}&v=${s.mtime}`;
   const bd=vel("div","bd");
@@ -1695,8 +1733,8 @@ async function vnew(){
   const taken=VS.vmus.map(v=>v.colour), c=(VCOLOURS.find(([k])=>!taken.includes(k))||VCOLOURS[0])[0];
   const r=await api("/api/vmu/new",{name:"VMU "+(VS.vmus.length+1),colour:c}).catch(()=>({}));
   if(!r.id) return tell("Couldn't make a VMU","The saves folder may not be writable.");
-  vcur=r.id; await loadVmu(); renderVmu(true);
-  setTimeout(()=>{const n=document.querySelector(".vxp .vname"); if(n){n.focus(); n.select()}},360);
+  vcur=null; await loadVmu(); vopen(r.id);
+  setTimeout(()=>{const n=document.querySelector(".vopenv .vname"); if(n){n.focus(); n.select()}},360);
 }
 async function vimport(list,to){
   const files=await Promise.all([...list].map(f=>f.arrayBuffer().then(buf=>{
@@ -1706,16 +1744,24 @@ async function vimport(list,to){
   $("vsum").textContent="Adding…";
   const r=await api("/api/vmu/import",{files,vmu:to||""}).catch(e=>({errors:[String(e)],added:[]}));
   await loadVmu();
+  const nv=r.vmus||[];
   if(r.errors&&r.errors.length) tell("Some files weren't added",(r.added.length?`Added ${r.added.length}. `:"")+"Couldn't add:\n"+r.errors.join("\n"));
+  else if(nv.length) vtoast(nv.length===1?`Added ${vwhere(nv[0])} with ${vpl(r.added.length,"save")}.`:`Added ${vpl(nv.length,"VMU")}.`);
   else if(r.added.length) vtoast(`Added ${vpl(r.added.length,"save")} to ${vwhere(to||"")}.`);
+  if(nv.length===1&&!(r.errors&&r.errors.length)) vopen(nv[0]);
 }
 $("vadd").onclick=()=>$("vfile").click();
+$("vaddvmu").onclick=()=>$("vimg").click();
+$("vimg").onchange=()=>{vimport($("vimg").files,""); $("vimg").value=""};
 $("vfile").onchange=()=>{vimport($("vfile").files,vcur||""); $("vfile").value=""};
 $("vfolder").onclick=()=>api("/api/vmu/folder",{}).then(r=>{if(!r.ok) tell("VMU saves folder",r.dir)});
 (()=>{const g=$("vtiles");   // files dropped outside a tile go to the open VMU (or Unsorted)
   g.ondragover=e=>{if(!vdrag&&e.dataTransfer.types.includes("Files")){e.preventDefault(); g.classList.add("drop")}};
   g.ondragleave=e=>{if(!g.contains(e.relatedTarget)) g.classList.remove("drop")};
   g.ondrop=e=>{e.preventDefault(); g.classList.remove("drop"); if(!vdrag&&e.dataTransfer.files.length) vimport(e.dataTransfer.files,vcur||"")};
+  const o=$("vopenv");   // files dropped on an open VMU go into it
+  o.ondragover=e=>{if(!vdrag&&e.dataTransfer.types.includes("Files")) e.preventDefault()};
+  o.ondrop=e=>{e.preventDefault(); if(!vdrag&&e.dataTransfer.files.length) vimport(e.dataTransfer.files,vcur||"")};
 })();
 loadVmu();
 
