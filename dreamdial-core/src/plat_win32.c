@@ -863,6 +863,11 @@ int plat_mkdir(const char *path)
     return (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) ? 0 : -1;
 }
 
+int plat_rmdir(const char *path)
+{
+    return RemoveDirectoryA(path) ? 0 : -1;
+}
+
 int plat_list_dir(const char *dir, void (*fn)(void *ctx, const char *name), void *ctx)
 {
     char pat[MAX_PATH + 4];
@@ -1284,9 +1289,13 @@ int plat_proc_wait(plat_proc *p)
         return -1;
     WaitForSingleObject(p->proc, INFINITE);
     GetExitCodeProcess(p->proc, &code);
-    CloseHandle(p->proc);
-    p->proc = NULL;
-    return (int)code;
+    return (int)code;           /* the handle stays open until plat_proc_free (plat_proc_terminate may still use it) */
+}
+
+void plat_proc_terminate(plat_proc *p)
+{
+    if (p->proc)
+        TerminateProcess(p->proc, 0);
 }
 
 void plat_proc_free(plat_proc *p)

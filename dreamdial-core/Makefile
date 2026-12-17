@@ -134,9 +134,9 @@ GUI_DEFS := -DGUI_BUILD_INFO='"$(GUI_INFO)"'
 $(BUILD)/dreamdial-gui: $(GUI_SRCS) $(HDRS) $(HTTPS_LIBS) $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(MBEDTLS_INC) $(GUI_DEFS) $(LDFLAGS) -o $@ $(GUI_SRCS) $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(LIBS)
 
-$(BUILD)/dreamdial-gui-san: $(GUI_SRCS) $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
+$(BUILD)/dreamdial-gui-san: $(GUI_SRCS) $(HTTPS_SRCS) src/dnsq.c src/log.c src/vmu.c src/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ $(GUI_SRCS) $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ $(GUI_SRCS) $(HTTPS_SRCS) src/dnsq.c src/log.c src/vmu.c src/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
 
 $(BUILD)/fake_engine: tests/fake_engine.c
 	@mkdir -p $(BUILD)
@@ -291,6 +291,10 @@ $(BUILD)/fuzz_vmu: fuzz/fuzz_vmu.c src/vmu.c src/json.c src/log.c src/plat_posix
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_vmu.c src/vmu.c src/json.c src/log.c src/plat_posix.c -lm
 
+$(BUILD)/fuzz_vmu_import: fuzz/fuzz_vmu_import.c src/vmu.c src/json.c src/log.c src/plat_posix.c $(HDRS)
+	@mkdir -p $(BUILD)
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_vmu_import.c src/vmu.c src/json.c src/log.c src/plat_posix.c -lm
+
 $(BUILD)/fuzz_upnp: fuzz/fuzz_upnp.c src/upnp.c fuzz/plat_fake.c src/upnp.h
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_upnp.c src/upnp.c fuzz/plat_fake.c
@@ -315,7 +319,7 @@ $(BUILD)/fuzz_json: fuzz/fuzz_json.c src/json.c src/json.h src/buf.h
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_json.c src/json.c -lm
 
-fuzz: $(BUILD)/fuzz_json $(BUILD)/fuzz_ata $(BUILD)/fuzz_dcnat $(BUILD)/fuzz_lwip_ppp $(BUILD)/fuzz_vmu $(BUILD)/fuzz_upnp $(BUILD)/fuzz_shaper $(BUILD)/fuzz_http
+fuzz: $(BUILD)/fuzz_json $(BUILD)/fuzz_ata $(BUILD)/fuzz_dcnat $(BUILD)/fuzz_lwip_ppp $(BUILD)/fuzz_vmu $(BUILD)/fuzz_vmu_import $(BUILD)/fuzz_upnp $(BUILD)/fuzz_shaper $(BUILD)/fuzz_http
 
 # fuzz_vmu with a read-only save folder holding a few saves (uploads can't write)
 FUZZ_SECS ?= 60
@@ -347,7 +351,7 @@ build/win32/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_SRCS) $(LWIP_SRCS) build/win32/libmbedtls.a $(WIN_LIBS)
 
-WIN_GUI_SRCS := $(GUI_SRCS) $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_win32.c
+WIN_GUI_SRCS := $(GUI_SRCS) $(HTTPS_SRCS) src/dnsq.c src/log.c src/vmu.c src/plat_win32.c
 
 build/win64/fake_engine.exe: tests/fake_engine.c
 	@mkdir -p build/win64

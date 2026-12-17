@@ -39,11 +39,16 @@ Tests: `make test` (`tests/test_gui.py` against `tests/fake_engine.c`, plain + A
    `tests/fake_spa.py` (a pretend SPA112: SIP OPTIONS, login, config/status,
    resync; also compares the report with the Python version's), `fuzz_ata`.
    Checked read-only on the real SPA112: find + report identical to Python.
-4. VMU tab (`/api/vmu*`, `/vmu/icon`, `/vmu/file`, `/vmu-art`): vmu.c already reads the
-   store, VMU folders included (the Dreamcast's page). Still to port from
-   dreamdial_vmu.py's VmuStore: overview, create/edit/remove VMU, transfer (move/copy
-   with the name-clash, size and one-mini-game checks), import into a VMU. Save ids
-   are "STEM" or "VMUID/STEM"; a VMU is a subfolder with vmu.json (name, colour, size).
+4. Done 2026-12-17: VMU tab (`/api/vmu`, `/api/vmu/*`, `/vmu/icon`, `/vmu/file`,
+   `/vmu/image`, `/vmu-art`): VmuStore ported into `src/vmu.c` (overview, new/edit/
+   remove VMU, move/copy with the name-clash, size and one-mini-game checks,
+   import of .VMS/.VMI/.DCI and whole-VMU files .bin/.vmu/.dcm, downloads, whole-VMU
+   export). Save text goes Shift-JIS -> UTF-8 through `src/sjis_table.h`, made from
+   Python's own codec (`tools/make_sjis_table.py`); the Dreamcast page's text now
+   follows that codec too (unmapped codes -> `?`, as Python). Tests: `test_gui.py`
+   runs every request against the C program and a Python VmuStore side by side and
+   compares replies, overviews, downloads, icons and whole-VMU files; `fuzz_vmu_import`.
+   Checked on a copy of the real save folder: overview identical to Python.
 5. Web feeds over mbedTLS: Sylverant status, games list + popularity, events
    calendar, players, Dreamcast Now profile/ID/gravatar, play log + playtime,
    the Dreamcast Now watch (game learning), profile push after connect.
@@ -60,6 +65,9 @@ Tests: `make test` (`tests/test_gui.py` against `tests/fake_engine.c`, plain + A
   number of ports was never saved there).
 - The adapter's address must be typed as numbers (192.168.1.50); Python also took
   a host name.
+- VMU tab: a VMU name that isn't text (a number) is ignored when renaming
+  (Python turned it into text); a failed write says "couldn't write the save"
+  instead of Python's OS error text.
 - status.xml: Python's pattern skipped the first item after the opening tag (the
   firmware version on the SPA112); fixed in both.
 

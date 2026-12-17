@@ -13,6 +13,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "json.h"
+
 #define VMU_BLOCK 512
 #define VMU_MAX_SAVE (200 * VMU_BLOCK)
 #define VMU_MAX_REQUEST (1024 * 1024 + 16384)   /* body cap 1 MB, like the Python page */
@@ -29,6 +31,44 @@ void vmu_init(vmu_store *st, const char *dir);
 
 /* nat_service_t.handle for the page */
 int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, size_t *reply_len);
+
+/* ---- the app's VMU tab (dreamdial-gui; dreamdial_vmu.py's VmuStore) ----
+ * Saves are NAME.VMS + NAME.VMI in the folder ("Unsorted") or in a VMU: a
+ * subfolder with a vmu.json (name, colour, size). Save ids: "STEM" or
+ * "VMUID/STEM". Error texts are the Python version's. */
+
+/* {"dir", "vmus": [{id, name, colour, size, saves, blocks}], "unsorted",
+ *  "saves" (all), "blocks"}; caller frees */
+json *vmu_overview(const vmu_store *st);
+int vmu_exists(const vmu_store *st, const char *vmu);
+/* new empty VMU (name/colour NULL = defaults); id gets its folder name. 0 ok */
+int vmu_create(vmu_store *st, const char *name, const char *colour, char *id, size_t cap);
+#define VMU_SIZE_KEEP (-1L)
+#define VMU_SIZE_BAD (-2L)
+/* change a VMU: NULL / VMU_SIZE_KEEP = leave as is. 0 ok, -1 with err */
+int vmu_edit(vmu_store *st, const char *vmu, const char *name, const char *colour, long size,
+             char *err, size_t errcap);
+/* delete a VMU, its saves go to Unsorted. 0 ok */
+int vmu_remove(vmu_store *st, const char *vmu);
+/* move or copy a save to a VMU ("" = Unsorted): {"id"} | {"clash": save} | {"error"} */
+json *vmu_transfer(vmu_store *st, const char *id, const char *to, const char *mode, int replace);
+
+typedef struct {
+    const char *name;           /* the file's name on the PC */
+    const uint8_t *data;
+    size_t len;
+} vmu_file;
+/* .VMS (+ .VMI), .DCI into vmu ("" = Unsorted); whole-VMU files (.bin .vmu
+ * .dcm) each become a new VMU. {"added": ids, "errors": texts, "vmus": ids} */
+json *vmu_import(vmu_store *st, const vmu_file *files, size_t n, const char *vmu);
+/* a save as "vms", "vmi" or "dci" (malloc'd; fname = the download's name) */
+uint8_t *vmu_export(const vmu_store *st, const char *id, const char *fmt, char *fname, size_t fcap,
+                    const char **mime, size_t *len);
+/* a VMU as one raw 128 KB VMU file; NULL with err when it can't be one */
+uint8_t *vmu_export_image(const vmu_store *st, const char *vmu, char *fname, size_t fcap, char *err, size_t errcap);
+#define VMU_IMAGE_SIZE (256 * VMU_BLOCK)
+/* a save's icon for the app (scale 1, transparent); NULL = none */
+uint8_t *vmu_icon(const vmu_store *st, const char *id, size_t *len);
 
 /* ---- pieces, exposed for the tests ---- */
 

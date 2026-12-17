@@ -38,6 +38,7 @@ typedef struct {
     struct {
         unsigned gen;
         plat_thread *t;
+        plat_proc *proc;        /* freed once the waiter is joined */
     } waiters[16];              /* joined when their window closes */
     uint64_t last_client_seen;
     int quitting;
@@ -209,8 +210,7 @@ static void window_waiter(void *arg)
     window_arg w = *(window_arg *)arg;
     int code;
     free(arg);
-    code = plat_proc_wait(w.proc);
-    plat_proc_free(w.proc);
+    code = plat_proc_wait(w.proc);      /* freed by on_mail (quitting may still close it) */
     gui_mail_post(MAIL_WINDOW_EXIT, w.gen, code, NULL);
 }
 
@@ -246,10 +246,12 @@ static unsigned launch(app *a, const char *const *argv, const char *const *env)
         if (!a->waiters[i].t) {
             a->waiters[i].gen = gen;
             a->waiters[i].t = t;
+            a->waiters[i].proc = p;
             break;
         }
     }
-    /* (more than 16 windows at once: the extra thread is never joined, which is harmless) */
+    /* (more than 16 windows at once: the extra thread is never joined and its
+     * window not closed when we quit, which is harmless) */
     a->windows++;
     return gen;
 }
@@ -337,7 +339,9 @@ static void on_mail(void *ctx, int kind, unsigned gen, int code)
     for (i = 0; i < sizeof a->waiters / sizeof a->waiters[0]; i++) {
         if (a->waiters[i].t && a->waiters[i].gen == gen) {
             plat_thread_join(a->waiters[i].t);     /* it posted this as its last act */
+            plat_proc_free(a->waiters[i].proc);
             a->waiters[i].t = NULL;
+            a->waiters[i].proc = NULL;
         }
     }
     if (a->windows > 0)
@@ -354,6 +358,15 @@ static void on_mail(void *ctx, int kind, unsigned gen, int code)
         begin_quit(a, "UI window closed.");
 }
 
+/* Close the windows we opened (asked to stop: they'd only show a dead page). */
+static void close_windows(app *a)
+{
+    size_t i;
+    for (i = 0; i < sizeof a->waiters / sizeof a->waiters[0]; i++)
+        if (a->waiters[i].t)
+            plat_proc_terminate(a->waiters[i].proc);
+}
+
 static void tick(void *ctx)
 {
     app *a = ctx;
@@ -361,8 +374,10 @@ static void tick(void *ctx)
     if (plat_stop_requested())
         begin_quit(a, "Asked to stop.");
     if (a->quitting) {
-        if (!ctl_running(a->ctl) || now >= a->quit_deadline)
+        if (!ctl_running(a->ctl) || now >= a->quit_deadline) {
+            close_windows(a);       /* the engine has hung up: our windows go too */
             gui_server_quit(a->srv);
+        }
         return;
     }
     if (gui_server_clients(a->srv)) {

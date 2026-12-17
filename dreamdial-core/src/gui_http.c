@@ -10,6 +10,7 @@
 
 #include "gui.h"
 #include "ata.h"
+#include "vmu.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -143,22 +144,29 @@ static const char *status_text(int code)
     case 403: return "Forbidden";
     case 404: return "Not Found";
     case 405: return "Method Not Allowed";
+    case 409: return "Conflict";
     case 413: return "Payload Too Large";
     case 501: return "Not Implemented";
     default: return "Error";
     }
 }
 
-static void respond(conn *c, int code, const char *ctype, const char *body, size_t len, const char *download)
+static void respond_full(conn *c, int code, const char *ctype, const char *body, size_t len, const char *download,
+                         int cache)
 {
     jb_printf(&c->out, "HTTP/1.0 %d %s\r\nServer: dreamdial\r\nContent-Type: %s\r\nContent-Length: %lu\r\n"
-                       "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n",
-              code, status_text(code), ctype, (unsigned long)len);
+                       "Cache-Control: %s\r\nX-Content-Type-Options: nosniff\r\n",
+              code, status_text(code), ctype, (unsigned long)len, cache ? "private, max-age=3600" : "no-store");
     if (download)
         jb_printf(&c->out, "Content-Disposition: attachment; filename=\"%s\"\r\n", download);
     jb_puts(&c->out, "\r\n");
     jb_add(&c->out, body, len);
     c->done = 1;
+}
+
+static void respond(conn *c, int code, const char *ctype, const char *body, size_t len, const char *download)
+{
+    respond_full(c, code, ctype, body, len, download, 0);
 }
 
 static void respond_json(conn *c, int code, json *v)
@@ -270,6 +278,223 @@ static int starts_with(const char *s, const char *p)
     return strncmp(s, p, strlen(p)) == 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* the VMU tab (vmu.c does the work)                                   */
+/* ------------------------------------------------------------------ */
+
+static void vmu_store_of(gui_server *s, vmu_store *st)
+{
+    vmu_init(st, ctl_paths(s->cfg.ctl)->vmu_dir);
+}
+
+/* path = prefix + name + one of the extensions: name into out (ext index), -1 if not */
+static int path_name(const char *path, const char *prefix, const char *const *exts, size_t nexts,
+                     char *out, size_t cap)
+{
+    size_t pl = strlen(prefix), n = strlen(path), i;
+    if (strncmp(path, prefix, pl))
+        return -1;
+    for (i = 0; i < nexts; i++) {
+        size_t el = strlen(exts[i]);
+        if (n > pl + el && !strcmp(path + n - el, exts[i]) && n - pl - el < cap) {
+            memcpy(out, path + pl, n - pl - el);
+            out[n - pl - el] = 0;
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static void vmu_get(gui_server *s, conn *c, const char *path)
+{
+    static const char *const gif[] = {".gif"}, *const files[] = {".vms", ".vmi", ".dci"}, *const bin[] = {".bin"},
+                      *const png[] = {".png"};
+    static const char *const colours[] = {"white", "black", "crystal", "smoke", "blue", "aqua", "green", "yellow",
+                                          "red", "rose"};
+    char id[128], fname[64], err[160];
+    const char *mime;
+    vmu_store st;
+    uint8_t *data;
+    size_t len = 0, i;
+    int k;
+    vmu_store_of(s, &st);
+    if (!strcmp(path, "/api/vmu")) {
+        respond_json(c, 200, vmu_overview(&st));
+    } else if (path_name(path, "/vmu-art/vmu-", png, 1, id, sizeof id) == 0) {
+        for (i = 0; i < 10; i++)
+            if (!strcmp(id, colours[i])) {
+                char file[GUI_PATH];
+                char *pic;
+                int n = snprintf(file, sizeof file, "%s%cweb%cvmu%cvmu-%s.png", ctl_paths(s->cfg.ctl)->here,
+                                 PLAT_DIRSEP, PLAT_DIRSEP, PLAT_DIRSEP, id);
+                if (n > 0 && (size_t)n < sizeof file && (pic = gui_read_file(file, 8 << 20, &len)) != NULL) {
+                    respond_full(c, 200, "image/png", pic, len, NULL, 1);
+                    free(pic);
+                    return;
+                }
+            }
+        respond_error(c, 404, "not found");
+    } else if (path_name(path, "/vmu/icon/", gif, 1, id, sizeof id) == 0) {
+        if ((data = vmu_icon(&st, id, &len)) != NULL) {
+            respond(c, 200, "image/gif", (const char *)data, len, NULL);
+            free(data);
+        } else {
+            respond_error(c, 404, "no icon");
+        }
+    } else if ((k = path_name(path, "/vmu/file/", files, 3, id, sizeof id)) >= 0) {
+        if ((data = vmu_export(&st, id, files[k] + 1, fname, sizeof fname, &mime, &len)) != NULL) {
+            respond(c, 200, mime, (const char *)data, len, fname);
+            free(data);
+        } else {
+            respond_error(c, 404, "no such save");
+        }
+    } else if (path_name(path, "/vmu/image/", bin, 1, id, sizeof id) == 0) {
+        if (!vmu_exists(&st, id)) {
+            respond_error(c, 404, "no such VMU");
+        } else if ((data = vmu_export_image(&st, id, fname, sizeof fname, err, sizeof err)) != NULL) {
+            respond(c, 200, "application/octet-stream", (const char *)data, VMU_IMAGE_SIZE, fname);
+            free(data);
+        } else {
+            respond_error(c, 409, err);
+        }
+    } else {
+        respond_error(c, 404, "not found");
+    }
+}
+
+/* base64 as Python's b64decode: characters outside the alphabet are skipped,
+ * the padding has to be right. malloc'd, NULL if it isn't base64. */
+static uint8_t *b64_decode(const char *in, size_t n, size_t *len)
+{
+    uint8_t *out = malloc(n / 4 * 3 + 3);
+    size_t i, k = 0, got = 0, pads = 0;
+    unsigned acc = 0;
+    if (!out)
+        return NULL;
+    for (i = 0; i < n; i++) {
+        int ch = (unsigned char)in[i], v;
+        if (ch == '=') {
+            pads++;
+            continue;
+        }
+        v = ch >= 'A' && ch <= 'Z' ? ch - 'A' : ch >= 'a' && ch <= 'z' ? ch - 'a' + 26 :
+            ch >= '0' && ch <= '9' ? ch - '0' + 52 : ch == '+' ? 62 : ch == '/' ? 63 : -1;
+        if (v < 0)
+            continue;
+        if (pads)
+            break;              /* data after the padding: Python stops there too */
+        acc = (acc << 6) | (unsigned)v;
+        if (++got % 4 == 0) {
+            out[k++] = (uint8_t)(acc >> 16);
+            out[k++] = (uint8_t)(acc >> 8);
+            out[k++] = (uint8_t)acc;
+            acc = 0;
+        }
+    }
+    switch (got % 4) {
+    case 0:
+        break;
+    case 2:
+        if (pads < 2)
+            goto bad;
+        out[k++] = (uint8_t)(acc >> 4);
+        break;
+    case 3:
+        if (pads < 1)
+            goto bad;
+        out[k++] = (uint8_t)(acc >> 10);
+        out[k++] = (uint8_t)(acc >> 2);
+        break;
+    default:
+        goto bad;
+    }
+    *len = k;
+    return out;
+bad:
+    free(out);
+    return NULL;
+}
+
+static void vmu_import_route(vmu_store *st, conn *c, const json *body)
+{
+    const json *list = json_get(body, "files");
+    vmu_file *files = NULL;
+    size_t n = 0, i;
+    json *r;
+    if (list && list->type == JSON_ARR && list->len)
+        files = calloc(list->len, sizeof *files);
+    for (i = 0; files && i < list->len; i++) {
+        const json *f = &list->items[i], *name = json_get(f, "name"), *data = json_get(f, "data");
+        size_t len;
+        uint8_t *bytes;
+        if (f->type != JSON_OBJ || !name || name->type != JSON_STR || !data || data->type != JSON_STR)
+            continue;
+        if (!(bytes = b64_decode(data->str, data->len, &len)))
+            continue;
+        files[n].name = name->str;
+        files[n].data = bytes;
+        files[n].len = len;
+        n++;
+    }
+    r = vmu_import(st, files, n, json_get_str(body, "vmu", ""));
+    for (i = 0; i < n; i++)
+        free((void *)files[i].data);
+    free(files);
+    if (r)
+        respond_json(c, 200, r);
+    else
+        respond_error(c, 500, "out of memory");
+}
+
+/* POST /api/vmu/... except folder; 0 if it isn't one of them */
+static int vmu_post(gui_server *s, conn *c, const char *path, const json *body)
+{
+    vmu_store st;
+    json *v;
+    char id[128], err[160];
+    vmu_store_of(s, &st);
+    if (!strcmp(path, "/api/vmu/import")) {
+        vmu_import_route(&st, c, body);
+        return 1;
+    }
+    v = json_new(JSON_OBJ);
+    if (!strcmp(path, "/api/vmu/delete")) {
+        json_set_bool(v, "ok", vmu_delete(&st, json_get_str(body, "id", "")));
+    } else if (!strcmp(path, "/api/vmu/new")) {
+        if (vmu_create(&st, json_get_str(body, "name", ""), json_get_str(body, "colour", ""), id, sizeof id) == 0)
+            json_set_str(v, "id", id);
+        else
+            json_set_str(v, "error", "Couldn't make the VMU's folder.");
+    } else if (!strcmp(path, "/api/vmu/edit")) {
+        const json *name = json_get(body, "name"), *colour = json_get(body, "colour"), *size = json_get(body, "size");
+        long sz = VMU_SIZE_KEEP;
+        if (size && size->type != JSON_NULL)
+            sz = size->type == JSON_NUM && size->is_int && size->i >= 0 && size->i <= 1000 ? (long)size->i
+                                                                                       : VMU_SIZE_BAD;
+        if (vmu_edit(&st, json_get_str(body, "vmu", ""), name && name->type == JSON_STR ? name->str : NULL,
+                     colour && colour->type != JSON_NULL ? (colour->type == JSON_STR ? colour->str : "") : NULL,
+                     sz, err, sizeof err) == 0)
+            json_set_bool(v, "ok", 1);
+        else
+            json_set_str(v, "error", err);
+    } else if (!strcmp(path, "/api/vmu/remove")) {
+        json_set_bool(v, "ok", vmu_remove(&st, json_get_str(body, "vmu", "")) == 0);
+    } else if (!strcmp(path, "/api/vmu/transfer")) {
+        const json *mode = json_get(body, "mode");
+        json_free(v);
+        v = vmu_transfer(&st, json_get_str(body, "id", ""), json_get_str(body, "to", ""),
+                         mode && mode->type == JSON_STR ? mode->str : NULL, json_get_bool(body, "replace", 0));
+    } else {
+        json_free(v);
+        return 0;
+    }
+    if (v)
+        respond_json(c, 200, v);
+    else
+        respond_error(c, 500, "out of memory");
+    return 1;
+}
+
 static void get_route(gui_server *s, conn *c, const request *r)
 {
     gui_ctl *ctl = s->cfg.ctl;
@@ -281,10 +506,11 @@ static void get_route(gui_server *s, conn *c, const request *r)
         serve_logo(s, c);
     } else if (!strcmp(r->path, "/api/about")) {
         respond_json(c, 200, ctl_about(ctl));
+    } else if (!strcmp(r->path, "/api/vmu") || starts_with(r->path, "/vmu/") || starts_with(r->path, "/vmu-art/")) {
+        vmu_get(s, c, r->path);
     } else if (!strcmp(r->path, "/api/sylverant") || !strcmp(r->path, "/api/games") ||
                !strcmp(r->path, "/api/events") || !strcmp(r->path, "/api/playtime") ||
-               !strcmp(r->path, "/api/players") || !strcmp(r->path, "/api/vmu") ||
-               starts_with(r->path, "/vmu/") || starts_with(r->path, "/vmu-art/")) {
+               !strcmp(r->path, "/api/players")) {
         /* later steps; the page shows its "couldn't load" text */
         static const char msg[] = "not in the C version yet";
         respond(c, 501, "text/plain; charset=utf-8", msg, sizeof msg - 1, NULL);
@@ -531,10 +757,9 @@ static void post_route(gui_server *s, conn *c, const request *r)
         open_folder_reply(c, ctl_paths(ctl)->vmu_dir);
     } else if (starts_with(r->path, "/api/ata/")) {
         ata_route(s, c, r->path + 9, body);
-    } else if (!strcmp(r->path, "/api/vmu/import") || !strcmp(r->path, "/api/vmu/delete") ||
-               !strcmp(r->path, "/api/vmu/new") || !strcmp(r->path, "/api/vmu/edit") ||
-               !strcmp(r->path, "/api/vmu/remove") || !strcmp(r->path, "/api/vmu/transfer") ||
-               !strcmp(r->path, "/api/gravatar") ||
+    } else if (starts_with(r->path, "/api/vmu/") && vmu_post(s, c, r->path, body)) {
+        /* answered */
+    } else if (!strcmp(r->path, "/api/gravatar") ||
                !strcmp(r->path, "/api/dcnow/id") || !strcmp(r->path, "/api/dcnow/profile") ||
                !strcmp(r->path, "/api/profile")) {
         respond_error(c, 200, "This isn't in the C version of DreamDial yet: use the Python app (dreamdial_gui.py) for it.");

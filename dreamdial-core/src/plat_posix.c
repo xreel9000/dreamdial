@@ -557,6 +557,11 @@ int plat_mkdir(const char *path)
     return (errno == EEXIST && stat(path, &st) == 0 && S_ISDIR(st.st_mode)) ? 0 : -1;
 }
 
+int plat_rmdir(const char *path)
+{
+    return rmdir(path) == 0 ? 0 : -1;
+}
+
 int plat_list_dir(const char *dir, void (*fn)(void *ctx, const char *name), void *ctx)
 {
     DIR *d = opendir(dir);
@@ -1022,6 +1027,13 @@ int plat_proc_wait(plat_proc *p)
     while (r < 0 && errno == EINTR);
     p->pid = 0;
     return r < 0 ? -1 : exit_code(st);
+}
+
+void plat_proc_terminate(plat_proc *p)
+{
+    pid_t pid = p->pid;         /* 0 once plat_proc_wait has reaped it */
+    if (pid > 0)
+        kill(pid, SIGTERM);
 }
 
 void plat_proc_free(plat_proc *p)

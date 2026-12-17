@@ -138,6 +138,9 @@ long plat_proc_write(plat_proc *p, const void *buf, size_t n);   /* -1 = failed 
 void plat_proc_close_stdin(plat_proc *p);
 int plat_proc_wait(plat_proc *p);      /* blocking; its exit code (killed: 128 + signal) */
 void plat_proc_free(plat_proc *p);     /* after wait (or to leave it running unwatched) */
+/* Ask it to end (POSIX SIGTERM, Windows TerminateProcess). Safe from another
+ * thread while one waits for it, and after it has ended. */
+void plat_proc_terminate(plat_proc *p);
 /* Run argv, wait at most timeout_ms; its output (stdout + stderr) into out
  * (NUL-terminated, cut at cap). Returns the exit code, -1 if it couldn't run
  * or took too long (then it is killed). */
@@ -159,6 +162,7 @@ int plat_open_url(const char *url);
 #define PLAT_DIRSEP '/'
 #endif
 int plat_mkdir(const char *path);             /* 0 = made or already there */
+int plat_rmdir(const char *path);             /* an empty folder; 0 = gone */
 /* fn gets each entry name in dir (not "." / ".."); -1 if dir can't be read. */
 int plat_list_dir(const char *dir, void (*fn)(void *ctx, const char *name), void *ctx);
 int plat_replace_file(const char *from, const char *to);   /* rename, over an existing file */

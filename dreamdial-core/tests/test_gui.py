@@ -6,8 +6,8 @@
 Runs the real program with throw-away user folders, talks to it like the page
 does (HTTP + /events) and checks: the token and Host checks, the settings file
 (shared with dreamdial_gui.py), starting/stopping the engine and what the page
-is told, engine crashes and errors, the not-yet-ported endpoints, and that
-SIGTERM stops the engine before quitting."""
+is told, engine crashes and errors, the VMU tab (against dreamdial_vmu.py),
+the not-yet-ported endpoints, and that SIGTERM stops the engine before quitting."""
 import http.client
 import json
 import os
@@ -512,6 +512,235 @@ def test_ata(g, spa):
     ata(g, "save", {"ata_profile": "spa", "modem": "at"})
 
 
+# ---------------------------------------------------------------- VMU tab
+
+def vmu_py_api(store, path, body):
+    """dreamdial_gui.py's /api/vmu/* handlers, on a VmuStore of our own."""
+    import base64
+    V = sys.modules["dreamdial_vmu"]
+    if path == "/api/vmu/import":
+        files = []
+        for f in body.get("files") or []:
+            try:
+                files.append((str(f["name"]), base64.b64decode(f["data"])))
+            except (KeyError, TypeError, ValueError):
+                pass
+        vmu = str(body.get("vmu") or "")
+        if vmu and store.vmu_meta(vmu) is None:
+            return {"added": [], "errors": ["That VMU is gone."]}
+        images = [f for f in files if os.path.splitext(f[0])[1].lower() in (".bin", ".vmu", ".dcm")]
+        files = [f for f in files if f not in images]
+        added, errors = store.import_files(files, vmu) if files else ([], [])
+        vmus = []
+        for name, data in images:
+            try:
+                vid, got, errs = store.import_image(name, data)
+                vmus.append(vid)
+                added += got
+                errors += ["%s: %s" % (name, e) for e in errs]
+            except ValueError as e:
+                errors.append("%s: %s" % (name, e))
+        return {"added": added, "errors": errors, "vmus": vmus}
+    if path == "/api/vmu/delete":
+        vmu, stem = V.split_id(body.get("id"))
+        return {"ok": bool(stem) and store.delete(stem, vmu)}
+    if path == "/api/vmu/new":
+        return {"id": store.create_vmu(body.get("name"), body.get("colour"))}
+    if path == "/api/vmu/edit":
+        size = body.get("size")
+        err = store.edit_vmu(str(body.get("vmu") or ""), name=body.get("name"), colour=body.get("colour"),
+                             size=size if isinstance(size, int) and not isinstance(size, bool) else
+                             (None if size is None else -1))
+        return {"error": err} if err else {"ok": True}
+    if path == "/api/vmu/remove":
+        return {"ok": store.remove_vmu(str(body.get("vmu") or ""))}
+    if path == "/api/vmu/transfer":
+        return store.transfer(body.get("id"), str(body.get("to") or ""), body.get("mode"), bool(body.get("replace")))
+    raise KeyError(path)
+
+
+def vmu_norm(x):
+    """An overview / reply with the parts that can't match taken out: the folder,
+    float vs whole-second times, and the dates of saves stamped 'now'."""
+    if isinstance(x, list):
+        return [vmu_norm(i) for i in x]
+    if not isinstance(x, dict):
+        return x
+    out = {}
+    for k, v in x.items():
+        if k == "dir":
+            continue
+        if k in ("sort", "mtime"):
+            v = int(v)
+        out[k] = vmu_norm(v)
+    if out.get("vmu_name") == "NOVMI":
+        for k in ("date", "weekday", "sort"):
+            out.pop(k, None)
+    out.pop("mtime", None)
+    return out
+
+
+def vmu_get_raw(g, path):
+    c = http.client.HTTPConnection("127.0.0.1", g.port, timeout=10)
+    c.request("GET", path, headers={"X-Token": g.token})
+    r = c.getresponse()
+    data = r.read()
+    c.close()
+    return r.status, r.getheader("Content-Type"), r.getheader("Content-Disposition") or "", data
+
+
+def test_vmu(g):
+    import base64
+    import datetime
+    import shutil
+    import struct
+    sys.path.insert(0, DREAMDIAL)
+    import dreamdial_vmu as V
+    cdir = os.path.join(CONFIG, "vmu") if g.wine else os.path.join(g.tmp, "data", "dreamdial", "vmu")
+    pdir = os.path.join(g.tmp, "py-vmu")
+    shutil.rmtree(cdir, ignore_errors=True)
+    py = V.VmuStore(pdir)
+    py.ensure()
+
+    def both(path, body, what):
+        st, c = g.request("POST", path, body, timeout=30)
+        p = vmu_py_api(py, path, json.loads(json.dumps(body)))
+        p = json.loads(json.dumps(p))
+        check(st == 200 and vmu_norm(c) == vmu_norm(p), "%s: C %s, Python %s" % (what, c, p))
+        return c
+
+    def same_overview(what):
+        st, c = g.request("GET", "/api/vmu")
+        p = json.loads(json.dumps(py.overview()))
+        check(st == 200 and vmu_norm(c) == vmu_norm(p), "overview after %s:\n C %s\n P %s" % (what, c, p))
+        return c
+
+    st, r = g.request("GET", "/api/vmu")
+    check(st == 200 and r["vmus"] == [] and r["saves"] == [] and r["blocks"] == 0, "empty overview %s" % r)
+
+    # files from the PC
+    saves = os.path.join(HERE, "vmu-saves")
+
+    def f(name, data):
+        return {"name": name, "data": base64.b64encode(data).decode()}
+
+    def rd(name):
+        with open(os.path.join(saves, name), "rb") as fh:
+            return fh.read()
+
+    def header(short, long, frames=0):
+        h = bytearray(0x80)
+        h[0:16] = short.ljust(16, b" ")
+        h[16:48] = long.ljust(32, b" ")
+        struct.pack_into("<HHH", h, 0x40, frames, 8, 0)
+        return bytes(h) + bytes(512 * frames)
+
+    when = datetime.datetime(2026, 12, 17, 9, 5, 7)
+    jp = header("ﾃｽﾄ　セーブ".encode("shift_jis"), b"\x82\xa0\x82\xa2\x81\x3f\x85\x40 \xff end", 1) + bytes(600)
+    big = header(b"BIG", b"a big one") + bytes(150 * 512)
+    game2 = bytes(512) + header(b"GAME TWO", b"another mini-game") + bytes(1024)
+    dci = V.make_dci(jp, "JAPAN", when)
+    image = V.make_vmu_image([
+        {"vms": header(b"IMG ONE", b"in an image"), "vmu_name": "IMGONE", "when": when, "game": False, "protected": True},
+        {"vms": game2, "vmu_name": "IMGGAME", "when": when, "game": True, "protected": False}])
+    dcm = V._swap32(image)
+    files = [f("ANIMSAVE.VMS", rd("ANIMSAVE.VMS")), f("ANIMSAVE.VMI", rd("ANIMSAVE.VMI")),
+             f("icondata.vms", rd("ICONDATA.VMS")), f("ICONDATA.VMI", rd("ICONDATA.VMI")),
+             f("MYGAME.VMI", rd("MYGAME.VMI")), f("MYGAME.VMS", rd("MYGAME.VMS")),
+             f("japan.dci", dci), f("NOVMI.VMS", header(b"NO VMI", b"guessed")),
+             f("LONELY.VMI", rd("MYGAME.VMI")), f("notes.txt", b"hello"), f("short.dci", b"\x33" * 40),
+             f("bad.dci", b"\x44" * 600), f("SHORTVMI.VMS", b"x" * 600), f("SHORTVMI.VMI", b"x" * 10),
+             {"name": "broken.VMS", "data": "QQ"}, f("BIG.VMS", big),
+             f("GAME2.VMS", game2), f("GAME2.VMI", V.make_vmi("GAME2", "GAME2", len(game2), when, True)),
+             f("My_Old__Card.bin", image), f("nexus.DCM", dcm), f("half.bin", image[:1000])]
+    r = both("/api/vmu/import", {"files": files, "vmu": ""}, "import into Unsorted")
+    check(len(r.get("added", [])) == 11 and len(r.get("vmus", [])) == 2 and len(r.get("errors", [])) == 6,
+          "import counts %s" % r)
+    ov = same_overview("import")
+    jps = [s for s in ov["saves"] if s["vmu_name"] == "JAPAN"]
+    check(jps and jps[0]["short"] == "ﾃｽﾄ セーブ" and jps[0]["long"].startswith("あい\ufffd?\ufffd@"),
+          "Shift-JIS text: %s" % (jps[:1],))
+    both("/api/vmu/import", {"files": files[:2], "vmu": "Nowhere"}, "import into a missing VMU")
+
+    # VMUs
+    both("/api/vmu/new", {"name": "  Main   card!\u00e9 ", "colour": "blue"}, "new VMU")
+    both("/api/vmu/new", {"name": "Main card!", "colour": "purple"}, "new VMU, same name")
+    both("/api/vmu/new", {}, "new VMU, no name")
+    both("/api/vmu/edit", {"vmu": "VMU", "name": "Spare", "colour": "rose"}, "rename + colour")
+    both("/api/vmu/edit", {"vmu": "VMU", "colour": "plaid"}, "bad colour")
+    both("/api/vmu/edit", {"vmu": "VMU", "size": 201}, "bad size")
+    both("/api/vmu/edit", {"vmu": "VMU", "size": True}, "size true")
+    both("/api/vmu/edit", {"vmu": "nope", "name": "x"}, "edit a missing VMU")
+    both("/api/vmu/edit", {"vmu": "VMU", "size": 241}, "size 241")
+    same_overview("VMUs")
+
+    # moving and copying
+    both("/api/vmu/transfer", {"id": "ANIMSAVE", "to": "Main-card", "mode": "copy"}, "copy")
+    both("/api/vmu/transfer", {"id": "ANIMSAVE", "to": "Main-card", "mode": "copy"}, "copy: clash")
+    both("/api/vmu/transfer", {"id": "ANIMSAVE", "to": "Main-card", "mode": "move", "replace": True}, "move, replace")
+    both("/api/vmu/transfer", {"id": "MYGAME", "to": "Main-card", "mode": "move"}, "game in")
+    both("/api/vmu/transfer", {"id": "GAME2", "to": "Main-card", "mode": "copy"}, "second game refused")
+    both("/api/vmu/transfer", {"id": "BIG", "to": "Main-card", "mode": "copy"}, "big copy in")
+    both("/api/vmu/import", {"files": [f("BIG2.VMS", big)], "vmu": "Main-card"}, "doesn't fit")
+    both("/api/vmu/edit", {"vmu": "Main-card", "size": 0}, "no limit")
+    both("/api/vmu/import", {"files": [f("BIG2.VMS", big)], "vmu": "Main-card"}, "fits now")
+    both("/api/vmu/edit", {"vmu": "Main-card", "size": 200}, "too full to shrink")
+    both("/api/vmu/transfer", {"id": "Main-card/BIG", "to": "", "mode": "move"}, "back to Unsorted")
+    both("/api/vmu/transfer", {"id": "Main-card/BIG", "to": "Main-card", "mode": "move"}, "gone save")
+    both("/api/vmu/transfer", {"id": "JAPAN", "to": "JAPAN", "mode": "copy"}, "to == from")
+    both("/api/vmu/transfer", {"id": "JAPAN", "to": "Gone", "mode": "copy"}, "missing VMU")
+    both("/api/vmu/transfer", {"id": "../JAPAN", "to": "", "mode": "copy"}, "bad id")
+    both("/api/vmu/transfer", {"id": "JAPAN", "to": "Main-card", "mode": "teleport"}, "bad mode")
+    both("/api/vmu/delete", {"id": "NOVMI"}, "delete")
+    both("/api/vmu/delete", {"id": "NOVMI"}, "delete again")
+    ov = same_overview("moves")
+
+    # downloads
+    def py_file(sid, fmt):
+        vmu, stem = V.split_id(sid)
+        return py.export(stem, fmt, vmu)
+
+    for s in ov["saves"]:
+        for fmt in ("vms", "vmi", "dci"):
+            st, ctype, disp, data = vmu_get_raw(g, "/vmu/file/%s.%s" % (s["id"], fmt))
+            name, mime, pdata = py_file(s["id"], fmt)
+            check(st == 200 and data == pdata and ctype == mime and disp == 'attachment; filename="%s"' % name,
+                  "download %s.%s (%s %s)" % (s["id"], fmt, ctype, disp))
+        st, ctype, _, data = vmu_get_raw(g, "/vmu/icon/%s.gif" % s["id"])
+        vmu, stem = V.split_id(s["id"])
+        pgif = py.icon(stem, vmu=vmu)
+        check((st == 200 and data == pgif and ctype == "image/gif") if pgif else st == 404,
+              "icon %s: %s" % (s["id"], st))
+    check(vmu_get_raw(g, "/vmu/file/NOVMI.vms")[0] == 404, "missing save -> 404")
+    check(vmu_get_raw(g, "/vmu/file/JAPAN.exe")[0] == 404, "unknown format -> 404")
+
+    def mask(img):          # the root block's "formatted at" time is now
+        b = bytearray(img)
+        b[255 * 512 + 0x30:255 * 512 + 0x38] = bytes(8)
+        return bytes(b)
+
+    for v in ov["vmus"]:
+        st, ctype, disp, data = vmu_get_raw(g, "/vmu/image/%s.bin" % v["id"])
+        try:
+            pname, pdata = py.export_image(v["id"])
+            check(st == 200 and mask(data) == mask(pdata) and disp == 'attachment; filename="%s"' % pname,
+                  "whole VMU %s (%s)" % (v["id"], disp))
+        except ValueError as e:
+            check(st == 409 and json.loads(data) == {"error": str(e)}, "whole VMU %s refused: %s" % (v["id"], data))
+    check(vmu_get_raw(g, "/vmu/image/Nope.bin")[0] == 404, "missing VMU image -> 404")
+    st, _, _, img = vmu_get_raw(g, "/vmu/image/My-Old-Card.bin")
+    both("/api/vmu/import", {"files": [f("round trip.vmu", img)]}, "whole VMU back in")
+
+    st, ctype, _, png = vmu_get_raw(g, "/vmu-art/vmu-aqua.png")
+    check(st == 200 and ctype == "image/png" and png[:4] == b"\x89PNG", "VMU picture")
+    check(vmu_get_raw(g, "/vmu-art/vmu-plaid.png")[0] == 404, "unknown VMU picture -> 404")
+
+    both("/api/vmu/remove", {"vmu": "Main-card"}, "remove a VMU")
+    both("/api/vmu/remove", {"vmu": "Main-card"}, "remove it again")
+    same_overview("remove")
+    check(not os.path.exists(os.path.join(cdir, "Main-card")), "VMU folder gone")
+
+
 def test_quit(g):
     if g.wine:          # a Unix signal doesn't reach a Windows program as a console event
         return
@@ -557,6 +786,7 @@ def main():
             test_failures(g)
             test_other_routes(g)
             test_ata(g, spa)
+            test_vmu(g)
             test_quit(g)
         finally:
             spa.close()
