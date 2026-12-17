@@ -36,6 +36,7 @@ static void (*wk_download_set_destination)(void *download, const char *uri);
 static void (*wk_download_cancel)(void *download);
 static gboolean (*wk_hit_editable)(void *hit);
 static gboolean (*wk_hit_selection)(void *hit);
+static void (*wk_set_zoom)(void *view, double zoom);
 
 enum { NAVIGATION_ACTION = 0, NEW_WINDOW_ACTION = 1, RESPONSE = 2 };   /* WebKitPolicyDecisionType */
 enum { COOKIE_ACCEPT_ALWAYS = 0 };                                     /* WebKitCookieAcceptPolicy */
@@ -71,8 +72,43 @@ static int load_webkit(void)
     SYM(wk_download_cancel, "webkit_download_cancel");
     SYM(wk_hit_editable, "webkit_hit_test_result_context_is_editable");
     SYM(wk_hit_selection, "webkit_hit_test_result_context_is_selection");
+    SYM(wk_set_zoom, "webkit_web_view_set_zoom_level");
 #undef SYM
     return 1;
+}
+
+/* The page is laid out for a 1080p screen. On taller screens (1440p, 4K at 100 %
+ * desktop scaling) everything is zoomed so the window takes the same share of the
+ * screen, drawn at the screen's full resolution. With desktop scaling on (4K at
+ * 200 %), GTK already reports 1080 logical pixels and handles it: the zoom stays 1.
+ * DREAMDIAL_ZOOM=1.5 (0.5 to 4) overrides it. */
+static double ui_zoom(GdkRectangle *area)
+{
+    GdkDisplay *d = gdk_display_get_default();
+    GdkMonitor *m = d ? gdk_display_get_primary_monitor(d) : NULL;
+    const char *e = getenv("DREAMDIAL_ZOOM");
+    double z = 1.0;
+    if (!m && d)
+        m = gdk_display_get_monitor(d, 0);
+    area->x = area->y = 0;
+    area->width = 1920;
+    area->height = 1080;
+    if (m) {
+        GdkRectangle g;
+        gdk_monitor_get_geometry(m, &g);
+        gdk_monitor_get_workarea(m, area);
+        z = g.height / 1080.0;
+    }
+    if (z < 1.0)
+        z = 1.0;
+    if (z > 3.0)
+        z = 3.0;
+    if (e && *e) {
+        double o = atof(e);
+        if (o >= 0.5 && o <= 4.0)
+            z = o;
+    }
+    return (double)(long)(z * 100 + 0.5) / 100;
 }
 
 static void open_outside(const char *uri)
@@ -173,6 +209,9 @@ int main(int argc, char **argv)
     const char *url = getenv("DREAMDIAL_URL"), *icon = NULL;
     GtkWidget *view;
     void *ctx;
+    GdkRectangle area;
+    double zoom;
+    int w, h;
     int i;
     for (i = 1; i < argc; i++)
         if (strcmp(argv[i], "--icon") == 0 && i + 1 < argc)
@@ -189,15 +228,23 @@ int main(int argc, char **argv)
         return 3;
     }
 
+    zoom = ui_zoom(&area);
+    w = (int)(960 * zoom);
+    h = (int)(640 * zoom);
+    if (w > area.width * 9 / 10)
+        w = area.width * 9 / 10;
+    if (h > area.height * 9 / 10)
+        h = area.height * 9 / 10;
     win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
     gtk_window_set_title(GTK_WINDOW(win), "DreamDial");
-    gtk_window_set_default_size(GTK_WINDOW(win), 960, 640);
+    gtk_window_set_default_size(GTK_WINDOW(win), w, h);
     if (icon)
         gtk_window_set_icon_from_file(GTK_WINDOW(win), icon, NULL);
     g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL);
 
     view = wk_view_new();
     wk_set_dev_extras(wk_get_settings(view), FALSE);
+    wk_set_zoom(view, zoom);
     ctx = wk_get_context(view);
     /* the Sylverant account page logs in inside a frame: needs its own (third-party) cookies */
     wk_cookie_policy(wk_cookie_manager(ctx), COOKIE_ACCEPT_ALWAYS);
