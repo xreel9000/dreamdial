@@ -289,13 +289,13 @@ body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme
   gap:12px;align-content:start;padding:4px 4px 12px;border-radius:12px;outline:2px dashed transparent;outline-offset:-2px;transition:outline-color .15s}
 .vtiles.drop{outline-color:var(--orange)}
 .vt{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 8px 9px;border-radius:14px;background:var(--cellbg,#fff);border:1px solid var(--edge);
-  cursor:pointer;transition:transform .15s,box-shadow .15s,border-color .15s,opacity .2s;min-width:0;position:relative}
-.vt:hover{transform:translateY(-2px);box-shadow:0 6px 16px rgba(60,50,30,.15);border-color:var(--orange2)}
+  cursor:pointer;transition:box-shadow .15s,border-color .15s,opacity .2s;min-width:0;position:relative}
+.vt:hover{box-shadow:0 6px 16px rgba(60,50,30,.15);border-color:var(--orange2)}
 .vt.on{border-color:var(--orange);box-shadow:0 0 0 2px var(--orange) inset}
 .vt.drop{border-color:var(--orange);border-style:dashed;background:color-mix(in srgb,var(--orange) 8%,var(--cellbg,#fff));opacity:1!important}
 .vt.nofit{border-color:var(--red);border-style:dashed;background:color-mix(in srgb,var(--red) 8%,var(--cellbg,#fff));opacity:1!important}
-.vt img{width:var(--vw);height:calc(var(--vw) * 1.445);object-fit:contain;filter:drop-shadow(0 4px 5px rgba(0,0,0,.25));pointer-events:none;transition:transform .2s}
-.vt.on img{transform:scale(1.05)}
+/* no CSS filters or transforms on the VMU pictures: WebKitGTK's GPU path flickered random colours with them */
+.vt img{width:var(--vw);height:calc(var(--vw) * 1.445);object-fit:contain;pointer-events:none;background:radial-gradient(ellipse 46% 7% at 50% 95%,rgba(0,0,0,.28),transparent)}
 .vt .nm{font-weight:750;font-size:13px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
 .vt .us{font-size:11.5px;color:var(--muted);line-height:1.3}
 .vt.new{background:transparent;border:2px dashed var(--edge);color:var(--muted);font-weight:700;justify-content:center;min-height:calc(var(--vw) * 1.445 + 74px)}
@@ -333,7 +333,7 @@ body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme
 /* body: VMU settings on the left, saves on the right */
 .vbody{flex:1;min-height:0;display:grid;grid-template-columns:minmax(190px,230px) 1fr;gap:14px}
 .vside{display:flex;flex-direction:column;gap:9px;min-height:0;overflow:auto;scrollbar-width:thin;padding:2px 6px 2px 2px}
-.vbig{width:clamp(64px,16vh,150px);height:calc(clamp(64px,16vh,150px) * 1.445);object-fit:contain;align-self:center;filter:drop-shadow(0 5px 7px rgba(0,0,0,.28));flex:none}
+.vbig{width:clamp(64px,16vh,150px);height:calc(clamp(64px,16vh,150px) * 1.445);object-fit:contain;align-self:center;background:radial-gradient(ellipse 46% 7% at 50% 95%,rgba(0,0,0,.28),transparent);flex:none}
 .vside .vtray{width:clamp(64px,16vh,150px);height:calc(clamp(64px,16vh,150px) * 1.2);align-self:center}
 .vname{width:100%;border:1px solid transparent;background:transparent;border-radius:8px;padding:4px 6px;font:inherit;font-size:16px;font-weight:750;color:var(--ink);text-align:center}
 .vname:hover{border-color:var(--edge)} .vname:focus{outline:none;border-color:var(--orange);background:var(--cellbg,#fff);box-shadow:0 0 0 3px rgba(240,102,28,.15)}
