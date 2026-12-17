@@ -407,22 +407,17 @@ body[data-theme=midnight] .snd:hover{background:#262b37}
 body[data-theme=midnight] .screen{background:#090b10;border-color:#1d212b;box-shadow:none}
 body[data-theme=midnight] .sw span{background:#3a4050}
 
-/* ===================== tab colours (Settings > Look) =====================
+/* ===================== tab colours (used by the Colors theme) =====================
    Each main tab in one of the clear VMU colours Sega sold: Clear Blue (Home),
    Clear Red (Games), Clear Green (VMU), Clear Yellow (Sylverant), Clear Charcoal
-   (Settings). Same layout: only the active tab and the panel dots change. */
+   (Settings). */
 body{--tab:var(--orange);--tabink:#fff;--tint:47,111,200}
 body[data-tab=home]{--vmu:47,111,200}      body[data-tab=games]{--vmu:206,50,44}
 body[data-tab=vmu]{--vmu:52,160,72}        body[data-tab=sylverant]{--vmu:236,186,20}
 body[data-tab=settings]{--vmu:74,79,88}
-body[data-tabs=on]{--tab:rgb(var(--vmu))}
-body[data-tabs=on][data-tab=sylverant]{--tabink:#2b2100}
-body[data-tabs=on]:not([data-theme=classic]) .nav button.on{background:var(--tab);color:var(--tabink);transition:background .25s}
-body[data-tabs=on]:not([data-theme=classic]) .panel h2::before{background:var(--tab)}
 
 /* ===================== Colors =====================
-   Every page tinted in its tab's clear VMU colour (always, with or without the
-   tab colour switch). Solid panels: no transparency or glass effects. */
+   Every page tinted in its tab's clear VMU colour. Solid panels: no transparency or glass effects. */
 body[data-theme=colors]{--tab:rgb(var(--vmu));--tint:var(--vmu);--plastic:#f3f3f3;--plastic2:#fbfbfb;--edge:rgba(var(--tint),.5);
   --ink:#1c2430;--muted:#55606e;--shadow:0 6px 18px rgba(25,35,50,.12);
   background:radial-gradient(ellipse at 25% 0%,rgba(var(--tint),.22),rgba(var(--tint),.10) 55%,rgba(var(--tint),.18)),#e9ecef;
@@ -641,9 +636,6 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <div class="hint">Modem changes apply the next time you press Start. Pick the dial tone of the Dreamcast's region if it won't dial.</div>
     </div>
     <div class="panel wide"><h2>Look</h2><div class="themes" id="themes"></div>
-      <div class="tg" style="margin-top:10px"><div class="row" style="display:flex;align-items:center;gap:10px"><div style="flex:1"><b>Colour each tab</b>
-        <div class="msg">Each tab in a clear VMU colour: blue, red, green, yellow and charcoal. The Colors look always does this. Not in Classic.</div></div>
-        <label class="sw"><input type="checkbox" id="tabcolors"><span></span></label></div></div>
       <div id="legacyrow" style="display:none;margin-top:10px;align-items:center;gap:10px">
         <button class="btn" id="golegacy">Switch to the legacy app</button>
         <span class="msg">A plain desktop window instead of this one, like old PC programs. A call in progress keeps going.</span>
@@ -947,8 +939,6 @@ function renderThemes(){
   $("themes").innerHTML=THEMES.map(([k,n,sw])=>`<button class="th" data-t="${k}"><i style="background:${sw}"></i>${n}</button>`).join("");
   document.querySelectorAll(".th").forEach(b=>b.onclick=()=>{applyTheme(b.dataset.t); S.settings.theme=b.dataset.t; api("/api/settings",{theme:b.dataset.t})});
   applyTheme(S.settings.theme);
-  document.body.dataset.tabs=S.settings.tab_colors?"on":"off"; $("tabcolors").checked=!!S.settings.tab_colors;
-  $("tabcolors").onchange=()=>{const on=$("tabcolors").checked; document.body.dataset.tabs=on?"on":"off"; setSetting({tab_colors:on})};
 }
 function tgRow([k,t,d,parent],s){
   let on=!!s[k], cls="tg";

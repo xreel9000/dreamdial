@@ -117,7 +117,7 @@ DIAL_TONE_REGIONS = ("north-america", "uk", "europe", "france", "japan")
 
 DEFAULTS = {
     "dcnow": True, "fixes": True, "download_shaper": False, "port_forwarding": False,
-    "pap": False, "verbose": False, "theme": "console", "tab_colors": False,
+    "pap": False, "verbose": False, "theme": "console",
     "discord": False, "discord_app_id": "",
     "device": "", "username": "", "email": "", "modem": "auto", "handshake_sound": True,
     "listen_always": False, "record_calls": False, "data_only": False,
