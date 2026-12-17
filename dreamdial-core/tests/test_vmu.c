@@ -4,6 +4,7 @@
  *   test_vmu gif DIR STEM SCALE BG   icon GIF to stdout   } used by
  *   test_vmu page DIR                the page to stdout   } tests/vmu_crosscheck.py
  *   test_vmu get DIR TARGET          a whole HTTP reply   } against dreamdial_vmu.py
+ *   test_vmu post DIR TARGET CTYPE BODYFILE   a whole HTTP reply to a POST
  */
 #define _POSIX_C_SOURCE 200809L
 
@@ -110,7 +111,7 @@ static int unit(void)
 
     /* empty folder (not even made yet): page says so */
     CHECK(http(&st, "GET / HTTP/1.0\r\n\r\n", 18, &rep, &rl) == 1);
-    CHECK(strstr(rep, "HTTP/1.0 200 OK\r\n") == rep && strstr(rep, "No saves yet") && strstr(rep, "0 saves, 0 blocks"));
+    CHECK(strstr(rep, "HTTP/1.0 200 OK\r\n") == rep && strstr(rep, "No saves yet") && strstr(rep, "Saves kept on your PC: 0 saves."));
     free(rep);
     /* header not complete yet */
     CHECK(http(&st, "GET / HTTP/1.0\r\n", 16, &rep, &rl) == 0);
@@ -143,7 +144,7 @@ static int unit(void)
         /* body arrives in two parts */
         CHECK(http(&st, req, (size_t)rn - 100, &rep, &rl) == 0);
         k = http(&st, req, (size_t)rn, &rep, &rl);
-        CHECK(k == 1 && strstr(rep, "HTTP/1.0 302 Found") && strstr(rep, "Location: /?m=ok"));
+        CHECK(k == 1 && strstr(rep, "HTTP/1.0 302 Found") && strstr(rep, "Location: /v/?m=ok&s=TESTSAVE"));
         free(rep);
         CHECK(!strcmp(last_change, "uploaded TESTSAVE"));
     }
@@ -169,9 +170,9 @@ static int unit(void)
     }
 
     /* the page lists both, escapes the description, links the icon */
-    CHECK(http(&st, "GET /?m=ok HTTP/1.0\r\n\r\n", 23, &rep, &rl) == 1);
-    CHECK(strstr(rep, "Saved to the PC.") != NULL);
-    CHECK(strstr(rep, "2 saves, 4 blocks") != NULL);
+    CHECK(http(&st, "GET /?m=ok&s=TESTSAVE HTTP/1.0\r\n\r\n", 34, &rep, &rl) == 1);
+    CHECK(strstr(rep, "Backed up TESTSAVE.") != NULL);
+    CHECK(strstr(rep, "Saves kept on your PC: 2 saves.") != NULL);
     CHECK(strstr(rep, "A long description &amp; &lt;tags&gt;") != NULL);
     CHECK(strstr(rep, "<img src='/icon/TESTSAVE.gif'") != NULL);
     CHECK(strstr(rep, "2026-12-10 21:30 (Thu)") != NULL);
@@ -209,7 +210,7 @@ static int unit(void)
     CHECK(strstr(rep, "Delete <b>") && strstr(rep, "value='TESTSAV1'"));
     free(rep);
     CHECK(http(&st, "POST /delete HTTP/1.0\r\nContent-Length: 10\r\n\r\nf=TESTSAV1", 56, &rep, &rl) == 1);
-    CHECK(strstr(rep, "Location: /?m=del") != NULL);
+    CHECK(strstr(rep, "Location: /v/?m=del") != NULL);
     free(rep);
     CHECK(!strcmp(last_change, "deleted TESTSAV1"));
     CHECK(access("build/vmu-test/nested/vmu/TESTSAV1.VMS", F_OK) != 0);
@@ -235,7 +236,7 @@ static int unit(void)
         fputs("x", f);
         fclose(f);
     }
-    CHECK(http(&st, "GET / HTTP/1.0\r\n\r\n", 18, &rep, &rl) == 1 && strstr(rep, "1 save, 2 blocks"));
+    CHECK(http(&st, "GET / HTTP/1.0\r\n\r\n", 18, &rep, &rl) == 1 && strstr(rep, "Saves kept on your PC: 1 save."));
     free(rep);
     (void)stem;
 
@@ -283,6 +284,27 @@ int main(int argc, char **argv)
         size_t rl;
         int n = snprintf(req, sizeof req, "GET %s HTTP/1.0\r\n\r\n", argv[3]);
         if (vmu_http(&st, (uint8_t *)req, (size_t)n, 0, &r, &rl) != 1)
+            return 1;
+        fwrite(r, 1, rl, stdout);
+        free(r);
+        return 0;
+    }
+    if (argc == 6 && !strcmp(argv[1], "post")) {
+        /* test_vmu post DIR TARGET CONTENT-TYPE BODYFILE: a whole HTTP reply */
+        static uint8_t body[1100000];
+        static char req[1200000];
+        FILE *f = fopen(argv[5], "rb");
+        size_t bl, hl;
+        uint8_t *r;
+        size_t rl;
+        if (!f)
+            return 1;
+        bl = fread(body, 1, sizeof body, f);
+        fclose(f);
+        hl = (size_t)snprintf(req, 4096, "POST %s HTTP/1.0\r\nContent-Type: %s\r\nContent-Length: %u\r\n\r\n",
+                              argv[3], argv[4], (unsigned)bl);
+        memcpy(req + hl, body, bl);
+        if (vmu_http(&st, (uint8_t *)req, hl + bl, 0, &r, &rl) != 1)
             return 1;
         fwrite(r, 1, rl, stdout);
         free(r);

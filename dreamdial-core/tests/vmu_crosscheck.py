@@ -103,8 +103,8 @@ for e in store.entries():
         same("download %s.%s" % (stem, ext), store.export(stem, ext.lower())[2], body)
 
 same("page", V.dc_page(store), run("page", work))
-same("page with message", V.dc_page(store, "Saved to the PC."),
-     run("get", work, "/?m=ok").split(b"\r\n\r\n", 1)[1])
+same("page with message", V.dc_page(store, "Backed up SONIC.").replace(b"", b""),
+     run("get", work, "/?m=ok&s=SONIC").split(b"\r\n\r\n", 1)[1])
 for e in store.entries()[:3]:
     same("confirm %s" % e["id"], V.dc_confirm_page(store, e["id"]),
          run("get", work, "/delete?f=" + e["id"]).split(b"\r\n\r\n", 1)[1])
@@ -147,6 +147,98 @@ for v in store.vmus():
 for bad in ("/dl/../x.VMI", "/dl/%s/../%s.VMI" % (hunter, first[0]["id"]), "/dl/nope/X.VMI", "/dl/a/b/c.VMI"):
     got = run("get", work, bad)
     same("refused %s" % bad, b"404", got.split(b" ", 2)[1])
+
+# ---- the Dreamcast's POSTs: the real Python page server against C, on two copies ----
+import base64
+import http.client
+import threading
+
+TO_DC = bytes.maketrans(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=",
+                        b"AZOLYNdnETmP6ci3Sze9IyXBhDgfQq7l5batM4rpKJj8CusxRF+k2V0wUGo1vWH/=")
+
+
+def vmfile(name, data, game=False):
+    return (b"filename=%s\nfs=%d\ntm=20261210213045\ntp=%d\n\n" % (name, len(data), 1 if game else 0)
+            + base64.b64encode(data).translate(TO_DC))
+
+
+def multipart(fields):
+    out = b""
+    for k, v in fields:
+        out += b"--XyZ\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n" % (k, v)
+    return out + b"--XyZ--\r\n"
+
+
+wp, wc = os.path.join("build", "vmu-cross-py"), os.path.join("build", "vmu-cross-c")
+for d in (wp, wc):
+    shutil.rmtree(d, ignore_errors=True)
+    shutil.copytree(work, d)
+pstore = V.VmuStore(wp)
+srv = V.VmuWebServer("127.0.0.1", pstore, ports=(0,))
+srv.start()
+
+
+def py_req(method, target, ctype=None, body=b""):
+    c = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=10)
+    c.request(method, target, body=body if method == "POST" else None,
+              headers={"Content-Type": ctype} if ctype else {})
+    r = c.getresponse()
+    out = r.status, r.getheader("Location"), r.read()
+    c.close()
+    return out
+
+
+def c_req(method, target, ctype=None, body=b""):
+    if method == "GET":
+        raw = run("get", wc, target)
+    else:
+        bf = os.path.join("build", "vmu-cross-body")
+        with open(bf, "wb") as f:
+            f.write(body)
+        raw = run("post", wc, target, ctype, bf)
+    head, data = raw.split(b"\r\n\r\n", 1)
+    lines = head.decode("latin-1").split("\r\n")
+    loc = next((x.split(": ", 1)[1] for x in lines if x.lower().startswith("location:")), None)
+    return int(lines[0].split()[1]), loc, data
+
+
+def both(what, method, target, ctype=None, body=b""):
+    p, c = py_req(method, target, ctype, body), c_req(method, target, ctype, body)
+    same(what + " (status, location)", repr(p[:2]).encode(), repr(c[:2]).encode())
+    same(what, p[2], c[2])
+    return p[1]
+
+
+MP = "multipart/form-data; boundary=XyZ"
+FORM = "application/x-www-form-urlencoded"
+data1 = header(b"POST", b"Posted save", 1, 0, pal) + icons[:512] + bytes(500)
+both("whole: new VMU", "POST", "/whole", FORM, b"mode=new&name=My+%22new%22+VMU%21&colour=red")
+new_id = "My-new-VMU"
+both("whole: pick existing", "POST", "/whole", FORM, b"mode=old&vmu=" + hunter.encode())
+both("whole: existing gone -> new", "POST", "/whole", FORM, b"mode=old&vmu=nope&name=&colour=bad")
+steps = [
+    ("upload into new VMU", [(b"to", new_id.encode()), (b"w", b"1"), (b"vmFile", vmfile(b"POSTED", data1))]),
+    ("upload same again", [(b"to", new_id.encode()), (b"w", b"1"), (b"vmFile", vmfile(b"POSTED", data1))]),
+    ("upload same name, new data", [(b"to", new_id.encode()), (b"vmFile", vmfile(b"POSTED", data1[:-1] + b"x"))]),
+    ("upload game", [(b"to", new_id.encode()), (b"vmFile", vmfile(b"MYGAME2", bytes(512) + data1, True))]),
+    ("upload second game", [(b"to", new_id.encode()), (b"vmFile", vmfile(b"MYGAME3", bytes(512) + data1, True))]),
+    ("upload too big for 200", [(b"to", hunter.encode()), (b"vmFile", vmfile(b"HUGE", bytes(512 * 199)))]),
+    ("upload to a gone VMU", [(b"to", b"gone"), (b"vmFile", vmfile(b"LOST", data1))]),
+    ("upload, no VMU", [(b"vmFile", vmfile(b"PLAIN & <x>", data1))]),
+    ("upload, bad to", [(b"to", b"../x"), (b"vmFile", vmfile(b"BAD", data1))]),
+    ("upload broken", [(b"to", new_id.encode()), (b"vmFile", b"filename=X\n\nAAAAA")]),
+]
+for what, fields in steps:
+    both(what, "POST", "/upload", MP, multipart(fields))
+gone_one = pstore.entries(new_id)[0]["id"]
+both("delete in a VMU", "POST", "/delete", FORM, b"f=" + gone_one.encode())
+for target in ["/", "/v/", "/v/" + new_id, "/v/" + hunter, "/v/nope", "/v/a.b", "/whole", "/whole?v=" + new_id,
+               "/whole?v=nope", "/whole?v=" + new_id + "&m=same&s=POSTED", "/v/" + new_id + "&m=name&s=POSTED",
+               "/v/%s?m=full&s=HUGE" % hunter, "/v/?m=gone&s=LOST", "/v/?m=ok&s=%3Cscript%3E", "/?m=del",
+               "/pic/blue.gif", "/pic/unsorted.gif", "/pic/nope.gif", "/pic/../x.gif",
+               "/delete?f=" + pstore.entries(hunter)[0]["id"]]:
+    both("GET " + target, "GET", target)
+srv.stop()
 
 print("vmu_crosscheck: %d comparisons (%d real save files), %d mismatched" % (checked, copied, fails))
 sys.exit(1 if fails else 0)

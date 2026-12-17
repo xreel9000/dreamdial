@@ -19,6 +19,7 @@
 #include "json.h"
 #include "log.h"
 #include "plat.h"
+#include "vmu_pics.h"
 
 #define MAX_FILES 4000
 #define MAX_FILE_READ (2 * 1024 * 1024)
@@ -693,6 +694,8 @@ typedef struct {
     char id[VMU_MAX_STEM + 1];
     char name[VMU_MAX_STEM + 1];          /* the id when vmu.json has no name */
     char key[VMU_MAX_STEM + 1];           /* name in lower case, for sorting */
+    char colour[16];
+    unsigned size;                        /* 200, 241 or 0 = no limit */
 } vmu_folder;
 
 /* the same as dreamdial_vmu.py's clean_vmu_name: printable ASCII, one space between words, 24 chars */
@@ -723,6 +726,45 @@ static void clean_name(const char *in, char *out)
     out[k] = 0;
 }
 
+static const char *const META_COLOURS[] = { "white", "black", "crystal", "smoke", "blue", "aqua", "green", "yellow", "red", "rose" };
+
+/* one VMU's vmu.json (dreamdial_vmu.py's vmu_meta); -1 if there's no such VMU */
+static int read_folder(const vmu_store *st, const char *id, vmu_folder *v)
+{
+    char dir[PATH_CAP], meta[PATH_CAP];
+    uint8_t *raw;
+    size_t len, k;
+    json *j;
+    memset(v, 0, sizeof *v);
+    if (!valid_stem(id) || vmu_dir(st, id, dir, sizeof dir) < 0 || join(meta, sizeof meta, dir, "vmu.json") < 0)
+        return -1;
+    snprintf(v->id, sizeof v->id, "%s", id);
+    snprintf(v->colour, sizeof v->colour, "white");
+    v->size = 200;
+    if ((raw = read_file(meta, &len)) != NULL) {
+        if ((j = json_parse((const char *)raw, len, NULL, 0)) != NULL) {
+            if (j->type == JSON_OBJ) {
+                const json *sz = json_get(j, "size");
+                const char *c = json_get_str(j, "colour", "");
+                clean_name(json_get_str(j, "name", ""), v->name);
+                for (k = 0; k < 10; k++)
+                    if (!strcmp(c, META_COLOURS[k]))
+                        snprintf(v->colour, sizeof v->colour, "%s", c);
+                if (sz && sz->type == JSON_NUM && (sz->num == 200 || sz->num == 241 || sz->num == 0))
+                    v->size = (unsigned)sz->num;
+            }
+            json_free(j);
+        }
+        free(raw);
+    }
+    if (!v->name[0])
+        snprintf(v->name, sizeof v->name, "%s", v->id);
+    for (k = 0; v->name[k]; k++)
+        v->key[k] = (char)tolower((unsigned char)v->name[k]);
+    v->key[k] = 0;
+    return 0;
+}
+
 static int folder_cmp(const void *a, const void *b)
 {
     const vmu_folder *x = a, *y = b;
@@ -740,31 +782,9 @@ static vmu_folder *list_vmus(const vmu_store *st, size_t *count)
     if (!l.names)
         return NULL;
     v = calloc(l.n ? l.n : 1, sizeof *v);
-    for (i = 0; v && i < l.n; i++) {
-        char dir[PATH_CAP], meta[PATH_CAP];
-        uint8_t *raw;
-        size_t len, k;
-        json *j;
-        if (!valid_stem(l.names[i]) || vmu_dir(st, l.names[i], dir, sizeof dir) < 0 ||
-            join(meta, sizeof meta, dir, "vmu.json") < 0)
-            continue;
-        snprintf(v[n].id, sizeof v[n].id, "%s", l.names[i]);
-        v[n].name[0] = 0;
-        if ((raw = read_file(meta, &len)) != NULL) {
-            if ((j = json_parse((const char *)raw, len, NULL, 0)) != NULL) {
-                if (j->type == JSON_OBJ)
-                    clean_name(json_get_str(j, "name", ""), v[n].name);
-                json_free(j);
-            }
-            free(raw);
-        }
-        if (!v[n].name[0])
-            snprintf(v[n].name, sizeof v[n].name, "%s", v[n].id);
-        for (k = 0; v[n].name[k]; k++)
-            v[n].key[k] = (char)tolower((unsigned char)v[n].name[k]);
-        v[n].key[k] = 0;
-        n++;
-    }
+    for (i = 0; v && i < l.n; i++)
+        if (read_folder(st, l.names[i], &v[n]) == 0)
+            n++;
     free(l.names);
     if (v)
         qsort(v, n, sizeof *v, folder_cmp);
@@ -850,10 +870,10 @@ static int new_stem(const name_list *l, const char *vmu_name, char *out, size_t 
     return -1;
 }
 
-/* Uploads from the Dreamcast always go to the store's own folder (Unsorted). */
-int vmu_add(vmu_store *st, const vmu_save *s, char *stem, size_t stemcap)
+/* store a save in VMU vmu ("" = Unsorted) */
+static int add_to(vmu_store *st, const char *vmu, const vmu_save *s, char *stem, size_t stemcap)
 {
-    char name[13], fname[48];
+    char name[13], fname[48], dir[PATH_CAP];
     vms_info_t in;
     const char *desc;
     uint8_t vmi[108];
@@ -871,22 +891,102 @@ int vmu_add(vmu_store *st, const vmu_save *s, char *stem, size_t stemcap)
     vms_info(s->vms, s->len, s->game, name, &in);
     desc = in.longd[0] ? in.longd : in.shortd[0] ? in.shortd : name;
     mkdirs(st->dir);
-    l = list_files(st->dir);
+    if (vmu_dir(st, vmu, dir, sizeof dir) < 0)
+        return -1;
+    l = list_files(dir);
     if (!l.names)
         return -1;
     if (new_stem(&l, name, stem, stemcap) == 0) {
         vmu_make_vmi(vmi, stem, name, (uint32_t)s->len, &s->when, s->game, s->protect,
                      (const uint8_t *)desc, strlen(desc));
         snprintf(fname, sizeof fname, "%s.VMS", stem);
-        if (write_file(st->dir, fname, s->vms, s->len) == 0) {
+        if (write_file(dir, fname, s->vms, s->len) == 0) {
             snprintf(fname, sizeof fname, "%s.VMI", stem);
-            r = write_file(st->dir, fname, vmi, sizeof vmi);
+            r = write_file(dir, fname, vmi, sizeof vmi);
         }
     }
     free(l.names);
     if (r == 0)
         dpc_log(LOG_INFO, "VMU: stored %s (%s, %u blocks)", name, stem,
                 (unsigned)((s->len + VMU_BLOCK - 1) / VMU_BLOCK));
+    return r;
+}
+
+/* Uploads with no VMU chosen go to the store's own folder (Unsorted). */
+int vmu_add(vmu_store *st, const vmu_save *s, char *stem, size_t stemcap)
+{
+    return add_to(st, "", s, stem, stemcap);
+}
+
+/* A new empty VMU, as dreamdial_vmu.py's create_vmu: the id is made from the name. 0 ok. */
+static int create_vmu(vmu_store *st, const char *name_in, const char *colour_in, char *id, size_t cap)
+{
+    char name[VMU_MAX_STEM + 1], slug[128], base[32], dir[PATH_CAP];
+    const char *colour = "white";
+    size_t i, k = 0, n;
+    unsigned long num = 1;
+    name_list l;
+    sb_t meta = { 0 };
+    int r;
+    clean_name(name_in, name);
+    if (!name[0])
+        strcpy(name, "VMU");
+    for (i = 0; i < 10; i++)
+        if (!strcmp(colour_in, META_COLOURS[i]))
+            colour = META_COLOURS[i];
+    for (i = 0; name[i] && k + 1 < sizeof slug; i++) {
+        char c = name[i];
+        if (!(isalnum((unsigned char)c) || c == '_' || c == '-'))
+            c = '-';
+        if (c == '-' && k && slug[k - 1] == '-')
+            continue;
+        slug[k++] = c;
+    }
+    slug[k] = 0;
+    i = 0;
+    while (slug[i] == '-')
+        i++;
+    n = strlen(slug + i);
+    while (n && slug[i + n - 1] == '-')
+        n--;
+    if (n > 24)
+        n = 24;
+    memcpy(base, slug + i, n);
+    base[n] = 0;
+    if (!base[0])
+        strcpy(base, "VMU");
+    mkdirs(st->dir);
+    l = list_files(st->dir);
+    if (!l.names)
+        return -1;
+    snprintf(id, cap, "%s", base);
+    for (;;) {
+        int taken = 0;
+        for (i = 0; i < l.n && !taken; i++)
+#ifdef _WIN32
+            taken = ieq(l.names[i], id);
+#else
+            taken = !strcmp(l.names[i], id);
+#endif
+        if (!taken)
+            break;
+        snprintf(id, cap, "%s-%lu", base, ++num);
+    }
+    free(l.names);
+    if (join(dir, sizeof dir, st->dir, id) < 0)
+        return -1;
+    plat_mkdir(dir);
+    sb_puts(&meta, "{\"name\": \"");
+    for (i = 0; name[i]; i++) {
+        if (name[i] == '"' || name[i] == '\\')
+            sb_u8(&meta, '\\');
+        sb_u8(&meta, (unsigned char)name[i]);
+    }
+    sb_printf(&meta, "\", \"colour\": \"%s\", \"size\": 200}", colour);
+    r = meta.err ? -1 : write_file(dir, "vmu.json", meta.p, meta.len);
+    free(meta.p);
+    if (r == 0)
+        dpc_log(LOG_INFO, "VMU: new VMU %s (%s)", name, id);
     return r;
 }
 
@@ -1282,76 +1382,441 @@ static unsigned dc_rows(const entry_t *e, size_t n, sb_t *rows)
     return used;
 }
 
-/* a VMU's name and totals above its saves (dreamdial_vmu.py's _dc_heading) */
-static void dc_heading(const char *name, const entry_t *e, size_t n, sb_t *rows)
+/* ---- the pages (dreamdial_vmu.py's dc_*; byte for byte the same) ---- */
+
+static const char *const COLOURS[] = { "white", "black", "crystal", "smoke", "blue", "aqua", "green", "yellow", "red", "rose" };
+static const char *const COLOUR_LABELS[] = { "White", "Black", "Clear", "Smoke", "Blue", "Aqua", "Green", "Yellow", "Red", "Pink" };
+#define N_COLOURS 10
+
+static const char DC_HEAD[] = "<html><head><meta http-equiv='Content-Type' content='text/html; charset=Shift_JIS'>"
+                              "<title>DreamDial VMU Cloud</title></head>"
+                              "<body bgcolor='#f0ffff' text='#000000' link='#0000cc' vlink='#0000cc'><center>";
+static const char DC_TAIL[] = "</center></body></html>";
+
+static void sb_pl(sb_t *b, unsigned n, const char *word)
 {
-    size_t i;
-    unsigned blocks = 0;
-    for (i = 0; i < n; i++)
-        blocks += blocks_of(e[i].s.len);
-    sb_puts(rows, "<table width='598' cellspacing='0' cellpadding='4' border='0'><tr><td bgcolor='#dcdcdc'><b>");
-    sb_esc(rows, name);
-    sb_printf(rows, "</b> <font size='2'>%u save%s, %u block%s</font></td></tr></table>",
-              (unsigned)n, n == 1 ? "" : "s", blocks, blocks == 1 ? "" : "s");
+    sb_printf(b, "%u %s%s", n, word, n == 1 ? "" : "s");
 }
 
+/* a storage bar made of table cells (no images) */
+static void dc_meter(sb_t *b, unsigned used, unsigned size, unsigned width, unsigned height)
+{
+    unsigned fill;
+    const char *colour;
+    if (!size) {
+        sb_printf(b, "<table width='%u' cellspacing='0' cellpadding='0' border='0'><tr>"
+                  "<td bgcolor='#9a978f' height='%u'></td></tr></table>", width, height);
+        return;
+    }
+    fill = (2 * width * used + size) / (2 * size);
+    if (fill > width)
+        fill = width;
+    colour = used >= size ? "#d8232c" : used * 100 > size * 85 ? "#e0a800" : "#2fa84f";
+    sb_printf(b, "<table width='%u' cellspacing='0' cellpadding='0' border='0'><tr>", width);
+    if (fill)
+        sb_printf(b, "<td width='%u' bgcolor='%s' height='%u'></td>", fill, colour, height);
+    if (width - fill)
+        sb_printf(b, "<td width='%u' bgcolor='#cfcfcf' height='%u'></td>", width - fill, height);
+    sb_puts(b, "</tr></table>");
+}
+
+static void dc_message_box(sb_t *b, const char *msg)
+{
+    if (!msg || !msg[0])
+        return;
+    sb_puts(b, "<table width='598' cellpadding='4'><tr><td bgcolor='#ffffcc'>");
+    sb_esc(b, msg);
+    sb_puts(b, "</td></tr></table>");
+}
+
+static void dc_upload_form(sb_t *b, const vmu_folder *v, size_t nv, const char *to, int whole_link)
+{
+    size_t i;
+    sb_puts(b, "<table width='598' bgcolor='#dcdcdc' cellspacing='4' cellpadding='4'><tr><td>"
+            "<form method='post' action='/upload' enctype='multipart/form-data'>"
+            "<b>Back up a save:</b> <input type='vmfile' name='vmFile'>");
+    if (nv) {
+        sb_printf(b, " to <select name='to'><option value=''%s>Unsorted</option>", to[0] ? "" : " selected");
+        for (i = 0; i < nv; i++) {
+            sb_printf(b, "<option value='%s'%s>", v[i].id, strcmp(v[i].id, to) ? "" : " selected");
+            sb_esc(b, v[i].name);
+            sb_puts(b, "</option>");
+        }
+        sb_puts(b, "</select>");
+    }
+    sb_puts(b, " <input type='submit' value='Upload'></form>");
+    if (whole_link)
+        sb_puts(b, "<br><font size='2'><a href='/whole'>Back up a whole VMU</a> &nbsp;(all its saves, one after another)</font>");
+    sb_puts(b, "</td></tr></table><br>");
+}
+
+static void dc_blocks(sb_t *b, unsigned used, unsigned size)
+{
+    if (size)
+        sb_printf(b, "%u / %u blocks", used, size);
+    else
+        sb_printf(b, "%u blocks, no limit", used);
+}
+
+/* the note after an upload or a delete (dreamdial_vmu.py's dc_message) */
+static void dc_message(const char *code, const char *save_in, const char *vmu_name, char *out, size_t cap)
+{
+    const char *save = "the save";
+    size_t i, n = strlen(save_in);
+    int ok = n >= 1 && n <= 12;
+    for (i = 0; ok && i < n; i++)
+        ok = (unsigned char)save_in[i] >= 0x20 && (unsigned char)save_in[i] <= 0x7E;
+    if (ok)
+        save = save_in;
+    out[0] = 0;
+    if (!strcmp(code, "ok")) {
+        if (vmu_name[0])
+            snprintf(out, cap, "Backed up %s to %s.", save, vmu_name);
+        else
+            snprintf(out, cap, "Backed up %s.", save);
+    } else if (!strcmp(code, "same")) {
+        snprintf(out, cap, "%s is already here and unchanged: skipped.", save);
+    } else if (!strcmp(code, "name")) {
+        snprintf(out, cap, "%s already has a save named %s, so this one went to Unsorted.", vmu_name, save);
+    } else if (!strcmp(code, "game")) {
+        snprintf(out, cap, "%s already has a mini-game, so this one went to Unsorted.", vmu_name);
+    } else if (!strcmp(code, "full")) {
+        snprintf(out, cap, "%s doesn't have room for %s, so it went to Unsorted.", vmu_name, save);
+    } else if (!strcmp(code, "gone")) {
+        snprintf(out, cap, "That VMU is gone, so %s went to Unsorted.", save);
+    } else if (!strcmp(code, "del")) {
+        snprintf(out, cap, "Deleted.");
+    }
+}
+
+static unsigned blocks_used(const entry_t *e, size_t n)
+{
+    size_t i;
+    unsigned used = 0;
+    for (i = 0; i < n; i++)
+        used += blocks_of(e[i].s.len);
+    return used;
+}
+
+static entry_t *folder_entries(const vmu_store *st, const char *vmu, size_t *n)
+{
+    char dir[PATH_CAP];
+    *n = 0;
+    return vmu_dir(st, vmu, dir, sizeof dir) == 0 ? load_entries(dir, vmu, n) : NULL;
+}
+
+/* the home page: VMU pictures (or, with no VMUs yet, the saves themselves) */
 static void dc_page(const vmu_store *st, const char *message, sb_t *b)
 {
     size_t nv = 0, nu = 0, total = 0, i;
-    unsigned used = 0;
     vmu_folder *vmus = list_vmus(st, &nv);
     entry_t *loose = load_entries(st->dir, "", &nu);
-    sb_t rows = { 0 };
-    if (nv) {
-        /* one group per VMU, then Unsorted */
-        for (i = 0; i < nv; i++) {
-            char dir[PATH_CAP];
-            size_t n = 0;
-            entry_t *e = vmu_dir(st, vmus[i].id, dir, sizeof dir) == 0 ? load_entries(dir, vmus[i].id, &n) : NULL;
-            dc_heading(vmus[i].name, e, n, &rows);
-            if (n)
-                used += dc_rows(e, n, &rows);
-            else
-                sb_puts(&rows, "<p><font size='2'>No saves.</font></p>");
-            sb_puts(&rows, "<br>");
-            total += n;
-            free_entries(e, n);
-        }
-        if (nu) {
-            dc_heading("Unsorted", loose, nu, &rows);
-            used += dc_rows(loose, nu, &rows);
-            sb_puts(&rows, "<br>");
-        }
-    } else {
-        used += dc_rows(loose, nu, &rows);
+    sb_t cells[1] = { { 0 } };
+    unsigned cell = 0;
+
+    sb_puts(b, DC_HEAD);
+    if (!nv) {
+        sb_puts(b, "<table width='598' cellpadding='4' cellspacing='0'><tr><td>"
+                "<font size='6'><b>Dream<font color='#f0661c'>Dial</font> VMU Cloud</b></font><br>"
+                "<font size='2'>Saves kept on your PC: ");
+        sb_pl(b, (unsigned)nu, "save");
+        sb_puts(b, ".</font></td></tr></table>");
+        dc_message_box(b, message);
+        dc_upload_form(b, NULL, 0, "", 1);
+        if (nu)
+            dc_rows(loose, nu, b);
+        else
+            sb_puts(b, "<p>No saves yet. Upload one from your VMU above.</p>");
+        sb_puts(b, DC_TAIL);
+        free_entries(loose, nu);
+        free(vmus);
+        return;
+    }
+    for (i = 0; i < nv; i++) {
+        size_t n;
+        entry_t *e = folder_entries(st, vmus[i].id, &n);
+        unsigned used = blocks_used(e, n);
+        total += n;
+        if (cell % 4 == 0)
+            sb_puts(cells, "<tr align='center' valign='top'>");
+        sb_printf(cells, "<td width='25%%'><a href='/v/%s'><img src='/pic/%s.gif' width='40' height='58' border='0' alt=''><br>",
+                  vmus[i].id, vmus[i].colour);
+        sb_esc(cells, vmus[i].name);
+        sb_puts(cells, "</a><center>");
+        dc_meter(cells, used, vmus[i].size, 100, 6);
+        sb_puts(cells, "</center><font size='2'>");
+        if (n)
+            sb_pl(cells, (unsigned)n, "save");
+        else
+            sb_puts(cells, "empty");
+        sb_puts(cells, " &middot; ");
+        dc_blocks(cells, used, vmus[i].size);
+        sb_puts(cells, "</font></td>");
+        if (cell % 4 == 3)
+            sb_puts(cells, "</tr>");
+        cell++;
+        free_entries(e, n);
     }
     total += nu;
-    if (!total)
-        sb_puts(&rows, "<p>No saves yet. Upload one from your VMU above.</p>");
-    sb_printf(b, "<html><head><meta http-equiv='Content-Type' content='text/html; charset=Shift_JIS'>"
-              "<title>DreamDial VMU</title></head>"
-              "<body bgcolor='#f0ffff' text='#000000' link='#0000cc' vlink='#0000cc'>"
-              "<center><table width='598' cellpadding='4' cellspacing='0'><tr><td>"
-              "<h1><font size='7' color='#f0661c'>DreamDial VMU</font></h1>"
-              "<font size='2'>Saves kept on your PC. %u save%s, %u blocks.</font>"
-              "</td></tr></table>", (unsigned)total, total == 1 ? "" : "s", used);
-    if (message && message[0]) {
-        sb_puts(b, "<table width='598' cellpadding='4'><tr><td bgcolor='#ffffcc'>");
-        sb_esc(b, message);
-        sb_puts(b, "</td></tr></table>");
-    }
-    sb_puts(b, "<table width='598' bgcolor='#dcdcdc' cellspacing='4' cellpadding='4'><tr><td>"
-            "<form method='post' action='/upload' enctype='multipart/form-data'>"
-            "<b>Back up a save:</b> <input type='vmfile' name='vmFile'> "
-            "<input type='submit' value='Upload'></form>"
-            "</td></tr></table><br>");
-    sb_put(b, rows.p, rows.len);
-    if (rows.err)
+    if (cell % 4 == 0)
+        sb_puts(cells, "<tr align='center' valign='top'>");
+    sb_puts(cells, "<td width='25%'><a href='/v/'><img src='/pic/unsorted.gif' width='40' height='58' border='0' alt=''>"
+            "<br>Unsorted</a><br><font size='2'>");
+    if (nu)
+        sb_pl(cells, (unsigned)nu, "save");
+    else
+        sb_puts(cells, "empty");
+    sb_puts(cells, "</font></td></tr>");
+
+    sb_puts(b, "<table width='598' cellpadding='4' cellspacing='0'><tr><td>"
+            "<font size='6'><b>Dream<font color='#f0661c'>Dial</font> VMU Cloud</b></font><br>"
+            "<font size='2'>Saves kept on your PC: ");
+    sb_pl(b, (unsigned)nv, "VMU");
+    sb_puts(b, ", ");
+    sb_pl(b, (unsigned)total, "save");
+    sb_puts(b, ".</font></td></tr></table>");
+    dc_message_box(b, message);
+    dc_upload_form(b, vmus, nv, "", 1);
+    sb_puts(b, "<table width='598' cellspacing='6' cellpadding='2'>");
+    sb_put(b, cells->p, cells->len);
+    if (cells->err)
         b->err = 1;
-    sb_puts(b, "</center></body></html>");
-    free(rows.p);
+    sb_puts(b, "</table>");
+    sb_puts(b, DC_TAIL);
+    free(cells->p);
     free_entries(loose, nu);
     free(vmus);
+}
+
+/* one VMU's saves (vmu "" = Unsorted); -1 if that VMU is gone */
+static int dc_vmu_page(const vmu_store *st, const char *vmu, const char *code, const char *save, sb_t *b)
+{
+    size_t nv = 0, n = 0, i;
+    vmu_folder *vmus = list_vmus(st, &nv), meta;
+    entry_t *e;
+    unsigned used;
+    char msg[200];
+    int first = 1;
+
+    if (!nv) {
+        free(vmus);
+        dc_message(code, save, "", msg, sizeof msg);
+        dc_page(st, msg, b);
+        return 0;
+    }
+    if (vmu[0] && read_folder(st, vmu, &meta) < 0) {
+        free(vmus);
+        return -1;
+    }
+    e = folder_entries(st, vmu, &n);
+    used = blocks_used(e, n);
+    sb_puts(b, DC_HEAD);
+    sb_puts(b, "<table width='598' cellpadding='4' cellspacing='0'><tr>");
+    if (vmu[0]) {
+        sb_printf(b, "<td width='52'><img src='/pic/%s.gif' width='40' height='58' alt=''></td><td><font size='5'><b>", meta.colour);
+        sb_esc(b, meta.name);
+        sb_puts(b, "</b></font><br>");
+        dc_meter(b, used, meta.size, 260, 8);
+        sb_puts(b, "<font size='2'>");
+        sb_pl(b, (unsigned)n, "save");
+        if (meta.size) {
+            sb_printf(b, ", %u of %u blocks used", used, meta.size);
+        } else {
+            sb_puts(b, ", ");
+            sb_pl(b, used, "block");
+            sb_puts(b, ", no limit");
+        }
+        sb_puts(b, "</font></td>");
+    } else {
+        sb_puts(b, "<td width='52'><img src='/pic/unsorted.gif' width='40' height='58' alt=''></td>"
+                "<td><font size='5'><b>Unsorted</b></font><br><font size='2'>");
+        sb_pl(b, (unsigned)n, "save");
+        sb_puts(b, " that aren't in any VMU</font></td>");
+    }
+    sb_puts(b, "<td align='right' valign='top'><a href='/'>&lt; All VMUs</a></td></tr></table>");
+    dc_message(code, save, vmu[0] ? meta.name : "", msg, sizeof msg);
+    dc_message_box(b, msg);
+    dc_upload_form(b, vmus, nv, vmu, 0);
+    if (n)
+        dc_rows(e, n, b);
+    else
+        sb_puts(b, "<p>No saves here yet.</p>");
+    sb_puts(b, "<br><table width='598'><tr><td><font size='2'>Other VMUs: ");
+    for (i = 0; i < nv; i++) {
+        if (!strcmp(vmus[i].id, vmu))
+            continue;
+        sb_printf(b, "%s<a href='/v/%s'>", first ? "" : " | ", vmus[i].id);
+        sb_esc(b, vmus[i].name);
+        sb_puts(b, "</a>");
+        first = 0;
+    }
+    if (vmu[0])
+        sb_printf(b, "%s<a href='/v/'>Unsorted</a>", first ? "" : " | ");
+    sb_puts(b, "</font></td></tr></table>");
+    sb_puts(b, DC_TAIL);
+    free_entries(e, n);
+    free(vmus);
+    return 0;
+}
+
+/* back up a whole VMU, step 1: into a new VMU or one that's here */
+static void dc_whole_start(const vmu_store *st, const char *message, sb_t *b)
+{
+    size_t nv = 0, i, c;
+    vmu_folder *vmus = list_vmus(st, &nv);
+    const char *pick = COLOURS[0];
+    for (c = 0; c < N_COLOURS; c++) {
+        int taken = 0;
+        for (i = 0; i < nv && !taken; i++)
+            taken = !strcmp(vmus[i].colour, COLOURS[c]);
+        if (!taken) {
+            pick = COLOURS[c];
+            break;
+        }
+    }
+    sb_puts(b, DC_HEAD);
+    sb_puts(b, "<table width='598' cellpadding='4' cellspacing='0'><tr><td><font size='5'><b>Back up a whole VMU</b></font><br>"
+            "<font size='2'>Every save on your VMU goes into one VMU here, one after another.</font></td>"
+            "<td align='right' valign='top'><a href='/'>&lt; Cancel</a></td></tr></table>");
+    dc_message_box(b, message);
+    sb_printf(b, "<form method='post' action='/whole'><table width='598' bgcolor='#dcdcdc' cellspacing='0' cellpadding='8'>"
+              "<tr><td><input type='radio' name='mode' value='new' checked> <b>Into a new VMU</b><br>"
+              "&nbsp; &nbsp; &nbsp; Name: <input type='text' name='name' value='VMU %u' size='20' maxlength='24'>"
+              " &nbsp;Colour: <select name='colour'>", (unsigned)nv + 1);
+    for (c = 0; c < N_COLOURS; c++)
+        sb_printf(b, "<option value='%s'%s>%s</option>", COLOURS[c], COLOURS[c] == pick ? " selected" : "", COLOUR_LABELS[c]);
+    sb_puts(b, "</select></td></tr>");
+    if (nv) {
+        sb_puts(b, "<tr><td><input type='radio' name='mode' value='old'> <b>Into a VMU that's already here</b><br>"
+                "&nbsp; &nbsp; &nbsp; <select name='vmu'>");
+        for (i = 0; i < nv; i++) {
+            sb_printf(b, "<option value='%s'>", vmus[i].id);
+            sb_esc(b, vmus[i].name);
+            sb_puts(b, "</option>");
+        }
+        sb_puts(b, "</select> <font size='2'>(saves it already has are skipped)</font></td></tr>");
+    }
+    sb_puts(b, "<tr><td align='right'><input type='submit' value='Start'></td></tr></table></form><br>"
+            "<table width='598'><tr><td><font size='2'>New VMUs hold 200 blocks, like a real one. You can change that, "
+            "the name and colour later in DreamDial on the PC.</font></td></tr></table>");
+    sb_puts(b, DC_TAIL);
+    free(vmus);
+}
+
+/* back up a whole VMU, step 2 (repeated); -1 if that VMU is gone */
+static int dc_whole_page(const vmu_store *st, const char *vmu, const char *code, const char *save, sb_t *b)
+{
+    vmu_folder meta;
+    entry_t *e;
+    size_t n = 0, i;
+    char msg[200];
+    if (!vmu[0] || read_folder(st, vmu, &meta) < 0)
+        return -1;
+    e = folder_entries(st, vmu, &n);
+    sb_puts(b, DC_HEAD);
+    sb_printf(b, "<table width='598' cellpadding='4' cellspacing='0'><tr>"
+              "<td width='52'><img src='/pic/%s.gif' width='40' height='58' alt=''></td><td><font size='5'><b>", meta.colour);
+    sb_esc(b, meta.name);
+    sb_puts(b, "</b></font><br><font size='2'>Backing up a whole VMU: ");
+    sb_pl(b, (unsigned)n, "save");
+    sb_puts(b, " so far, ");
+    sb_pl(b, blocks_used(e, n), "block");
+    sb_printf(b, "</font></td><td align='right' valign='top'><a href='/v/%s'>Done</a></td></tr></table>", vmu);
+    dc_message(code, save, meta.name, msg, sizeof msg);
+    dc_message_box(b, msg);
+    sb_printf(b, "<form method='post' action='/upload' enctype='multipart/form-data'>"
+              "<input type='hidden' name='to' value='%s'><input type='hidden' name='w' value='1'>"
+              "<table width='598' bgcolor='#dcdcdc' cellspacing='0' cellpadding='6'><tr><td>"
+              "<b>Next save:</b> <input type='vmfile' name='vmFile'> <input type='submit' value='Upload'>"
+              "</td></tr></table></form><br>", vmu);
+    sb_puts(b, "<table width='598' cellspacing='0' cellpadding='3'><tr><td colspan='3'><b>In ");
+    sb_esc(b, meta.name);
+    sb_puts(b, " so far</b></td></tr>");
+    for (i = 0; i < n; i++) {
+        const entry_t *x = &e[i];
+        sb_printf(b, "<tr%s><td><b>", i % 2 == 0 ? " bgcolor='#eeeeee'" : "");
+        sb_esc(b, x->s.vmi.vmu_name);
+        sb_puts(b, "</b></td><td><font size='2'>");
+        sb_esc(b, x->in.longd[0] ? x->in.longd : x->in.shortd[0] ? x->in.shortd : x->s.vmi.vmu_name);
+        sb_puts(b, "</font></td><td align='right'><font size='2'>");
+        sb_pl(b, blocks_of(x->s.len), "block");
+        sb_puts(b, "</font></td></tr>");
+    }
+    if (!n)
+        sb_puts(b, "<tr><td colspan='3'><font size='2'>Nothing yet.</font></td></tr>");
+    sb_puts(b, "</table>");
+    sb_puts(b, DC_TAIL);
+    free_entries(e, n);
+    return 0;
+}
+
+/* A save from the Dreamcast into VMU to ("" = Unsorted). Never overwrites: a name
+ * clash, a full VMU or a second mini-game puts it in Unsorted instead (dc_upload).
+ * code gets ok/same/name/game/full/gone; id the stored save ("" when skipped). */
+static int dc_upload(vmu_store *st, const vmu_save *s, const char *to, char *code, char *id, size_t idcap)
+{
+    char name[13], stem[VMU_MAX_STEM + 1];
+    const char *where = "";
+    size_t i;
+    snprintf(code, 8, "ok");
+    id[0] = 0;
+    for (i = 0; i < 12 && s->vmu_name[i]; i++)
+        name[i] = (s->vmu_name[i] >= 0x20 && s->vmu_name[i] < 0x7F) ? s->vmu_name[i] : '_';
+    name[i] = 0;
+    if (!i)
+        strcpy(name, "SAVE");
+    if (to[0]) {
+        vmu_folder meta;
+        if (read_folder(st, to, &meta) < 0) {
+            snprintf(code, 8, "gone");
+        } else {
+            size_t n = 0, k;
+            entry_t *e = folder_entries(st, to, &n);
+            int found = -1, game = 0;
+            for (k = 0; k < n; k++) {
+                if (found < 0 && !strcmp(e[k].s.vmi.vmu_name, name))
+                    found = (int)k;
+                if (e[k].s.vmi.game && !is_icondata(e[k].s.vmi.vmu_name))
+                    game = 1;
+            }
+            if (found >= 0) {
+                if (e[found].s.len == s->len && !memcmp(e[found].s.vms, s->vms, s->len)) {
+                    free_entries(e, n);
+                    snprintf(code, 8, "same");
+                    return 0;
+                }
+                snprintf(code, 8, "name");
+            } else if (s->game && game) {
+                snprintf(code, 8, "game");
+            } else if (meta.size && blocks_used(e, n) + blocks_of(s->len) > meta.size) {
+                snprintf(code, 8, "full");
+            }
+            free_entries(e, n);
+        }
+        if (!strcmp(code, "ok"))
+            where = to;
+    }
+    if (add_to(st, where, s, stem, sizeof stem) < 0)
+        return -1;
+    if (where[0])
+        snprintf(id, idcap, "%s/%s", where, stem);
+    else
+        snprintf(id, idcap, "%s", stem);
+    return 0;
+}
+
+/* percent-encode like Python's urllib.parse.quote(s, safe="") */
+static void url_quote(const char *s, char *out, size_t cap)
+{
+    size_t k = 0;
+    for (; *s && k + 4 < cap; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (isalnum(c) || c == '_' || c == '.' || c == '-' || c == '~')
+            out[k++] = (char)c;
+        else
+            k += (size_t)snprintf(out + k, cap - k, "%%%02X", c);
+    }
+    out[k] = 0;
 }
 
 static void dc_confirm_page(const vmu_store *st, const char *id, sb_t *b)
@@ -1374,21 +1839,29 @@ static void dc_confirm_page(const vmu_store *st, const char *id, sb_t *b)
             "<table><tr><td><form method='post' action='/delete'><input type='hidden' name='f' value='");
     sb_esc(b, id);
     sb_puts(b, "'><input type='submit' value='Delete'></form></td>"
-            "<td><form method='get' action='/'><input type='submit' value='Cancel'></form></td></tr></table>"
+            "<td><form method='get' action='/v/");
+    {
+        char vmu[VMU_MAX_STEM + 1], stem[VMU_MAX_STEM + 1];
+        if (split_id(id, vmu, stem) == 0)
+            sb_puts(b, vmu);
+    }
+    sb_puts(b, "'><input type='submit' value='Cancel'></form></td></tr></table>"
             "</td></tr></table></center></body></html>");
     unload(&s);
 }
 
 /* ------------------------------------------------------------- HTTP */
 
-static int respond(int code, const char *ctype, const uint8_t *body, size_t len, int head_only,
-                   const char *location, uint8_t **reply, size_t *reply_len)
+static int respond_ex(int code, const char *ctype, const uint8_t *body, size_t len, int head_only,
+                      const char *location, int cache, uint8_t **reply, size_t *reply_len)
 {
     const char *text = code == 200 ? "OK" : code == 302 ? "Found" : code == 400 ? "Bad Request" :
                        code == 404 ? "Not Found" : code == 501 ? "Not Implemented" : "Error";
     sb_t b = { 0 };
-    sb_printf(&b, "HTTP/1.0 %d %s\r\nServer: DreamDial-VMU\r\nContent-Type: %s\r\nContent-Length: %u\r\n"
-              "Cache-Control: no-cache\r\nPragma: no-cache\r\n", code, text, ctype, (unsigned)len);
+    sb_printf(&b, "HTTP/1.0 %d %s\r\nServer: DreamDial-VMU\r\nContent-Type: %s\r\nContent-Length: %u\r\n%s",
+              code, text, ctype, (unsigned)len,
+              cache ? "Cache-Control: max-age=86400\r\n"     /* the VMU pictures: quicker pages over dial-up */
+                    : "Cache-Control: no-cache\r\nPragma: no-cache\r\n");
     if (location)
         sb_printf(&b, "Location: %s\r\n", location);
     sb_puts(&b, "\r\n");
@@ -1401,6 +1874,12 @@ static int respond(int code, const char *ctype, const uint8_t *body, size_t len,
     *reply = b.p;
     *reply_len = b.len;
     return 1;
+}
+
+static int respond(int code, const char *ctype, const uint8_t *body, size_t len, int head_only,
+                   const char *location, uint8_t **reply, size_t *reply_len)
+{
+    return respond_ex(code, ctype, body, len, head_only, location, 0, reply, reply_len);
 }
 
 static int respond_page(int code, sb_t *page, int head_only, uint8_t **reply, size_t *reply_len)
@@ -1490,6 +1969,30 @@ static int header_value(const char *hdrs, const char *name, char *out, size_t ca
     return 0;
 }
 
+/* letters, digits, _ and - only (any length; "" too) */
+static int id_chars(const char *s)
+{
+    for (; *s; s++)
+        if (!(isalnum((unsigned char)*s) || *s == '_' || *s == '-'))
+            return 0;
+    return 1;
+}
+
+/* one form field, multipart or urlencoded, as text ("" when missing) */
+static void post_field(int multipart, const char *ctype, const uint8_t *body, size_t n, const char *key,
+                       char *out, size_t cap)
+{
+    out[0] = 0;
+    if (multipart) {
+        const uint8_t *v = NULL;
+        long vl = multipart_get(ctype, body, n, key, &v);
+        if (vl > 0)
+            snprintf(out, cap, "%.*s", (int)((size_t)vl < cap ? vl : (long)cap - 1), (const char *)v);
+    } else {
+        form_str(body, n, key, out, cap);
+    }
+}
+
 int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, size_t *reply_len)
 {
     vmu_store *st = ctx;
@@ -1542,15 +2045,47 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
     dpc_log(LOG_DEBUG, "VMU web: %s %s", method, target);
 
     if (!strcmp(method, "GET") || head_only) {
-        char stem[2 * VMU_MAX_STEM + 2], ext[4];
+        char stem[2 * VMU_MAX_STEM + 2], ext[4], code[16], save[64], msg[200];
+        form_str((const uint8_t *)query, strlen(query), "m", code, sizeof code);
+        form_str((const uint8_t *)query, strlen(query), "s", save, sizeof save);
         if (!strcmp(path, "/") || !strcmp(path, "/index.html") || !strcmp(path, "/index.php")) {
-            const char *msg = "";
-            form_str((const uint8_t *)query, strlen(query), "m", value, sizeof value);
-            if (!strcmp(value, "ok"))
-                msg = "Saved to the PC.";
-            else if (!strcmp(value, "del"))
-                msg = "Deleted.";
+            dc_message(code, save, "", msg, sizeof msg);
             return simple_page(st, 200, msg, head_only, reply, reply_len);
+        }
+        if (!strncmp(path, "/v/", 3) && id_chars(path + 3)) {
+            sb_t p = { 0 };
+            if (strlen(path + 3) > VMU_MAX_STEM || dc_vmu_page(st, path + 3, code, save, &p) < 0) {
+                free(p.p);
+                return simple_page(st, 404, "That VMU is gone.", head_only, reply, reply_len);
+            }
+            return respond_page(200, &p, head_only, reply, reply_len);
+        }
+        if (!strcmp(path, "/whole")) {
+            sb_t p = { 0 };
+            form_str((const uint8_t *)query, strlen(query), "v", value, sizeof value);
+            if (!value[0])
+                dc_whole_start(st, "", &p);
+            else if (!valid_stem(value) || dc_whole_page(st, value, code, save, &p) < 0) {
+                free(p.p);
+                memset(&p, 0, sizeof p);
+                dc_whole_start(st, "That VMU is gone.", &p);
+            }
+            return respond_page(200, &p, head_only, reply, reply_len);
+        }
+        if (!strncmp(path, "/pic/", 5) && strlen(path) < 40 && iends(path, ".gif") && !strcmp(path + strlen(path) - 4, ".gif")) {
+            char name[40];
+            size_t k, nl = strlen(path) - 9;
+            int ok = nl > 0;
+            memcpy(name, path + 5, nl);
+            name[nl] = 0;
+            for (k = 0; k < nl; k++)
+                ok = ok && name[k] >= 'a' && name[k] <= 'z';
+            for (k = 0; ok && k < sizeof VMU_PICS / sizeof VMU_PICS[0]; k++)
+                if (!strcmp(VMU_PICS[k].name, name))
+                    return respond_ex(200, "image/gif", VMU_PICS[k].gif, VMU_PICS[k].len, head_only, NULL, 1,
+                                      reply, reply_len);
+            if (ok)
+                return respond(404, "image/gif", NULL, 0, head_only, NULL, reply, reply_len);
         }
         if (!strncmp(path, "/icon/", 6) && match_file(path, "/icon/", "gif", NULL, stem, ext) &&
             !strcmp(strrchr(path, '.'), ".gif")) {
@@ -1608,7 +2143,7 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
                 uint8_t *dec = NULL;
                 long pl = -1;
                 vmu_save sv;
-                char err[160], stem[VMU_MAX_STEM + 1], what[64];
+                char err[160], to[64], w[8], code[8], id[2 * VMU_MAX_STEM + 2], where[160], quoted[64], what[112];
                 if (multipart) {
                     pl = multipart_get(ctype, body, (size_t)length, "vmFile", &payload);
                     if (pl < 0)
@@ -1623,8 +2158,12 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
                     pl = 0;
                     payload = (const uint8_t *)"";
                 }
+                post_field(multipart, ctype, body, (size_t)length, "to", to, sizeof to);
+                post_field(multipart, ctype, body, (size_t)length, "w", w, sizeof w);
+                if (!valid_stem(to))
+                    to[0] = 0;
                 if (vmu_decode_upload(payload, (size_t)pl, &sv, err, sizeof err) < 0 ||
-                    (vmu_add(st, &sv, stem, sizeof stem) < 0 && snprintf(err, sizeof err, "could not write the save file") > 0)) {
+                    (dc_upload(st, &sv, to, code, id, sizeof id) < 0 && snprintf(err, sizeof err, "could not write the save file") > 0)) {
                     char msg[200];
                     free(dec);
                     free(sv.vms);
@@ -1633,12 +2172,44 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
                     return simple_page(st, 200, msg, 0, reply, reply_len);
                 }
                 free(dec);
+                {
+                    char name[13];
+                    size_t k;
+                    for (k = 0; k < 12 && sv.vmu_name[k]; k++)
+                        name[k] = (sv.vmu_name[k] >= 0x20 && sv.vmu_name[k] < 0x7F) ? sv.vmu_name[k] : '_';
+                    name[k] = 0;
+                    url_quote(k ? name : "SAVE", quoted, sizeof quoted);
+                }
                 free(sv.vms);
-                if (st->on_change) {
-                    snprintf(what, sizeof what, "uploaded %s", stem);
+                if (id[0] && st->on_change) {
+                    snprintf(what, sizeof what, "uploaded %s", id);
                     st->on_change(st->ctx, what);
                 }
-                return redirect_to("/?m=ok", reply, reply_len);
+                if (!strcmp(w, "1") && to[0])
+                    snprintf(where, sizeof where, "/whole?v=%s&m=%s&s=%s", to, code, quoted);
+                else
+                    snprintf(where, sizeof where, "/v/%s?m=%s&s=%s", to, code, quoted);
+                return redirect_to(where, reply, reply_len);
+            }
+            if (!strcmp(path, "/whole")) {
+                char mode[16], vmu[64], name[256], colour[32], id[VMU_MAX_STEM + 16], where[96], what[96];
+                vmu_folder meta;
+                post_field(multipart, ctype, body, (size_t)length, "mode", mode, sizeof mode);
+                post_field(multipart, ctype, body, (size_t)length, "vmu", vmu, sizeof vmu);
+                if (!strcmp(mode, "old") && valid_stem(vmu) && read_folder(st, vmu, &meta) == 0) {
+                    snprintf(where, sizeof where, "/whole?v=%s", vmu);
+                    return redirect_to(where, reply, reply_len);
+                }
+                post_field(multipart, ctype, body, (size_t)length, "name", name, sizeof name);
+                post_field(multipart, ctype, body, (size_t)length, "colour", colour, sizeof colour);
+                if (create_vmu(st, name, colour, id, sizeof id) < 0)
+                    return simple_page(st, 200, "Couldn't make a VMU on the PC.", 0, reply, reply_len);
+                if (st->on_change) {
+                    snprintf(what, sizeof what, "new VMU %s", id);
+                    st->on_change(st->ctx, what);
+                }
+                snprintf(where, sizeof where, "/whole?v=%s", id);
+                return redirect_to(where, reply, reply_len);
             }
             if (!strcmp(path, "/delete") || !strcmp(path, "/delete.php")) {
                 const uint8_t *v = NULL;
@@ -1661,7 +2232,13 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
                         st->on_change(st->ctx, what);
                     }
                 }
-                return redirect_to("/?m=del", reply, reply_len);
+                {
+                    char vmu[VMU_MAX_STEM + 1], s2[VMU_MAX_STEM + 1], where[64];
+                    if (split_id(stem, vmu, s2) < 0)
+                        vmu[0] = 0;
+                    snprintf(where, sizeof where, "/v/%s?m=del", vmu);
+                    return redirect_to(where, reply, reply_len);
+                }
             }
         }
         return simple_page(st, 404, "Page not found.", 0, reply, reply_len);

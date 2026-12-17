@@ -468,7 +468,10 @@ def decode_upload(text):
         raise ValueError("the upload didn't include a file name")
     raw = b"".join(body.split()).translate(_DC_B64)
     raw = raw.rstrip(b"=")
-    vms = base64.b64decode(raw + b"=" * (-len(raw) % 4))
+    try:
+        vms = base64.b64decode(raw + b"=" * (-len(raw) % 4))
+    except (ValueError, base64.binascii.Error):
+        raise ValueError("the save data was damaged (bad base64)")
     try:
         fs = int(hdr.get("fs") or 0)
     except ValueError:
@@ -606,7 +609,7 @@ class VmuStore:
                 "weekday": WEEKDAYS[(vmi["when"].weekday() + 1) % 7],
                 "sort": vmi["when"].timestamp(), "mtime": vmi["mtime"],
             })
-        out.sort(key=lambda e: e["sort"], reverse=True)
+        out.sort(key=lambda e: (-e["sort"], e["stem"]))     # newest first; same time: by file name (as vmu.c)
         return out
 
     def icon(self, stem, scale=1, bg=None, vmu=""):
@@ -954,47 +957,242 @@ def _dc_rows(entries):
     return rows
 
 
-def _dc_heading(name, entries):
-    n, blocks = len(entries), sum(e["blocks"] for e in entries)
-    return ("<table width='598' cellspacing='0' cellpadding='4' border='0'><tr><td bgcolor='#dcdcdc'>"
-            "<b>%s</b> <font size='2'>%d save%s, %d block%s</font></td></tr></table>" % (
-                _e(name), n, "" if n == 1 else "s", blocks, "" if blocks == 1 else "s"))
+# The page is the same byte for byte in dreamdial-core/src/vmu.c (checked by
+# dreamdial-core/tests/vmu_crosscheck.py): change both together.
+DC_PICS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "vmu", "dc")
+DC_COLOUR_LABELS = ("White", "Black", "Clear", "Smoke", "Blue", "Aqua", "Green", "Yellow", "Red", "Pink")
+_DC_HEAD = ("<html><head><meta http-equiv='Content-Type' content='text/html; charset=Shift_JIS'>"
+            "<title>DreamDial VMU Cloud</title></head>"
+            "<body bgcolor='#f0ffff' text='#000000' link='#0000cc' vlink='#0000cc'><center>")
+_DC_TAIL = "</center></body></html>"
+
+
+def dc_pic(name):
+    """The GIF for /pic/NAME.gif (a VMU colour or 'unsorted'), or None."""
+    if name not in VMU_COLOURS and name != "unsorted":
+        return None
+    try:
+        with open(os.path.join(DC_PICS, "vmu-%s.gif" % name), "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def _pl(n, word):
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
+
+
+def _dc_meter(used, size, width, height):
+    """A storage bar made of table cells (no images)."""
+    if not size:
+        return ("<table width='%d' cellspacing='0' cellpadding='0' border='0'><tr>"
+                "<td bgcolor='#9a978f' height='%d'></td></tr></table>" % (width, height))
+    fill = min(width, (2 * width * used + size) // (2 * size))
+    colour = "#d8232c" if used >= size else "#e0a800" if used * 100 > size * 85 else "#2fa84f"
+    cells = ""
+    if fill:
+        cells += "<td width='%d' bgcolor='%s' height='%d'></td>" % (fill, colour, height)
+    if width - fill:
+        cells += "<td width='%d' bgcolor='#cfcfcf' height='%d'></td>" % (width - fill, height)
+    return "<table width='%d' cellspacing='0' cellpadding='0' border='0'><tr>%s</tr></table>" % (width, cells)
+
+
+def _dc_title(summary):
+    return ("<table width='598' cellpadding='4' cellspacing='0'><tr><td>"
+            "<font size='6'><b>Dream<font color='#f0661c'>Dial</font> VMU Cloud</b></font><br>"
+            "<font size='2'>Saves kept on your PC: %s.</font></td></tr></table>" % summary)
+
+
+def _dc_message(message):
+    return ("<table width='598' cellpadding='4'><tr><td bgcolor='#ffffcc'>%s</td></tr></table>" % _e(message)
+            if message else "")
+
+
+def _dc_upload(metas, to, whole_link):
+    sel = ""
+    if metas:
+        sel = " to <select name='to'><option value=''%s>Unsorted</option>" % ("" if to else " selected")
+        for m in metas:
+            sel += "<option value='%s'%s>%s</option>" % (m["id"], " selected" if m["id"] == to else "", _e(m["name"]))
+        sel += "</select>"
+    link = ("<br><font size='2'><a href='/whole'>Back up a whole VMU</a> &nbsp;(all its saves, one after another)</font>"
+            if whole_link else "")
+    return ("<table width='598' bgcolor='#dcdcdc' cellspacing='4' cellpadding='4'><tr><td>"
+            "<form method='post' action='/upload' enctype='multipart/form-data'>"
+            "<b>Back up a save:</b> <input type='vmfile' name='vmFile'>%s "
+            "<input type='submit' value='Upload'></form>%s</td></tr></table><br>" % (sel, link))
+
+
+def _dc_blocks(used, size):
+    return "%d / %d blocks" % (used, size) if size else "%d blocks, no limit" % used
+
+
+def dc_message(code, save, vmu_name):
+    """The note shown after an upload (a code from dc_upload) or a delete."""
+    save = save if re.fullmatch(r"[\x20-\x7E]{1,12}", save or "") else "the save"
+    if code == "ok":
+        return "Backed up %s to %s." % (save, vmu_name) if vmu_name else "Backed up %s." % save
+    return {
+        "same": "%s is already here and unchanged: skipped." % save,
+        "name": "%s already has a save named %s, so this one went to Unsorted." % (vmu_name, save),
+        "game": "%s already has a mini-game, so this one went to Unsorted." % vmu_name,
+        "full": "%s doesn't have room for %s, so it went to Unsorted." % (vmu_name, save),
+        "gone": "That VMU is gone, so %s went to Unsorted." % save,
+        "del": "Deleted.",
+    }.get(code, "")
 
 
 def dc_page(store, message=""):
-    vmus = [(m["name"], store.entries(m["id"])) for m in store.vmus()]
+    """The home page: VMU pictures (or, with no VMUs yet, the saves themselves)."""
+    metas = store.vmus()
+    vmus = [(m, store.entries(m["id"])) for m in metas]
     unsorted = store.entries()
-    every = [e for _, es in vmus for e in es] + unsorted
-    used = sum(e["blocks"] for e in every)
-    rows = []
-    if vmus:
-        # one group per VMU, then Unsorted
-        for name, es in vmus + ([("Unsorted", unsorted)] if unsorted else []):
-            rows.append(_dc_heading(name, es))
-            rows.extend(_dc_rows(es) or ["<p><font size='2'>No saves.</font></p>"])
-            rows.append("<br>")
+    total = sum(len(es) for _, es in vmus) + len(unsorted)
+    if not vmus:
+        rows = "".join(_dc_rows(unsorted)) or "<p>No saves yet. Upload one from your VMU above.</p>"
+        return (_DC_HEAD + _dc_title(_pl(total, "save")) + _dc_message(message)
+                + _dc_upload([], "", True) + rows + _DC_TAIL).encode("shift_jis", "replace")
+    cells = []
+    for m, es in vmus:
+        used = sum(e["blocks"] for e in es)
+        cells.append("<td width='25%%'><a href='/v/%s'><img src='/pic/%s.gif' width='40' height='58' border='0' alt=''>"
+                     "<br>%s</a><center>%s</center><font size='2'>%s &middot; %s</font></td>" % (
+                         m["id"], m["colour"], _e(m["name"]), _dc_meter(used, m["size"], 100, 6),
+                         _pl(len(es), "save") if es else "empty", _dc_blocks(used, m["size"])))
+    cells.append("<td width='25%%'><a href='/v/'><img src='/pic/unsorted.gif' width='40' height='58' border='0' alt=''>"
+                 "<br>Unsorted</a><br><font size='2'>%s</font></td>" % (_pl(len(unsorted), "save") if unsorted else "empty"))
+    tiles = "<table width='598' cellspacing='6' cellpadding='2'>"
+    for i in range(0, len(cells), 4):
+        tiles += "<tr align='center' valign='top'>" + "".join(cells[i:i + 4]) + "</tr>"
+    tiles += "</table>"
+    return (_DC_HEAD + _dc_title("%s, %s" % (_pl(len(vmus), "VMU"), _pl(total, "save"))) + _dc_message(message)
+            + _dc_upload(metas, "", True) + tiles + _DC_TAIL).encode("shift_jis", "replace")
+
+
+def dc_vmu_page(store, vmu, code="", save=""):
+    """One VMU's saves (vmu '' = Unsorted). None if that VMU is gone."""
+    metas = store.vmus()
+    if not metas:
+        return dc_page(store, dc_message(code, save, ""))
+    meta = store.vmu_meta(vmu) if vmu else None
+    if vmu and meta is None:
+        return None
+    es = store.entries(vmu)
+    used = sum(e["blocks"] for e in es)
+    if meta:
+        sub = ("%s, %d of %d blocks used" % (_pl(len(es), "save"), used, meta["size"]) if meta["size"]
+               else "%s, %s, no limit" % (_pl(len(es), "save"), _pl(used, "block")))
+        head = ("<td width='52'><img src='/pic/%s.gif' width='40' height='58' alt=''></td>"
+                "<td><font size='5'><b>%s</b></font><br>%s<font size='2'>%s</font></td>" % (
+                    meta["colour"], _e(meta["name"]), _dc_meter(used, meta["size"], 260, 8), sub))
     else:
-        rows = _dc_rows(unsorted)
-    if not every:
-        rows.append("<p>No saves yet. Upload one from your VMU above.</p>")
-    msg = ("<table width='598' cellpadding='4'><tr><td bgcolor='#ffffcc'>%s</td></tr></table>" % _e(message)
-           if message else "")
-    return (
-        "<html><head><meta http-equiv='Content-Type' content='text/html; charset=Shift_JIS'>"
-        "<title>DreamDial VMU</title></head>"
-        "<body bgcolor='#f0ffff' text='#000000' link='#0000cc' vlink='#0000cc'>"
-        "<center><table width='598' cellpadding='4' cellspacing='0'><tr><td>"
-        "<h1><font size='7' color='#f0661c'>DreamDial VMU</font></h1>"
-        "<font size='2'>Saves kept on your PC. %d save%s, %d blocks.</font>"
-        "</td></tr></table>%s"
-        "<table width='598' bgcolor='#dcdcdc' cellspacing='4' cellpadding='4'><tr><td>"
-        "<form method='post' action='/upload' enctype='multipart/form-data'>"
-        "<b>Back up a save:</b> <input type='vmfile' name='vmFile'> "
-        "<input type='submit' value='Upload'></form>"
-        "</td></tr></table><br>%s"
-        "</center></body></html>" % (
-            len(every), "" if len(every) == 1 else "s", used, msg, "".join(rows))
-    ).encode("shift_jis", "replace")
+        head = ("<td width='52'><img src='/pic/unsorted.gif' width='40' height='58' alt=''></td>"
+                "<td><font size='5'><b>Unsorted</b></font><br><font size='2'>%s that aren't in any VMU</font></td>"
+                % _pl(len(es), "save"))
+    others = ["<a href='/v/%s'>%s</a>" % (m["id"], _e(m["name"])) for m in metas if m["id"] != vmu]
+    if vmu:
+        others.append("<a href='/v/'>Unsorted</a>")
+    rows = "".join(_dc_rows(es)) or "<p>No saves here yet.</p>"
+    return (_DC_HEAD
+            + "<table width='598' cellpadding='4' cellspacing='0'><tr>%s"
+              "<td align='right' valign='top'><a href='/'>&lt; All VMUs</a></td></tr></table>" % head
+            + _dc_message(dc_message(code, save, meta["name"] if meta else ""))
+            + _dc_upload(metas, vmu, False) + rows
+            + "<br><table width='598'><tr><td><font size='2'>Other VMUs: %s</font></td></tr></table>" % " | ".join(others)
+            + _DC_TAIL).encode("shift_jis", "replace")
+
+
+def dc_whole_start(store, message=""):
+    """Back up a whole VMU, step 1: into a new VMU or one that's here."""
+    metas = store.vmus()
+    taken = [m["colour"] for m in metas]
+    pick = next((c for c in VMU_COLOURS if c not in taken), VMU_COLOURS[0])
+    colours = "".join("<option value='%s'%s>%s</option>" % (c, " selected" if c == pick else "", label)
+                      for c, label in zip(VMU_COLOURS, DC_COLOUR_LABELS))
+    old = ""
+    if metas:
+        old = ("<tr><td><input type='radio' name='mode' value='old'> <b>Into a VMU that's already here</b><br>"
+               "&nbsp; &nbsp; &nbsp; <select name='vmu'>%s</select> <font size='2'>(saves it already has are skipped)</font>"
+               "</td></tr>" % "".join("<option value='%s'>%s</option>" % (m["id"], _e(m["name"])) for m in metas))
+    return (_DC_HEAD
+            + "<table width='598' cellpadding='4' cellspacing='0'><tr><td><font size='5'><b>Back up a whole VMU</b></font><br>"
+              "<font size='2'>Every save on your VMU goes into one VMU here, one after another.</font></td>"
+              "<td align='right' valign='top'><a href='/'>&lt; Cancel</a></td></tr></table>"
+            + _dc_message(message)
+            + "<form method='post' action='/whole'><table width='598' bgcolor='#dcdcdc' cellspacing='0' cellpadding='8'>"
+              "<tr><td><input type='radio' name='mode' value='new' checked> <b>Into a new VMU</b><br>"
+              "&nbsp; &nbsp; &nbsp; Name: <input type='text' name='name' value='VMU %d' size='20' maxlength='24'>"
+              " &nbsp;Colour: <select name='colour'>%s</select></td></tr>%s"
+              "<tr><td align='right'><input type='submit' value='Start'></td></tr></table></form><br>"
+              "<table width='598'><tr><td><font size='2'>New VMUs hold 200 blocks, like a real one. You can change that, "
+              "the name and colour later in DreamDial on the PC.</font></td></tr></table>" % (len(metas) + 1, colours, old)
+            + _DC_TAIL).encode("shift_jis", "replace")
+
+
+def dc_whole_page(store, vmu, code="", save=""):
+    """Back up a whole VMU, step 2 (repeated): the next save goes into vmu. None if it's gone."""
+    meta = store.vmu_meta(vmu) if vmu else None
+    if meta is None:
+        return None
+    es = store.entries(vmu)
+    used = sum(e["blocks"] for e in es)
+    done = ""
+    for i, e in enumerate(es):
+        done += ("<tr%s><td><b>%s</b></td><td><font size='2'>%s</font></td><td align='right'><font size='2'>%s</font></td></tr>"
+                 % (" bgcolor='#eeeeee'" if i % 2 == 0 else "", _e(e["vmu_name"]),
+                    _e(e["long"] or e["short"] or e["vmu_name"]), _pl(e["blocks"], "block")))
+    if not es:
+        done = "<tr><td colspan='3'><font size='2'>Nothing yet.</font></td></tr>"
+    return (_DC_HEAD
+            + "<table width='598' cellpadding='4' cellspacing='0'><tr>"
+              "<td width='52'><img src='/pic/%s.gif' width='40' height='58' alt=''></td>"
+              "<td><font size='5'><b>%s</b></font><br><font size='2'>Backing up a whole VMU: %s so far, %s</font></td>"
+              "<td align='right' valign='top'><a href='/v/%s'>Done</a></td></tr></table>" % (
+                  meta["colour"], _e(meta["name"]), _pl(len(es), "save"), _pl(used, "block"), vmu)
+            + _dc_message(dc_message(code, save, meta["name"]))
+            + "<form method='post' action='/upload' enctype='multipart/form-data'>"
+              "<input type='hidden' name='to' value='%s'><input type='hidden' name='w' value='1'>"
+              "<table width='598' bgcolor='#dcdcdc' cellspacing='0' cellpadding='6'><tr><td>"
+              "<b>Next save:</b> <input type='vmfile' name='vmFile'> <input type='submit' value='Upload'>"
+              "</td></tr></table></form><br>" % vmu
+            + "<table width='598' cellspacing='0' cellpadding='3'><tr><td colspan='3'><b>In %s so far</b></td></tr>%s</table>"
+              % (_e(meta["name"]), done)
+            + _DC_TAIL).encode("shift_jis", "replace")
+
+
+def dc_upload(store, d, to):
+    """A save from the Dreamcast into VMU to ('' = Unsorted). Never overwrites:
+    a name clash, a full VMU or a second mini-game puts it in Unsorted instead.
+    Returns (code, id or None)."""
+    blocks = math.ceil(len(d["vms"]) / BLOCK)
+    name = re.sub(r"[^\x20-\x7E]", "_", d["vmu_name"] or "")[:12] or "SAVE"
+    code = "ok"
+    if to:
+        meta = store.vmu_meta(to)
+        if meta is None:
+            code = "gone"
+        else:
+            here = store.entries(to)
+            same = [e for e in here if e["vmu_name"] == name]
+            if same:
+                got = store.load(same[0]["stem"], to)
+                if got and got[0] == d["vms"]:
+                    return "same", None
+                code = "name"
+            elif d["game"] and any(e["type"] == "game" for e in here):
+                code = "game"
+            elif meta["size"] and sum(e["blocks"] for e in here) + blocks > meta["size"]:
+                code = "full"
+    sid = store.add(d["vms"], name, d["when"], d["game"], d["protected"], to if code == "ok" else "")
+    return code, sid
+
+
+def dc_redirect(to, whole, code, save):
+    """Where the browser goes after an upload."""
+    q = "m=%s&s=%s" % (code, urllib.parse.quote(save, safe=""))
+    if whole and to:
+        return "/whole?v=%s&%s" % (to, q)
+    return "/v/%s?%s" % (to, q)
 
 
 def dc_confirm_page(store, sid):
@@ -1011,9 +1209,9 @@ def dc_confirm_page(store, sid):
         "<p>Delete <b>%s</b> (%s) from the PC?</p>"
         "<table><tr><td><form method='post' action='/delete'><input type='hidden' name='f' value='%s'>"
         "<input type='submit' value='Delete'></form></td>"
-        "<td><form method='get' action='/'><input type='submit' value='Cancel'></form></td></tr></table>"
+        "<td><form method='get' action='/v/%s'><input type='submit' value='Cancel'></form></td></tr></table>"
         "</td></tr></table></center></body></html>" % (
-            _e(info["long"] or info["short"] or vmi["vmu_name"]), _e(vmi["vmu_name"]), _e(sid))
+            _e(info["long"] or info["short"] or vmi["vmu_name"]), _e(vmi["vmu_name"]), _e(sid), vmu)
     ).encode("shift_jis", "replace")
 
 
@@ -1028,12 +1226,15 @@ class _DcHandler(BaseHTTPRequestHandler):
         allow = self.server.allow_ip
         return allow is None or self.client_address[0] == allow
 
-    def _send(self, code, body, ctype="text/html; charset=Shift_JIS", extra=()):
+    def _send(self, code, body, ctype="text/html; charset=Shift_JIS", extra=(), cache=False):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-cache")
-        self.send_header("Pragma", "no-cache")
+        if cache:           # the VMU pictures: kept by the browser, so pages load quicker over dial-up
+            self.send_header("Cache-Control", "max-age=86400")
+        else:
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Pragma", "no-cache")
         for k, v in extra:
             self.send_header(k, v)
         self.end_headers()
@@ -1052,9 +1253,23 @@ class _DcHandler(BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         path, q = url.path, urllib.parse.parse_qs(url.query)
         store = self.server.store
+        code, save = (q.get("m") or [""])[0], (q.get("s") or [""])[0]
         if path in ("/", "/index.html", "/index.php"):
-            msg = {"ok": "Saved to the PC.", "del": "Deleted."}.get((q.get("m") or [""])[0], "")
-            return self._send(200, dc_page(store, msg))
+            return self._send(200, dc_page(store, dc_message(code, save, "")))
+        m = re.fullmatch(r"/v/([A-Za-z0-9_\-]*)", path)
+        if m:
+            page = dc_vmu_page(store, m.group(1), code, save)
+            return self._send(200, page) if page else self._send(404, dc_page(store, "That VMU is gone."))
+        if path == "/whole":
+            vmu = (q.get("v") or [""])[0]
+            if not vmu:
+                return self._send(200, dc_whole_start(store))
+            page = dc_whole_page(store, vmu, code, save) if VmuStore.valid_stem(vmu) else None
+            return self._send(200, page) if page else self._send(200, dc_whole_start(store, "That VMU is gone."))
+        m = re.fullmatch(r"/pic/([a-z]+)\.gif", path)
+        if m:
+            gif = dc_pic(m.group(1))
+            return self._send(200, gif, "image/gif", cache=True) if gif else self._send(404, b"", "image/gif")
         m = re.fullmatch(r"/icon/((?:[A-Za-z0-9_\-]+/)?[A-Za-z0-9_\-]+)\.gif", path)
         if m:
             vmu, stem = split_id(m.group(1))
@@ -1088,15 +1303,28 @@ class _DcHandler(BaseHTTPRequestHandler):
         fields = parse_form(self.headers.get("Content-Type", ""), body)
         if path in ("/upload", "/upload.php"):
             payload = fields.get("vmFile") or fields.get("vmfile") or b""
+            to = (fields.get("to") or b"").decode("latin-1")
+            to = to if VmuStore.valid_stem(to) else ""
             try:
                 d = decode_upload(payload)
-                stem = store.add(d["vms"], d["vmu_name"], d["when"], d["game"], d["protected"])
+                code, sid = dc_upload(store, d, to)
             except (ValueError, OSError, base64.binascii.Error) as e:
                 log.warning("VMU: upload failed: %s", e)
                 return self._send(200, dc_page(store, "Upload failed: %s" % e))
+            if sid and self.server.on_change:
+                self.server.on_change("uploaded " + sid)
+            name = re.sub(r"[^\x20-\x7E]", "_", d["vmu_name"] or "")[:12] or "SAVE"
+            return self._redirect(dc_redirect(to, fields.get("w") == b"1", code, name))
+        if path == "/whole":
+            mode = (fields.get("mode") or b"").decode("latin-1")
+            vmu = (fields.get("vmu") or b"").decode("latin-1")
+            if mode == "old" and VmuStore.valid_stem(vmu) and store.vmu_meta(vmu):
+                return self._redirect("/whole?v=" + vmu)
+            colour = (fields.get("colour") or b"").decode("latin-1")
+            vid = store.create_vmu((fields.get("name") or b"").decode("latin-1"), colour)
             if self.server.on_change:
-                self.server.on_change("uploaded " + stem)
-            return self._redirect("/?m=ok")
+                self.server.on_change("new VMU " + vid)
+            return self._redirect("/whole?v=" + vid)
         if path in ("/delete", "/delete.php"):
             sid = (fields.get("f") or fields.get("file") or b"").decode("latin-1")
             vmu, stem = split_id(sid)
@@ -1104,7 +1332,7 @@ class _DcHandler(BaseHTTPRequestHandler):
                 log.info("VMU: Dreamcast deleted %s", sid)
                 if self.server.on_change:
                     self.server.on_change("deleted " + sid)
-            return self._redirect("/?m=del")
+            return self._redirect("/v/%s?m=del" % (vmu or ""))
         self._send(404, dc_page(store, "Page not found."))
 
 

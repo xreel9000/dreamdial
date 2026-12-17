@@ -132,16 +132,64 @@ def test_dreamcast_page(tmp_path):
     st = V.VmuStore(str(tmp_path))
     st.add(save(b"Loose"), "LOOSE", WHEN)
     flat = V.dc_page(st).decode("shift_jis")
-    assert "Unsorted" not in flat                          # no VMUs: the page as before
-    v = st.create_vmu("PSO - Hunter")
-    sid = st.add(save(b"Char"), "PSO______SYS", WHEN, vmu=v)
-    page = V.dc_page(st).decode("shift_jis")
-    assert page.index("PSO - Hunter") < page.index("Unsorted")
-    assert "/dl/%s.VMI" % sid in page and "2 saves, 2 blocks" in page
+    assert "/v/" not in flat and "/dl/LOOSE.VMI" in flat       # no VMUs: one list, as before
+    assert "Dream<font color='#f0661c'>Dial</font> VMU Cloud" in flat and "/whole" in flat
+    v = st.create_vmu("PSO - Hunter", "blue")
+    sid = st.add(save(b"Char", 50), "PSO______SYS", WHEN, vmu=v)
+    home = V.dc_page(st).decode("shift_jis")
+    assert "href='/v/%s'" % v in home and "/pic/blue.gif" in home and "href='/v/'" in home
+    assert "50 / 200 blocks" in home and "<td width='25' bgcolor='#2fa84f'" in home   # bar: 50/200 of 100 px
+    assert "/dl/" not in home                                   # no saves (or icons) on the home page
+    page = V.dc_vmu_page(st, v).decode("shift_jis")
+    assert "/dl/%s.VMI" % sid in page and "<option value='%s' selected>" % v in page
+    assert "Other VMUs: <a href='/v/'>Unsorted</a>" in page
+    assert V.dc_vmu_page(st, "nope") is None
     conf = V.dc_confirm_page(st, sid).decode("shift_jis")
-    assert "value='%s'" % sid in conf
+    assert "value='%s'" % sid in conf and "action='/v/%s'" % v in conf
     name, _, data = st.export(sid.split("/")[1], "vmi", v)
     assert data[80:88].rstrip(b"\0").decode() == sid.split("/")[1]   # the VMI names its .VMS
+    assert V.dc_pic("blue")[:3] == b"GIF" and V.dc_pic("../x") is None
+
+
+def test_dreamcast_uploads_never_overwrite(tmp_path):
+    st = V.VmuStore(str(tmp_path))
+    v = st.create_vmu("Main")
+    up = lambda name, data, game=False: {"vms": data, "vmu_name": name, "when": WHEN, "game": game, "protected": False}
+    assert st.create_vmu  # noqa
+    code, sid = V.dc_upload(st, up("SONIC2___S01", save(b"a", 3)), v)
+    assert code == "ok" and sid.startswith(v + "/")
+    assert V.dc_upload(st, up("SONIC2___S01", save(b"a", 3)), v) == ("same", None)    # same data: skipped
+    code, sid = V.dc_upload(st, up("SONIC2___S01", save(b"b", 3)), v)
+    assert code == "name" and "/" not in sid                                         # different data: Unsorted
+    game = bytes(V.BLOCK) + save(b"g")
+    assert V.dc_upload(st, up("CHAO", game, True), v)[0] == "ok"
+    assert V.dc_upload(st, up("CHAO2", game, True), v)[0] == "game"
+    st.edit_vmu(v, size=200)
+    assert V.dc_upload(st, up("BIG", save(b"x", 199)), v)[0] == "full"
+    assert V.dc_upload(st, up("LOST", save(b"x")), "gone-vmu")[0] == "gone"
+    assert len(st.entries(v)) == 2 and len(st.entries()) == 4
+    msg = V.dc_message("name", "SONIC2___S01", "Main")
+    assert msg == "Main already has a save named SONIC2___S01, so this one went to Unsorted."
+    assert V.dc_message("ok", "<script>", "Main") == "Backed up <script> to Main."   # escaped by _dc_message
+    assert "&lt;script&gt;" in V._dc_message(msg + "<script>")
+    assert V.dc_redirect(v, True, "ok", "A B") == "/whole?v=%s&m=ok&s=A%%20B" % v
+    assert V.dc_redirect("", True, "ok", "A") == "/v/?m=ok&s=A"
+
+
+def test_dreamcast_whole_vmu_pages(tmp_path):
+    st = V.VmuStore(str(tmp_path))
+    start = V.dc_whole_start(st).decode("shift_jis")
+    assert "value='VMU 1'" in start and "name='vmu'" not in start          # no VMUs yet: only "new"
+    v = st.create_vmu("PSO - Hunter", "white")
+    start = V.dc_whole_start(st).decode("shift_jis")
+    assert "<option value='black' selected>Black</option>" in start        # first colour not used yet
+    assert "<option value='%s'>PSO - Hunter</option>" % v in start
+    st.add(save(b"Char", 2), "PSO______SYS", WHEN, vmu=v)
+    page = V.dc_whole_page(st, v, "same", "PSO______SYS").decode("shift_jis")
+    assert "name='to' value='%s'" % v in page and "name='w' value='1'" in page
+    assert "1 save so far, 2 blocks" in page and "PSO______SYS is already here" in page
+    assert "/icon/" not in page                                             # no icons, to stay quick
+    assert V.dc_whole_page(st, "nope") is None
 
 
 def test_whole_vmu_file_round_trip(tmp_path):

@@ -1,0 +1,4 @@
+POST /whole HTTP/1.0
+Content-Length: 31
+
+mode=new&name=A+B&colour=red&x=

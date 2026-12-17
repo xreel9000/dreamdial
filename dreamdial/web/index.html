@@ -1542,7 +1542,7 @@ function vmuHint(){
   const url=S.running&&(S.info||{}).vmu;
   $("vhint").innerHTML=(url?`Dreamcast page is up: open <code>${vesc(url)}</code> in the Dreamcast's web browser to back up or restore saves.`
     :'While the Dreamcast is connected, open <code>http://vmu.local</code> in its web browser to back up or restore saves.')
-    +' Saves backed up there land in <b>Unsorted</b>. Click a VMU to open it.';
+    +' There you pick which VMU a backup goes into (or <b>Unsorted</b>), and can back up a whole VMU. Click a VMU here to open it.';
 }
 async function loadVmu(){
   const r=await api("/api/vmu").catch(e=>({error:String(e)}));
