@@ -49,9 +49,23 @@ Tests: `make test` (`tests/test_gui.py` against `tests/fake_engine.c`, plain + A
    runs every request against the C program and a Python VmuStore side by side and
    compares replies, overviews, downloads, icons and whole-VMU files; `fuzz_vmu_import`.
    Checked on a copy of the real save folder: overview identical to Python.
-5. Web feeds over mbedTLS: Sylverant status, games list + popularity, events
-   calendar, players, Dreamcast Now profile/ID/gravatar, play log + playtime,
-   the Dreamcast Now watch (game learning), profile push after connect.
+5. Web feeds over mbedTLS.
+   - 5a done 2026-12-17: the read-only feeds `/api/sylverant`, `/api/games`
+     (+ popularity, history in popularity.json), `/api/events` (`?from=&to=`) and
+     `/api/players`, in `src/feeds.c` (the dreamdial_games.py parsers: HTML text
+     with Python's `html.unescape` rules through `src/html_entities.h`, made by
+     `tools/make_html_entities.py`; the iCalendar reader with RRULE/EXDATE/
+     overrides; time zones from the feed's own VTIMEZONE blocks, so Windows needs
+     no tz database). Fetches run on job threads, one at a time behind a lock,
+     cached like Python (50 s / 1 h, 60 s before retrying a site that failed,
+     the last good copy kept); HTTPS roots load on the first fetch.
+     Tests: `tests/feeds_crosscheck.py` runs every parser in C and Python on the
+     same input (made-up cases + copies of the real feeds in build/feeds-live,
+     which stay out of git) and compares the JSON; `test_gui.py` runs the four
+     routes against a fake feeds server (`DREAMDIAL_TEST_FEEDS`, tests only);
+     `fuzz_feeds`. Checked live: all four answer from the real sites.
+   - 5b: Dreamcast Now profile/ID/gravatar, play log + playtime, the Dreamcast
+     Now watch (game learning), profile push after connect.
 6. Discord Rich Presence (Unix socket; Windows named pipe).
 7. Handshake speaker (Linux FIFO + paplay; Windows waveOut).
 8. Windows window host (WebView2), then switch Linux over and delete the Python GUI.
@@ -68,6 +82,8 @@ Tests: `make test` (`tests/test_gui.py` against `tests/fake_engine.c`, plain + A
 - VMU tab: a VMU name that isn't text (a number) is ignored when renaming
   (Python turned it into text); a failed write says "couldn't write the save"
   instead of Python's OS error text.
+- Feeds: an RRULE with INTERVAL=0 (or less) counts as 1 (Python would loop
+  forever on it).
 - status.xml: Python's pattern skipped the first item after the opening tag (the
   firmware version on the SPA112); fixed in both.
 

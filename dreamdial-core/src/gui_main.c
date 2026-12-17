@@ -10,6 +10,7 @@
 #endif
 
 #include "gui.h"
+#include "feeds.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -438,6 +439,10 @@ int main(int argc, char **argv)
         return 1;
     }
     plat_stop_watch(0);
+    if (feeds_init() != 0) {
+        fprintf(stderr, "dreamdial-gui: out of memory\n");
+        return 1;
+    }
 #ifndef _WIN32
     if (geteuid() == 0)
         printf("Tip: run DreamDial as your normal user; it needs no admin rights.\n");

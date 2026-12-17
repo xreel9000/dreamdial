@@ -127,12 +127,17 @@ $(BUILD)/libdpcore.a: $(OBJS)
 	ar rcs $@ $^
 
 # dreamdial-gui: the app's backend (serves dreamdial/web/index.html, runs dreamdial-core)
-GUI_SRCS := src/json.c src/ata.c src/gui_ctl.c src/gui_http.c src/gui_main.c
+GUI_SRCS := src/json.c src/ata.c src/feeds.c src/gui_ctl.c src/gui_http.c src/gui_main.c
 GUI_INFO := $(shell git log -1 --format='%h %cd' --date=short 2>/dev/null)
 GUI_DEFS := -DGUI_BUILD_INFO='"$(GUI_INFO)"'
 
 $(BUILD)/dreamdial-gui: $(GUI_SRCS) $(HDRS) $(HTTPS_LIBS) $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(MBEDTLS_INC) $(GUI_DEFS) $(LDFLAGS) -o $@ $(GUI_SRCS) $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(LIBS)
+
+# runs the feed parsers for tests/feeds_crosscheck.py (checked against dreamdial_games.py)
+$(BUILD)/feeds_tool: tests/feeds_tool.c src/feeds.c src/json.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/feeds_tool.c src/feeds.c src/json.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
 
 $(BUILD)/dreamdial-gui-san: $(GUI_SRCS) $(HTTPS_SRCS) src/dnsq.c src/log.c src/vmu.c src/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
 	@mkdir -p $(BUILD)
@@ -243,7 +248,7 @@ test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUIL
       $(BUILD)/test_dcnow $(BUILD)/test_dcnow_san $(BUILD)/test_softv90_loop \
       $(BUILD)/test_sip $(BUILD)/test_sip_san $(BUILD)/test_softcall $(BUILD)/test_softcall_san $(BUILD)/test_softcall_tsan \
       $(BUILD)/test_json $(BUILD)/test_json_san $(BUILD)/dreamdial-gui $(BUILD)/dreamdial-gui-san $(BUILD)/fake_engine \
-      $(BUILD)/test_ata $(BUILD)/test_ata_san
+      $(BUILD)/test_ata $(BUILD)/test_ata_san $(BUILD)/feeds_tool
 	$(BUILD)/test_plat
 	$(BUILD)/test_json
 	$(BUILD)/test_json_san
@@ -272,6 +277,7 @@ test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUIL
 	$(BUILD)/test_vmu
 	$(BUILD)/test_vmu_san
 	python3 -I tests/vmu_crosscheck.py $(BUILD)/test_vmu
+	python3 -I tests/feeds_crosscheck.py $(BUILD)/feeds_tool $(BUILD)/feeds-live
 	$(BUILD)/test_daemon --external - -- $(BUILD)/dreamdial-core --gui --pap --no-fixes --no-dcnow --no-redirects --dial-tone uk --vmu-dir $(BUILD)/vmu-test/nested/vmu --log-file $(BUILD)/test-core.log --dns {dns} --device {dev}
 	$(BUILD)/test_nat
 	$(BUILD)/test_nat_san
@@ -294,6 +300,10 @@ $(BUILD)/fuzz_vmu: fuzz/fuzz_vmu.c src/vmu.c src/json.c src/log.c src/plat_posix
 $(BUILD)/fuzz_vmu_import: fuzz/fuzz_vmu_import.c src/vmu.c src/json.c src/log.c src/plat_posix.c $(HDRS)
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_vmu_import.c src/vmu.c src/json.c src/log.c src/plat_posix.c -lm
+
+$(BUILD)/fuzz_feeds: fuzz/fuzz_feeds.c src/feeds.c src/json.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
+	@mkdir -p $(BUILD)
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined $(MBEDTLS_INC) -o $@ fuzz/fuzz_feeds.c src/feeds.c src/json.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a -lm -lpthread
 
 $(BUILD)/fuzz_upnp: fuzz/fuzz_upnp.c src/upnp.c fuzz/plat_fake.c src/upnp.h
 	@mkdir -p $(BUILD)
@@ -319,7 +329,7 @@ $(BUILD)/fuzz_json: fuzz/fuzz_json.c src/json.c src/json.h src/buf.h
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_json.c src/json.c -lm
 
-fuzz: $(BUILD)/fuzz_json $(BUILD)/fuzz_ata $(BUILD)/fuzz_dcnat $(BUILD)/fuzz_lwip_ppp $(BUILD)/fuzz_vmu $(BUILD)/fuzz_vmu_import $(BUILD)/fuzz_upnp $(BUILD)/fuzz_shaper $(BUILD)/fuzz_http
+fuzz: $(BUILD)/fuzz_json $(BUILD)/fuzz_ata $(BUILD)/fuzz_dcnat $(BUILD)/fuzz_lwip_ppp $(BUILD)/fuzz_vmu $(BUILD)/fuzz_vmu_import $(BUILD)/fuzz_feeds $(BUILD)/fuzz_upnp $(BUILD)/fuzz_shaper $(BUILD)/fuzz_http
 
 # fuzz_vmu with a read-only save folder holding a few saves (uploads can't write)
 FUZZ_SECS ?= 60

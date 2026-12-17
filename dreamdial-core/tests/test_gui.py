@@ -335,8 +335,8 @@ def test_failures(g):
 
 
 def test_other_routes(g):
-    st, body = g.request("GET", "/api/games")
-    check(st == 501, "games: not yet (page shows its 'couldn't load')")
+    st, body = g.request("GET", "/api/playtime")
+    check(st == 501, "playtime: not yet (page shows its 'couldn't load')")
     st, r = g.request("POST", "/api/profile", {"username": "x"})
     check(st == 200 and "C version" in r.get("error", ""), "profile: not yet, with a message")
     # a port that isn't there, so About never sends AT commands to a real modem on this PC
@@ -762,6 +762,104 @@ def test_quit(g):
     ev.close()
 
 
+class FakeFeeds:
+    """The four web feeds, made up (no real players), on 127.0.0.1."""
+    ICS = "\r\n".join([
+        "BEGIN:VCALENDAR", "BEGIN:VTIMEZONE", "TZID:America/New_York", "BEGIN:DAYLIGHT", "TZOFFSETFROM:-0500",
+        "TZOFFSETTO:-0400", "DTSTART:19700308T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", "END:DAYLIGHT",
+        "BEGIN:STANDARD", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500", "DTSTART:19701101T020000",
+        "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "END:STANDARD", "END:VTIMEZONE",
+        "BEGIN:VEVENT", "DTSTART;TZID=America/New_York:20261104T210000",
+        "DTEND;TZID=America/New_York:20261104T223000", "RRULE:FREQ=WEEKLY;BYDAY=WE", "UID:night@x",
+        "SUMMARY:Game Night: Quake III Arena",
+        "DESCRIPTION:Join us <a href=\"https://www.google.com/url?q=https%3A%2F%2Fexample.com%2Fq3&amp;sa=D\">here</a>",
+        "END:VEVENT", "END:VCALENDAR", ""])
+    PAGE = ('<div id="player-list-offline"><div class="player-card group x">'
+            '<img src="/static/gravatar/a.png" alt="" class="h-14" /><h3 class="truncate">Tester_One</h3>'
+            '<span class="shrink-0">ca</span><p class="player-card__level truncate">Addict</p>'
+            '<p>Last seen 5 minutes ago</p>'
+            '<img src="/static/img/games/covers/US/Q3.jpg" alt="Quake III Arena" title="Quake III Arena" />'
+            '<img src="/static/img/games/covers/US/NEWONE.jpg" alt="A New One" title="A New One" />'
+            '</div></div>')
+    USERS = {"users": [{"username": "Tester_Two", "current_game": "Q3", "current_game_display": "Quake III Arena",
+                        "flag": "gb", "level": "Regular", "avatar": "//example.com/b.png",
+                        "recent_games": [{"id": "Q3", "description": "Quake"}]}]}
+    SYL = "<html><b>Altimira</b> 2 hunters online 1 team active<br>Total Hunters Online: 2</html>"
+
+    def __init__(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        feeds = self
+        self.down = False
+        self.hits = {}
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                name = self.path.lstrip("/")
+                feeds.hits[name] = feeds.hits.get(name, 0) + 1
+                body = {"sylverant": feeds.SYL, "dcnow": feeds.PAGE, "users.json": json.dumps(feeds.USERS),
+                        "events.ics": feeds.ICS}.get(name)
+                st = 500 if feeds.down else 200 if body is not None else 404
+                data = (body or "nope").encode()
+                self.send_response(st)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+def test_feeds(g, feeds):
+    st, r = g.request("GET", "/api/sylverant")
+    check(st == 200 and r == {"total": 2, "ships": [["Altimira", 2, 1]]}, "sylverant: ships and total, %r" % (r,))
+
+    st, r = g.request("GET", "/api/games")
+    rows = {x["id"]: x for x in r.get("games", [])}
+    check(st == 200 and r.get("popularity") is True, "games: live popularity")
+    check(r.get("updated") == "2026-12-02" and len(rows) > 100, "games: the shipped list (%d)" % len(rows))
+    q3 = rows.get("Q3", {})
+    check(q3.get("now") == 1 and q3.get("day") == 2 and q3.get("week") == 2, "games: Quake counts %r" % (
+        [q3.get(k) for k in ("now", "day", "week", "month")],))
+    check(rows.get("NEWONE", {}).get("name") == "A New One", "games: a game only Dreamcast Now knows")
+    check(r.get("tracking_since"), "games: tracking since " + str(r.get("tracking_since")))
+    hist = os.path.join(g.unix(CONFIG) if g.wine else CONFIG, "popularity.json")
+    check(os.path.exists(hist) and "Q3" in open(hist).read(), "games: popularity history saved")
+
+    st, r = g.request("GET", "/api/players")
+    on, off = r.get("online", []), r.get("offline", [])
+    check(len(on) == 1 and on[0]["name"] == "Tester_Two" and on[0]["activity"] == "Playing Quake III Arena"
+          and on[0]["flag"] == "\U0001F1EC\U0001F1E7" and on[0]["avatar"] == "https://example.com/b.png",
+          "players: online from users.json, %r" % (on[:1],))
+    check(len(off) == 1 and off[0]["name"] == "Tester_One" and off[0]["avatar"] == "https://dreamcast.online/static/gravatar/a.png"
+          and off[0]["cover"].endswith("/Q3.jpg") and len(off[0].get("days", [])) == 1, "players: offline cards, %r" % (off[:1],))
+    check(feeds.hits.get("dcnow") == 1 and feeds.hits.get("users.json") == 1, "players: the page reused (cached) %r" % feeds.hits)
+
+    st, r = g.request("GET", "/api/events?from=2026-11-01T00:00:00Z&to=2026-11-20T00:00:00%2B00:00")
+    evs = r.get("events", [])
+    check([e["start"] for e in evs] == ["2026-11-05T02:00:00+00:00", "2026-11-12T02:00:00+00:00",
+                                        "2026-11-19T02:00:00+00:00"], "events: weekly over the clock change %r" % (
+        [e.get("start") for e in evs],))
+    check(evs and evs[0]["game"] == "Q3" and evs[0]["links"] == [{"text": "here", "url": "https://example.com/q3"}]
+          and evs[0]["repeat"] is True and r.get("source") == "Dreamcast Live calendar", "events: game + link")
+    st, r = g.request("GET", "/api/events?from=junk")
+    check(st == 200 and isinstance(r.get("events"), list) and "error" not in r, "events: a bad date = the default window")
+
+    feeds.down = True
+    st, r = g.request("GET", "/api/sylverant")
+    check(st == 200 and r.get("error") == "HTTP Error 500", "sylverant down: " + str(r))
+    st, r = g.request("GET", "/api/events?from=2026-11-01T00:00:00Z&to=2026-11-20T00:00:00Z")
+    check(len(r.get("events", [])) == 3, "events: the calendar is kept an hour")
+    feeds.down = False
+
+
 def main():
     global CONFIG
     args = sys.argv[1:]
@@ -778,6 +876,8 @@ def main():
             CONFIG = os.path.join(tmp, "config", "dreamdial")
         write_settings({"ata_pass": "secret", "modem": "at", "zzz": 1, "verbose": "yes", "ata_gain": -3})
         spa = fake_spa.FakeSpa()
+        feeds = FakeFeeds()
+        os.environ["DREAMDIAL_TEST_FEEDS"] = feeds.base
         g = Gui(exe, fake, tmp, wine, spa)
         try:
             test_access(g)
@@ -787,9 +887,11 @@ def main():
             test_other_routes(g)
             test_ata(g, spa)
             test_vmu(g)
+            test_feeds(g, feeds)
             test_quit(g)
         finally:
             spa.close()
+            feeds.close()
             if g.proc.poll() is None:
                 g.proc.kill()
                 g.proc.wait()

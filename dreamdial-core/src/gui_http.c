@@ -11,6 +11,7 @@
 #include "gui.h"
 #include "ata.h"
 #include "vmu.h"
+#include "feeds.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -246,11 +247,15 @@ typedef struct {
     char method[8];
     char path[512];
     char query_t[64];
+    char query_from[64], query_to[64];     /* /api/events?from=&to= */
     char token[64];
     char host[128];
     const char *body;
     size_t body_len;
 } request;
+
+enum { FEED_SYLVERANT, FEED_GAMES, FEED_EVENTS, FEED_PLAYERS };
+static void feed_route(gui_server *s, conn *c, int which, const request *r);
 
 static void serve_logo(gui_server *s, conn *c)
 {
@@ -508,9 +513,15 @@ static void get_route(gui_server *s, conn *c, const request *r)
         respond_json(c, 200, ctl_about(ctl));
     } else if (!strcmp(r->path, "/api/vmu") || starts_with(r->path, "/vmu/") || starts_with(r->path, "/vmu-art/")) {
         vmu_get(s, c, r->path);
-    } else if (!strcmp(r->path, "/api/sylverant") || !strcmp(r->path, "/api/games") ||
-               !strcmp(r->path, "/api/events") || !strcmp(r->path, "/api/playtime") ||
-               !strcmp(r->path, "/api/players")) {
+    } else if (!strcmp(r->path, "/api/sylverant")) {
+        feed_route(s, c, FEED_SYLVERANT, r);
+    } else if (!strcmp(r->path, "/api/games")) {
+        feed_route(s, c, FEED_GAMES, r);
+    } else if (!strcmp(r->path, "/api/events")) {
+        feed_route(s, c, FEED_EVENTS, r);
+    } else if (!strcmp(r->path, "/api/players")) {
+        feed_route(s, c, FEED_PLAYERS, r);
+    } else if (!strcmp(r->path, "/api/playtime")) {
         /* later steps; the page shows its "couldn't load" text */
         static const char msg[] = "not in the C version yet";
         respond(c, 501, "text/plain; charset=utf-8", msg, sizeof msg - 1, NULL);
@@ -526,6 +537,75 @@ static void open_folder_reply(conn *c, const char *dir)
     json_set_bool(v, "ok", plat_open_folder(dir) == 0);
     json_set_str(v, "dir", dir);
     respond_json(c, 200, v);
+}
+
+/* Run fn(ctx) on a helper thread; it answers with gui_mail_post(MAIL_JOB_DONE, id, ...).
+ * 0 = started (*id set, c waits for it), -1 = no free slot / no thread (ctx not freed). */
+static int start_job(gui_server *s, conn *c, void (*fn)(void *), void *ctx, unsigned *id)
+{
+    size_t slot;
+    for (slot = 0; slot < sizeof s->jobs / sizeof s->jobs[0]; slot++)
+        if (!s->jobs[slot].t)
+            break;
+    if (slot == sizeof s->jobs / sizeof s->jobs[0])
+        return -1;
+    if (++s->next_job == 0)
+        ++s->next_job;
+    *id = s->next_job;
+    s->jobs[slot].id = *id;
+    c->job = *id;
+    if (!(s->jobs[slot].t = plat_thread_start(fn, ctx))) {
+        c->job = 0;
+        return -1;
+    }
+    return 0;
+}
+
+/* ---- web feeds (Games, Events, Players, the Sylverant ships) ---- */
+
+typedef struct {
+    unsigned id;
+    int which;
+    char from[64], to[64];
+    char config_dir[GUI_PATH], here[GUI_PATH];
+} feed_job;
+
+static void feed_job_run(void *ctx)
+{
+    feed_job *j = ctx;
+    feeds_paths p;
+    json *r;
+    char *t;
+    p.config_dir = j->config_dir;
+    p.here = j->here;
+    r = j->which == FEED_SYLVERANT ? feeds_api_sylverant() : j->which == FEED_GAMES ? feeds_api_games(&p) :
+        j->which == FEED_EVENTS ? feeds_api_events(&p, j->from[0] ? j->from : NULL, j->to[0] ? j->to : NULL) :
+        feeds_api_players(&p);
+    t = r ? json_dump(r, 0) : NULL;
+    json_free(r);
+    /* the page reads these like the Python app's: 200 with {"error"} when a site is down */
+    gui_mail_post(MAIL_JOB_DONE, j->id, 0, t ? t : "{\"error\":\"out of memory\"}");
+    free(t);
+    free(j);
+}
+
+static void feed_route(gui_server *s, conn *c, int which, const request *r)
+{
+    const gui_paths *p = ctl_paths(s->cfg.ctl);
+    feed_job *j = calloc(1, sizeof *j);
+    if (!j) {
+        respond_error(c, 200, "out of memory");
+        return;
+    }
+    j->which = which;
+    snprintf(j->from, sizeof j->from, "%s", r->query_from);
+    snprintf(j->to, sizeof j->to, "%s", r->query_to);
+    snprintf(j->config_dir, sizeof j->config_dir, "%s", p->config_dir);
+    snprintf(j->here, sizeof j->here, "%s", p->here);
+    if (start_job(s, c, feed_job_run, j, &j->id) < 0) {
+        free(j);
+        respond_error(c, 200, "Busy, try again in a moment.");
+    }
 }
 
 /* ---- the phone adapter (Settings > Phone adapter) ---- */
@@ -622,7 +702,6 @@ static void ata_route(gui_server *s, conn *c, const char *cmd, const json *body)
     const json *set = ctl_settings(ctl);
     const char *bh = json_get_str(body, "host", "");
     ata_job *j;
-    size_t slot;
     int changing;
     if (!strcmp(cmd, "save")) {
         ata_save(ctl, c, body);
@@ -660,27 +739,13 @@ static void ata_route(gui_server *s, conn *c, const char *cmd, const json *body)
         respond_error(c, 200, "Already changing the adapter, wait for it to finish.");
         return;
     }
-    for (slot = 0; slot < sizeof s->jobs / sizeof s->jobs[0]; slot++)
-        if (!s->jobs[slot].t)
-            break;
-    if (slot == sizeof s->jobs / sizeof s->jobs[0]) {
+    if (start_job(s, c, ata_job_run, j, &j->id) < 0) {
         free(j);
         respond_error(c, 200, "Still busy with the adapter, try again in a moment.");
         return;
     }
-    if (++s->next_job == 0)
-        ++s->next_job;
-    j->id = s->next_job;
-    s->jobs[slot].id = j->id;
-    c->job = j->id;
-    if (!(s->jobs[slot].t = plat_thread_start(ata_job_run, j))) {
-        c->job = 0;
-        free(j);
-        respond_error(c, 200, "out of memory");
-        return;
-    }
     if (changing)
-        s->changing_ata = s->jobs[slot].id;
+        s->changing_ata = j->id;
 }
 
 /* A slow request finished: answer the page that asked (if it's still there). */
@@ -873,6 +938,10 @@ static int try_request(gui_server *s, conn *c)
                 const char *pe = amp ? amp : qe;
                 if (pe - qs >= 2 && qs[0] == 't' && qs[1] == '=')
                     url_decode(qs + 2, (size_t)(pe - qs - 2), r.query_t, sizeof r.query_t);
+                else if (pe - qs > 5 && !strncmp(qs, "from=", 5) && !r.query_from[0])   /* parse_qs: the first one */
+                    url_decode(qs + 5, (size_t)(pe - qs - 5), r.query_from, sizeof r.query_from);
+                else if (pe - qs > 3 && !strncmp(qs, "to=", 3) && !r.query_to[0])
+                    url_decode(qs + 3, (size_t)(pe - qs - 3), r.query_to, sizeof r.query_to);
                 qs = amp ? amp + 1 : qe;
             }
         }
