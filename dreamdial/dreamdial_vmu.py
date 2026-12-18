@@ -503,6 +503,24 @@ def decode_upload(text):
 # "VMUID/STEM".
 VMU_META = "vmu.json"
 VMU_COLOURS = ("white", "black", "crystal", "smoke", "blue", "aqua", "green", "yellow", "red", "rose")
+VMU_COLOUR_LABELS = ("White", "Black", "Clear", "Smoke", "Blue", "Aqua", "Green", "Yellow", "Red", "Pink")
+
+
+def _ascii_lower(t):
+    return re.sub(r"[A-Z]", lambda m: m.group().lower(), t)
+
+
+def vmu_colour(c):
+    """A colour from a form: its value, or the label the Dreamcast's browser may
+    send instead (any case). Unknown = white."""
+    if not isinstance(c, str):
+        return "white"
+    for v, label in zip(VMU_COLOURS, VMU_COLOUR_LABELS):
+        if _ascii_lower(c) in (v, _ascii_lower(label)):
+            return v
+    return "white"
+
+
 VMU_SIZES = (200, 241, 0)      # 0 = no limit; 241 = a VMU with its 41 extra blocks unlocked
 VMU_NAME_MAX = 24
 
@@ -835,7 +853,7 @@ class VmuStore:
     def create_vmu(self, name, colour="white"):
         """New empty VMU. Returns its id (a folder name made from the name)."""
         name = clean_vmu_name(name) or "VMU"
-        colour = colour if colour in VMU_COLOURS else "white"
+        colour = vmu_colour(colour)
         base = re.sub(r"-+", "-", re.sub(r"[^A-Za-z0-9_\-]", "-", name)).strip("-")[:24] or "VMU"
         with self.lock:
             self.ensure()
@@ -960,7 +978,7 @@ def _dc_rows(entries):
 # The page is the same byte for byte in dreamdial-core/src/vmu.c (checked by
 # dreamdial-core/tests/vmu_crosscheck.py): change both together.
 DC_PICS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "vmu", "dc")
-DC_COLOUR_LABELS = ("White", "Black", "Clear", "Smoke", "Blue", "Aqua", "Green", "Yellow", "Red", "Pink")
+DC_COLOUR_LABELS = VMU_COLOUR_LABELS
 _DC_HEAD = ("<html><head><meta http-equiv='Content-Type' content='text/html; charset=Shift_JIS'>"
             "<title>DreamDial VMU Cloud</title></head>"
             "<body bgcolor='#f0ffff' text='#000000' link='#0000cc' vlink='#0000cc'><center>")
@@ -1009,14 +1027,14 @@ def _dc_message(message):
 
 
 def _dc_upload(metas, to, whole_link):
-    sel = ""
-    if metas:
-        sel = " to <select name='to'><option value=''%s>Unsorted</option>" % ("" if to else " selected")
-        for m in metas:
-            sel += "<option value='%s'%s>%s</option>" % (m["id"], " selected" if m["id"] == to else "", _e(m["name"]))
-        sel += "</select>"
-    link = ("<br><font size='2'><a href='/whole'>Back up a whole VMU</a> &nbsp;(all its saves, one after another)</font>"
-            if whole_link else "")
+    # No drop-down: the Dreamcast's browser sends the preselected item whatever
+    # you pick. A VMU's own page backs up into it; the main page into Unsorted.
+    sel = "<input type='hidden' name='to' value='%s'>" % to if to else ""
+    link = ""
+    if metas and whole_link:
+        link += "<font size='2'>This goes to Unsorted. To back up into a VMU, open it below first.</font><br>"
+    if whole_link:
+        link += "<font size='2'><a href='/whole'>Back up a whole VMU</a> &nbsp;(all its saves, one after another)</font>"
     return ("<table width='598' bgcolor='#dcdcdc' cellspacing='4' cellpadding='4'><tr><td>"
             "<form method='post' action='/upload' enctype='multipart/form-data'>"
             "<b>Back up a save:</b> <input type='vmfile' name='vmFile'>%s "
@@ -1102,30 +1120,47 @@ def dc_vmu_page(store, vmu, code="", save=""):
             + _DC_TAIL).encode("shift_jis", "replace")
 
 
-def dc_whole_start(store, message=""):
-    """Back up a whole VMU, step 1: into a new VMU or one that's here."""
+def vmu_by_id_or_name(store, v):
+    """A VMU picked on a Dreamcast page: the form sends its id, but some browsers
+    send an option's text instead, so a VMU's name works too. Not found = ""."""
+    if not v or (VmuStore.valid_stem(v) and store.vmu_meta(v)):
+        return v
+    want = v.encode("latin-1").lower()
+    return next((m["id"] for m in store.vmus() if m["name"].encode("utf-8").lower() == want), "")
+
+
+def dc_whole_start(store, message="", want=None):
+    """Back up a whole VMU, step 1: into a new VMU or one that's here. No drop-downs
+    or radio buttons (the Dreamcast's browser sends the preselected one): the
+    colour is picked with links (?c=), the old VMUs are links to step 2."""
     metas = store.vmus()
     taken = [m["colour"] for m in metas]
     pick = next((c for c in VMU_COLOURS if c not in taken), VMU_COLOURS[0])
-    colours = "".join("<option value='%s'%s>%s</option>" % (c, " selected" if c == pick else "", label)
-                      for c, label in zip(VMU_COLOURS, DC_COLOUR_LABELS))
+    if want in VMU_COLOURS:
+        pick = want
+    swatches = "".join("<td%s><a href='/whole?c=%s'><img src='/pic/%s.gif' width='28' height='41' border='0' alt=''></a>"
+                       "<br><font size='1'>%s</font></td>" % (" bgcolor='#f0661c'" if c == pick else "", c, c, label)
+                       for c, label in zip(VMU_COLOURS, DC_COLOUR_LABELS))
     old = ""
     if metas:
-        old = ("<tr><td><input type='radio' name='mode' value='old'> <b>Into a VMU that's already here</b><br>"
-               "&nbsp; &nbsp; &nbsp; <select name='vmu'>%s</select> <font size='2'>(saves it already has are skipped)</font>"
-               "</td></tr>" % "".join("<option value='%s'>%s</option>" % (m["id"], _e(m["name"])) for m in metas))
+        old = ("<tr><td><b>Into a VMU that's already here</b> <font size='2'>(saves it already has are skipped)</font><br>"
+               + " | ".join("<a href='/whole?v=%s'>%s</a>" % (m["id"], _e(m["name"])) for m in metas) + "</td></tr>")
     return (_DC_HEAD
             + "<table width='598' cellpadding='4' cellspacing='0'><tr><td><font size='5'><b>Back up a whole VMU</b></font><br>"
               "<font size='2'>Every save on your VMU goes into one VMU here, one after another.</font></td>"
               "<td align='right' valign='top'><a href='/'>&lt; Cancel</a></td></tr></table>"
             + _dc_message(message)
-            + "<form method='post' action='/whole'><table width='598' bgcolor='#dcdcdc' cellspacing='0' cellpadding='8'>"
-              "<tr><td><input type='radio' name='mode' value='new' checked> <b>Into a new VMU</b><br>"
-              "&nbsp; &nbsp; &nbsp; Name: <input type='text' name='name' value='VMU %d' size='20' maxlength='24'>"
-              " &nbsp;Colour: <select name='colour'>%s</select></td></tr>%s"
-              "<tr><td align='right'><input type='submit' value='Start'></td></tr></table></form><br>"
+            + "<table width='598' bgcolor='#dcdcdc' cellspacing='0' cellpadding='8'>"
+              "<tr><td><b>Into a new VMU</b><br><font size='2'>Its colour (click one):</font>"
+              "<table cellspacing='2' cellpadding='3'><tr align='center'>%s</tr></table>"
+              "<form method='post' action='/whole'><input type='hidden' name='mode' value='new'>"
+              "<input type='hidden' name='colour' value='%s'>"
+              "Name: <input type='text' name='name' value='VMU %d' size='20' maxlength='24'> "
+              "<input type='submit' value='Start'></form></td></tr>%s"
+              "</table><br>"
               "<table width='598'><tr><td><font size='2'>New VMUs hold 200 blocks, like a real one. You can change that, "
-              "the name and colour later in DreamDial on the PC.</font></td></tr></table>" % (len(metas) + 1, colours, old)
+              "the name and colour later in DreamDial on the PC.</font></td></tr></table>"
+              % (swatches, pick, len(metas) + 1, old)
             + _DC_TAIL).encode("shift_jis", "replace")
 
 
@@ -1263,7 +1298,7 @@ class _DcHandler(BaseHTTPRequestHandler):
         if path == "/whole":
             vmu = (q.get("v") or [""])[0]
             if not vmu:
-                return self._send(200, dc_whole_start(store))
+                return self._send(200, dc_whole_start(store, "", (q.get("c") or [""])[0]))
             page = dc_whole_page(store, vmu, code, save) if VmuStore.valid_stem(vmu) else None
             return self._send(200, page) if page else self._send(200, dc_whole_start(store, "That VMU is gone."))
         m = re.fullmatch(r"/pic/([a-z]+)\.gif", path)
@@ -1303,8 +1338,7 @@ class _DcHandler(BaseHTTPRequestHandler):
         fields = parse_form(self.headers.get("Content-Type", ""), body)
         if path in ("/upload", "/upload.php"):
             payload = fields.get("vmFile") or fields.get("vmfile") or b""
-            to = (fields.get("to") or b"").decode("latin-1")
-            to = to if VmuStore.valid_stem(to) else ""
+            to = vmu_by_id_or_name(store, (fields.get("to") or b"").decode("latin-1"))
             try:
                 d = decode_upload(payload)
                 code, sid = dc_upload(store, d, to)
@@ -1317,10 +1351,11 @@ class _DcHandler(BaseHTTPRequestHandler):
             return self._redirect(dc_redirect(to, fields.get("w") == b"1", code, name))
         if path == "/whole":
             mode = (fields.get("mode") or b"").decode("latin-1")
-            vmu = (fields.get("vmu") or b"").decode("latin-1")
-            if mode == "old" and VmuStore.valid_stem(vmu) and store.vmu_meta(vmu):
+            vmu = vmu_by_id_or_name(store, (fields.get("vmu") or b"").decode("latin-1"))
+            if mode == "old" and vmu and store.vmu_meta(vmu):
                 return self._redirect("/whole?v=" + vmu)
             colour = (fields.get("colour") or b"").decode("latin-1")
+            log.debug("VMU web: new VMU, colour %r from the form", colour)
             vid = store.create_vmu((fields.get("name") or b"").decode("latin-1"), colour)
             if self.server.on_change:
                 self.server.on_change("new VMU " + vid)

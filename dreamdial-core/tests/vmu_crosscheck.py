@@ -6,6 +6,7 @@ Usage: python3 -I tests/vmu_crosscheck.py build/test_vmu
 Uses copies of the saves in ~/.local/share/dreamdial/vmu (if any) plus
 synthetic ones (animated, game, ICONDATA_VMS mono + colour, transparency)."""
 import datetime
+import json
 import os
 import random
 import shutil
@@ -230,10 +231,26 @@ steps = [
 ]
 for what, fields in steps:
     both(what, "POST", "/upload", MP, multipart(fields))
+
+# What a Dreamcast browser may send instead of an option's value: its text.
+for body in (b"mode=new&name=Label+red&colour=Red", b"mode=new&name=Label+pink&colour=PINK",
+             b"mode=new&name=Label+clear&colour=Clear", b"mode=new&name=Value+rose&colour=rose",
+             b"mode=old&vmu=pso+-+HUNTER", b"mode=old&vmu=Nobody&name=No+match&colour=Smoke"):
+    both("whole: %s" % body.decode(), "POST", "/whole", FORM, body)
+for what, fields in [("upload to a VMU by name", [(b"to", b"PSO - Hunter"), (b"vmFile", vmfile(b"BYNAME", data1))]),
+                     ("upload, Unsorted label", [(b"to", b"Unsorted"), (b"vmFile", vmfile(b"UNSORT", data1))])]:
+    both(what, "POST", "/upload", MP, multipart(fields))
+for vid, want in (("Label-red", "red"), ("Label-pink", "rose"), ("Label-clear", "crystal"), ("Value-rose", "rose"),
+                  ("No-match", "smoke")):
+    cm = json.load(open(os.path.join(wc, vid, "vmu.json"))) if os.path.exists(os.path.join(wc, vid, "vmu.json")) else {}
+    same("colour of %s" % vid, (pstore.vmu_meta(vid) or {}).get("colour", "?").encode(), cm.get("colour", "?").encode())
+    same("colour of %s is %s" % (vid, want), want.encode(), cm.get("colour", "?").encode())
+same("upload by name landed in the VMU", b"True",
+     str(any(e["stem"] == "BYNAME" for e in pstore.entries(hunter))).encode())
 gone_one = pstore.entries(new_id)[0]["id"]
 both("delete in a VMU", "POST", "/delete", FORM, b"f=" + gone_one.encode())
 for target in ["/", "/v/", "/v/" + new_id, "/v/" + hunter, "/v/nope", "/v/a.b", "/whole", "/whole?v=" + new_id,
-               "/whole?v=nope", "/whole?v=" + new_id + "&m=same&s=POSTED", "/v/" + new_id + "&m=name&s=POSTED",
+               "/whole?v=nope", "/whole?c=red", "/whole?c=Red", "/whole?c=nope", "/whole?c=rose&v=", "/whole?v=" + new_id + "&m=same&s=POSTED", "/v/" + new_id + "&m=name&s=POSTED",
                "/v/%s?m=full&s=HUGE" % hunter, "/v/?m=gone&s=LOST", "/v/?m=ok&s=%3Cscript%3E", "/?m=del",
                "/pic/blue.gif", "/pic/unsorted.gif", "/pic/nope.gif", "/pic/../x.gif",
                "/delete?f=" + pstore.entries(hunter)[0]["id"]]:

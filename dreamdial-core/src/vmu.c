@@ -740,6 +740,15 @@ static void clean_name(const char *in, char *out)
 }
 
 static const char *const META_COLOURS[] = { "white", "black", "crystal", "smoke", "blue", "aqua", "green", "yellow", "red", "rose" };
+/* what the Dreamcast pages show for them (COLOUR_LABELS below) */
+static const char *const META_COLOUR_LABELS[] = { "White", "Black", "Clear", "Smoke", "Blue", "Aqua", "Green", "Yellow", "Red", "Pink" };
+
+static int strcasecmp_ascii(const char *a, const char *b)
+{
+    for (; *a && tolower((unsigned char)*a) == tolower((unsigned char)*b); a++, b++) {
+    }
+    return tolower((unsigned char)*a) - tolower((unsigned char)*b);
+}
 
 /* one VMU's vmu.json (dreamdial_vmu.py's vmu_meta); -1 if there's no such VMU */
 static int read_folder(const vmu_store *st, const char *id, vmu_folder *v)
@@ -803,6 +812,25 @@ static vmu_folder *list_vmus(const vmu_store *st, size_t *count)
         qsort(v, n, sizeof *v, folder_cmp);
     *count = n;
     return v;
+}
+
+/* A VMU picked on a Dreamcast page: the form sends its id, but some browsers
+ * send an option's text instead, so a VMU's name works too. Not found = "". */
+static void vmu_by_id_or_name(const vmu_store *st, char *v, size_t cap)
+{
+    vmu_folder meta, *all;
+    size_t n = 0, i;
+    if (!v[0] || (valid_stem(v) && read_folder(st, v, &meta) == 0))
+        return;
+    all = list_vmus(st, &n);
+    for (i = 0; i < n; i++)
+        if (!strcasecmp_ascii(all[i].name, v))
+            break;
+    if (i < n)
+        snprintf(v, cap, "%s", all[i].id);
+    else
+        v[0] = 0;
+    free(all);
 }
 
 static int mkdirs(const char *path)
@@ -961,8 +989,8 @@ static int create_vmu(vmu_store *st, const char *name_in, const char *colour_in,
     clean_name(name_in, name);
     if (!name[0])
         strcpy(name, "VMU");
-    for (i = 0; i < 10; i++)
-        if (!strcmp(colour_in, META_COLOURS[i]))
+    for (i = 0; i < 10; i++)        /* the value, or the label the Dreamcast's browser may send */
+        if (!strcasecmp_ascii(colour_in, META_COLOURS[i]) || !strcasecmp_ascii(colour_in, META_COLOUR_LABELS[i]))
             colour = META_COLOURS[i];
     for (i = 0; name[i] && k + 1 < sizeof slug; i++) {
         char c = name[i];
@@ -1453,22 +1481,19 @@ static void dc_message_box(sb_t *b, const char *msg)
 
 static void dc_upload_form(sb_t *b, const vmu_folder *v, size_t nv, const char *to, int whole_link)
 {
-    size_t i;
     sb_puts(b, "<table width='598' bgcolor='#dcdcdc' cellspacing='4' cellpadding='4'><tr><td>"
             "<form method='post' action='/upload' enctype='multipart/form-data'>"
             "<b>Back up a save:</b> <input type='vmfile' name='vmFile'>");
-    if (nv) {
-        sb_printf(b, " to <select name='to'><option value=''%s>Unsorted</option>", to[0] ? "" : " selected");
-        for (i = 0; i < nv; i++) {
-            sb_printf(b, "<option value='%s'%s>", v[i].id, strcmp(v[i].id, to) ? "" : " selected");
-            sb_esc(b, v[i].name);
-            sb_puts(b, "</option>");
-        }
-        sb_puts(b, "</select>");
-    }
+    /* no drop-down: the Dreamcast's browser sends the preselected item whatever
+     * you pick. A VMU's own page backs up into it; the main page into Unsorted. */
+    (void)v;
+    if (to[0])
+        sb_printf(b, "<input type='hidden' name='to' value='%s'>", to);
     sb_puts(b, " <input type='submit' value='Upload'></form>");
+    if (nv && whole_link)
+        sb_puts(b, "<font size='2'>This goes to Unsorted. To back up into a VMU, open it below first.</font><br>");
     if (whole_link)
-        sb_puts(b, "<br><font size='2'><a href='/whole'>Back up a whole VMU</a> &nbsp;(all its saves, one after another)</font>");
+        sb_puts(b, "<font size='2'><a href='/whole'>Back up a whole VMU</a> &nbsp;(all its saves, one after another)</font>");
     sb_puts(b, "</td></tr></table><br>");
 }
 
@@ -1682,7 +1707,10 @@ static int dc_vmu_page(const vmu_store *st, const char *vmu, const char *code, c
 }
 
 /* back up a whole VMU, step 1: into a new VMU or one that's here */
-static void dc_whole_start(const vmu_store *st, const char *message, sb_t *b)
+/* back up a whole VMU, step 1: into a new VMU or one that's here. No drop-downs
+ * or radio buttons (the Dreamcast's browser sends the preselected one): the
+ * colour is picked with links (?c=), the old VMUs are links to step 2. */
+static void dc_whole_start(const vmu_store *st, const char *message, const char *want, sb_t *b)
 {
     size_t nv = 0, i, c;
     vmu_folder *vmus = list_vmus(st, &nv);
@@ -1696,29 +1724,35 @@ static void dc_whole_start(const vmu_store *st, const char *message, sb_t *b)
             break;
         }
     }
+    for (c = 0; want && c < N_COLOURS; c++)
+        if (!strcmp(want, COLOURS[c]))
+            pick = COLOURS[c];
     sb_puts(b, DC_HEAD);
     sb_puts(b, "<table width='598' cellpadding='4' cellspacing='0'><tr><td><font size='5'><b>Back up a whole VMU</b></font><br>"
             "<font size='2'>Every save on your VMU goes into one VMU here, one after another.</font></td>"
             "<td align='right' valign='top'><a href='/'>&lt; Cancel</a></td></tr></table>");
     dc_message_box(b, message);
-    sb_printf(b, "<form method='post' action='/whole'><table width='598' bgcolor='#dcdcdc' cellspacing='0' cellpadding='8'>"
-              "<tr><td><input type='radio' name='mode' value='new' checked> <b>Into a new VMU</b><br>"
-              "&nbsp; &nbsp; &nbsp; Name: <input type='text' name='name' value='VMU %u' size='20' maxlength='24'>"
-              " &nbsp;Colour: <select name='colour'>", (unsigned)nv + 1);
+    sb_puts(b, "<table width='598' bgcolor='#dcdcdc' cellspacing='0' cellpadding='8'>"
+            "<tr><td><b>Into a new VMU</b><br><font size='2'>Its colour (click one):</font>"
+            "<table cellspacing='2' cellpadding='3'><tr align='center'>");
     for (c = 0; c < N_COLOURS; c++)
-        sb_printf(b, "<option value='%s'%s>%s</option>", COLOURS[c], COLOURS[c] == pick ? " selected" : "", COLOUR_LABELS[c]);
-    sb_puts(b, "</select></td></tr>");
+        sb_printf(b, "<td%s><a href='/whole?c=%s'><img src='/pic/%s.gif' width='28' height='41' border='0' alt=''></a>"
+                  "<br><font size='1'>%s</font></td>",
+                  COLOURS[c] == pick ? " bgcolor='#f0661c'" : "", COLOURS[c], COLOURS[c], COLOUR_LABELS[c]);
+    sb_printf(b, "</tr></table><form method='post' action='/whole'><input type='hidden' name='mode' value='new'>"
+              "<input type='hidden' name='colour' value='%s'>"
+              "Name: <input type='text' name='name' value='VMU %u' size='20' maxlength='24'> "
+              "<input type='submit' value='Start'></form></td></tr>", pick, (unsigned)nv + 1);
     if (nv) {
-        sb_puts(b, "<tr><td><input type='radio' name='mode' value='old'> <b>Into a VMU that's already here</b><br>"
-                "&nbsp; &nbsp; &nbsp; <select name='vmu'>");
+        sb_puts(b, "<tr><td><b>Into a VMU that's already here</b> <font size='2'>(saves it already has are skipped)</font><br>");
         for (i = 0; i < nv; i++) {
-            sb_printf(b, "<option value='%s'>", vmus[i].id);
+            sb_printf(b, "%s<a href='/whole?v=%s'>", i ? " | " : "", vmus[i].id);
             sb_esc(b, vmus[i].name);
-            sb_puts(b, "</option>");
+            sb_puts(b, "</a>");
         }
-        sb_puts(b, "</select> <font size='2'>(saves it already has are skipped)</font></td></tr>");
+        sb_puts(b, "</td></tr>");
     }
-    sb_puts(b, "<tr><td align='right'><input type='submit' value='Start'></td></tr></table></form><br>"
+    sb_puts(b, "</table><br>"
             "<table width='598'><tr><td><font size='2'>New VMUs hold 200 blocks, like a real one. You can change that, "
             "the name and colour later in DreamDial on the PC.</font></td></tr></table>");
     sb_puts(b, DC_TAIL);
@@ -2084,13 +2118,15 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
         }
         if (!strcmp(path, "/whole")) {
             sb_t p = { 0 };
+            char want[16];
             form_str((const uint8_t *)query, strlen(query), "v", value, sizeof value);
+            form_str((const uint8_t *)query, strlen(query), "c", want, sizeof want);
             if (!value[0])
-                dc_whole_start(st, "", &p);
+                dc_whole_start(st, "", want, &p);
             else if (!valid_stem(value) || dc_whole_page(st, value, code, save, &p) < 0) {
                 free(p.p);
                 memset(&p, 0, sizeof p);
-                dc_whole_start(st, "That VMU is gone.", &p);
+                dc_whole_start(st, "That VMU is gone.", NULL, &p);
             }
             return respond_page(200, &p, head_only, reply, reply_len);
         }
@@ -2165,7 +2201,7 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
                 uint8_t *dec = NULL;
                 long pl = -1;
                 vmu_save sv;
-                char err[160], to[64], w[8], code[8], id[2 * VMU_MAX_STEM + 2], where[160], quoted[64], what[112];
+                char err[160], to[VMU_MAX_STEM + 1], w[8], code[8], id[2 * VMU_MAX_STEM + 2], where[160], quoted[64], what[112];
                 if (multipart) {
                     pl = multipart_get(ctype, body, (size_t)length, "vmFile", &payload);
                     if (pl < 0)
@@ -2182,8 +2218,7 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
                 }
                 post_field(multipart, ctype, body, (size_t)length, "to", to, sizeof to);
                 post_field(multipart, ctype, body, (size_t)length, "w", w, sizeof w);
-                if (!valid_stem(to))
-                    to[0] = 0;
+                vmu_by_id_or_name(st, to, sizeof to);
                 if (vmu_decode_upload(payload, (size_t)pl, &sv, err, sizeof err) < 0 ||
                     (dc_upload(st, &sv, to, code, id, sizeof id) < 0 && snprintf(err, sizeof err, "could not write the save file") > 0)) {
                     char msg[200];
@@ -2218,12 +2253,14 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
                 vmu_folder meta;
                 post_field(multipart, ctype, body, (size_t)length, "mode", mode, sizeof mode);
                 post_field(multipart, ctype, body, (size_t)length, "vmu", vmu, sizeof vmu);
-                if (!strcmp(mode, "old") && valid_stem(vmu) && read_folder(st, vmu, &meta) == 0) {
+                vmu_by_id_or_name(st, vmu, sizeof vmu);
+                if (!strcmp(mode, "old") && vmu[0] && read_folder(st, vmu, &meta) == 0) {
                     snprintf(where, sizeof where, "/whole?v=%s", vmu);
                     return redirect_to(where, reply, reply_len);
                 }
                 post_field(multipart, ctype, body, (size_t)length, "name", name, sizeof name);
                 post_field(multipart, ctype, body, (size_t)length, "colour", colour, sizeof colour);
+                dpc_log(LOG_DEBUG, "VMU web: new VMU, colour '%s' from the form", colour);
                 if (create_vmu(st, name, colour, id, sizeof id) < 0)
                     return simple_page(st, 200, "Couldn't make a VMU on the PC.", 0, reply, reply_len);
                 if (st->on_change) {

@@ -141,7 +141,7 @@ def test_dreamcast_page(tmp_path):
     assert "50 / 200 blocks" in home and "<td width='25' bgcolor='#2fa84f'" in home   # bar: 50/200 of 100 px
     assert "/dl/" not in home                                   # no saves (or icons) on the home page
     page = V.dc_vmu_page(st, v).decode("shift_jis")
-    assert "/dl/%s.VMI" % sid in page and "<option value='%s' selected>" % v in page
+    assert "/dl/%s.VMI" % sid in page and "<input type='hidden' name='to' value='%s'>" % v in page   # backs up into it
     assert "Other VMUs: <a href='/v/'>Unsorted</a>" in page
     assert V.dc_vmu_page(st, "nope") is None
     conf = V.dc_confirm_page(st, sid).decode("shift_jis")
@@ -179,11 +179,15 @@ def test_dreamcast_uploads_never_overwrite(tmp_path):
 def test_dreamcast_whole_vmu_pages(tmp_path):
     st = V.VmuStore(str(tmp_path))
     start = V.dc_whole_start(st).decode("shift_jis")
-    assert "value='VMU 1'" in start and "name='vmu'" not in start          # no VMUs yet: only "new"
+    assert "value='VMU 1'" in start and "already here" not in start        # no VMUs yet: only "new"
     v = st.create_vmu("PSO - Hunter", "white")
     start = V.dc_whole_start(st).decode("shift_jis")
-    assert "<option value='black' selected>Black</option>" in start        # first colour not used yet
-    assert "<option value='%s'>PSO - Hunter</option>" % v in start
+    assert "<select" not in start and "type='radio'" not in start          # the DC's browser ignores what you pick
+    assert "<td bgcolor='#f0661c'><a href='/whole?c=black'>" in start      # first colour not used yet
+    assert "name='colour' value='black'" in start
+    assert "<a href='/whole?v=%s'>PSO - Hunter</a>" % v in start
+    start = V.dc_whole_start(st, "", "red").decode("shift_jis")             # clicked Red
+    assert "<td bgcolor='#f0661c'><a href='/whole?c=red'>" in start and "name='colour' value='red'" in start
     st.add(save(b"Char", 2), "PSO______SYS", WHEN, vmu=v)
     page = V.dc_whole_page(st, v, "same", "PSO______SYS").decode("shift_jis")
     assert "name='to' value='%s'" % v in page and "name='w' value='1'" in page
