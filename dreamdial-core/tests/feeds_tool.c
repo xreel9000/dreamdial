@@ -7,11 +7,15 @@
  *   feeds_tool activity HISTORY.json NOW
  *   feeds_tool events ICS START END GAMES.json
  *   feeds_tool iso TEXT
+ *   feeds_tool playtime SESSIONS.json NOW_EPOCH
+ *   feeds_tool emailhash|urlencode FILE
+ *   feeds_tool macid TEXT
  * NOW = local wall clock "YYYY-MM-DDTHH:MM:SS"; START/END = ISO with a zone. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "../src/dcnow_site.h"
 #include "../src/feeds.h"
 #include "../src/json.h"
 
@@ -150,6 +154,24 @@ int main(int argc, char **argv)
         }
         json_free(data);
         free(ics);
+    } else if (!strcmp(cmd, "playtime") && argc > 3) {
+        json *ss = slurp_json(argv[2]);
+        out(feeds_playtime_summary(ss, strtod(argv[3], NULL), 370, 600));
+        json_free(ss);
+    } else if (!strcmp(cmd, "emailhash") || !strcmp(cmd, "urlencode")) {
+        char *t = slurp(argv[2]), h[33], *u;
+        if (!strcmp(cmd, "emailhash")) {
+            site_email_hash(t, h);
+            out(json_new_str(h));
+        } else {
+            u = site_urlencode(t);
+            out(json_new_str(u ? u : ""));
+            free(u);
+        }
+        free(t);
+    } else if (!strcmp(cmd, "macid")) {
+        char id[65];
+        out(site_id_from_mac(argv[2], id) == 0 ? json_new_str(id) : json_new(JSON_NULL));
     } else if (!strcmp(cmd, "iso")) {
         int64_t t;
         out(feeds_parse_iso(argv[2], &t) == 0 ? json_new_int(t) : json_new(JSON_NULL));

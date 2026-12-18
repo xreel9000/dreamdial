@@ -18,6 +18,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "https.h"
 #include "json.h"
 
 /* ---- text ---- */
@@ -47,6 +48,15 @@ json *feeds_popularity(const json *online, const json *offline, const json *hist
 json *feeds_games_with_popularity(const json *games, const json *pop, const json *names);
 json *feeds_player_activity(const json *history, int64_t now_civil, int days);
 
+/* ---- "My play": totals from our own play log (playtime_summary) ---- */
+#define FEEDS_MIN_SESSION 60    /* s: shorter calls (tests, failed logins) don't count as play */
+/* sessions = playtime.json's list [{start, end, game, gid, speed, how}];
+ * days are this PC's local days (a session that spans midnight counts on
+ * the day it started); 'recent' = the newest sessions, newest first; 'days'
+ * = seconds per day for the calendar. Sessions Python couldn't read either
+ * (not objects, times that aren't numbers) are skipped. */
+json *feeds_playtime_summary(const json *sessions, double now, int heat_days, int recent);
+
 /* ---- the events calendar (iCalendar) ---- */
 /* events overlapping [start, end) (UTC), or NULL with err (a bad date in the feed) */
 json *feeds_parse_events(const char *ics, int64_t start, int64_t end, char *err, size_t errcap);
@@ -69,5 +79,13 @@ json *feeds_api_sylverant(void);
 json *feeds_api_games(const feeds_paths *p);
 json *feeds_api_events(const feeds_paths *p, const char *from, const char *to);
 json *feeds_api_players(const feeds_paths *p);
+
+/* One request through the same lock and test redirect as the feeds (the
+ * HTTPS client is single-threaded). test_name: where DREAMDIAL_TEST_FEEDS
+ * sends it in tests. user_agent NULL = the app's. Returns the HTTP status
+ * (any; *text = the body as cleaned UTF-8, free it) or -1 with err. */
+int feeds_request(const https_opts *o, const char *test_name, char **text, char *err, size_t errcap);
+/* dreamcast.online's users.json now, not the cached copy; NULL + err if unreachable */
+json *feeds_users_fresh(char *err, size_t errcap);
 
 #endif

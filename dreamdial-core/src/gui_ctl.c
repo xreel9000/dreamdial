@@ -16,6 +16,9 @@
 #include <time.h>
 
 #include "dcnow.h"
+#include "dcnow_site.h"
+#include "feeds.h"
+#include "playlog.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -291,6 +294,14 @@ struct gui_ctl {
 
     json *learned;              /* learned_games.json: host suffix -> game */
     char last_game_host[256];
+    char game_cover[300];       /* the game's cover on dreamcast.online (Discord, later) */
+
+    /* the Dreamcast Now watch + play log (every WATCH_EVERY s), the profile push */
+    playlog *play;
+    int64_t next_watch;
+    plat_thread *watching;      /* a watch thread is out (joined when its mail comes) */
+    time_t push_at;             /* send the profile then (0 = not this call) */
+    plat_thread *pushing;
 
     char modem_cache_port[GUI_PATH];
     char modem_cache_chip[256];
@@ -396,6 +407,16 @@ static void load_learned(gui_ctl *c)
     }
 }
 
+/* Dreamcast Now: how often we ask what you're playing, and how long after
+ * connecting we send your name. DREAMDIAL_TEST_FEEDS (tests) makes both 1 s. */
+#define WATCH_EVERY 30
+#define PUSH_AFTER 45
+static int test_timing(void)
+{
+    const char *t = getenv("DREAMDIAL_TEST_FEEDS");
+    return t && t[0];
+}
+
 static void log_file_path(const gui_ctl *c, char *out, size_t cap)
 {
     join_path(out, cap, c->paths.state_dir, "dreamdial-core.log");     /* "" if too long */
@@ -422,7 +443,10 @@ gui_ctl *ctl_new(const gui_paths *paths, void (*emit)(void *ctx, const char *ev)
     log_file_path(c, lf, sizeof lf);
     json_set_str(c->info, "logfile", lf);
     load_learned(c);
-    if (!c->settings || !c->info || !c->detail || !c->last_drop || !c->learned) {
+    if (join_path(lf, sizeof lf, c->paths.config_dir, "playtime.json") == 0)
+        c->play = playlog_open(lf);
+    c->next_watch = (int64_t)time(NULL) + (test_timing() ? 1 : WATCH_EVERY);
+    if (!c->settings || !c->info || !c->detail || !c->last_drop || !c->learned || !c->play) {
         ctl_free(c);
         return NULL;
     }
@@ -442,6 +466,7 @@ void ctl_free(gui_ctl *c)
     json_free(c->settings);
     json_free(c->info);
     json_free(c->learned);
+    playlog_free(c->play);      /* a watch/push thread still out owns only its own copy: left to end */
     free(c->detail);
     free(c->last_drop);
     free(c);
@@ -592,8 +617,14 @@ static void set_state(gui_ctl *c, const char *state, const char *detail)
     set_str(&c->detail, det);
     if (!strcmp(state, "connected")) {
         c->connected_since = time(NULL);
+        playlog_start(c->play, json_get_str(c->info, "speed", ""), (int64_t)c->connected_since);
+        c->push_at = c->connected_since + (test_timing() ? 1 : PUSH_AFTER);
     } else if (is_one_of(state, OFFLINE, 5)) {
         c->connected_since = 0;
+        c->push_at = 0;
+        playlog_stop(c->play, !strcmp(state, "dropped") || !strcmp(state, "error") ? "dropped" : "ended",
+                     (int64_t)time(NULL));
+        c->game_cover[0] = 0;
         if (json_get_str(c->info, "game", "")[0]) {
             json *ev = event("info");
             json_remove(c->info, "game");
@@ -607,6 +638,9 @@ static void set_state(gui_ctl *c, const char *state, const char *detail)
 }
 
 /* ---- which game: from the Dreamcast's DNS lookups ---- */
+
+#define COVER_URL "https://dreamcast.online/static/img/games/covers/US/%s.jpg"
+#define COVER_PSO "https://dreamcast.online/static/img/games/covers/US/PSO.jpg"
 
 static const char *const KNOWN_GAME_HOSTS[][2] = {
     {"sylverant.net", "Phantasy Star Online (Sylverant)"},
@@ -661,8 +695,15 @@ static void saw_lookup(gui_ctl *c, const char *host)
         if (strstr(low, GENERIC_HOSTS[i]))
             return;
     snprintf(c->last_game_host, sizeof c->last_game_host, "%s", host);
-    if ((game = game_for_host(c, host)) != NULL)
-        set_info(c, "game", game);
+    if ((game = game_for_host(c, host)) != NULL) {
+        int pso = strstr(game, "Phantasy Star Online") != NULL;
+        char name[256];
+        snprintf(name, sizeof name, "%s", game);     /* set_info may not keep game's memory alive */
+        if (pso)
+            snprintf(c->game_cover, sizeof c->game_cover, "%s", COVER_PSO);
+        set_info(c, "game", name);
+        playlog_game(c->play, name, pso ? "PSO" : "", (int64_t)time(NULL));
+    }
 }
 
 static void on_status(gui_ctl *c, const char *text)
@@ -1019,9 +1060,197 @@ void ctl_stop(gui_ctl *c)
     plat_proc_close_stdin(c->proc);
 }
 
+/* ---- Dreamcast Now: what you're playing, your name ---- */
+
+typedef struct {
+    char names[2][300];         /* your name and "unnamed_<id start>", lowercased */
+} watch_job;
+
+static void ascii_lower(char *s)
+{
+    for (; *s; s++)
+        if (*s >= 'A' && *s <= 'Z')
+            *s = (char)(*s - 'A' + 'a');
+}
+
+/* helper thread: find us among dreamcast.online's users (now, not cached) */
+static void watch_main(void *arg)
+{
+    watch_job *j = arg;
+    char err[200], low[300];
+    json *users = feeds_users_fresh(err, sizeof err), *me = NULL;
+    char *t = NULL;
+    size_t i;
+    for (i = 0; users && i < users->len && !me; i++) {
+        const json *u = &users->items[i];
+        const json *n = u->type == JSON_OBJ ? json_get(u, "username") : NULL;
+        if (u->type != JSON_OBJ || (n && n->type != JSON_STR))
+            continue;
+        snprintf(low, sizeof low, "%s", n ? n->str : "");
+        ascii_lower(low);
+        if ((j->names[0][0] && !strcmp(low, j->names[0])) || !strcmp(low, j->names[1]))
+            me = json_copy(u);
+    }
+    if (me)
+        t = json_dump(me, 0);
+    gui_mail_post(MAIL_DCNOW_WATCH, 0, users ? 0 : -1, t ? t : "null");
+    free(t);
+    json_free(me);
+    json_free(users);
+    free(j);
+}
+
+static void save_learned(gui_ctl *c)
+{
+    char path[GUI_PATH], *t;
+    if (join_path(path, sizeof path, c->paths.config_dir, "learned_games.json") != 0)
+        return;
+    make_dirs(c->paths.config_dir);
+    t = json_dump(c->learned, 2);
+    if (t)
+        gui_write_file(path, t, strlen(t), 0);
+    free(t);
+}
+
+static void watch_result(gui_ctl *c, const char *text)
+{
+    json *me = json_parse(text, strlen(text), NULL, 0);
+    const json *g = me && me->type == JSON_OBJ ? json_get(me, "current_game_display") : NULL;
+    const char *gid = json_get_str(me, "current_game", "");
+    char game[256], host[256];
+    if (strcmp(c->state, "connected") || !B(c, "dcnow") || !g || g->type != JSON_STR || !g->str[0]) {
+        json_free(me);
+        return;
+    }
+    snprintf(game, sizeof game, "%s", g->str);
+    if (gid[0] && strlen(gid) < 200)
+        snprintf(c->game_cover, sizeof c->game_cover, COVER_URL, gid);
+    if (!json_get_str(c->info, "game", "")[0])
+        set_info(c, "game", game);
+    /* Dreamcast Now's name wins for the log: it comes with the game's ID */
+    {
+        char shown[256];
+        snprintf(shown, sizeof shown, "%s", json_get_str(c->info, "game", "")[0] ? json_get_str(c->info, "game", "") : game);
+        playlog_game(c->play, shown, gid, (int64_t)time(NULL));
+    }
+    /* remember which server address that game used, so next time it's recognised at once */
+    snprintf(host, sizeof host, "%s", c->last_game_host);
+    if (host[0] && !game_for_host(c, host)) {
+        size_t n;
+        char line[600];
+        ascii_lower(host);
+        n = strlen(host);
+        while (n && host[n - 1] == '.')
+            host[--n] = 0;
+        json_set_str(c->learned, host, game);
+        save_learned(c);
+        snprintf(line, sizeof line, "(learned: %s = %s)\n", host, game);
+        ctl_add_log(c, line);
+    }
+    json_free(me);
+}
+
+typedef struct {
+    char id[DCNOW_ID_LEN + 1];
+    char name[300], email[300];
+} push_job;
+
+static void push_main(void *arg)
+{
+    push_job *j = arg;
+    char err[600] = "";
+    int r = site_save_profile(j->id, j->name, j->email, err, sizeof err);
+    gui_mail_post(MAIL_DCNOW_PUSH, 0, r, r == 0 ? j->name : err);
+    free(j);
+}
+
+/* Dreamcast Now seems to keep a name only while that DreamPi is online, so send
+ * the saved name/avatar again once the connection has been reported. */
+static void start_push(gui_ctl *c)
+{
+    push_job *j;
+    char name[300];
+    plat_thread *t;
+    snprintf(name, sizeof name, "%s", S(c, "username"));
+    {
+        char *p = name, *e;
+        while (*p == ' ' || (*p >= '\t' && *p <= '\r'))
+            p++;
+        e = p + strlen(p);
+        while (e > p && (e[-1] == ' ' || (e[-1] >= '\t' && e[-1] <= '\r')))
+            *--e = 0;
+        memmove(name, p, strlen(p) + 1);
+    }
+    if (!name[0] || !B(c, "dcnow") || c->pushing || !(j = calloc(1, sizeof *j)))
+        return;
+    memcpy(j->id, c->id, sizeof j->id);
+    snprintf(j->name, sizeof j->name, "%s", name);
+    snprintf(j->email, sizeof j->email, "%s", S(c, "email"));
+    if ((t = plat_thread_start(push_main, j)) != NULL)
+        c->pushing = t;
+    else
+        free(j);
+}
+
+static void start_watch(gui_ctl *c)
+{
+    watch_job *j = calloc(1, sizeof *j);
+    plat_thread *t;
+    if (!j)
+        return;
+    snprintf(j->names[0], sizeof j->names[0], "%s", S(c, "username"));
+    snprintf(j->names[1], sizeof j->names[1], "unnamed_%.6s", c->id);
+    ascii_lower(j->names[0]);
+    ascii_lower(j->names[1]);
+    if ((t = plat_thread_start(watch_main, j)) != NULL)
+        c->watching = t;
+    else
+        free(j);
+}
+
+void ctl_mail(gui_ctl *c, int kind, int code, const char *text)
+{
+    char line[900];
+    if (kind == MAIL_DCNOW_WATCH) {
+        plat_thread_join(c->watching);      /* it has posted: it's ending */
+        c->watching = NULL;
+        if (code == 0)
+            watch_result(c, text ? text : "null");
+    } else if (kind == MAIL_DCNOW_PUSH) {
+        plat_thread_join(c->pushing);
+        c->pushing = NULL;
+        if (code == 0)
+            snprintf(line, sizeof line, "Dreamcast Now: your name '%s' is saved.\n", text ? text : "");
+        else
+            snprintf(line, sizeof line, "WARNING Dreamcast Now didn't take your name: %s\n", text ? text : "");
+        ctl_add_log(c, line);
+    }
+}
+
 void ctl_tick(gui_ctl *c)
 {
-    (void)c;
+    int64_t now = (int64_t)time(NULL);
+    if (c->push_at && now >= (int64_t)c->push_at) {
+        c->push_at = 0;
+        if (!strcmp(c->state, "connected"))
+            start_push(c);
+    }
+    if (now < c->next_watch)
+        return;
+    c->next_watch = now + (test_timing() ? 1 : WATCH_EVERY);
+    playlog_tick(c->play, json_get_str(c->info, "speed", ""), now);
+    if (!strcmp(c->state, "connected") && B(c, "dcnow") && !c->watching)
+        start_watch(c);
+}
+
+json *ctl_playtime(gui_ctl *c)
+{
+    return playlog_summary(c->play, (int64_t)time(NULL));
+}
+
+const char *ctl_own_dcnow_id(const gui_ctl *c)
+{
+    return c->own_id;
 }
 
 /* ------------------------------------------------------------------ */

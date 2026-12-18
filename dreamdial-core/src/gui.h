@@ -42,7 +42,9 @@ enum {
     MAIL_ENGINE_EXIT,           /* gen, code */
     MAIL_WINDOW_EXIT,           /* code = the window program's exit code, gen = its number */
     MAIL_WAKE,                  /* nothing: just run the loop (timers changed) */
-    MAIL_JOB_DONE               /* gen = job number, text = the JSON reply (a slow request finished) */
+    MAIL_JOB_DONE,              /* gen = job number, text = the JSON reply (a slow request finished) */
+    MAIL_DCNOW_WATCH,           /* code 0 = asked: text = our users.json entry or "null"; -1 = unreachable */
+    MAIL_DCNOW_PUSH             /* code 0 = name saved (text = it), -1 = text = why not */
 };
 void gui_mail_post(int kind, unsigned gen, int code, const char *text);
 
@@ -68,8 +70,12 @@ void ctl_stop(gui_ctl *c);
 /* From the mailbox. Lines/exits of an older engine run (gen) are ignored. */
 void ctl_engine_line(gui_ctl *c, unsigned gen, const char *line);
 void ctl_engine_exit(gui_ctl *c, unsigned gen, int code);
-/* Once a second: nothing yet (Dreamcast Now watch, play log come later). */
+/* Once a second: the profile push after connecting; every 30 s the play
+ * log and (while connected) asking Dreamcast Now what we're playing. */
 void ctl_tick(gui_ctl *c);
+void ctl_mail(gui_ctl *c, int kind, int code, const char *text);   /* MAIL_DCNOW_* */
+json *ctl_playtime(gui_ctl *c);                     /* GET /api/playtime; caller frees */
+const char *ctl_own_dcnow_id(const gui_ctl *c);
 
 void ctl_add_log(gui_ctl *c, const char *line);    /* line ends with \n */
 json *ctl_about(gui_ctl *c);                         /* Settings > About; caller frees */

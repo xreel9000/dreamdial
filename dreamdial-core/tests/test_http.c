@@ -63,6 +63,35 @@ static void test_requests(void)
     CHECK(http_build_request(buf, sizeof buf, "", &u, NULL, NULL, 0) == 0);
     /* too small */
     CHECK(http_build_request(buf, 40, "GET", &u, NULL, NULL, 0) == 0);
+    /* extra headers */
+    {
+        static const char *const good[] = {"Cookie", "csrftoken=abc; x=1", "X-Requested-With", "XMLHttpRequest", NULL};
+        static const char *const inject[] = {"Referer", "http://a\r\nX-Evil: 1", NULL};
+        static const char *const badname[] = {"X Evil", "1", NULL};
+        static const char *const ours[] = {"content-length", "5", NULL};
+        static const char *const novalue[] = {"Origin", NULL};
+        n = http_build_request_h(buf, sizeof buf, "POST", &u, NULL, "text/plain", 3, good);
+        CHECK(n > 0 && strstr(buf, "Cookie: csrftoken=abc; x=1\r\nX-Requested-With: XMLHttpRequest\r\n\r\n"));
+        CHECK(http_headers_ok(good) && http_headers_ok(NULL));
+        CHECK(http_build_request_h(buf, sizeof buf, "GET", &u, NULL, NULL, 0, inject) == 0);
+        CHECK(http_build_request_h(buf, sizeof buf, "GET", &u, NULL, NULL, 0, badname) == 0);
+        CHECK(http_build_request_h(buf, sizeof buf, "GET", &u, NULL, NULL, 0, ours) == 0);
+        CHECK(!http_headers_ok(novalue));
+    }
+}
+
+static void test_cookies(void)
+{
+    static const char msg[] = "HTTP/1.1 200 OK\r\nSet-Cookie: csrftoken=AbC123; expires=Thu, 16 Dec 2027 10:00:00 GMT; Path=/\r\n"
+                              "Set-Cookie: sessionid=s1; HttpOnly\r\nSet-Cookie: bad cookie=1\r\n"
+                              "Set-Cookie: =nameless\r\nSet-Cookie: noequals\r\nSet-Cookie: csrftoken=new\r\n"
+                              "Set-Cookie: evil=a\\b\r\nContent-Length: 0\r\n\r\n";
+    http_resp r;
+    size_t used;
+    http_resp_init(&r, 100, 0);
+    CHECK(http_resp_feed(&r, (const uint8_t *)msg, sizeof msg - 1, &used) == HTTP_DONE);
+    CHECK(!strcmp(r.cookies, "sessionid=s1; csrftoken=new"));
+    http_resp_free(&r);
 }
 
 /* Feed whole, then byte by byte; both must agree. */
@@ -196,6 +225,7 @@ int main(void)
 {
     test_urls();
     test_requests();
+    test_cookies();
     test_responses();
     printf("test_http: %d checks, %d failed\n", checks, failures);
     return failures != 0;

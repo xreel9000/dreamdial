@@ -183,4 +183,9 @@ int plat_ca_certs(void (*fn)(void *ctx, const uint8_t *data, size_t n), void *ct
  * in interface order, else the first non-zero one. -1 if none. */
 int plat_mac(uint8_t out[6]);
 
+/* The OS's own name lookup, IPv4 only (hosts file, mDNS like dreampi.local,
+ * then DNS): the first address as text ("192.168.1.50"). Blocking: helper
+ * threads only. 0 = found, -1 = not. */
+int plat_resolve_ipv4(const char *host, char *out, size_t cap);
+
 #endif

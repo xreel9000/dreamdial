@@ -306,5 +306,49 @@ for s in ["2026-12-17T05:00:00.000Z", "2026-12-17T05:00:00+05:30", "2026-12-17",
         p = None
     same("iso %r" % s, tool("iso", s), p)
 
+# ---------------------------------------------------------- "My play" (playtime_summary)
+import hashlib  # noqa: E402
+import time  # noqa: E402
+import urllib.parse  # noqa: E402
+
+PLAY_GAMES = [("Phantasy Star Online (Sylverant)", "PSO"), ("Quake III Arena", "Q3"), ("ChuChu Rocket!", ""),
+              ("", ""), ("Sega Rally 2", "SRALLY2"), ("4x4 Evolution", ""), ("Q3 by name", "Q3")]
+SPEEDS = ["", "44000", " 31200 bps", "abc", "  52000", "\t26400"]
+for zone in ("America/Toronto", "Asia/Kolkata", "UTC", "Australia/Lord_Howe"):
+    os.environ["TZ"] = zone
+    time.tzset()
+    for trial in range(12):
+        now = dt.datetime(2026, 11, 2, 1, 30).timestamp() + rnd.randint(-400, 400) * 86400 + rnd.randint(0, 86399)
+        sessions = []
+        for k in range(rnd.choice([0, 1, 5, 40, 300])):
+            start = int(now) - rnd.randint(-2, 420) * 86400 - rnd.randint(0, 86399)
+            if rnd.random() < 0.3:      # streaks of days in a row
+                start = int(now) - rnd.randint(0, 6) * 86400 - rnd.randint(0, 3600)
+            game, gid = rnd.choice(PLAY_GAMES)
+            sessions.append({"start": start, "end": start + rnd.choice([0, 29, 59, 60, 61, 600, 3600, 20000]),
+                             "game": game, "gid": gid, "speed": rnd.choice(SPEEDS),
+                             "how": rnd.choice(["", "ended", "dropped"])})
+        path = write("sessions.json", json.dumps(sessions))
+        same("playtime %s %d (%d sessions)" % (zone, trial, len(sessions)), tool("playtime", path, repr(now)),
+             G.playtime_summary(sessions, now=now))
+del os.environ["TZ"]
+time.tzset()
+
+# ---------------------------------------------------------- Dreamcast Now profile helpers
+for e in ["  Me@Example.COM ", "a@b.c", "", "x+y@mail.example\n", "UPPER@CASE.ORG"]:
+    same("emailhash %r" % e, tool("emailhash", data=e), hashlib.md5(e.strip().lower().encode()).hexdigest())
+for t in ["plain", "with space", "a&b=c", "caf\u00e9 \u2603", "~_.-", "%/?#+", ""]:
+    same("urlencode %r" % t, tool("urlencode", data=t), urllib.parse.quote_plus(t))
+
+
+def py_id_from_mac(mac):        # dreamdial_gui.id_from_mac
+    mac = re.sub(r"[^0-9A-Fa-f]", "", mac).upper()
+    return hashlib.sha256(":".join(mac[i:i + 2] for i in range(0, 12, 2)).encode()).hexdigest()
+
+
+import re  # noqa: E402
+for m in ["aa:bb:cc:dd:ee:ff", "AA-BB-CC-DD-EE-FF", "aabbccddeeff", "aa:bbcc-dd:eeff"]:
+    same("macid %s" % m, tool("macid", m), py_id_from_mac(m))
+
 print("feeds_crosscheck: %d comparisons, %d mismatched" % (compared, failed))
 sys.exit(1 if failed else 0)

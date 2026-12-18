@@ -40,6 +40,11 @@ typedef struct {
     size_t max_body;            /* biggest reply body accepted; 0 = 256 KB */
     unsigned timeout_ms;        /* whole request incl. redirects; 0 = 15 s */
     int max_redirects;          /* followed for GET/HEAD only; 0 = none */
+    /* extra request headers: name, value, ..., NULL (http_headers_ok rules) */
+    const char *const *headers;
+    /* https_fetch only: the reply's cookies ("a=1; b=2", see http_resp) */
+    char *cookies_out;
+    size_t cookies_cap;
 } https_opts;
 
 #define HTTPS_BUSY 0
@@ -63,6 +68,7 @@ int https_status(const https_req *r);           /* HTTP status, 0 if none */
 /* The reply body, NUL-terminated (also "" when empty). NULL unless DONE. */
 const char *https_body(const https_req *r, size_t *len);
 const char *https_error(const https_req *r);    /* "" unless FAILED */
+const char *https_cookies(const https_req *r);  /* the last reply's Set-Cookies, "" if none */
 void https_free(https_req *r);                  /* also aborts */
 
 /* Blocking: run one request to the end. Returns the HTTP status (> 0) or -1

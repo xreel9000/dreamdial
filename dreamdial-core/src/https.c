@@ -131,6 +131,8 @@ struct https_req {
     http_url u;
     char method[16];
     char *ctype, *ua;
+    char **hdrs;                /* extra headers (NULL-terminated pairs) or NULL */
+    size_t hdrs_len;            /* their total length */
     uint8_t *body;
     size_t body_len, max_body;
     uint64_t deadline;
@@ -456,13 +458,14 @@ static int recv_more(https_req *r)
 static int build_request(https_req *r)
 {
     size_t cap = 512 + HTTP_HOST_MAX + HTTP_PATH_MAX + (r->ua ? strlen(r->ua) : 0) +
-                 (r->ctype ? strlen(r->ctype) : 0);
+                 (r->ctype ? strlen(r->ctype) : 0) + r->hdrs_len;
     size_t head;
     free(r->out);
     r->out = malloc(cap + r->body_len);
     if (!r->out)
         return set_failed(r, "out of memory");
-    head = http_build_request(r->out, cap, r->method, &r->u, r->ua, r->ctype, r->body_len);
+    head = http_build_request_h(r->out, cap, r->method, &r->u, r->ua, r->ctype, r->body_len,
+                                (const char *const *)r->hdrs);
     if (!head)
         return set_failed(r, "bad request for %s", r->u.host);
     if (r->body_len)
@@ -533,6 +536,26 @@ https_req *https_start(const https_opts *o)
     if (o->body_len)
         memcpy(r->body, o->body, o->body_len);
     r->body_len = o->body_len;
+    if (o->headers) {
+        size_t n = 0, k;
+        if (!http_headers_ok(o->headers)) {
+            set_failed(r, "bad request header");
+            return r;
+        }
+        while (o->headers[n])
+            n++;
+        if (!(r->hdrs = calloc(n + 1, sizeof *r->hdrs))) {
+            https_free(r);
+            return NULL;
+        }
+        for (k = 0; k < n; k++) {
+            if (!(r->hdrs[k] = dupstr(o->headers[k]))) {
+                https_free(r);
+                return NULL;
+            }
+            r->hdrs_len += strlen(o->headers[k]) + 4;
+        }
+    }
 
     nsys = G.no_system_dns ? 0 : plat_system_dns(sys, MAX_DNS);
     for (i = 0; i < nsys; i++)
@@ -650,7 +673,18 @@ void https_free(https_req *r)
     free(r->body);
     free(r->ctype);
     free(r->ua);
+    if (r->hdrs) {
+        size_t i;
+        for (i = 0; r->hdrs[i]; i++)
+            free(r->hdrs[i]);
+        free(r->hdrs);
+    }
     free(r);
+}
+
+const char *https_cookies(const https_req *r)
+{
+    return r->resp.cookies;
 }
 
 int https_fetch(const https_opts *o, char **body, size_t *len, char *err, size_t errlen)
@@ -659,6 +693,8 @@ int https_fetch(const https_opts *o, char **body, size_t *len, char *err, size_t
     int ret = -1;
     if (body)
         *body = NULL;
+    if (o->cookies_out && o->cookies_cap)
+        o->cookies_out[0] = 0;
     if (!r) {
         snprintf(err, errlen, "out of memory");
         return -1;
@@ -677,6 +713,8 @@ int https_fetch(const https_opts *o, char **body, size_t *len, char *err, size_t
         size_t n;
         const char *b = https_body(r, &n);
         ret = https_status(r);
+        if (o->cookies_out && o->cookies_cap)
+            snprintf(o->cookies_out, o->cookies_cap, "%s", https_cookies(r));
         if (body) {
             *body = malloc(n + 1);
             if (!*body) {

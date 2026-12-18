@@ -12,6 +12,8 @@
 #include "ata.h"
 #include "vmu.h"
 #include "feeds.h"
+#include "dcnow.h"
+#include "dcnow_site.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -107,7 +109,7 @@ struct gui_server {
     /* slow requests (the phone adapter) run on helper threads */
     unsigned next_job;
     unsigned changing_ata;      /* the setup/undo job running, 0 = none */
-    struct job_thread { unsigned id; plat_thread *t; } jobs[8];
+    struct job_thread { unsigned id; plat_thread *t; int kind; } jobs[8];
 };
 
 int gui_authorized(const char *token, const char *got, const char *host)
@@ -522,9 +524,11 @@ static void get_route(gui_server *s, conn *c, const request *r)
     } else if (!strcmp(r->path, "/api/players")) {
         feed_route(s, c, FEED_PLAYERS, r);
     } else if (!strcmp(r->path, "/api/playtime")) {
-        /* later steps; the page shows its "couldn't load" text */
-        static const char msg[] = "not in the C version yet";
-        respond(c, 501, "text/plain; charset=utf-8", msg, sizeof msg - 1, NULL);
+        json *v = ctl_playtime(ctl);
+        if (v)
+            respond_json(c, 200, v);
+        else
+            respond_error(c, 200, "out of memory");
     } else {
         respond_error(c, 404, "not found");
     }
@@ -553,6 +557,7 @@ static int start_job(gui_server *s, conn *c, void (*fn)(void *), void *ctx, unsi
         ++s->next_job;
     *id = s->next_job;
     s->jobs[slot].id = *id;
+    s->jobs[slot].kind = 0;
     c->job = *id;
     if (!(s->jobs[slot].t = plat_thread_start(fn, ctx))) {
         c->job = 0;
@@ -606,6 +611,213 @@ static void feed_route(gui_server *s, conn *c, int which, const request *r)
         free(j);
         respond_error(c, 200, "Busy, try again in a moment.");
     }
+}
+
+/* ---- Dreamcast Now: name, picture, which ID (Settings > Dreamcast Now) ---- */
+
+enum { SJ_GRAVATAR = 1, SJ_PROFILE_GET, SJ_PROFILE_SAVE, SJ_DCNOW_ID };
+#define JOB_DCNOW_ID 1          /* job kind: the reply changes settings when it comes back */
+
+typedef struct {
+    unsigned id;
+    int what, reset;
+    char dc_id[DCNOW_ID_LEN + 1], own[DCNOW_ID_LEN + 1];
+    char *a, *b;                /* email / name, email / what was typed */
+} site_job;
+
+static void site_job_free(site_job *j)
+{
+    free(j->a);
+    free(j->b);
+    free(j);
+}
+
+static char *dup_or_empty(const char *v)
+{
+    char *d = malloc(strlen(v) + 1);
+    if (d)
+        strcpy(d, v);
+    return d;
+}
+
+/* "couldn't reach SITE (why)" */
+static void error_text(json *r, const char *site, const char *why)
+{
+    char msg[900];
+    snprintf(msg, sizeof msg, "couldn't reach %s (%s)", site, why);
+    json_set_str(r, "error", msg);
+}
+
+static void site_job_run(void *ctx)
+{
+    site_job *j = ctx;
+    char err[700] = "", *t;
+    json *r = NULL, *v;
+    if (j->what == SJ_GRAVATAR) {
+        if (!(r = site_gravatar(j->a, err, sizeof err)))
+            error_text(r = json_new(JSON_OBJ), "gravatar.com", err);
+    } else if (j->what == SJ_PROFILE_GET) {
+        if (!(r = site_get_profile(j->dc_id, err, sizeof err)))
+            error_text(r = json_new(JSON_OBJ), "Dreamcast Now", err);
+    } else if (j->what == SJ_PROFILE_SAVE) {
+        r = json_new(JSON_OBJ);
+        if (site_save_profile(j->dc_id, j->a, j->b, err, sizeof err) == 0)
+            json_set_bool(r, "ok", 1);
+        else
+            json_set_str(r, "error", err);
+    } else {
+        /* which ID: worked out here; the settings change when the reply is back on the loop */
+        char nid[DCNOW_ID_LEN + 1], src[400];
+        r = json_new(JSON_OBJ);
+        if (j->reset) {
+            nid[0] = 0;
+            snprintf(src, sizeof src, "this PC");
+        } else if (site_resolve_id(j->a, nid, src, sizeof src, err, sizeof err) != 0) {
+            json_set_str(r, "error", err);
+            goto done;
+        } else if (!strcmp(nid, j->own)) {
+            nid[0] = 0;
+        }
+        json_set_str(r, "new", nid);
+        json_set_str(r, "source", src);
+        /* take over the name that ID already has, so "Save profile" doesn't overwrite it */
+        v = site_get_profile(nid[0] ? nid : j->own, err, sizeof err);
+        json_set(r, "profile", v ? v : json_new(JSON_NULL));
+    }
+done:
+    t = r ? json_dump(r, 0) : NULL;
+    json_free(r);
+    gui_mail_post(MAIL_JOB_DONE, j->id, 0, t ? t : "{\"error\":\"out of memory\"}");
+    free(t);
+    site_job_free(j);
+}
+
+static int truthy(const json *v)
+{
+    if (!v)
+        return 0;
+    switch (v->type) {
+    case JSON_BOOL: return v->b;
+    case JSON_NUM: return v->num != 0 || (v->is_int && v->i != 0);
+    case JSON_STR: return v->len > 0;
+    case JSON_ARR:
+    case JSON_OBJ: return v->len > 0;
+    default: return 0;
+    }
+}
+
+/* str(body.get(key, "")).strip() for text fields */
+static char *body_text(const json *body, const char *key)
+{
+    const char *v = json_get_str(body, key, "");
+    size_t a = 0, b = strlen(v);
+    char *out;
+    while (a < b && (v[a] == ' ' || (v[a] >= '\t' && v[a] <= '\r')))
+        a++;
+    while (b > a && (v[b - 1] == ' ' || (v[b - 1] >= '\t' && v[b - 1] <= '\r')))
+        b--;
+    if ((out = malloc(b - a + 1)) != NULL) {
+        memcpy(out, v + a, b - a);
+        out[b - a] = 0;
+    }
+    return out;
+}
+
+static void site_route(gui_server *s, conn *c, const char *path, const json *body)
+{
+    gui_ctl *ctl = s->cfg.ctl;
+    site_job *j = calloc(1, sizeof *j);
+    size_t k;
+    if (!j) {
+        respond_error(c, 200, "out of memory");
+        return;
+    }
+    memcpy(j->dc_id, ctl_dcnow_id(ctl), sizeof j->dc_id);
+    memcpy(j->own, ctl_own_dcnow_id(ctl), sizeof j->own);
+    if (!strcmp(path, "/api/gravatar")) {
+        j->what = SJ_GRAVATAR;
+        if (!(j->a = body_text(body, "email")) || !j->a[0]) {
+            site_job_free(j);
+            respond_error(c, 200, "Enter an email first.");
+            return;
+        }
+    } else if (!strcmp(path, "/api/dcnow/profile")) {
+        j->what = SJ_PROFILE_GET;
+    } else if (!strcmp(path, "/api/profile")) {
+        json *ch = json_new(JSON_OBJ);
+        j->what = SJ_PROFILE_SAVE;
+        j->a = body_text(body, "username");
+        j->b = body_text(body, "email");
+        if (!ch || !j->a || !j->b) {
+            json_free(ch);
+            site_job_free(j);
+            respond_error(c, 200, "out of memory");
+            return;
+        }
+        json_set_str(ch, "username", j->a);
+        json_set_str(ch, "email", j->b);
+        ctl_update_settings(ctl, ch);
+        json_free(ch);
+        if (!j->a[0]) {
+            site_job_free(j);
+            respond_error(c, 200, "Enter a username first.");
+            return;
+        }
+    } else {
+        j->what = SJ_DCNOW_ID;
+        j->reset = truthy(json_get(body, "reset"));
+        if (!(j->a = j->reset ? dup_or_empty("") : dup_or_empty(json_get_str(body, "from", "")))) {
+            site_job_free(j);
+            respond_error(c, 200, "out of memory");
+            return;
+        }
+    }
+    if (start_job(s, c, site_job_run, j, &j->id) < 0) {
+        site_job_free(j);
+        respond_error(c, 200, "Busy, try again in a moment.");
+        return;
+    }
+    if (!strcmp(path, "/api/dcnow/id"))
+        for (k = 0; k < sizeof s->jobs / sizeof s->jobs[0]; k++)
+            if (s->jobs[k].t && s->jobs[k].id == c->job)
+                s->jobs[k].kind = JOB_DCNOW_ID;
+}
+
+/* back on the loop: switch to the new ID (and its name), then the page's reply */
+static char *finish_dcnow_id(gui_server *s, const char *reply)
+{
+    gui_ctl *ctl = s->cfg.ctl;
+    json *r = json_parse(reply, strlen(reply), NULL, 0), *out, *ch;
+    const json *prof;
+    const char *nid;
+    char *t;
+    if (!r || r->type != JSON_OBJ || json_get(r, "error")) {
+        json_free(r);
+        return NULL;            /* answer as it is */
+    }
+    nid = json_get_str(r, "new", "");
+    ch = json_new(JSON_OBJ);
+    json_set_str(ch, "dcnow_id", nid);
+    ctl_update_settings(ctl, ch);
+    json_free(ch);
+    prof = json_get(r, "profile");
+    if (prof && prof->type == JSON_OBJ && strncmp(json_get_str(prof, "username", ""), "Unnamed_", 8)) {
+        ch = json_new(JSON_OBJ);
+        json_set_str(ch, "username", json_get_str(prof, "username", ""));
+        ctl_update_settings(ctl, ch);
+        json_free(ch);
+    }
+    out = json_new(JSON_OBJ);
+    json_set_str(out, "id", ctl_dcnow_id(ctl));
+    json_set_bool(out, "own_id", !nid[0]);
+    json_set_str(out, "source", json_get_str(r, "source", ""));
+    json_set_bool(out, "running", ctl_running(ctl));
+    json_set(out, "profile", prof ? json_copy(prof) : json_new(JSON_NULL));
+    json_set(out, "settings", ctl_public_settings(ctl));
+    t = json_dump(out, 0);
+    json_free(out);
+    json_free(r);
+    return t;
 }
 
 /* ---- the phone adapter (Settings > Phone adapter) ---- */
@@ -753,11 +965,16 @@ static void job_done(gui_server *s, unsigned id, const char *reply)
 {
     conn *c;
     size_t k;
+    int kind = 0;
+    char *changed = NULL;
     for (k = 0; k < sizeof s->jobs / sizeof s->jobs[0]; k++)
         if (s->jobs[k].t && s->jobs[k].id == id) {
             plat_thread_join(s->jobs[k].t);     /* it has posted: it's ending */
             s->jobs[k].t = NULL;
+            kind = s->jobs[k].kind;
         }
+    if (kind == JOB_DCNOW_ID && (changed = finish_dcnow_id(s, reply)) != NULL)
+        reply = changed;
     if (s->changing_ata == id)
         s->changing_ata = 0;
     for (c = s->conns; c; c = c->next)
@@ -765,6 +982,7 @@ static void job_done(gui_server *s, unsigned id, const char *reply)
             c->job = 0;
             respond(c, 200, "application/json", reply, strlen(reply), NULL);
         }
+    free(changed);
 }
 
 static void post_route(gui_server *s, conn *c, const request *r)
@@ -827,7 +1045,7 @@ static void post_route(gui_server *s, conn *c, const request *r)
     } else if (!strcmp(r->path, "/api/gravatar") ||
                !strcmp(r->path, "/api/dcnow/id") || !strcmp(r->path, "/api/dcnow/profile") ||
                !strcmp(r->path, "/api/profile")) {
-        respond_error(c, 200, "This isn't in the C version of DreamDial yet: use the Python app (dreamdial_gui.py) for it.");
+        site_route(s, c, r->path, body);
     } else {
         respond_error(c, 404, "not found");
     }
@@ -1163,6 +1381,8 @@ static void handle_mail(gui_server *s)
             ctl_engine_exit(s->cfg.ctl, m->gen, m->code);
         else if (m->kind == MAIL_JOB_DONE)
             job_done(s, m->gen, m->text ? m->text : "{}");
+        else if (m->kind == MAIL_DCNOW_WATCH || m->kind == MAIL_DCNOW_PUSH)
+            ctl_mail(s->cfg.ctl, m->kind, m->code, m->text);
         else if (m->kind != MAIL_WAKE && s->mail_fn)
             s->mail_fn(s->mail_ctx, m->kind, m->gen, m->code);
         free(m->text);

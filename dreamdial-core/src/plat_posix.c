@@ -8,6 +8,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
@@ -1152,4 +1153,23 @@ int plat_open_url(const char *url)
 {
     const char *argv[] = {"xdg-open", url, NULL};
     return run_detached(argv);
+}
+
+int plat_resolve_ipv4(const char *host, char *out, size_t cap)
+{
+    struct addrinfo hints, *res = NULL, *a;
+    int ok = -1;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host, NULL, &hints, &res) != 0)
+        return -1;
+    for (a = res; a && ok; a = a->ai_next)
+        if (a->ai_family == AF_INET && a->ai_addr) {
+            const uint8_t *b = (const uint8_t *)&((const struct sockaddr_in *)a->ai_addr)->sin_addr;
+            snprintf(out, cap, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+            ok = 0;
+        }
+    freeaddrinfo(res);
+    return ok;
 }

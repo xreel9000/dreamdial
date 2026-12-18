@@ -64,8 +64,23 @@ Tests: `make test` (`tests/test_gui.py` against `tests/fake_engine.c`, plain + A
      which stay out of git) and compares the JSON; `test_gui.py` runs the four
      routes against a fake feeds server (`DREAMDIAL_TEST_FEEDS`, tests only);
      `fuzz_feeds`. Checked live: all four answer from the real sites.
-   - 5b: Dreamcast Now profile/ID/gravatar, play log + playtime, the Dreamcast
-     Now watch (game learning), profile push after connect.
+   - 5b done 2026-12-17: Dreamcast Now from the app. `/api/dcnow/profile`,
+     `/api/profile`, `/api/gravatar`, `/api/dcnow/id` in `src/dcnow_site.c`
+     (the configure form over plain http, its CSRF cookie and the jQuery-style
+     headers: the HTTPS client got extra request headers and Set-Cookie
+     capture; MD5 for the email hash in `src/md5.c`, as our mbedTLS leaves MD5
+     out; `plat_resolve_ipv4` so dreampi.local resolves through the OS's mDNS).
+     These run as jobs; `/api/dcnow/id` changes the settings when its reply is
+     back on the loop. The play log (`src/playlog.c`, the same playtime.json)
+     and `/api/playtime` (`feeds_playtime_summary`). Every 30 s while
+     connected a helper thread asks users.json what we play (the game, its
+     cover, learning the server's name into learned_games.json); the name is
+     pushed 45 s after connecting. Tests: feeds_crosscheck (the summary in four
+     time zones, MD5, URL encoding, MAC -> ID; 1030 comparisons, 0 mismatched),
+     test_gui test_dcnow against a fake site (CSRF cookie, a taken name, the
+     form's errors, a fake DreamPi; with DREAMDIAL_TEST_FEEDS the watch and push
+     run after 1 s), fuzz_http for the cookie reader. Checked live: profile
+     read and the summary of the real playtime.json match Python.
 6. Discord Rich Presence (Unix socket; Windows named pipe).
 7. Handshake speaker (Linux FIFO + paplay; Windows waveOut).
 8. Windows window host (WebView2), then switch Linux over and delete the Python GUI.
@@ -84,6 +99,14 @@ Tests: `make test` (`tests/test_gui.py` against `tests/fake_engine.c`, plain + A
   instead of Python's OS error text.
 - Feeds: an RRULE with INTERVAL=0 (or less) counts as 1 (Python would loop
   forever on it).
+- Dreamcast Now: emails and names are lowercased ASCII-only for the MD5 and
+  for finding you in users.json (Python lowercases all of Unicode). Site
+  errors read "HTTP Error 404" (no reason phrase), and a DreamPi that answers
+  JSON that isn't an object gets "answered, but not like a DreamPi does"
+  (Python crashed). A users.json answer that comes back after the call ended
+  is ignored.
+- Play log: sessions Python couldn't read either (not objects, times that
+  aren't numbers) are skipped instead of failing the whole page.
 - status.xml: Python's pattern skipped the first item after the opening tag (the
   firmware version on the SPA112); fixed in both.
 

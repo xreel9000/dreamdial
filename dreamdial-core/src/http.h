@@ -34,6 +34,14 @@ int http_parse_url(const char *url, http_url *u);
  * Returns the length written, or 0 if it didn't fit or a value was refused. */
 size_t http_build_request(char *out, size_t cap, const char *method, const http_url *u,
                           const char *user_agent, const char *ctype, size_t body_len);
+/* Same, plus extra header lines: hdrs = name, value, name, value, ..., NULL
+ * (NULL = none). Names must be tokens (letters, digits, -) and not one of the
+ * headers we write ourselves; values are checked like the rest. */
+size_t http_build_request_h(char *out, size_t cap, const char *method, const http_url *u,
+                            const char *user_agent, const char *ctype, size_t body_len,
+                            const char *const *hdrs);
+/* Are these extra headers acceptable (see above)? 1 = yes. */
+int http_headers_ok(const char *const *hdrs);
 
 /* ---- response reader ---- */
 #define HTTP_MORE 0
@@ -43,6 +51,7 @@ size_t http_build_request(char *out, size_t cap, const char *method, const http_
 #define HTTP_LINE_MAX 1024          /* longer header lines are skipped, not stored */
 #define HTTP_HEADERS_MAX (64 * 1024)
 #define HTTP_LOCATION_MAX 1024
+#define HTTP_COOKIES_MAX 1024       /* "a=1; b=2" from the reply's Set-Cookie headers */
 
 typedef struct {
     int state;
@@ -56,6 +65,10 @@ typedef struct {
     size_t linelen;
     int line_long;              /* current line overflowed: ignore it */
     char location[HTTP_LOCATION_MAX];
+    /* name=value of every Set-Cookie (attributes dropped; a later one with the
+     * same name replaces it), ready for a Cookie header. Ones that don't fit
+     * or look odd are skipped. */
+    char cookies[HTTP_COOKIES_MAX];
     uint8_t *body;              /* malloc'd, always NUL-terminated once DONE */
     size_t len, cap, max;
     const char *error;          /* why HTTP_ERR, for the log */

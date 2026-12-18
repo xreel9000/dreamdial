@@ -4,6 +4,7 @@
  *
  * What it does comes from the file named in FAKE_ENGINE_MODE_FILE (one word):
  *   call   start, listen, take a call (speed, DNS lookup), wait for stop
+ *   quake  the same, but the lookup is a game server nobody knows yet
  *   crash  start, listen, then exit with code 3
  *   error  report an error, then "stopped", exit 0 (like "No modem found")
  * Its command line goes to FAKE_ENGINE_ARGS (one argument per line), and
@@ -80,7 +81,7 @@ int main(int argc, char **argv)
     say("@@state answering");
     say("@@speed 46667");
     say("@@state connected");
-    say("@@dns ship.sylverant.net");
+    say(!strcmp(mode, "quake") ? "@@dns master.q3.example.net" : "@@dns ship.sylverant.net");
     say("last line without a newline at the end");
     printf("partial");          /* half a line: the GUI must wait for the rest */
     fflush(stdout);

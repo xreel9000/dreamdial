@@ -127,7 +127,7 @@ $(BUILD)/libdpcore.a: $(OBJS)
 	ar rcs $@ $^
 
 # dreamdial-gui: the app's backend (serves dreamdial/web/index.html, runs dreamdial-core)
-GUI_SRCS := src/json.c src/ata.c src/feeds.c src/gui_ctl.c src/gui_http.c src/gui_main.c
+GUI_SRCS := src/json.c src/ata.c src/feeds.c src/playlog.c src/dcnow_site.c src/md5.c src/gui_ctl.c src/gui_http.c src/gui_main.c
 GUI_INFO := $(shell git log -1 --format='%h %cd' --date=short 2>/dev/null)
 GUI_DEFS := -DGUI_BUILD_INFO='"$(GUI_INFO)"'
 
@@ -135,9 +135,9 @@ $(BUILD)/dreamdial-gui: $(GUI_SRCS) $(HDRS) $(HTTPS_LIBS) $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(MBEDTLS_INC) $(GUI_DEFS) $(LDFLAGS) -o $@ $(GUI_SRCS) $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(LIBS)
 
 # runs the feed parsers for tests/feeds_crosscheck.py (checked against dreamdial_games.py)
-$(BUILD)/feeds_tool: tests/feeds_tool.c src/feeds.c src/json.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a $(HDRS)
+$(BUILD)/feeds_tool: tests/feeds_tool.c src/feeds.c src/dcnow_site.c src/md5.c src/json.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/feeds_tool.c src/feeds.c src/json.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/feeds_tool.c src/feeds.c src/dcnow_site.c src/md5.c src/json.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
 
 $(BUILD)/dreamdial-gui-san: $(GUI_SRCS) $(HTTPS_SRCS) src/dnsq.c src/log.c src/vmu.c src/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
 	@mkdir -p $(BUILD)

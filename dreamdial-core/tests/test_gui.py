@@ -8,6 +8,8 @@ does (HTTP + /events) and checks: the token and Host checks, the settings file
 (shared with dreamdial_gui.py), starting/stopping the engine and what the page
 is told, engine crashes and errors, the VMU tab (against dreamdial_vmu.py),
 the not-yet-ported endpoints, and that SIGTERM stops the engine before quitting."""
+import hashlib
+import html
 import http.client
 import json
 import os
@@ -19,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DREAMDIAL = os.path.normpath(os.path.join(HERE, "..", "..", "dreamdial"))
@@ -335,10 +338,6 @@ def test_failures(g):
 
 
 def test_other_routes(g):
-    st, body = g.request("GET", "/api/playtime")
-    check(st == 501, "playtime: not yet (page shows its 'couldn't load')")
-    st, r = g.request("POST", "/api/profile", {"username": "x"})
-    check(st == 200 and "C version" in r.get("error", ""), "profile: not yet, with a message")
     # a port that isn't there, so About never sends AT commands to a real modem on this PC
     g.request("POST", "/api/settings", {"device": "COM99" if g.wine else "/nonexistent/ttyTEST0"})
     st, r = g.request("GET", "/api/about")
@@ -785,39 +784,196 @@ class FakeFeeds:
                         "flag": "gb", "level": "Regular", "avatar": "//example.com/b.png",
                         "recent_games": [{"id": "Q3", "description": "Quake"}]}]}
     SYL = "<html><b>Altimira</b> 2 hunters online 1 team active<br>Total Hunters Online: 2</html>"
+    PI_ID = "ab" * 32           # what the fake DreamPi on "port 1998" answers
+    GRAVATAR_EMAIL = "me@example.com"
 
     def __init__(self):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         feeds = self
         self.down = False
         self.hits = {}
+        self.profiles = {}      # Dreamcast Now ID -> {"username", "email_hash"}
+        self.posts = []
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
                 pass
 
-            def do_GET(self):
-                name = self.path.lstrip("/")
-                feeds.hits[name] = feeds.hits.get(name, 0) + 1
-                body = {"sylverant": feeds.SYL, "dcnow": feeds.PAGE, "users.json": json.dumps(feeds.USERS),
-                        "events.ics": feeds.ICS}.get(name)
-                st = 500 if feeds.down else 200 if body is not None else 404
+            def reply(self, st, body, cookie=None):
                 data = (body or "nope").encode()
                 self.send_response(st)
+                if cookie:
+                    self.send_header("Set-Cookie", cookie)
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
 
+            def do_GET(self):
+                name = self.path.lstrip("/")
+                feeds.hits[name] = feeds.hits.get(name, 0) + 1
+                if feeds.down:
+                    return self.reply(500, "down")
+                if name.startswith("configure/"):
+                    p = feeds.profile(name.split("/")[1])
+                    form = ('<form><input type="hidden" name="csrfmiddlewaretoken" value="TOK123">'
+                            '<input type="text" name="username" value="%s">'
+                            '<input type="hidden" name="email_hash" value="%s"></form>'
+                            % (html.escape(p["username"]), p["email_hash"]))
+                    return self.reply(200, form, "csrftoken=COOKIE1; expires=Thu, 16 Dec 2027 10:00:00 GMT; Path=/")
+                if name.startswith("gravatar/"):
+                    good = hashlib.md5(feeds.GRAVATAR_EMAIL.encode()).hexdigest()
+                    return self.reply(200 if name == "gravatar/" + good else 404, "img")
+                if name == "dreampi":
+                    return self.reply(200, json.dumps({"mac_address": feeds.PI_ID.upper()}))
+                body = {"sylverant": feeds.SYL, "dcnow": feeds.PAGE, "users.json": json.dumps(feeds.USERS),
+                        "events.ics": feeds.ICS}.get(name)
+                self.reply(200 if body is not None else 404, body)
+
+            def do_POST(self):
+                name = self.path.lstrip("/")
+                n = int(self.headers.get("Content-Length") or 0)
+                form = urllib.parse.parse_qs(self.rfile.read(n).decode(), keep_blank_values=True)
+                feeds.posts.append((name, dict(self.headers), form))
+                ok = ("csrftoken=COOKIE1" in (self.headers.get("Cookie") or "")
+                      and self.headers.get("X-Requested-With") == "XMLHttpRequest"
+                      and self.headers.get("Origin") == "http://dreamcast.online"
+                      and self.headers.get("Referer") == "http://dreamcast.online/now/configure/"
+                      and form.get("csrfmiddlewaretoken") == ["TOK123"])
+                if not name.startswith("configure/") or not ok:
+                    return self.reply(403, "CSRF verification failed")
+                user = form.get("username", [""])[0]
+                if user == "bad":
+                    return self.reply(200, '<ul class="errorlist nonfield"><li>Name not allowed &amp; such</li></ul>')
+                if user != "taken":         # the real site silently keeps the old name
+                    feeds.profiles[name.split("/")[1]] = {"username": user,
+                                                          "email_hash": form.get("email_hash", [""])[0]}
+                self.reply(200, "{}")
+
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def profile(self, dc_id):
+        return self.profiles.get(dc_id, {"username": "Unnamed_" + dc_id[:6], "email_hash": ""})
 
     def close(self):
         self.srv.shutdown()
         self.srv.server_close()
 
 
+PLAY_SESSIONS = []          # written as playtime.json before the app starts (see main)
+
+
+def make_play_sessions():
+    now = int(time.time())
+    out = []
+    for days, secs, game, gid, speed in ((0, 1800, "Quake III Arena", "Q3", "44000"), (1, 600, "ChuChu Rocket!", "", ""),
+                                         (1, 20, "Too Short", "", ""), (3, 7200, "Phantasy Star Online", "PSO", " 31200"),
+                                         (40, 900, "", "", ""), (400, 100, "Old One", "", "")):
+        start = now - days * 86400 - 4 * 3600
+        out.append({"start": start, "end": start + secs, "game": game, "gid": gid, "speed": speed, "how": "ended"})
+    return out
+
+
+def test_dcnow(g, feeds):
+    sys.path.insert(0, os.path.join(DREAMDIAL))
+    import dreamdial_games as GAMES
+    st, r = g.request("GET", "/api/playtime")
+    want = json.loads(json.dumps(GAMES.playtime_summary(PLAY_SESSIONS)))
+    check(st == 200 and r == want, "playtime: same as Python's summary\n  C: %s\n  P: %s" % (
+        json.dumps(r)[:600], json.dumps(want)[:600]))
+
+    st, r = g.request("POST", "/api/gravatar", {"email": "  "})
+    check(r == {"error": "Enter an email first."}, "gravatar: asks for an email")
+    st, r = g.request("POST", "/api/gravatar", {"email": " Me@Example.com "})
+    h = hashlib.md5(b"me@example.com").hexdigest()
+    check(r == {"registered": True, "image": "https://www.gravatar.com/avatar/%s?s=160&d=404" % h},
+          "gravatar: registered, %r" % (r,))
+    st, r = g.request("POST", "/api/gravatar", {"email": "nobody@example.com"})
+    check(r == {"registered": False}, "gravatar: none -> 404 -> not registered")
+
+    st, r = g.request("POST", "/api/dcnow/profile", {})
+    check(st == 200 and r.get("username", "").startswith("Unnamed_") and r.get("email_hash") == "",
+          "profile: read from the configure page, %r" % (r,))
+
+    st, r = g.request("POST", "/api/profile", {"username": "  ", "email": "x@y.z"})
+    check(r == {"error": "Enter a username first."} and read_settings()[0].get("email") == "x@y.z",
+          "save profile: needs a name (email still kept)")
+    st, r = g.request("POST", "/api/profile", {"username": " DreamFan ", "email": "Me@Example.com"})
+    check(r == {"ok": True}, "save profile: ok %r" % (r,))
+    saved = [p for p in feeds.profiles.values() if p["username"] == "DreamFan"]
+    check(saved and saved[0]["email_hash"] == h, "save profile: the site got the name and the email's MD5")
+    check(read_settings()[0].get("username") == "DreamFan", "save profile: kept in settings")
+    st, r = g.request("POST", "/api/profile", {"username": "taken", "email": ""})
+    check("didn't keep the name 'taken' (it still shows 'DreamFan')" in r.get("error", ""), "save profile: name taken, %r" % (r,))
+    st, r = g.request("POST", "/api/profile", {"username": "bad", "email": ""})
+    check(r == {"error": "Name not allowed & such"}, "save profile: the form's error, %r" % (r,))
+
+    mac_id = hashlib.sha256(b"AA:BB:CC:DD:EE:F0").hexdigest()
+    feeds.profiles[mac_id] = {"username": "PiUser", "email_hash": ""}
+    st, r = g.request("POST", "/api/dcnow/id", {"from": "aa-bb-cc-dd-ee-f0"})
+    check(r.get("id") == mac_id and r.get("own_id") is False and r.get("source") == "MAC address"
+          and r.get("profile") == {"username": "PiUser", "email_hash": ""} and r.get("running") is False,
+          "ID from a MAC, %r" % ({k: v for k, v in r.items() if k != "settings"},))
+    check(r.get("settings", {}).get("username") == "PiUser" and read_settings()[0].get("dcnow_id") == mac_id,
+          "ID from a MAC: its name taken over, saved")
+    st, r = g.request("POST", "/api/dcnow/id", {"from": "127.0.0.1"})
+    check(r.get("id") == feeds.PI_ID and r.get("source") == "DreamPi at 127.0.0.1"
+          and r["settings"]["username"] == "PiUser", "ID from a DreamPi (Unnamed_ name not taken), %r" % (r.get("source"),))
+    st, r = g.request("POST", "/api/dcnow/id", {"from": "my pi!"})
+    check(r.get("error", "").startswith("Type the DreamPi's IP address"), "ID: a bad address")
+    st, r = g.request("POST", "/api/dcnow/id", {"reset": True})
+    check(r.get("own_id") is True and r.get("source") == "this PC" and read_settings()[0].get("dcnow_id") == "",
+          "ID: back to this PC's")
+    own = r.get("id")
+
+    feeds.down = True
+    st, r = g.request("POST", "/api/gravatar", {"email": "a@b.c"})
+    check(r == {"error": "couldn't reach gravatar.com (HTTP Error 500)"}, "gravatar down: %r" % (r,))
+    st, r = g.request("POST", "/api/dcnow/profile", {})
+    check(r == {"error": "couldn't reach Dreamcast Now (HTTP Error 500)"}, "Dreamcast Now down: %r" % (r,))
+    feeds.down = False
+
+    # a call: the name goes to Dreamcast Now, which also says what we play
+    g.request("POST", "/api/profile", {"username": "Tester_Two", "email": ""})
+    ev = g.events()
+    ev.wait(lambda e: e["type"] == "snapshot")
+    g.mode("quake")
+    g.request("POST", "/api/start", {})
+    ev.state("connected")
+    seen = {"games": [], "lines": []}      # the game, the learning and the push come in any order
+
+    def note(e):
+        if e["type"] == "info" and e["key"] == "game":
+            seen["games"].append(e["value"])
+        elif e["type"] == "log":
+            seen["lines"].append(e["line"])
+        return (seen["games"] and any(l.startswith("(learned") for l in seen["lines"])
+                and any("your name" in l for l in seen["lines"]))
+    ev.wait(note, what="game + learned + profile push")
+    check(seen["games"][:1] == ["Quake III Arena"], "watch: the game from Dreamcast Now %r" % (seen["games"],))
+    check("(learned: master.q3.example.net = Quake III Arena)\n" in seen["lines"], "watch: server learned")
+    check("Dreamcast Now: your name 'Tester_Two' is saved.\n" in seen["lines"],
+          "profile pushed after connecting %r" % (seen["lines"],))
+    check(feeds.profiles.get(own, {}).get("username") == "Tester_Two", "pushed for this PC's ID")
+    cfg = g.unix(CONFIG) if g.wine else CONFIG
+    with open(os.path.join(cfg, "learned_games.json")) as f:
+        check(json.load(f).get("master.q3.example.net") == "Quake III Arena", "learned_games.json saved")
+    with open(os.path.join(cfg, "playtime.json")) as f:
+        last = json.load(f)["sessions"][-1]
+    check(last["game"] == "Quake III Arena" and last["gid"] == "Q3" and last["speed"] == "46667" and last["how"] == "",
+          "play log: the open session, %r" % (last,))
+    g.request("POST", "/api/stop", {})
+    ev.wait(lambda e: e["type"] == "state" and e["state"] == "stopped" and e["running"] is False, what="stopped")
+    ev.close()
+    with open(os.path.join(cfg, "playtime.json")) as f:
+        ss = json.load(f)["sessions"]
+    check(len(ss) == len(PLAY_SESSIONS), "play log: a call under 30 s isn't kept (%d sessions)" % len(ss))
+    g.mode("call")
+
+
 def test_feeds(g, feeds):
+    feeds.hits = {}
     st, r = g.request("GET", "/api/sylverant")
     check(st == 200 and r == {"total": 2, "ships": [["Altimira", 2, 1]]}, "sylverant: ships and total, %r" % (r,))
 
@@ -875,6 +1031,9 @@ def main():
         else:
             CONFIG = os.path.join(tmp, "config", "dreamdial")
         write_settings({"ata_pass": "secret", "modem": "at", "zzz": 1, "verbose": "yes", "ata_gain": -3})
+        PLAY_SESSIONS[:] = make_play_sessions()
+        with open(os.path.join(CONFIG, "playtime.json"), "w") as f:
+            json.dump({"sessions": PLAY_SESSIONS}, f)
         spa = fake_spa.FakeSpa()
         feeds = FakeFeeds()
         os.environ["DREAMDIAL_TEST_FEEDS"] = feeds.base
@@ -888,6 +1047,7 @@ def main():
             test_ata(g, spa)
             test_vmu(g)
             test_feeds(g, feeds)
+            test_dcnow(g, feeds)
             test_quit(g)
         finally:
             spa.close()

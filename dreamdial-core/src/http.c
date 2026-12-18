@@ -99,14 +99,48 @@ static int clean_method(const char *s)
     return 1;
 }
 
+static int token_char(int c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
+}
+
+static int eq_nocase(const char *a, const char *b);
+
+int http_headers_ok(const char *const *hdrs)
+{
+    static const char *const OURS[] = {"host", "user-agent", "accept", "connection", "content-type",
+                                       "content-length", "transfer-encoding"};
+    size_t i, k;
+    for (i = 0; hdrs && hdrs[i]; i += 2) {
+        const char *n = hdrs[i];
+        if (!hdrs[i + 1] || !*n || !clean_value(hdrs[i + 1]))
+            return 0;
+        for (k = 0; n[k]; k++)
+            if (!token_char((unsigned char)n[k]))
+                return 0;
+        for (k = 0; k < sizeof OURS / sizeof OURS[0]; k++)
+            if (eq_nocase(n, OURS[k]))
+                return 0;
+    }
+    return 1;
+}
+
 size_t http_build_request(char *out, size_t cap, const char *method, const http_url *u,
                           const char *user_agent, const char *ctype, size_t body_len)
 {
+    return http_build_request_h(out, cap, method, u, user_agent, ctype, body_len, NULL);
+}
+
+size_t http_build_request_h(char *out, size_t cap, const char *method, const http_url *u,
+                            const char *user_agent, const char *ctype, size_t body_len,
+                            const char *const *hdrs)
+{
+    size_t i;
     char hostport[HTTP_HOST_MAX + 8];
     int n, has_body;
     size_t len;
     if (!clean_method(method) || !clean_value(u->host) || !clean_value(u->path) ||
-        (user_agent && !clean_value(user_agent)) || (ctype && !clean_value(ctype)))
+        (user_agent && !clean_value(user_agent)) || (ctype && !clean_value(ctype)) || !http_headers_ok(hdrs))
         return 0;
     if (u->port == (u->tls ? 443 : 80))
         n = snprintf(hostport, sizeof hostport, "%s", u->host);
@@ -133,6 +167,12 @@ size_t http_build_request(char *out, size_t cap, const char *method, const http_
     }
     if (has_body) {
         n = snprintf(out + len, cap - len, "Content-Length: %lu\r\n", (unsigned long)body_len);
+        if (n < 0 || (size_t)n >= cap - len)
+            return 0;
+        len += (size_t)n;
+    }
+    for (i = 0; hdrs && hdrs[i]; i += 2) {
+        n = snprintf(out + len, cap - len, "%s: %s\r\n", hdrs[i], hdrs[i + 1]);
         if (n < 0 || (size_t)n >= cap - len)
             return 0;
         len += (size_t)n;
@@ -245,6 +285,41 @@ static int parse_status(http_resp *r, const char *l)
     return HTTP_MORE;
 }
 
+/* "name=value; Path=/; ..." -> name=value into r->cookies */
+static void add_cookie(http_resp *r, const char *v)
+{
+    char next[HTTP_COOKIES_MAX];
+    const char *semi = strchr(v, ';'), *eq = strchr(v, '='), *p, *q;
+    size_t n = semi ? (size_t)(semi - v) : strlen(v), name_len, len = 0, k;
+    int m;
+    while (n && (v[n - 1] == ' ' || v[n - 1] == '\t'))
+        n--;
+    if (!eq || eq >= v + n || eq == v)
+        return;
+    name_len = (size_t)(eq - v);
+    for (k = 0; k < n; k++)            /* cookie-octets only: no spaces, quotes-safe, no ',' ';' '\\' */
+        if ((unsigned char)v[k] <= 0x20 || v[k] == 0x7F || v[k] == ',' || v[k] == ';' || v[k] == '\\' ||
+            (k < name_len && !token_char((unsigned char)v[k]) && v[k] != '_' && v[k] != '.'))
+            return;
+    next[0] = 0;
+    for (p = r->cookies; *p; p = *q ? q + 2 : q) {     /* keep the others */
+        const char *e = strchr(p, '=');
+        q = strstr(p, "; ");
+        if (!q)
+            q = p + strlen(p);
+        if (e && (size_t)(e - p) == name_len && !memcmp(p, v, name_len))
+            continue;
+        m = snprintf(next + len, sizeof next - len, "%s%.*s", len ? "; " : "", (int)(q - p), p);
+        if (m < 0 || (size_t)m >= sizeof next - len)
+            return;
+        len += (size_t)m;
+    }
+    m = snprintf(next + len, sizeof next - len, "%s%.*s", len ? "; " : "", (int)n, v);
+    if (m < 0 || (size_t)m >= sizeof next - len)
+        return;
+    memcpy(r->cookies, next, len + (size_t)m + 1);
+}
+
 static int parse_header(http_resp *r, char *l)
 {
     char *colon = strchr(l, ':'), *v;
@@ -275,6 +350,8 @@ static int parse_header(http_resp *r, char *l)
         size_t n = strlen(v);
         if (n < sizeof r->location)
             memcpy(r->location, v, n + 1);
+    } else if (eq_nocase(l, "set-cookie")) {
+        add_cookie(r, v);
     }
     return HTTP_MORE;
 }
