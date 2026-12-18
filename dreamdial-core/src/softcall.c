@@ -8,7 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -113,7 +115,11 @@ struct softcall {
     int stopped;                    /* in data mode but the line isn't moving data (retrain, renegotiation) */
     unsigned long stale;            /* downstream bytes thrown away while it was stopped */
     /* modem speaker (cfg.listen) */
-    int spk_fd, spk_done;
+    int spk_fd, spk_done;           /* spk_fd: 0+ = open (Windows: spk_h is the pipe) */
+#ifdef _WIN32
+    HANDLE spk_h;
+    int spk_pad;                    /* a full pipe took half a sample: one byte owed */
+#endif
     long spk_retry, spk_n;
     double spk_gain;
 };
@@ -754,15 +760,71 @@ static int ending(softcall *sc, const char *why)
 }
 
 /* Like an old modem's speaker (pppbridge.py HandshakeSpeaker): both sides of
- * the line as 8 kHz mono s16 to cfg.listen (a FIFO the GUI plays) from the
+ * the line as 8 kHz mono s16 to cfg.listen (a FIFO, on Windows a named pipe,
+ * that the GUI plays) from the
  * start of the call until 0.5 s into data mode (or the whole call with
  * listen_always). Level-capped, faded in and out, and never blocks: no
  * reader = try again in a second, full pipe = the block is dropped. */
 #define SPK_CAP_RMS 2500.0          /* ~ -22 dBFS whatever the line does */
 #define SPK_FADE (FS * 3 / 100)     /* 30 ms */
+
+/* The GUI's end: a FIFO (POSIX) or a named pipe (Windows), never waited on. */
+static int spk_open(softcall *sc)
+{
+#ifdef _WIN32
+    DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
+    sc->spk_h = CreateFileA(sc->cfg.listen, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (sc->spk_h == INVALID_HANDLE_VALUE)
+        return -1;
+    sc->spk_pad = 0;
+    SetNamedPipeHandleState(sc->spk_h, &mode, NULL, NULL);   /* full = WriteFile writes less */
+    return 0;
+#else
+    int fd = open(sc->cfg.listen, O_WRONLY | O_NONBLOCK);
+    if (fd >= 0)
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+    return fd;
+#endif
+}
+
+static void spk_close(softcall *sc)
+{
+    if (sc->spk_fd < 0)
+        return;
+#ifdef _WIN32
+    CloseHandle(sc->spk_h);
+#else
+    close(sc->spk_fd);
+#endif
+    sc->spk_fd = -1;
+}
+
+/* 0 = written or dropped (pipe full), -1 = the GUI went away */
+static int spk_write(softcall *sc, const void *p, size_t n)
+{
+#ifdef _WIN32
+    /* PIPE_NOWAIT byte mode writes what fits, maybe an odd number of bytes:
+     * then the next write starts with one byte to keep the samples aligned */
+    DWORD done = 0;
+    if (sc->spk_pad) {
+        static const char zero = 0;
+        if (!WriteFile(sc->spk_h, &zero, 1, &done, NULL))
+            return -1;
+        if (done == 0)
+            return 0;                   /* still full: drop this block */
+        sc->spk_pad = 0;
+    }
+    if (!WriteFile(sc->spk_h, p, (DWORD)n, &done, NULL))
+        return -1;
+    sc->spk_pad = done & 1;
+    return 0;
+#else
+    return write(sc->spk_fd, p, n) < 0 && errno != EAGAIN ? -1 : 0;
+#endif
+}
+
 static void speaker(softcall *sc, const double *rx, const double *tx, int last)
 {
-#ifndef _WIN32
     int16_t out[BLOCK];
     double mix[BLOCK], e = 0.0, want, g0, g1;
     int i;
@@ -778,10 +840,9 @@ static void speaker(softcall *sc, const double *rx, const double *tx, int last)
         if (sc->n < sc->spk_retry)
             return;
         sc->spk_retry = sc->n + FS;
-        sc->spk_fd = open(sc->cfg.listen, O_WRONLY | O_NONBLOCK);
+        sc->spk_fd = spk_open(sc);
         if (sc->spk_fd < 0)
             return;
-        fcntl(sc->spk_fd, F_SETFD, FD_CLOEXEC);
         sc->spk_n = 0;
     }
     for (i = 0; i < BLOCK; i++) {         /* rx already carries some of our own echo */
@@ -804,18 +865,12 @@ static void speaker(softcall *sc, const double *rx, const double *tx, int last)
         out[i] = (int16_t)lrint(v > 32767 ? 32767 : v < -32767 ? -32767 : v);
     }
     sc->spk_n += BLOCK;
-    if (write(sc->spk_fd, out, sizeof out) < 0 && errno != EAGAIN) {
-        close(sc->spk_fd);                /* the player went away: try again later */
-        sc->spk_fd = -1;
-    }
+    if (spk_write(sc, out, sizeof out) < 0)
+        spk_close(sc);                    /* the player went away: try again later */
     if (last && sc->spk_fd >= 0) {
-        close(sc->spk_fd);
-        sc->spk_fd = -1;
+        spk_close(sc);
         sc->spk_done = 1;
     }
-#else
-    (void)sc; (void)rx; (void)tx; (void)last;
-#endif
 }
 
 static int16_t s16(double x)
@@ -994,10 +1049,7 @@ static void dsp_main(void *a)
     snprintf(sc->end_why, sizeof sc->end_why, "%s", sc->why);
     ST(sc->ended_set, 1);
     ST(sc->carrier, 0);
-#ifndef _WIN32
-    if (sc->spk_fd >= 0)
-        close(sc->spk_fd);
-#endif
+    spk_close(sc);
     if (!far_end && sc->line.hang_up)
         sc->line.hang_up(sc->line.ctx, "call over");
     if (sc->sess) {

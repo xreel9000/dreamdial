@@ -7,6 +7,8 @@
  *   quake  the same, but the lookup is a game server nobody knows yet
  *   crash  start, listen, then exit with code 3
  *   error  report an error, then "stopped", exit 0 (like "No modem found")
+ *   speaker  like call, and writes call audio to --listen: 1 s of 1000s
+ *          before the speed line, 2 s of 2000s after it (in real time)
  * Its command line goes to FAKE_ENGINE_ARGS (one argument per line), and
  * "got stop" is appended there when it is told to stop. */
 #ifndef _WIN32
@@ -18,15 +20,46 @@
 
 #ifdef _WIN32
 #include <windows.h>
-static void nap(void) { Sleep(200); }
+static void nap_ms(int ms) { Sleep((DWORD)ms); }
 #else
+#include <fcntl.h>
 #include <time.h>
-static void nap(void)
+#include <unistd.h>
+static void nap_ms(int ms)
 {
-    struct timespec ts = {0, 200000000L};
+    struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000L};
     nanosleep(&ts, NULL);
 }
 #endif
+static void nap(void) { nap_ms(200); }
+
+/* the speaker pipe (--listen): open, n samples of v (100 ms at a time), close */
+#ifdef _WIN32
+typedef HANDLE spk_t;
+static spk_t spk_open(const char *w) { return CreateFileA(w, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL); }
+static int spk_ok(spk_t h) { return h != INVALID_HANDLE_VALUE; }
+static int spk_put(spk_t h, const void *p, unsigned n) { DWORD d; return WriteFile(h, p, n, &d, NULL) ? 0 : -1; }
+static void spk_close(spk_t h) { CloseHandle(h); }
+#else
+typedef int spk_t;
+static spk_t spk_open(const char *w) { return open(w, O_WRONLY); }
+static int spk_ok(spk_t fd) { return fd >= 0; }
+static int spk_put(spk_t fd, const void *p, unsigned n) { return write(fd, p, n) < 0 ? -1 : 0; }
+static void spk_close(spk_t fd) { close(fd); }
+#endif
+
+static void sound(spk_t h, int v, int n)
+{
+    short buf[800];
+    int i;
+    for (i = 0; i < 800; i++)
+        buf[i] = (short)v;
+    for (; n > 0; n -= 800) {
+        if (spk_put(h, buf, sizeof buf) < 0)
+            break;
+        nap_ms(100);
+    }
+}
 
 static void say(const char *line)
 {
@@ -46,6 +79,7 @@ static void note(const char *text)
 int main(int argc, char **argv)
 {
     char mode[32] = "", line[256];
+    const char *listen = NULL;
     FILE *f;
     int i;
     if (!getenv("FAKE_ENGINE_ARGS") || !getenv("FAKE_ENGINE_MODE_FILE"))
@@ -56,6 +90,9 @@ int main(int argc, char **argv)
             fprintf(f, "%s\n", argv[i]);
         fclose(f);
     }
+    for (i = 1; i + 1 < argc; i++)
+        if (!strcmp(argv[i], "--listen"))
+            listen = argv[i + 1];
     f = fopen(getenv("FAKE_ENGINE_MODE_FILE"), "r");
     if (f) {
         if (!fgets(mode, sizeof mode, f))
@@ -79,7 +116,19 @@ int main(int argc, char **argv)
     }
     nap();
     say("@@state answering");
-    say("@@speed 46667");
+    if (!strcmp(mode, "speaker") && listen) {   /* one stream: handshake, CONNECT, data */
+        spk_t h = spk_open(listen);
+        if (spk_ok(h)) {
+            sound(h, 1000, 8000);
+            nap_ms(300);
+            say("@@speed 46667");
+            nap_ms(300);
+            sound(h, 2000, 16000);
+            spk_close(h);
+        }
+    } else {
+        say("@@speed 46667");
+    }
     say("@@state connected");
     say(!strcmp(mode, "quake") ? "@@dns master.q3.example.net" : "@@dns ship.sylverant.net");
     say("last line without a newline at the end");

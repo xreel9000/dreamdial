@@ -12,6 +12,7 @@ import hashlib
 import html
 import http.client
 import json
+import struct
 import os
 import signal
 import socket
@@ -98,7 +99,8 @@ class Gui:
                         XDG_STATE_HOME=os.path.join(tmp, "state"),
                         XDG_DATA_HOME=os.path.join(tmp, "data"),
                         FAKE_ENGINE_ARGS=os.path.join(tmp, "engine-args.txt"),
-                        FAKE_ENGINE_MODE_FILE=os.path.join(tmp, "engine-mode.txt"))
+                        FAKE_ENGINE_MODE_FILE=os.path.join(tmp, "engine-mode.txt"),
+                        DREAMDIAL_SPEAKER_FILE=os.path.join(tmp, "speaker.raw"))
         self.env.pop("DREAMDIAL_CORE_EXTRA", None)
         if spa:             # the phone adapter tests talk to tests/fake_spa.py
             self.env["DREAMDIAL_TEST_ATA_HTTP_PORT"] = str(spa.http_port)
@@ -108,6 +110,7 @@ class Gui:
             # Wine keeps its own %LOCALAPPDATA% (the test prefix's profile)
             self.env["FAKE_ENGINE_ARGS"] = "Z:" + self.env["FAKE_ENGINE_ARGS"].replace("/", "\\")
             self.env["FAKE_ENGINE_MODE_FILE"] = "Z:" + self.env["FAKE_ENGINE_MODE_FILE"].replace("/", "\\")
+            self.env["DREAMDIAL_SPEAKER_FILE"] = "Z:" + self.env["DREAMDIAL_SPEAKER_FILE"].replace("/", "\\")
             cmd = ["wine"] + cmd
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env, text=True)
         line = self.proc.stdout.readline().strip()
@@ -297,6 +300,57 @@ def test_call(g):
     check(end is not None, "stopped after stop")
     check("got stop" in g.engine_args(), "engine was told to stop")
     ev.close()
+
+
+def speaker_call(g, settings):
+    """One fake call with handshake audio; the samples the speaker would have played."""
+    raw = g.unix(g.env["DREAMDIAL_SPEAKER_FILE"])
+    if os.path.exists(raw):
+        os.remove(raw)
+    st, r = g.request("POST", "/api/settings", dict(settings, modem="ata", ata_host="127.0.0.1"))
+    check(st == 200, "speaker settings saved")
+    ev = g.events()
+    ev.wait(lambda e: e["type"] == "snapshot")
+    g.mode("speaker")
+    g.request("POST", "/api/start", {})
+    ev.state("connected", 15)           # the fake says it after the last of its audio
+    time.sleep(0.8)                     # the speaker reads the end and closes its output
+    g.request("POST", "/api/stop", {})
+    ev.state("stopped", 10)
+    ev.close()
+    if not os.path.exists(raw):
+        return []
+    with open(raw, "rb") as f:
+        data = f.read()
+    return list(struct.unpack("<%dh" % (len(data) // 2), data[:len(data) // 2 * 2]))
+
+
+def test_speaker(g):
+    """The handshake speaker: heard until 0.5 s after data mode, the whole call with
+    "keep listening", nothing with the sound off (the engine always sends it all).
+    Dreamcast Now off meanwhile: these calls stay connected long enough for the
+    test-mode profile push, which would change test_dcnow's fake site."""
+    dcnow = g.request("POST", "/api/settings", {})[1]["settings"]["dcnow"]
+    g.request("POST", "/api/settings", {"dcnow": False})
+    v = speaker_call(g, {"handshake_sound": True, "listen_always": False})
+    args = g.engine_args()
+    check("--listen" in args and "--listen-always" in args, "engine sends the whole call to the speaker")
+    heard = [x for x in v if x]
+    pre = sum(1 for x in v if x == 1000)
+    post = sum(1 for x in v if x == 2000)
+    last = max((i for i, x in enumerate(v) if x), default=-1)
+    check(11500 <= len(heard) <= 12800, "handshake + 0.5 s of data mode heard: %d samples" % len(heard))
+    check(pre >= 7500 and 3000 <= post <= 4300, "before %d / after CONNECT %d" % (pre, post))
+    check(last < 13500, "silent after the cut (last sound at sample %d)" % last)
+
+    v = speaker_call(g, {"handshake_sound": True, "listen_always": True})
+    heard = sum(1 for x in v if x)
+    check(heard >= 23000, "keep listening: the whole call heard (%d samples)" % heard)
+
+    v = speaker_call(g, {"handshake_sound": False, "listen_always": True})
+    check(not any(v), "sound off: nothing played (%d samples)" % sum(1 for x in v if x))
+    g.request("POST", "/api/settings", {"modem": "at", "handshake_sound": True, "listen_always": False,
+                                        "dcnow": dcnow})
 
 
 def test_failures(g):
@@ -1045,6 +1099,7 @@ def main():
             test_failures(g)
             test_other_routes(g)
             test_ata(g, spa)
+            test_speaker(g)
             test_vmu(g)
             test_feeds(g, feeds)
             test_dcnow(g, feeds)

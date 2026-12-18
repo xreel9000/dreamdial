@@ -33,7 +33,7 @@ typedef struct {
     unsigned answer_delay_ms;   /* silence after the adapter answered; 0 = 2500 */
     unsigned max_secs;          /* call limit after answering; 0 = none */
     unsigned max_queue;         /* downstream bytes queued in SoftV90; 0 = 512 */
-    const char *listen;         /* modem speaker: FIFO for the line audio (8 kHz mono s16); NULL = none */
+    const char *listen;         /* modem speaker: FIFO (Windows: named pipe) for the line audio (8 kHz mono s16); NULL = none */
     int listen_always;          /* keep it on for the whole call, not just the handshake */
     unsigned ring_secs;         /* keep the last this many seconds of line audio for softcall_save; 0 = none */
 

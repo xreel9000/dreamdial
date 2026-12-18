@@ -127,7 +127,7 @@ $(BUILD)/libdpcore.a: $(OBJS)
 	ar rcs $@ $^
 
 # dreamdial-gui: the app's backend (serves dreamdial/web/index.html, runs dreamdial-core)
-GUI_SRCS := src/json.c src/ata.c src/feeds.c src/playlog.c src/dcnow_site.c src/md5.c src/gui_ctl.c src/gui_http.c src/gui_main.c
+GUI_SRCS := src/json.c src/ata.c src/feeds.c src/playlog.c src/dcnow_site.c src/md5.c src/speaker.c src/gui_ctl.c src/gui_http.c src/gui_main.c
 GUI_INFO := $(shell git log -1 --format='%h %cd' --date=short 2>/dev/null)
 GUI_DEFS := -DGUI_BUILD_INFO='"$(GUI_INFO)"'
 

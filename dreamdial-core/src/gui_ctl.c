@@ -19,6 +19,7 @@
 #include "dcnow_site.h"
 #include "feeds.h"
 #include "playlog.h"
+#include "speaker.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -303,6 +304,9 @@ struct gui_ctl {
     time_t push_at;             /* send the profile then (0 = not this call) */
     plat_thread *pushing;
 
+    speaker *spk;               /* the handshake speaker (NULL = nothing to play with) */
+    int spk_data;               /* this call reached data mode (told the speaker) */
+
     char modem_cache_port[GUI_PATH];
     char modem_cache_chip[256];
     int modem_cached;
@@ -446,6 +450,8 @@ gui_ctl *ctl_new(const gui_paths *paths, void (*emit)(void *ctx, const char *ev)
     if (join_path(lf, sizeof lf, c->paths.config_dir, "playtime.json") == 0)
         c->play = playlog_open(lf);
     c->next_watch = (int64_t)time(NULL) + (test_timing() ? 1 : WATCH_EVERY);
+    c->spk = speaker_start();
+    speaker_set(c->spk, B(c, "handshake_sound"), B(c, "listen_always"));
     if (!c->settings || !c->info || !c->detail || !c->last_drop || !c->learned || !c->play) {
         ctl_free(c);
         return NULL;
@@ -461,6 +467,7 @@ void ctl_free(gui_ctl *c)
     if (c->reader)
         plat_thread_join(c->reader);
     plat_proc_free(c->proc);
+    speaker_stop(c->spk);
     for (i = 0; i < c->log_count; i++)
         free(c->log[(c->log_start + i) % LOG_KEEP]);
     json_free(c->settings);
@@ -501,6 +508,7 @@ void ctl_update_settings(gui_ctl *c, const json *changes)
     }
     save_settings(c);
     update_id(c);
+    speaker_set(c->spk, B(c, "handshake_sound"), B(c, "listen_always"));   /* live, mid-call too */
 }
 
 static json *int_or_null(time_t since)
@@ -609,13 +617,21 @@ static void set_state(gui_ctl *c, const char *state, const char *detail)
         set_str(&c->last_drop, det);
     else if (is_one_of(state, CLEARS_DROP, 3))
         set_str(&c->last_drop, "");
-    if (!strcmp(state, "answering") && json_get_str(c->info, "speed", "")[0])
-        set_info(c, "speed", "");   /* a new call: don't show the last call's speed */
+    if (!strcmp(state, "answering")) {
+        if (json_get_str(c->info, "speed", "")[0])
+            set_info(c, "speed", "");   /* a new call: don't show the last call's speed */
+        speaker_new_call(c->spk);
+        c->spk_data = 0;
+    }
     else if (!strcmp(state, "listening") && !det[0] && c->last_drop[0])
         snprintf(det, sizeof det, "%s Connect again from the Dreamcast.", c->last_drop);
     snprintf(c->state, sizeof c->state, "%s", state);
     set_str(&c->detail, det);
     if (!strcmp(state, "connected")) {
+        if (!c->spk_data) {         /* no speed line came first: data mode by now anyway */
+            speaker_data_mode(c->spk);
+            c->spk_data = 1;
+        }
         c->connected_since = time(NULL);
         playlog_start(c->play, json_get_str(c->info, "speed", ""), (int64_t)c->connected_since);
         c->push_at = c->connected_since + (test_timing() ? 1 : PUSH_AFTER);
@@ -722,8 +738,13 @@ static void on_status(gui_ctl *c, const char *text)
         set_state(c, "error", value);
     else if (!strcmp(key, "dropped"))
         set_state(c, "dropped", value);
-    else if (!strcmp(key, "modem") || !strcmp(key, "speed") || !strcmp(key, "dcnow"))
+    else if (!strcmp(key, "modem") || !strcmp(key, "speed") || !strcmp(key, "dcnow")) {
+        if (!strcmp(key, "speed") && !c->spk_data && strcmp(c->state, "listening")) {
+            speaker_data_mode(c->spk);   /* the engine's CONNECT: the speaker stops 0.5 s later */
+            c->spk_data = 1;
+        }
         set_info(c, key, value);
+    }
     else if (!strcmp(key, "dns"))
         saw_lookup(c, value);
     else if (!strcmp(key, "fixes"))
@@ -942,6 +963,12 @@ char **ctl_core_args(gui_ctl *c)
             snprintf(num, sizeof num, "%lld", (long long)json_get_int(c->settings, "ata_down_max", 0));
             arg(&a, "--down-max");
             arg(&a, num);
+        }
+        /* the whole call, always: the speaker decides live what is heard */
+        if (c->spk) {
+            arg(&a, "--listen");
+            arg(&a, speaker_where(c->spk));
+            arg(&a, "--listen-always");
         }
         if (B(c, "record_calls"))
             arg(&a, "--record-calls");

@@ -82,14 +82,31 @@ Tests: `make test` (`tests/test_gui.py` against `tests/fake_engine.c`, plain + A
      run after 1 s), fuzz_http for the cookie reader. Checked live: profile
      read and the summary of the real playtime.json match Python.
 6. Discord Rich Presence (Unix socket; Windows named pipe).
-7. Handshake speaker (Linux FIFO + paplay; Windows waveOut).
-8. Windows window host (WebView2), then switch Linux over and delete the Python GUI.
+7. Handshake speaker (`src/speaker.c`; 2026-12-18). The GUI makes a FIFO
+   (`$XDG_RUNTIME_DIR/dreamdial-gui-<uid>-handshake.fifo`; Windows: the named
+   pipe `\\.\pipe\dreamdial-handshake-<pid>`) and plays it through paplay,
+   pw-cat or aplay (Windows: waveOut), with small buffers that drop instead of
+   queueing. The engine got the Windows side of `--listen` (a PIPE_NOWAIT
+   client that keeps samples aligned when a full pipe takes an odd byte count).
+   Fixes the old "keep listening only applies at Start" bug: the engine always
+   gets `--listen-always`, and the speaker decides live what is heard: nothing
+   with the sound off, and from the engine's CONNECT (its first speed line, or
+   "connected") only 0.5 s more unless "keep listening" is on, fading 30 ms.
+   Both settings work mid-call. Muted = no player stream left open. Tests:
+   test_gui test_speaker with the fake engine's "speaker" mode and
+   DREAMDIAL_SPEAKER_FILE (handshake + 0.5 s, the whole call, nothing), Linux
+   and Wine.
+8. Windows window host (WebView2), then switch Linux over and move the Python
+   GUI into an archive folder (kept for reference, not shipped, not deleted).
 
 ## Differences from dreamdial_gui.py (on purpose)
 
 - The Apple USB Modem softmodem isn't in dreamdial-core yet: Start shows an
   error instead of starting the Python engine as root.
 - No password prompt path (pkexec/sudo): the C engine needs no root.
+- Handshake speaker: cut by the GUI (live settings), not by the engine at
+  Start; the FIFO has its own name (`dreamdial-gui-...`), so it never clashes
+  with a running Python GUI.
 - `ata_ports` takes a number (Python's type check only accepted `null`, so the
   number of ports was never saved there).
 - The adapter's address must be typed as numbers (192.168.1.50); Python also took
