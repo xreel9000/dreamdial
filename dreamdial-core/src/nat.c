@@ -357,8 +357,14 @@ static void push_down(tcp_relay *r)
     if (r->down_off >= r->down_len)
         r->down_len = r->down_off = 0;
     if (r->host_eof && r->down_len == 0 && !r->dc_shut) {
-        tcp_shutdown(r->pcb, 0, 1);
-        r->dc_shut = 1;
+        /* The end of the reply. It can fail when lwIP's send queue is full; then
+         * try again when the Dreamcast acknowledges something (on_sent) - else a
+         * page that ends with the connection would never end for its browser. */
+        if (tcp_shutdown(r->pcb, 0, 1) == ERR_OK) {
+            char a[16];
+            r->dc_shut = 1;
+            nlog(0, "TCP %s:%u: told the Dreamcast it's the end", ipstr(r->real_ip, a), r->real_port);
+        }
     }
     tcp_output(r->pcb);
 }
@@ -394,6 +400,9 @@ static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
         r->up = p;
         r->up_off = 0;
     }
+    /* acknowledge at once: lwIP would wait up to 250 ms, and the Dreamcast sends
+     * its next piece only after that (uploads ran at a third of the line's speed) */
+    tcp_set_flags(pcb, TF_ACK_NOW);
     if (flush_up(r) < 0)
         return ERR_ABRT;
     (void)pcb;
@@ -535,6 +544,7 @@ static err_t svc_on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t e
         return svc_run(c, 1) < 0 ? ERR_ABRT : ERR_OK;
     }
     tcp_recved(pcb, p->tot_len);
+    tcp_set_flags(pcb, TF_ACK_NOW);  /* at once, see on_recv (VMU uploads) */
     if (c->replying) {               /* one request per connection: ignore the rest */
         pbuf_free(p);
         return ERR_OK;
