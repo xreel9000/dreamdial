@@ -43,7 +43,7 @@ log = logging.getLogger("dreampi.vmu")
 BLOCK = 512
 VMU_BLOCKS = 200            # user blocks on a standard VMU
 MAX_SAVE = VMU_BLOCKS * BLOCK
-HOSTNAMES = ("vmu.local", "vmu.dreampi", "dreampi.vmu")
+HOSTNAMES = ("vmu.local", "vmu", "vmu.dreampi", "dreampi.vmu")
 
 VMS_MIME = "application/x-dreamcast-vms"
 VMI_MIME = "application/x-dreamcast-vms-info"
@@ -1321,6 +1321,10 @@ class _DcHandler(BaseHTTPRequestHandler):
             return self._send(200, data, mime)
         if path == "/delete":
             return self._send(200, dc_confirm_page(store, (q.get("f") or [""])[0]))
+        # any other page (a game's old home page sent here, a typo) opens the
+        # home page; a missing picture or file stays a 404
+        if not path.lower().endswith((".gif", ".jpg", ".jpeg", ".png", ".vms", ".vmi", ".dci", ".bin")):
+            return self._send(200, dc_page(store, dc_message("", "", "")))
         self._send(404, dc_page(store, "Page not found."))
 
     def do_POST(self):

@@ -2180,6 +2180,11 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
             dc_confirm_page(st, value, &p);
             return respond_page(200, &p, head_only, reply, reply_len);
         }
+        /* any other page (a game's old home page sent here, a typo) opens the
+         * home page; a missing picture or file stays a 404 */
+        if (!iends(path, ".gif") && !iends(path, ".jpg") && !iends(path, ".jpeg") && !iends(path, ".png") &&
+            !iends(path, ".vms") && !iends(path, ".vmi") && !iends(path, ".dci") && !iends(path, ".bin"))
+            return simple_page(st, 200, "", head_only, reply, reply_len);
         return simple_page(st, 404, "Page not found.", head_only, reply, reply_len);
     }
 

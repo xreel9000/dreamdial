@@ -247,8 +247,16 @@ int modem_command(modem_t *m, const char *cmd, unsigned timeout_ms, int ignore_o
     for (;;) {
         while (take_line(m, line, sizeof line)) {
             int w = final_word(line);
-            if (w < 0)
+            if (w < 0) {
+                if (!strncmp(line, "+MCR:", 5)) {   /* the carrier, from AT+MR=2 */
+                    const char *v = line + 5;
+                    while (*v == ' ')
+                        v++;
+                    snprintf(m->carrier, sizeof m->carrier, "%.15s", v);
+                    dpc_log(LOG_DEBUG, "<< %s", line);
+                }
                 continue;
+            }
             if (ignore_ok && w == 0)
                 continue;
             dpc_log(LOG_DEBUG, "<< %s", line);
@@ -296,8 +304,13 @@ int modem_reset(modem_t *m)
             r = modem_command(m, "AT&F0", 10000, 0, NULL, 0);
             if (r == MODEM_OK)
                 r = modem_command(m, "ATE0W2", 10000, 0, NULL, 0);
-            if (r == MODEM_OK)
+            if (r == MODEM_OK) {
+                /* ask for the "+MCR: V90" line at CONNECT (V.250), to show the
+                 * standard; modems without it say ERROR, which is fine */
+                if (modem_command(m, "AT+MR=2", 2000, 0, NULL, 0) == MODEM_STOPPED)
+                    return MODEM_STOPPED;
                 return MODEM_OK;
+            }
         }
         if (r == MODEM_STOPPED)
             return r;
@@ -528,6 +541,7 @@ int modem_answer(modem_t *m, char *line, size_t cap)
     if (r != MODEM_OK)
         return r;
     /* some modems say OK before CONNECT; only CONNECT means success */
+    m->carrier[0] = 0;
     r = modem_command(m, "ATA", 60000, 1, line, cap);
     if (r == MODEM_OK)
         dpc_log(LOG_INFO, "Modem: %s", line);
@@ -547,6 +561,7 @@ int modem_answer_blind(modem_t *m, char *line, size_t cap)
             return r;
         if ((r = modem_command(m, s7, 10000, 0, NULL, 0)) == MODEM_STOPPED)
             return r;
+        m->carrier[0] = 0;
         r = modem_command(m, "ATA", (m->blind_window_s + 15) * 1000u, 1, line, cap);
         if (r == MODEM_OK) {
             dpc_log(LOG_INFO, "Modem: %s", line);
@@ -710,4 +725,19 @@ unsigned modem_connect_rate(const char *line)
         return 0;
     rate = strtoul(line, &end, 10);
     return rate >= 1200 && rate <= 33600 ? (unsigned)rate : 0;
+}
+
+const char *modem_standard(const modem_t *m)
+{
+    /* V.250 carrier names -> how people write them */
+    static const struct { const char *mcr, *name; } NAMES[] = {
+        { "V92", "V.92" }, { "V90", "V.90" }, { "V34", "V.34" }, { "V32B", "V.32bis" }, { "V32", "V.32" },
+        { "V22B", "V.22bis" }, { "V22", "V.22" }, { "V23C", "V.23" }, { "V23", "V.23" }, { "V21", "V.21" },
+        { "B212", "Bell 212A" }, { "B103", "Bell 103" }, { "K56", "K56flex" }, { "X2", "X2" },
+    };
+    size_t i;
+    for (i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++)
+        if (!strcmp(m->carrier, NAMES[i].mcr))
+            return NAMES[i].name;
+    return "";
 }

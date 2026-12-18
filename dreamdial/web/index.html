@@ -6,7 +6,7 @@
 <style>
 :root{
   --plastic:#e9e7e1; --plastic2:#f6f5f1; --edge:#cfccc3; --shadow:0 1px 0 #fff inset,0 2px 6px rgba(60,50,30,.12);
-  --ink:#2a2a2c; --muted:#7a776f; --orange:#f0661c; --orange2:#ff8a3d; --blue:#2f6fd0;
+  --ink:#2a2a2c; --muted:#5c5952; --orange:#f0661c; --orange2:#ff8a3d; --blue:#2f6fd0;
   --lcd:#a9c1a5; --lcd2:#93ad8f; --lcdink:#1e2b1f; --green:#2e9d4f; --red:#d23b3b; --yellow:#c99a06;
 }
 *{box-sizing:border-box}
@@ -14,9 +14,9 @@ html,body{margin:0;height:100%;overflow:hidden;color:var(--ink);background:linea
   font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif}
 .wrap{height:100vh;display:flex;flex-direction:column;gap:10px;padding:10px 12px 12px;max-width:1200px;margin:0 auto;min-width:0;overflow-x:clip}
 header{display:flex;align-items:center;gap:10px;flex:none}
-.logo{width:28px;height:28px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.15))}
-#userlogo{width:34px;height:34px;margin:-3px 0}
-header h1{margin:0;font-size:15px;font-weight:750;letter-spacing:.3px}
+.logo{width:34px;height:34px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.15))}
+#userlogo{width:40px;height:40px;margin:-3px 0}
+header h1{margin:0;font-size:17px;font-weight:750;letter-spacing:.3px}
 header h1 span{color:var(--orange)}
 header .sub{color:var(--muted);font-size:11.5px}
 .nav{margin-left:auto;display:flex;background:var(--plastic);border:1px solid var(--edge);border-radius:999px;padding:3px;box-shadow:var(--shadow)}
@@ -282,6 +282,7 @@ body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme
 /* VMU Cloud: a grid of VMUs (folders); one opens in a panel under its row */
 .vbar{display:flex;gap:8px;align-items:center;flex:none;flex-wrap:wrap}
 .vbar .msg{margin-right:auto}
+.vbar #vdead.on{background:var(--orange);border-color:var(--orange);color:#fff}
 .vhint{flex:none;font-size:12px;color:var(--muted);margin:8px 2px}
 .vhint b{color:var(--ink)} .vhint code{font:12px ui-monospace,monospace;background:var(--plastic);border:1px solid var(--edge);border-radius:6px;padding:1px 5px}
 .vtiles{--vw:clamp(56px,11vh,124px);position:relative;flex:1;min-height:0;overflow:auto;display:grid;
@@ -416,7 +417,7 @@ body[data-theme=classic] .wrap{background:#c0c0c0;box-shadow:var(--raised);paddi
 body[data-theme=classic] header{background:linear-gradient(90deg,#000080,#1084d0);color:#fff;margin:0 -3px;padding:3px 4px}
 body[data-theme=classic] header h1,body[data-theme=classic] header h1 span{color:#fff;font-size:12.5px;font-weight:700}
 body[data-theme=classic] header .sub{color:#d8e4ff;font-size:11px}
-body[data-theme=classic] .logo{width:18px;height:18px;filter:none}
+body[data-theme=classic] .logo{width:22px;height:22px;filter:none}
 body[data-theme=classic] .nav,body[data-theme=classic] .seg{background:none;border:0;padding:0;gap:2px;box-shadow:none}
 body[data-theme=classic] .nav button,body[data-theme=classic] .seg button,body[data-theme=classic] .go,body[data-theme=classic] .btn,
 body[data-theme=classic] .btn.pri,body[data-theme=classic] .go.stop,body[data-theme=classic] .snd{
@@ -466,7 +467,7 @@ body[data-theme=classic] ::-webkit-scrollbar-button:single-button{background:#c0
 body[data-theme=classic] ::-webkit-scrollbar-corner{background:#c0c0c0}
 
 /* System Menu: bright blue sky and white panels, like the console's menu screens */
-body[data-theme=bios]{--plastic:#eaf2fc;--plastic2:rgba(255,255,255,.82);--edge:#b9cfe9;--ink:#13315c;--muted:#5874a0;--orange:#f0661c;
+body[data-theme=bios]{--plastic:#eaf2fc;--plastic2:rgba(255,255,255,.82);--edge:#b9cfe9;--ink:#13315c;--muted:#435d88;--orange:#f0661c;
   --shadow:0 4px 16px rgba(20,60,120,.15);
   background:radial-gradient(1200px 600px at 20% -10%,#ffffff,transparent 60%),linear-gradient(170deg,#3f7fd4 0%,#86b4ea 45%,#dcebfb 100%) fixed}
 body[data-theme=bios] .panel{backdrop-filter:blur(6px);border-radius:16px}
@@ -483,7 +484,7 @@ body[data-theme=bios] .p{background:rgba(255,255,255,.9)}
 body[data-theme=bios] .sw input:checked+span{background:#2f6fd0}
 
 /* Midnight: dark, with an amber status display */
-body[data-theme=midnight]{color-scheme:dark;--plastic:#1d212b;--plastic2:#161920;--edge:#2a2f3c;--ink:#e6e8ee;--muted:#8b92a3;--orange:#ff7a1a;
+body[data-theme=midnight]{color-scheme:dark;--plastic:#1d212b;--plastic2:#161920;--edge:#2a2f3c;--ink:#e6e8ee;--muted:#a7adbb;--orange:#ff7a1a;
   --shadow:0 1px 0 rgba(255,255,255,.03) inset;background:#0d0f14}
 /* the LCD lights up in the state's colour like the main theme (grey off, amber
    ready, yellow busy, green connected, red failed), as a glowing display */
@@ -522,7 +523,7 @@ body[data-tab=settings]{--vmu:74,79,88}
 /* ===================== Colors =====================
    Every page tinted in its tab's clear VMU colour. Solid panels: no transparency or glass effects. */
 body[data-theme=colors]{--tab:rgb(var(--vmu));--tint:var(--vmu);--plastic:#f3f3f3;--plastic2:#fbfbfb;--edge:rgba(var(--tint),.5);
-  --ink:#1c2430;--muted:#55606e;--shadow:0 6px 18px rgba(25,35,50,.12);
+  --ink:#1c2430;--muted:#4a5461;--shadow:0 6px 18px rgba(25,35,50,.12);
   background:radial-gradient(ellipse at 25% 0%,rgba(var(--tint),.22),rgba(var(--tint),.10) 55%,rgba(var(--tint),.18)),#e9ecef;
   transition:background .3s}
 body[data-theme=colors][data-tab=sylverant]{--tabink:#2b2100}
@@ -582,7 +583,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
     <path d="M24 24c0-2 1.6-3.4 3.4-3.2 2.8.3 4.3 3.3 3.6 5.9-1 3.8-5.3 5.7-8.9 4.8-4.9-1.2-7.5-6.6-6.2-11.3 1.6-6 8.3-9.2 14.1-7.4 7.1 2.2 10.7 10.1 8.5 16.9" fill="none" stroke="#f0661c" stroke-width="3.2" stroke-linecap="round"/>
     <circle cx="37.4" cy="38.3" r="2.6" fill="#2f6fd0"/>
   </svg>
-  <div><h1>Dream<span>Dial</span></h1><div class="sub">Dreamcast dial-up from your PC</div></div>
+  <div><h1>Dream<span>Dial</span></h1><div class="sub">DreamPi and dial-up ISP for desktop</div></div>
   <nav class="nav"><button class="on" data-v="home">Home</button><button data-v="games">Games &amp; Events</button><button data-v="vmu">VMU Cloud</button><button data-v="sylverant">Sylverant</button><button data-v="settings">Settings</button></nav>
 </header>
 
@@ -684,6 +685,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
         <button class="btn pri" id="vadd">Add saves…</button>
         <button class="btn" id="vaddvmu" title="A whole VMU file (.bin, .vmu or .dcm, e.g. from an emulator) becomes a new VMU here">Add a whole VMU…</button>
         <button class="btn" id="vfolder">Open folder</button>
+        <button class="btn" id="vdead" title="For games whose web button opens a website that no longer exists: that website opens VMU Cloud on the Dreamcast instead. Websites that still work aren't touched. Turns itself off when the call ends.">Game website → VMU Cloud</button>
         <input type="file" id="vfile" multiple accept=".vms,.vmi,.dci,.VMS,.VMI,.DCI" style="display:none">
         <input type="file" id="vimg" multiple accept=".bin,.vmu,.dcm,.BIN,.VMU,.DCM" style="display:none">
       </div>
@@ -879,6 +881,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
     <div class="panel">
       <div class="abhead"><img src="/logo?t=__TOKEN__" alt="" onerror="this.remove()"><div><div class="t">DreamDial</div><div class="v" id="ab-ver">-</div></div></div>
       <dl class="abrow">
+        <dt>Made by</dt><dd>Xreel</dd>
         <dt>Based on</dt><dd>DreamPi <span id="ab-dreampi">-</span> by Kazade</dd>
         <dt>Game list</dt><dd id="ab-games">-</dd>
         <dt>Server list</dt><dd id="ab-servers">-</dd>
@@ -1006,7 +1009,10 @@ function tick(){
   $("timer").textContent=[Math.floor(s/3600),Math.floor(s/60)%60,s%60].map((n,i)=>i?String(n).padStart(2,"0"):n).join(":");
 }
 setInterval(tick,1000);
-function setInfo(k,v){const el=$("i-"+k); if(el){el.textContent=v||"-"; el.title=v||""}
+// The engine adds the standard the call is in: "45333 / 28800 bit/s (V.90)" -> "V.90 · 45333 / 28800 bit/s".
+// Engines or modems that don't say show the speed alone.
+function withStandard(v){const m=/^(.*\S)\s+\(([^()]+)\)$/.exec(v); return m?m[2]+" · "+m[1]:v}
+function setInfo(k,v){const el=$("i-"+k); if(k==="speed"&&v) v=withStandard(v); if(el){el.textContent=v||"-"; el.title=v||""}
   if(k==="discord") $("discordmsg").textContent=v||"";}
 function showGame(){ const g=(S.info||{}).game;
   if(S.state==="connected"){ $("detail").textContent=g?("Playing "+g):"Have fun!"; $("state").textContent="Connected"; } }
@@ -1064,7 +1070,7 @@ function tgRow([k,t,d,parent],s){
 }
 function setSetting(patch){
   Object.assign(S.settings,patch); renderSettings();
-  return api("/api/settings",patch).then(r=>{S.settings=r.settings; renderSettings(); vmuHint()});
+  return api("/api/settings",patch).then(r=>{S.settings=r.settings; renderSettings(); vmuHint(); vdeadView()});
 }
 function renderSettings(){
   const s=S.settings; renderThemes();
@@ -1074,7 +1080,7 @@ function renderSettings(){
   });
   const sv=(s.modem||"auto")==="softv90", isAta=(s.modem||"auto")==="ata";
   $("devrow").style.display=sv||isAta?"none":""; $("tonerow").style.display=isAta?"none":"";
-  ataView(); $("discordrow").style.display=s.discord?"":"none";
+  ataView(); vdeadView(); $("discordrow").style.display=s.discord?"":"none";
   const snd=$("snd"), on=!!s.handshake_sound; snd.classList.toggle("mute",!on); snd.setAttribute("aria-pressed",on);
   snd.title=(on?"Handshake sound on (click to mute)":"Handshake sound off (click to hear it)")+" (softmodem only)";
   if(document.activeElement!==$("modemsel")) $("modemsel").value=s.modem||"auto";
@@ -1317,7 +1323,7 @@ function connect(){
       setState(m.state,m.detail,m.connected_for,m.running);
     } else if(m.type==="state"){ setState(m.state,m.detail,m.connected_for,m.running); if(m.state==="connected") setTimeout(loadPlayers,20000) }
     else if(m.type==="log") addLog(m.line);
-    else if(m.type==="info"){ setInfo(m.key,m.value); if(m.key==="vmu"){S.info=Object.assign(S.info||{},{vmu:m.value}); vmuHint();} if(m.key==="game"||m.key==="discord") S.info=Object.assign(S.info||{},{[m.key]:m.value}); showGame(); }
+    else if(m.type==="info"){ if(m.key==="dead_sites"&&S.settings){S.settings.vmu_dead_sites=false; vdeadView();} setInfo(m.key,m.value); if(m.key==="vmu"){S.info=Object.assign(S.info||{},{vmu:m.value}); vmuHint();} if(m.key==="game"||m.key==="discord") S.info=Object.assign(S.info||{},{[m.key]:m.value}); showGame(); }
     else if(m.type==="info_reset") ["game","modem","speed","lookup","dcnow","fixes"].forEach(k=>setInfo(k,""));
     else if(m.type==="need_password") askPassword(m.reason);
     else if(m.type==="vmu") loadVmu();
@@ -1547,11 +1553,16 @@ function vask(title,html,buttons){
 }
 const vrow=(s,label,newer)=>`<div class="vcmp"><span class="lb">${label}</span><b>${vesc(vtitle(s))}</b><span>${vesc(s.date)} · ${vpl(s.blocks,"block")}${newer?' · <em class="vnew">newer</em>':""}</span></div>`;
 
+// "Game website -> VMU Cloud": one call only (the app turns it off at hang-up)
+function vdeadView(){const on=!!(S.settings||{}).vmu_dead_sites, b=$("vdead");
+  b.classList.toggle("on",on); b.textContent=on?"Game website → VMU Cloud: on until hang-up":"Game website → VMU Cloud";}
+$("vdead").onclick=()=>setSetting({vmu_dead_sites:!(S.settings||{}).vmu_dead_sites}).then(vdeadView);
 function vmuHint(){
   const url=S.running&&(S.info||{}).vmu;
-  $("vhint").innerHTML=(url?`Dreamcast page is up: open <code>${vesc(url)}</code> in the Dreamcast's web browser to back up or restore saves.`
-    :'While the Dreamcast is connected, open <code>http://vmu.local</code> in its web browser to back up or restore saves.')
-    +' There you pick which VMU a backup goes into (or <b>Unsorted</b>), and can back up a whole VMU. Click a VMU here to open it.';
+  const name=vesc(String(url||"vmu.local").replace(/^https?:\/\//,"").replace(/\/$/,""));
+  $("vhint").innerHTML=(url?`Ready: open <code>${name}</code> in your Dreamcast's web browser to back up or restore saves.`
+    :`To back up or restore saves, go online with your Dreamcast and open <code>${name}</code> in its web browser.`)
+    +' Saves go into the VMU you pick there, or <b>Unsorted</b>. Click a VMU here to open it.';
 }
 async function loadVmu(){
   const r=await api("/api/vmu").catch(e=>({error:String(e)}));

@@ -498,6 +498,7 @@ static void usage(void)
            "                       default: this PC's own)\n"
            "  --vmu-dir DIR        folder for VMU saves (default: shared with the DreamDial app)\n"
            "  --no-vmu             no VMU saves page (http://vmu.local) for the Dreamcast\n"
+           "  --dead-sites-to-vmu  websites that no longer exist open the VMU page (a game's old home page)\n"
            "  --log-file PATH      full debug log of this run (default: per-user folder;\n"
            "                       the run before is kept as PATH.1)\n"
            "  --no-log-file        don't write one\n"
@@ -536,12 +537,12 @@ int main(int argc, char **argv)
     static nat_service_t vmu_svc;
     static nat_portrange_t game_udp[NGAME_PORTS], game_tcp[NGAME_PORTS];
     static upnp_t upnp;
-    static const char *const vmu_names[] = { "vmu.local", "vmu.dreampi", "dreampi.vmu" };
+    static const char *const vmu_names[] = { "vmu.local", "vmu", "vmu.dreampi", "dreampi.vmu" };
     const char *redirect_file = NULL, *log_file = NULL, *vmu_dir = NULL, *dcnow_id_opt = NULL;
     char dcnow_id[DCNOW_ID_LEN + 1] = "", tlserr[200];
     int use_dcnow = 1, have_https = 0;
     char logbuf[520], vmubuf[480];
-    int i, no_log_file = 0, no_vmu = 0, level_set = 0, ndns = 0, fixes = 1, use_redirects = 1, port_fwd = 0, use_upnp = 1, have_upnp = 0, ret;
+    int i, no_log_file = 0, no_vmu = 0, dead_to_vmu = 0, level_set = 0, ndns = 0, fixes = 1, use_redirects = 1, port_fwd = 0, use_upnp = 1, have_upnp = 0, ret;
 
     memset(&dc, 0, sizeof dc);
     /* phone adapter softmodem: the Dreamcast settings of src/hw/pppbridge.py */
@@ -589,6 +590,8 @@ int main(int argc, char **argv)
             vmu_dir = v;
         } else if (!strcmp(a, "--no-vmu")) {
             no_vmu = 1;
+        } else if (!strcmp(a, "--dead-sites-to-vmu")) {
+            dead_to_vmu = 1;
         } else if (!strcmp(a, "--no-log-file")) {
             no_log_file = 1;
         } else if (!strcmp(a, "--tone-level")) {
@@ -889,6 +892,11 @@ int main(int argc, char **argv)
             nc->nlocal_names = sizeof vmu_names / sizeof vmu_names[0];
             dpc_log(LOG_INFO, "VMU saves page: http://vmu.local/ in the Dreamcast's browser (saves in %s)", vmu_dir);
             status(NULL, "vmu_url", "http://vmu.local/");
+            nc->dead_names_local = plat_dead_sites;
+            if (dead_to_vmu) {
+                plat_set_dead_sites(1);
+                dpc_log(LOG_INFO, "Websites that no longer exist open the VMU page");
+            }
         } else {
             dpc_log(LOG_WARN, "VMU saves page off: no folder for the saves (pass --vmu-dir)");
         }

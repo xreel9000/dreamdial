@@ -134,9 +134,14 @@ int main(int argc, char **argv)
     say("last line without a newline at the end");
     printf("partial");          /* half a line: the GUI must wait for the rest */
     fflush(stdout);
-    while (fgets(line, sizeof line, stdin))
+    while (fgets(line, sizeof line, stdin)) {
         if (!strncmp(line, "stop", 4))
             break;
+        if (!strncmp(line, "dead-sites ", 11)) {   /* the live VMU Cloud switch */
+            line[strcspn(line, "\r\n")] = 0;
+            note(line);
+        }
+    }
     note("got stop");
     say("");
     say("@@state stopped");

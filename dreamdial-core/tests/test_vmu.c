@@ -220,7 +220,11 @@ static int unit(void)
     /* too large / empty uploads, unknown pages and methods */
     CHECK(http(&st, "POST /upload HTTP/1.0\r\nContent-Length: 9999999\r\n\r\n", 50, &rep, &rl) == 1 && strstr(rep, "400"));
     free(rep);
-    CHECK(http(&st, "GET /nothing HTTP/1.0\r\n\r\n", 25, &rep, &rl) == 1 && strstr(rep, "404") && strstr(rep, "Page not found."));
+    /* a page we don't have (a game's old home page sent here) opens the home page */
+    CHECK(http(&st, "GET /pso/index.html HTTP/1.0\r\n\r\n", 32, &rep, &rl) == 1 && rl > 12 && !memcmp(rep + 8, " 200 ", 5));
+    free(rep);
+    /* a missing picture stays a 404 */
+    CHECK(http(&st, "GET /nothing.gif HTTP/1.0\r\n\r\n", 29, &rep, &rl) == 1 && strstr(rep, "404") && strstr(rep, "Page not found."));
     free(rep);
     CHECK(http(&st, "PUT / HTTP/1.0\r\n\r\n", 18, &rep, &rl) == 1 && strstr(rep, "501"));
     free(rep);

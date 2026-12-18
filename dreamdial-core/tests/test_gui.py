@@ -98,6 +98,7 @@ class Gui:
                         XDG_CONFIG_HOME=os.path.join(tmp, "config"),
                         XDG_STATE_HOME=os.path.join(tmp, "state"),
                         XDG_DATA_HOME=os.path.join(tmp, "data"),
+                        XDG_RUNTIME_DIR=tmp,    # own speaker FIFO: a running DreamDial can't take it
                         FAKE_ENGINE_ARGS=os.path.join(tmp, "engine-args.txt"),
                         FAKE_ENGINE_MODE_FILE=os.path.join(tmp, "engine-mode.txt"),
                         DREAMDIAL_SPEAKER_FILE=os.path.join(tmp, "speaker.raw"))
@@ -288,6 +289,15 @@ def test_call(g):
     check(os.path.isdir(vmu), "VMU folder created")
     check("--modem" not in args and "--dcnow-id" not in args, "no ATA / foreign ID options")
 
+    # "Game website -> VMU Cloud": reaches the running engine live, off again at hang-up
+    st, r = g.request("POST", "/api/settings", {"vmu_dead_sites": True})
+    check(st == 200 and r["settings"].get("vmu_dead_sites") is True, "dead-sites switch on")
+    for _ in range(50):
+        if "dead-sites 1" in g.engine_args():
+            break
+        time.sleep(0.05)
+    check("dead-sites 1" in g.engine_args(), "engine told dead-sites 1 mid-call")
+
     st, r = g.request("POST", "/api/start", {})
     check(st == 200, "start while running is harmless")
     st, r = g.request("POST", "/api/stop", {})
@@ -295,10 +305,14 @@ def test_call(g):
     s = ev.wait(lambda e: e["type"] == "state" and "Stopping" in e["detail"], what="stopping")
     check(s and s["running"] is True, "stopping, still running")
     ev.wait(lambda e: e["type"] == "log" and e["line"] == "partial\n", what="partial last line")
+    off = ev.wait(lambda e: e["type"] == "info" and e["key"] == "dead_sites", what="dead-sites off at hang-up")
+    check(off and off["value"] == "off", "dead-sites switch turns itself off when the call ends")
     end = ev.wait(lambda e: e["type"] == "state" and e["state"] == "stopped" and e["running"] is False,
                   what="stopped + not running")
     check(end is not None, "stopped after stop")
     check("got stop" in g.engine_args(), "engine was told to stop")
+    st, r = g.request("POST", "/api/settings", {})
+    check(st == 200 and r["settings"].get("vmu_dead_sites") is False, "dead-sites setting saved off")
     ev.close()
 
 

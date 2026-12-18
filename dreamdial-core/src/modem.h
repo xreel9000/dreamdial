@@ -49,6 +49,7 @@ typedef struct {
     unsigned blind_window_s;         /* data-only: each ATA waits this long: 20 */
     unsigned guard;                  /* +++ guard time: 1200 */
     unsigned atz_settle;             /* after ATZ: 1000 */
+    char carrier[16];                /* last "+MCR: V90" (AT+MR=2), "" if none */
 } modem_t;
 
 /* dial_tone = 0 plays silence instead (the Dreamcast must be set to blind dial). */
@@ -63,6 +64,9 @@ void modem_close(modem_t *m);
  * CARRIER etc. or timeout. ignore_ok: wait past OK (for ATA). */
 int modem_command(modem_t *m, const char *cmd, unsigned timeout_ms, int ignore_ok,
                   char *line, size_t cap);
+/* The standard of the last answered call from the modem's own +MCR report
+ * ("V.90", "V.34", "V.32bis" ...), "" if the modem didn't say. */
+const char *modem_standard(const modem_t *m);
 
 int modem_reset(modem_t *m);          /* ATZ0, AT&F0, ATE0W2 */
 void modem_hang_up(modem_t *m);

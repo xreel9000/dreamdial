@@ -117,8 +117,12 @@ int daemon_run(const daemon_config_t *cfg)
         }
         rate = modem_connect_rate(line);
         if (rate) {
-            char sp[32];
-            snprintf(sp, sizeof sp, "%u bit/s", rate);
+            char sp[48];
+            const char *std = modem_standard(&m);
+            if (std[0])
+                snprintf(sp, sizeof sp, "%u bit/s (%s)", rate, std);
+            else
+                snprintf(sp, sizeof sp, "%u bit/s", rate);
             status("speed", sp);
         }
         lc.shape_bps = shaper_rate_for(rate, cfg->shape);

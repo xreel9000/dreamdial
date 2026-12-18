@@ -127,15 +127,16 @@ struct softcall {
 static void sstatus(softcall *sc, const char *key, const char *fmt, ...);
 static void slog(softcall *sc, int level, const char *fmt, ...);
 
-/* "45333 / 28800 bit/s", as the Python engine; "?" until the upstream is up */
-static void speed(softcall *sc, const char *after)
+/* "45333 / 28800 bit/s (V.90)": the Python engine's form plus the standard the
+ * call is in; "?" until the upstream is up */
+static void speed(softcall *sc, const char *std, const char *after)
 {
     char up[24] = "?";
     if (sc->up_rate > 0) {
         snprintf(up, sizeof up, "%ld", sc->up_rate);
         sc->up_shown = 1;
     }
-    sstatus(sc, "speed", "%ld / %s bit/s", sc->down_rate, up);
+    sstatus(sc, "speed", "%ld / %s bit/s (%s)", sc->down_rate, up, std);
     if (sc->up_rate > 0)            /* a modem-style result line, easy to spot in the log */
         slog(sc, LOG_INFO, "CONNECT %ld / %s%s", sc->down_rate, up, after);
 }
@@ -317,7 +318,7 @@ static void check_v90(softcall *sc, long rt)
         slog(sc, LOG_INFO, "SoftV90: renegotiation #%ld DONE: back in data mode, downstream %ld bit/s",
              pi[SV_P4_RENEGS], sc->down_rate);
         if (!sc->ending)                /* our cleardown goes through a renegotiation: not a new speed */
-            speed(sc, " (after speed change)");
+            speed(sc, "V.90", " (after speed change)");
     }
     sc->p4_seen_state = (int)pi[SV_P4_STATE];
     if (pi[SV_P4_STATE] != SV_P4_DATA)
@@ -331,7 +332,7 @@ static void check_v90(softcall *sc, long rt)
         /* the upstream decoder may not be on yet: show the rate the CONNECT line shows */
         slog(sc, LOG_INFO, "SoftV90: back in DATA MODE after retrain #%ld, downstream %ld bit/s, upstream %ld bit/s",
              rt, sc->down_rate, sc->up_rate);
-        speed(sc, " (after retrain)");
+        speed(sc, "V.90", " (after retrain)");
     }
     if (!sc->data) {
         sc->data = 1;
@@ -352,11 +353,11 @@ static void check_v90(softcall *sc, long rt)
         else                        /* the upstream receiver starts a moment later (line.py) */
             slog(sc, LOG_INFO, "SoftV90: DATA MODE, downstream %ld bit/s (receive SNR at MP %.1f dB -> up to %.0f bit/s)",
                  sc->down_rate, up[SV_UP_MP_SNR], up[SV_UP_SNR_CAP] * 2400);
-        speed(sc, "");
+        speed(sc, "V.90", "");
         ST(sc->carrier, 1);
     } else if (!sc->up_shown && up[SV_UP_ON] > 0 && up[SV_UP_RATE] > 0) {
         sc->up_rate = (long)up[SV_UP_RATE];   /* the upstream came up after data mode */
-        speed(sc, "");
+        speed(sc, "V.90", "");
     }
 }
 
@@ -395,7 +396,7 @@ static void check_v34(softcall *sc, long rt)
              "upstream %ld bit/s", v[SV_V34_RENEGS], v[SV_V34_RATE_TX], v[SV_V34_RATE_RX]);
         sc->down_rate = v[SV_V34_RATE_TX];
         sc->up_rate = v[SV_V34_RATE_RX];
-        speed(sc, " (after speed change)");
+        speed(sc, "V.34", " (after speed change)");
     }
     if (v[SV_V34_TSTATE] != SV_V34_DATA || !v[SV_V34_UP_ON])
         return;
@@ -405,14 +406,14 @@ static void check_v34(softcall *sc, long rt)
         sc->data_rt = rt;
         slog(sc, LOG_INFO, "SoftV90: back in V.34 DATA MODE after retrain #%ld: downstream %ld bit/s, upstream %ld bit/s",
              rt, v[SV_V34_RATE_TX], v[SV_V34_RATE_RX]);
-        speed(sc, " (after retrain)");
+        speed(sc, "V.34", " (after retrain)");
     } else if (!sc->data) {
         sc->data = 1;
         sc->data_rt = rt;
         sc->data_n = sc->n;
         slog(sc, LOG_INFO, "SoftV90: DATA MODE, downstream %ld bit/s, upstream %ld bit/s (V.34, receive SNR %.1f dB)",
              v[SV_V34_RATE_TX], v[SV_V34_RATE_RX], v[SV_V34_SNR_NOW] / 100.0);
-        speed(sc, "");
+        speed(sc, "V.34", "");
         ST(sc->carrier, 1);
     }
 }

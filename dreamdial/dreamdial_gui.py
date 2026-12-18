@@ -1758,7 +1758,7 @@ def desktop_entry():
     apps = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "applications")
     path = os.path.join(apps, "dreamdial.desktop")
     text = ("[Desktop Entry]\nType=Application\nName=DreamDial\n"
-            "Comment=Dreamcast dial-up from your PC\nIcon=%s\nExec=%s %s\n"
+            "Comment=DreamPi and dial-up ISP for desktop\nIcon=%s\nExec=%s %s\n"
             "StartupWMClass=dreamdial\nNoDisplay=true\n") % (icon, sys.executable, _desktop_quote(os.path.abspath(__file__)))
     try:
         with open(path) as f:

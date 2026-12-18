@@ -1501,7 +1501,7 @@ static int about(Ihandle *ih)
 {
     (void)ih;
     IupMessage("About DreamDial",
-               "DreamDial - Dreamcast dial-up from your PC.\n\n"
+               "DreamDial - DreamPi and dial-up ISP for desktop.\n\n"
                "Legacy interface (C + IUP). The calls themselves run in DreamDial's engine; "
                "this window only shows and controls it.");
     return IUP_DEFAULT;

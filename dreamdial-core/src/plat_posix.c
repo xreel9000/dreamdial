@@ -450,6 +450,19 @@ static void on_signal(int sig)
     g_stop = 1;
 }
 
+static volatile sig_atomic_t g_dead_sites;
+
+/* "dead-sites 1" / "dead-sites 0" on stdin (the GUI's live switch) */
+void plat_set_dead_sites(int on)
+{
+    g_dead_sites = on;
+}
+
+int plat_dead_sites(void)
+{
+    return g_dead_sites != 0;
+}
+
 static void *stdin_reader(void *arg)
 {
     char line[256];
@@ -457,6 +470,8 @@ static void *stdin_reader(void *arg)
     while (fgets(line, sizeof line, stdin)) {
         if (strncmp(line, "stop", 4) == 0)
             break;
+        if (strncmp(line, "dead-sites ", 11) == 0)
+            plat_set_dead_sites(line[11] == '1');
     }
     g_stop = 1;
     return NULL;

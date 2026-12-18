@@ -71,6 +71,7 @@ static const sdef DEFAULTS[] = {
     {"ata_gain", S_INT, NULL, -6},
     {"ata_impedance", S_STR, "600", 0},
     {"ata_down_max", S_INT, NULL, 0},
+    {"vmu_dead_sites", S_BOOL, NULL, 0},   /* one call: dead websites open VMU Cloud */
 };
 #define NDEFAULTS (sizeof DEFAULTS / sizeof DEFAULTS[0])
 
@@ -495,9 +496,19 @@ json *ctl_public_settings(const gui_ctl *c)
     return out;
 }
 
+/* the running engine follows the "dead websites open VMU Cloud" switch live */
+static void tell_dead_sites(gui_ctl *c)
+{
+    if (c->proc) {
+        const char *line = B(c, "vmu_dead_sites") ? "dead-sites 1\n" : "dead-sites 0\n";
+        plat_proc_write(c->proc, line, strlen(line));
+    }
+}
+
 void ctl_update_settings(gui_ctl *c, const json *changes)
 {
     size_t i;
+    int was_dead = B(c, "vmu_dead_sites");
     if (!changes || changes->type != JSON_OBJ)
         return;
     for (i = 0; i < changes->len; i++) {
@@ -509,6 +520,8 @@ void ctl_update_settings(gui_ctl *c, const json *changes)
     save_settings(c);
     update_id(c);
     speaker_set(c->spk, B(c, "handshake_sound"), B(c, "listen_always"));   /* live, mid-call too */
+    if (B(c, "vmu_dead_sites") != was_dead)
+        tell_dead_sites(c);
 }
 
 static json *int_or_null(time_t since)
@@ -636,6 +649,12 @@ static void set_state(gui_ctl *c, const char *state, const char *detail)
         playlog_start(c->play, json_get_str(c->info, "speed", ""), (int64_t)c->connected_since);
         c->push_at = c->connected_since + (test_timing() ? 1 : PUSH_AFTER);
     } else if (is_one_of(state, OFFLINE, 5)) {
+        if (c->connected_since && B(c, "vmu_dead_sites")) {   /* one call only: off at hang-up */
+            json_set_bool(c->settings, "vmu_dead_sites", 0);
+            save_settings(c);
+            tell_dead_sites(c);
+            set_info(c, "dead_sites", "off");
+        }
         c->connected_since = 0;
         c->push_at = 0;
         playlog_stop(c->play, !strcmp(state, "dropped") || !strcmp(state, "error") ? "dropped" : "ended",
@@ -991,6 +1010,8 @@ char **ctl_core_args(gui_ctl *c)
             arg(&a, S(c, "device"));
         }
     }
+    if (B(c, "vmu_dead_sites"))
+        arg(&a, "--dead-sites-to-vmu");
     make_dirs(c->paths.vmu_dir);
     arg(&a, "--vmu-dir");
     arg(&a, c->paths.vmu_dir);

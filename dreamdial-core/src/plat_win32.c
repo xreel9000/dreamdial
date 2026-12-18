@@ -815,6 +815,19 @@ static BOOL WINAPI on_console(DWORD ev)
     return TRUE;   /* we clean up (hang up the modem) and exit ourselves */
 }
 
+static volatile LONG g_dead_sites;
+
+/* "dead-sites 1" / "dead-sites 0" on stdin (the GUI's live switch) */
+void plat_set_dead_sites(int on)
+{
+    InterlockedExchange(&g_dead_sites, on);
+}
+
+int plat_dead_sites(void)
+{
+    return InterlockedCompareExchange(&g_dead_sites, 0, 0) != 0;
+}
+
 static DWORD WINAPI stdin_reader(LPVOID arg)
 {
     char line[256];
@@ -822,6 +835,8 @@ static DWORD WINAPI stdin_reader(LPVOID arg)
     while (fgets(line, sizeof line, stdin)) {
         if (strncmp(line, "stop", 4) == 0)
             break;
+        if (strncmp(line, "dead-sites ", 11) == 0)
+            plat_set_dead_sites(line[11] == '1');
     }
     InterlockedExchange(&g_stop, 1);
     return 0;

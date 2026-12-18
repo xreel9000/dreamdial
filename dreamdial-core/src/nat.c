@@ -1095,6 +1095,72 @@ static int dns_local(const uint8_t *q, size_t n, uint16_t dc_port)
     return 1;
 }
 
+/* dead_names_local: turn an upstream NXDOMAIN answer to an A (or ANY) question
+ * into an answer with local_ip, like dns_local(). 1 = sent instead. */
+static int dns_dead_to_local(const uint8_t *a, size_t n, uint16_t dc_port)
+{
+    rd_t r = rd_init(a, n);
+    char name[256];
+    size_t k = 0, qend, i;
+    uint16_t id, flags, qtype;
+    uint8_t out[8 + 512];
+    wr_t w;
+    int labels = 0;
+
+    if (!N.cfg.dead_names_local || !N.cfg.dead_names_local())
+        return 0;
+    id = rd_u16(&r);
+    flags = rd_u16(&r);
+    if (rd_u16(&r) != 1 || !(flags & 0x8000) || (flags & 0x000F) != 3)   /* one question, NXDOMAIN */
+        return 0;
+    (void)rd_bytes(&r, 6);
+    for (;;) {
+        uint8_t len = rd_u8(&r);
+        const uint8_t *lab;
+        if (r.err || len > 63 || ++labels > 64)
+            return 0;
+        if (len == 0)
+            break;
+        if (!(lab = rd_bytes(&r, len)) || k + len + 2 > sizeof name)
+            return 0;
+        if (k)
+            name[k++] = '.';
+        for (i = 0; i < len; i++)
+            name[k++] = (char)tolower(lab[i]);
+    }
+    name[k] = 0;
+    qtype = rd_u16(&r);
+    (void)rd_u16(&r);
+    if (r.err || (qtype != 1 && qtype != 255) || labels < 3)   /* a.b: no bare one-label names */
+        return 0;
+    qend = r.pos;
+    w = wr_init(out, sizeof out);
+    wr_u16(&w, 53);
+    wr_u16(&w, dc_port);
+    wr_u16(&w, 0);                   /* length, below */
+    wr_u16(&w, 0);
+    wr_u16(&w, id);
+    wr_u16(&w, (uint16_t)(0x8080 | (flags & 0x0100)));   /* answer, RD copied, RA */
+    wr_u16(&w, 1);
+    wr_u16(&w, 1);
+    wr_u16(&w, 0);
+    wr_u16(&w, 0);
+    wr_bytes(&w, a + 12, qend - 12);
+    wr_u16(&w, 0xC00C);
+    wr_u16(&w, 1);
+    wr_u16(&w, 1);
+    wr_u32(&w, 0);                   /* TTL 0: don't keep it past this call */
+    wr_u16(&w, 4);
+    wr_u32(&w, N.cfg.local_ip);
+    if (w.err)
+        return 0;
+    out[4] = (uint8_t)(w.len >> 8);
+    out[5] = (uint8_t)w.len;
+    send_to_dc(17, N.cfg.local_ip, out, w.len, 6);
+    nlog(1, "%s doesn't exist any more: sent to the VMU page", name);
+    return 1;
+}
+
 /* ---- DNS fallback: an upstream server that doesn't answer in DNS_RETRY_MS gets the query
  * passed to the other one, which is then tried first (dreamdial_engine.py DnsProxy) */
 
@@ -1271,6 +1337,11 @@ static void udp_poll_done(udp_flow *f)
         if (vis_port == 53 && vis_ip == N.cfg.local_ip) {
             report_dns_answer(buf + 8, (size_t)n);
             dns_answered(f->dc_port, buf + 8, (size_t)n, ip);
+            if (dns_dead_to_local(buf + 8, (size_t)n, f->dc_port)) {
+                f->last = N.now;
+                N.st.udp_rx++;
+                continue;
+            }
         }
         w = wr_init(buf, 8);
         wr_u16(&w, vis_port);

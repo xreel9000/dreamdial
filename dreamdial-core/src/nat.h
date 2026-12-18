@@ -72,6 +72,9 @@ typedef struct {
     size_t nservices;
     const char *const *local_names;   /* DNS names answered with local_ip (vmu.local) */
     size_t nlocal_names;
+    int (*dead_names_local)(void);   /* non-NULL and 1: a name the real DNS says doesn't
+                                       * exist (NXDOMAIN) is answered with local_ip too, so
+                                       * a game's dead home page opens the VMU page */
 
     void *ctx;
     void (*log)(void *ctx, int level, const char *msg);   /* 0 debug, 1 info, 2 warn */

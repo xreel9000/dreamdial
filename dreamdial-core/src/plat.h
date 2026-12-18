@@ -97,6 +97,10 @@ int plat_poll_serial(plat_pollent *e, size_t n, plat_serial *ser, int ser_want,
  * "stop" line or end of stdin (how the GUI stops us) set the stop flag. */
 void plat_stop_watch(int watch_stdin);
 int plat_stop_requested(void);
+/* websites that no longer exist open the VMU page (--dead-sites-to-vmu, or the
+ * GUI's "dead-sites 0/1" stdin lines during a run) */
+void plat_set_dead_sites(int on);
+int plat_dead_sites(void);
 void plat_request_stop(void);
 void plat_stop_clear(void);     /* tests */
 

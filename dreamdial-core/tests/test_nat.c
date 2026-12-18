@@ -313,6 +313,11 @@ static void *udp_echo(void *arg)
 /* fake DNS server: answers anything with the query echoed and QR set (the first one can be muted) */
 static volatile int dns1_mute;
 static int dns1_fd, dns2_fd;
+static int always_on(void)
+{
+    return 1;
+}
+
 static void *dns_srv(void *arg)
 {
     int fd = *(int *)arg;
@@ -326,6 +331,8 @@ static void *dns_srv(void *arg)
         if (dns1_mute && arg == &dns1_fd)
             continue;
         buf[2] |= 0x80;
+        if (n > 17 && !memcmp(buf + 12, "\004dead", 5))   /* dead.*: NXDOMAIN */
+            buf[3] = (uint8_t)((buf[3] & 0xF0) | 3);
         sendto(fd, buf, (size_t)n, 0, (struct sockaddr *)&from, l);
     }
 }
@@ -445,6 +452,7 @@ int main(int argc, char **argv)
         cfg.nservices = 1;
         cfg.local_names = names;
         cfg.nlocal_names = 2;
+        cfg.dead_names_local = always_on;
     }
 
     /* PPP up: LCP and IPCP both ways */
@@ -604,6 +612,25 @@ int main(int argc, char **argv)
         CHECK(strcmp(last_dns, "game.dreamcast.com") == 0);
         r = find_udp(mark, LOCAL, 53, 40001);
         CHECK(r && (r->d[28 + 2] & 0x80));
+    }
+
+    /* --- dead_names_local: a name the real DNS says doesn't exist gets the link address */
+    {
+        static const uint8_t q[] = { 0x21, 0x43, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+                                     4, 'd', 'e', 'a', 'd', 4, 's', 'e', 'g', 'a', 3, 'c', 'o', 'm', 0, 0, 1, 0, 1 };
+        int mark = nrx;
+        const pkt_t *r;
+        dc_udp(LOCAL, 40004, 53, q, sizeof q);
+        pump(50);
+        r = find_udp(mark, LOCAL, 53, 40004);
+        CHECK(r != NULL);
+        if (r) {
+            const uint8_t *d = r->d + 28;
+            size_t dn = r->n - 28;
+            CHECK(d[0] == 0x21 && d[1] == 0x43 && (d[2] & 0x80) && (d[3] & 0x0F) == 0);
+            CHECK(d[7] == 1 && dn == sizeof q + 16);
+            CHECK(dn >= 4 && be32(d + dn - 4) == LOCAL);
+        }
     }
 
     /* --- DNS fallback: the first server stops answering -> the query goes to the second after
