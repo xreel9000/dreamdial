@@ -467,6 +467,8 @@ static void usage(void)
            "  --ata-host IP        the adapter's address (for the log)\n"
            "  --down-max BPS       cap the downstream (33600 or less = V.34 only)\n"
            "  --info1-add-pwr-red DB  experiment: let the client transmit up to DB (0-7) dB quieter\n"
+           "  --step-down-retrain  when the client steps the speed down, retrain fully instead\n"
+           "                       (new echo canceller; at most 3 a call, 60 s apart)\n"
            "  --retrain-at SECS    test: force one full retrain SECS seconds into each call\n"
            "  --reneg-at SECS      test: force one rate renegotiation SECS seconds into each call\n"
            "  --listen FIFO        phone adapter: write the call's handshake audio (8 kHz mono\n"
@@ -682,6 +684,8 @@ int main(int argc, char **argv)
                 sd.call.v34_only = 1;       /* V.90's lowest rates are above this: V.34 only */
             else
                 sd.call.down_max = (int)bps;
+        } else if (!strcmp(a, "--step-down-retrain")) {
+            sd.call.step_down_retrain = 1;
         } else if (!strcmp(a, "--retrain-at") || !strcmp(a, "--reneg-at")) {
             char *end;
             long secs;

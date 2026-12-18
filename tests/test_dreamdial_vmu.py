@@ -179,13 +179,13 @@ def test_dreamcast_uploads_never_overwrite(tmp_path):
 def test_dreamcast_whole_vmu_pages(tmp_path):
     st = V.VmuStore(str(tmp_path))
     start = V.dc_whole_start(st).decode("shift_jis")
-    assert "value='VMU 1'" in start and "already here" not in start        # no VMUs yet: only "new"
+    assert "value='VMU 1'" in start
     v = st.create_vmu("PSO - Hunter", "white")
     start = V.dc_whole_start(st).decode("shift_jis")
     assert "<select" not in start and "type='radio'" not in start          # the DC's browser ignores what you pick
     assert "<td bgcolor='#f0661c'><a href='/whole?c=black'>" in start      # first colour not used yet
     assert "name='colour' value='black'" in start
-    assert "<a href='/whole?v=%s'>PSO - Hunter</a>" % v in start
+    assert "Make a new VMU" in start and "already here" not in start      # only "new": an old VMU = its own page
     start = V.dc_whole_start(st, "", "red").decode("shift_jis")             # clicked Red
     assert "<td bgcolor='#f0661c'><a href='/whole?c=red'>" in start and "name='colour' value='red'" in start
     st.add(save(b"Char", 2), "PSO______SYS", WHEN, vmu=v)

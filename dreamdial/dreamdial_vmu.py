@@ -1034,7 +1034,7 @@ def _dc_upload(metas, to, whole_link):
     if metas and whole_link:
         link += "<font size='2'>This goes to Unsorted. To back up into a VMU, open it below first.</font><br>"
     if whole_link:
-        link += "<font size='2'><a href='/whole'>Back up a whole VMU</a> &nbsp;(all its saves, one after another)</font>"
+        link += "<font size='2'><a href='/whole'>Make a new VMU</a> &nbsp;(then add your saves to it one at a time)</font>"
     return ("<table width='598' bgcolor='#dcdcdc' cellspacing='4' cellpadding='4'><tr><td>"
             "<form method='post' action='/upload' enctype='multipart/form-data'>"
             "<b>Back up a save:</b> <input type='vmfile' name='vmFile'>%s "
@@ -1130,9 +1130,9 @@ def vmu_by_id_or_name(store, v):
 
 
 def dc_whole_start(store, message="", want=None):
-    """Back up a whole VMU, step 1: into a new VMU or one that's here. No drop-downs
-    or radio buttons (the Dreamcast's browser sends the preselected one): the
-    colour is picked with links (?c=), the old VMUs are links to step 2."""
+    """Make a new VMU, step 1: colour and name. No drop-downs or radio buttons
+    (the Dreamcast's browser sends the preselected one): the colour is picked
+    with links (?c=)."""
     metas = store.vmus()
     taken = [m["colour"] for m in metas]
     pick = next((c for c in VMU_COLOURS if c not in taken), VMU_COLOURS[0])
@@ -1141,31 +1141,27 @@ def dc_whole_start(store, message="", want=None):
     swatches = "".join("<td%s><a href='/whole?c=%s'><img src='/pic/%s.gif' width='28' height='41' border='0' alt=''></a>"
                        "<br><font size='1'>%s</font></td>" % (" bgcolor='#f0661c'" if c == pick else "", c, c, label)
                        for c, label in zip(VMU_COLOURS, DC_COLOUR_LABELS))
-    old = ""
-    if metas:
-        old = ("<tr><td><b>Into a VMU that's already here</b> <font size='2'>(saves it already has are skipped)</font><br>"
-               + " | ".join("<a href='/whole?v=%s'>%s</a>" % (m["id"], _e(m["name"])) for m in metas) + "</td></tr>")
     return (_DC_HEAD
-            + "<table width='598' cellpadding='4' cellspacing='0'><tr><td><font size='5'><b>Back up a whole VMU</b></font><br>"
-              "<font size='2'>Every save on your VMU goes into one VMU here, one after another.</font></td>"
+            + "<table width='598' cellpadding='4' cellspacing='0'><tr><td><font size='5'><b>Make a new VMU</b></font><br>"
+              "<font size='2'>Pick its colour and name, then add your saves to it one at a time.</font></td>"
               "<td align='right' valign='top'><a href='/'>&lt; Cancel</a></td></tr></table>"
             + _dc_message(message)
             + "<table width='598' bgcolor='#dcdcdc' cellspacing='0' cellpadding='8'>"
-              "<tr><td><b>Into a new VMU</b><br><font size='2'>Its colour (click one):</font>"
+              "<tr><td><b>Its colour</b> <font size='2'>(click one):</font>"
               "<table cellspacing='2' cellpadding='3'><tr align='center'>%s</tr></table>"
               "<form method='post' action='/whole'><input type='hidden' name='mode' value='new'>"
               "<input type='hidden' name='colour' value='%s'>"
               "Name: <input type='text' name='name' value='VMU %d' size='20' maxlength='24'> "
-              "<input type='submit' value='Start'></form></td></tr>%s"
+              "<input type='submit' value='Start'></form></td></tr>"
               "</table><br>"
               "<table width='598'><tr><td><font size='2'>New VMUs hold 200 blocks, like a real one. You can change that, "
               "the name and colour later in DreamDial on the PC.</font></td></tr></table>"
-              % (swatches, pick, len(metas) + 1, old)
+              % (swatches, pick, len(metas) + 1)
             + _DC_TAIL).encode("shift_jis", "replace")
 
 
 def dc_whole_page(store, vmu, code="", save=""):
-    """Back up a whole VMU, step 2 (repeated): the next save goes into vmu. None if it's gone."""
+    """Make a new VMU, step 2 (repeated): the next save goes into vmu. None if it's gone."""
     meta = store.vmu_meta(vmu) if vmu else None
     if meta is None:
         return None
@@ -1181,7 +1177,7 @@ def dc_whole_page(store, vmu, code="", save=""):
     return (_DC_HEAD
             + "<table width='598' cellpadding='4' cellspacing='0'><tr>"
               "<td width='52'><img src='/pic/%s.gif' width='40' height='58' alt=''></td>"
-              "<td><font size='5'><b>%s</b></font><br><font size='2'>Backing up a whole VMU: %s so far, %s</font></td>"
+              "<td><font size='5'><b>%s</b></font><br><font size='2'>Add your saves one at a time: %s so far, %s</font></td>"
               "<td align='right' valign='top'><a href='/v/%s'>Done</a></td></tr></table>" % (
                   meta["colour"], _e(meta["name"]), _pl(len(es), "save"), _pl(used, "block"), vmu)
             + _dc_message(dc_message(code, save, meta["name"]))

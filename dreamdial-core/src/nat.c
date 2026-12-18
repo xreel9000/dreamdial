@@ -440,14 +440,27 @@ static tcp_listener *find_listener(uint32_t ip, uint16_t port)
 
 /* ------------------------------------------- in-process services */
 
+/* Our port on the link address, or - while dead_names_local is on ("game
+ * website -> VMU page", one call) - any web page anywhere: a game's links
+ * (parked domains, today's sites, revivals) all open the VMU page then. Web
+ * = port 80 only; game servers use their own ports and are never touched. */
 static const nat_service_t *find_service(uint32_t ip, uint16_t port)
 {
     size_t i;
-    if (ip != N.cfg.local_ip)
-        return NULL;
+    int web = 0;
+    if (ip != N.cfg.local_ip) {
+        if (port != 80 || !N.cfg.dead_names_local || !N.cfg.dead_names_local())
+            return NULL;
+        web = 1;
+    }
     for (i = 0; i < N.cfg.nservices; i++)
-        if (N.cfg.services[i].port == port)
+        if (N.cfg.services[i].port == port) {
+            if (web) {
+                char a[16];
+                nlog(0, "Web page at %s: sent to the VMU page", ipstr(ip, a));
+            }
             return &N.cfg.services[i];
+        }
     return NULL;
 }
 

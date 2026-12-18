@@ -313,9 +313,10 @@ static void *udp_echo(void *arg)
 /* fake DNS server: answers anything with the query echoed and QR set (the first one can be muted) */
 static volatile int dns1_mute;
 static int dns1_fd, dns2_fd;
+static volatile int dead_on = 1;
 static int always_on(void)
 {
-    return 1;
+    return dead_on;
 }
 
 static void *dns_srv(void *arg)
@@ -547,6 +548,36 @@ int main(int argc, char **argv)
         pump(50);
         nat_get_stats(&st);
         CHECK(st.tcp_open == st0.tcp_open && st.tcp_total == st0.tcp_total);   /* never became a relay */
+        /* "game website -> VMU page" on: a web page anywhere opens the service too */
+        {
+            dctcp w;
+            int calls = svc_calls;
+            tcp_open(&w, FAR2, 1036, 80);
+            CHECK(w.synack);
+            tcp_send(&w, 0x18, "GET /pso/ HTTP/1.0\r\n\r\n", 22);
+            for (i = 0; i < 20 && !w.fin; i++) {
+                pump(20);
+                tcp_take(&w);
+            }
+            CHECK(svc_calls == calls + 1 && w.ngot == 5000 && w.fin);
+            tcp_send(&w, 0x11, NULL, 0);
+            pump(50);
+            nat_get_stats(&st);
+            CHECK(st.tcp_total == st0.tcp_total);   /* not relayed to the real site */
+        }
+        /* ...and off: the real site */
+        {
+            dctcp w;
+            int calls = svc_calls;
+            nat_stats_t s0, s1;
+            dead_on = 0;
+            nat_get_stats(&s0);
+            tcp_open(&w, FAR2, 1037, 80);
+            pump(100);
+            nat_get_stats(&s1);
+            CHECK(svc_calls == calls && s1.tcp_total == s0.tcp_total + 1);
+            dead_on = 1;
+        }
         /* too large a request: dropped with a reset */
         {
             static uint8_t junk[1000];

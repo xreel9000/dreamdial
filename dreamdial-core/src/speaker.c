@@ -69,6 +69,10 @@ typedef struct {
     int open;
 } sink;
 
+#ifndef _WIN32
+extern char **environ;          /* the player needs XDG_RUNTIME_DIR etc. to find the sound server */
+#endif
+
 static int sink_open(sink *k)
 {
     if (k->open)
@@ -116,7 +120,7 @@ static int sink_open(sink *k)
         sigaddset(&def, SIGPIPE);            /* we ignore it; the player shouldn't */
         posix_spawnattr_setsigdefault(&at, &def);
         posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGDEF);
-        if (posix_spawnp(&k->pid, k->s->player[0], &fa, &at, (char *const *)k->s->player, NULL) != 0) {
+        if (posix_spawnp(&k->pid, k->s->player[0], &fa, &at, (char *const *)k->s->player, environ) != 0) {
             close(p[1]);
             k->pid = 0;
         }

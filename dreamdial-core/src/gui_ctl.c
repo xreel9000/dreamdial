@@ -71,6 +71,7 @@ static const sdef DEFAULTS[] = {
     {"ata_gain", S_INT, NULL, -6},
     {"ata_impedance", S_STR, "600", 0},
     {"ata_down_max", S_INT, NULL, 0},
+    {"ata_step_retrain", S_BOOL, NULL, 1},   /* speed step-down -> full retrain */
     {"vmu_dead_sites", S_BOOL, NULL, 0},   /* one call: dead websites open VMU Cloud */
 };
 #define NDEFAULTS (sizeof DEFAULTS / sizeof DEFAULTS[0])
@@ -983,6 +984,8 @@ char **ctl_core_args(gui_ctl *c)
             arg(&a, "--down-max");
             arg(&a, num);
         }
+        if (B(c, "ata_step_retrain"))
+            arg(&a, "--step-down-retrain");
         /* the whole call, always: the speaker decides live what is heard */
         if (c->spk) {
             arg(&a, "--listen");

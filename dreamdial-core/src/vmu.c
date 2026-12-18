@@ -1493,7 +1493,7 @@ static void dc_upload_form(sb_t *b, const vmu_folder *v, size_t nv, const char *
     if (nv && whole_link)
         sb_puts(b, "<font size='2'>This goes to Unsorted. To back up into a VMU, open it below first.</font><br>");
     if (whole_link)
-        sb_puts(b, "<font size='2'><a href='/whole'>Back up a whole VMU</a> &nbsp;(all its saves, one after another)</font>");
+        sb_puts(b, "<font size='2'><a href='/whole'>Make a new VMU</a> &nbsp;(then add your saves to it one at a time)</font>");
     sb_puts(b, "</td></tr></table><br>");
 }
 
@@ -1706,10 +1706,9 @@ static int dc_vmu_page(const vmu_store *st, const char *vmu, const char *code, c
     return 0;
 }
 
-/* back up a whole VMU, step 1: into a new VMU or one that's here */
-/* back up a whole VMU, step 1: into a new VMU or one that's here. No drop-downs
- * or radio buttons (the Dreamcast's browser sends the preselected one): the
- * colour is picked with links (?c=), the old VMUs are links to step 2. */
+/* make a new VMU, step 1: colour and name. No drop-downs or radio buttons (the
+ * Dreamcast's browser sends the preselected one): the colour is picked with
+ * links (?c=). */
 static void dc_whole_start(const vmu_store *st, const char *message, const char *want, sb_t *b)
 {
     size_t nv = 0, i, c;
@@ -1728,12 +1727,12 @@ static void dc_whole_start(const vmu_store *st, const char *message, const char 
         if (!strcmp(want, COLOURS[c]))
             pick = COLOURS[c];
     sb_puts(b, DC_HEAD);
-    sb_puts(b, "<table width='598' cellpadding='4' cellspacing='0'><tr><td><font size='5'><b>Back up a whole VMU</b></font><br>"
-            "<font size='2'>Every save on your VMU goes into one VMU here, one after another.</font></td>"
+    sb_puts(b, "<table width='598' cellpadding='4' cellspacing='0'><tr><td><font size='5'><b>Make a new VMU</b></font><br>"
+            "<font size='2'>Pick its colour and name, then add your saves to it one at a time.</font></td>"
             "<td align='right' valign='top'><a href='/'>&lt; Cancel</a></td></tr></table>");
     dc_message_box(b, message);
     sb_puts(b, "<table width='598' bgcolor='#dcdcdc' cellspacing='0' cellpadding='8'>"
-            "<tr><td><b>Into a new VMU</b><br><font size='2'>Its colour (click one):</font>"
+            "<tr><td><b>Its colour</b> <font size='2'>(click one):</font>"
             "<table cellspacing='2' cellpadding='3'><tr align='center'>");
     for (c = 0; c < N_COLOURS; c++)
         sb_printf(b, "<td%s><a href='/whole?c=%s'><img src='/pic/%s.gif' width='28' height='41' border='0' alt=''></a>"
@@ -1743,15 +1742,6 @@ static void dc_whole_start(const vmu_store *st, const char *message, const char 
               "<input type='hidden' name='colour' value='%s'>"
               "Name: <input type='text' name='name' value='VMU %u' size='20' maxlength='24'> "
               "<input type='submit' value='Start'></form></td></tr>", pick, (unsigned)nv + 1);
-    if (nv) {
-        sb_puts(b, "<tr><td><b>Into a VMU that's already here</b> <font size='2'>(saves it already has are skipped)</font><br>");
-        for (i = 0; i < nv; i++) {
-            sb_printf(b, "%s<a href='/whole?v=%s'>", i ? " | " : "", vmus[i].id);
-            sb_esc(b, vmus[i].name);
-            sb_puts(b, "</a>");
-        }
-        sb_puts(b, "</td></tr>");
-    }
     sb_puts(b, "</table><br>"
             "<table width='598'><tr><td><font size='2'>New VMUs hold 200 blocks, like a real one. You can change that, "
             "the name and colour later in DreamDial on the PC.</font></td></tr></table>");
@@ -1759,7 +1749,7 @@ static void dc_whole_start(const vmu_store *st, const char *message, const char 
     free(vmus);
 }
 
-/* back up a whole VMU, step 2 (repeated); -1 if that VMU is gone */
+/* make a new VMU, step 2 (repeated); -1 if that VMU is gone */
 static int dc_whole_page(const vmu_store *st, const char *vmu, const char *code, const char *save, sb_t *b)
 {
     vmu_folder meta;
@@ -1773,7 +1763,7 @@ static int dc_whole_page(const vmu_store *st, const char *vmu, const char *code,
     sb_printf(b, "<table width='598' cellpadding='4' cellspacing='0'><tr>"
               "<td width='52'><img src='/pic/%s.gif' width='40' height='58' alt=''></td><td><font size='5'><b>", meta.colour);
     sb_esc(b, meta.name);
-    sb_puts(b, "</b></font><br><font size='2'>Backing up a whole VMU: ");
+    sb_puts(b, "</b></font><br><font size='2'>Add your saves one at a time: ");
     sb_pl(b, (unsigned)n, "save");
     sb_puts(b, " so far, ");
     sb_pl(b, blocks_used(e, n), "block");

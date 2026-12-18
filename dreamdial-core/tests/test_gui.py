@@ -401,6 +401,15 @@ def test_failures(g):
     check(args[args.index("--modem") + 1] == "ata" and args[args.index("--ata-host") + 1] == "10.0.0.241",
           "ATA options")
     check(args[args.index("--down-max") + 1] == "44000", "download cap")
+    check("--step-down-retrain" in args, "ATA: retrain on a speed step-down, on by default")
+    r = ata(g, "save", {"ata_step_retrain": False})
+    check(r.get("settings", {}).get("ata_step_retrain") is False, "ATA: step-down retrain saved off")
+    g.request("POST", "/api/start", {})
+    ev.wait(lambda e: e["type"] == "state" and e["running"] is False, what="ata run 2")
+    check("--step-down-retrain" not in g.engine_args(), "ATA: step-down retrain off")
+    check(ata(g, "save", {"ata_step_retrain": "yes"}).get("error") == "ata_step_retrain: true or false",
+          "save refuses a non-bool step-down setting")
+    ata(g, "save", {"ata_step_retrain": True})
     g.request("POST", "/api/settings", {"modem": "at", "ata_down_max": 0})
     ev.close()
 

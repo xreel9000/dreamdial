@@ -112,6 +112,9 @@ struct softcall {
     int16_t *ring_rx, *ring_tx;
     size_t ring_cap, ring_w, ring_len;
     int forced;                     /* the --retrain-at / --reneg-at test has fired */
+    /* cfg.step_down_retrain */
+    int sd_pending, sd_count;
+    long sd_from, sd_to, sd_last;
     int stopped;                    /* in data mode but the line isn't moving data (retrain, renegotiation) */
     unsigned long stale;            /* downstream bytes thrown away while it was stopped */
     /* modem speaker (cfg.listen) */
@@ -314,9 +317,15 @@ static void check_v90(softcall *sc, long rt)
     }
     if (pi[SV_P4_STATE] == SV_P4_DATA && sc->p4_seen_state != SV_P4_DATA && sc->data && pi[SV_P4_RENEGS] &&
         sc->data_rt == rt) {
+        long was = sc->down_rate;
         sc->down_rate = cp_rate(p4);
         slog(sc, LOG_INFO, "SoftV90: renegotiation #%ld DONE: back in data mode, downstream %ld bit/s",
              pi[SV_P4_RENEGS], sc->down_rate);
+        if (sc->cfg.step_down_retrain && !sc->ending && was > 0 && sc->down_rate < was) {
+            sc->sd_pending = 1;
+            sc->sd_from = was;
+            sc->sd_to = sc->down_rate;
+        }
         if (!sc->ending)                /* our cleardown goes through a renegotiation: not a new speed */
             speed(sc, "V.90", " (after speed change)");
     }
@@ -624,6 +633,40 @@ static void forced_test(softcall *sc)
         slog(sc, LOG_INFO, "TEST: forcing a rate renegotiation %u s into the call, downstream was %ld bit/s (%s)",
              sc->cfg.force_at, sc->down_rate, ok ? "started" : "not possible now");
     }
+}
+
+/* cfg.step_down_retrain (phone adapters): a rate renegotiation only changes
+ * the speed, the Dreamcast keeps its echo canceller from the start of the
+ * call. When that has drifted (Rockwell guide 15.1.7: the modem warming up)
+ * every speed change lands with the same stale canceller and the next one
+ * follows: 42k -> 30k in steps, then the Dreamcast hangs up. A full retrain
+ * trains a new one. At most STEP_RETRAINS per call, one per STEP_GAP. */
+#define STEP_RETRAINS 3
+#define STEP_GAP (60L * FS)
+
+static void step_down_retrain(softcall *sc)
+{
+    int ok;
+    if (!sc->sd_pending || !flowing(sc))
+        return;
+    sc->sd_pending = 0;
+    if (sc->sd_count >= STEP_RETRAINS) {
+        slog(sc, LOG_INFO, "speed stepped down %ld -> %ld bit/s: no retrain (already %d this call)", sc->sd_from,
+             sc->sd_to, sc->sd_count);
+        return;
+    }
+    if (sc->sd_count && sc->n - sc->sd_last < STEP_GAP) {
+        slog(sc, LOG_INFO, "speed stepped down %ld -> %ld bit/s: no retrain (the last one was %ld s ago)",
+             sc->sd_from, sc->sd_to, (sc->n - sc->sd_last) / FS);
+        return;
+    }
+    ok = sv_sess_retrain(sc->sess);
+    if (ok) {
+        sc->sd_count++;
+        sc->sd_last = sc->n;
+    }
+    slog(sc, LOG_INFO, "speed stepped down %ld -> %ld bit/s: full retrain for a fresh echo canceller (%s, %d of %d)",
+         sc->sd_from, sc->sd_to, ok ? "started" : "not possible now", sc->sd_count, STEP_RETRAINS);
 }
 
 /* While the line is stopped, PPP keeps sending at the shaper's rate: after an
@@ -1024,6 +1067,7 @@ static void dsp_main(void *a)
         data_io(sc);
         auto_reneg(sc);
         forced_test(sc);
+        step_down_retrain(sc);
         report(sc);
         if (sc->ended && sc->end_at == 0)
             sc->end_at = sc->n;
