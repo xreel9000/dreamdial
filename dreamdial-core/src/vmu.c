@@ -1422,8 +1422,8 @@ static unsigned dc_rows(const entry_t *e, size_t n, sb_t *rows)
         sb_puts(rows, "</strong> <font size='2'>");
         sb_esc(rows, x->in.shortd);
         sb_printf(rows, "</font></td></tr><tr><td><font size='2'>%04d-%02d-%02d %02d:%02d (%s) &nbsp; %u block%s</font>"
-                  "</td></tr></table></td><td width='70' align='right'>"
-                  "<form method='get' action='/dl/%s.VMI'><input type='submit' value='Save'></form>"
+                  "</td></tr></table></td><td width='110' align='right'>"
+                  "<form method='get' action='/dl/%s.VMI'><input type='submit' value='Save to VMU'></form>"
                   "<form method='get' action='/delete'><input type='hidden' name='f' value='%s'>"
                   "<input type='submit' value='Delete'></form></td></tr></table>",
                   w->year, w->month, w->day, w->hour, w->minute, WEEKDAYS[weekday(w->year, w->month, w->day)],
@@ -1489,7 +1489,7 @@ static void dc_upload_form(sb_t *b, const vmu_folder *v, size_t nv, const char *
     (void)v;
     if (to[0])
         sb_printf(b, "<input type='hidden' name='to' value='%s'>", to);
-    sb_puts(b, " <input type='submit' value='Upload'></form>");
+    sb_puts(b, " <input type='submit' value='Upload to PC'></form>");
     if (nv && whole_link)
         sb_puts(b, "<font size='2'>This goes to Unsorted. To back up into a VMU, open it below first.</font><br>");
     if (whole_link)
@@ -1741,59 +1741,12 @@ static void dc_whole_start(const vmu_store *st, const char *message, const char 
     sb_printf(b, "</tr></table><form method='post' action='/whole'><input type='hidden' name='mode' value='new'>"
               "<input type='hidden' name='colour' value='%s'>"
               "Name: <input type='text' name='name' value='VMU %u' size='20' maxlength='24'> "
-              "<input type='submit' value='Start'></form></td></tr>", pick, (unsigned)nv + 1);
+              "<input type='submit' value='Create VMU'></form></td></tr>", pick, (unsigned)nv + 1);
     sb_puts(b, "</table><br>"
             "<table width='598'><tr><td><font size='2'>New VMUs hold 200 blocks, like a real one. You can change that, "
             "the name and colour later in DreamDial on the PC.</font></td></tr></table>");
     sb_puts(b, DC_TAIL);
     free(vmus);
-}
-
-/* make a new VMU, step 2 (repeated); -1 if that VMU is gone */
-static int dc_whole_page(const vmu_store *st, const char *vmu, const char *code, const char *save, sb_t *b)
-{
-    vmu_folder meta;
-    entry_t *e;
-    size_t n = 0, i;
-    char msg[200];
-    if (!vmu[0] || read_folder(st, vmu, &meta) < 0)
-        return -1;
-    e = folder_entries(st, vmu, &n);
-    sb_puts(b, DC_HEAD);
-    sb_printf(b, "<table width='598' cellpadding='4' cellspacing='0'><tr>"
-              "<td width='52'><img src='/pic/%s.gif' width='40' height='58' alt=''></td><td><font size='5'><b>", meta.colour);
-    sb_esc(b, meta.name);
-    sb_puts(b, "</b></font><br><font size='2'>Add your saves one at a time: ");
-    sb_pl(b, (unsigned)n, "save");
-    sb_puts(b, " so far, ");
-    sb_pl(b, blocks_used(e, n), "block");
-    sb_printf(b, "</font></td><td align='right' valign='top'><a href='/v/%s'>Done</a></td></tr></table>", vmu);
-    dc_message(code, save, meta.name, msg, sizeof msg);
-    dc_message_box(b, msg);
-    sb_printf(b, "<form method='post' action='/upload' enctype='multipart/form-data'>"
-              "<input type='hidden' name='to' value='%s'><input type='hidden' name='w' value='1'>"
-              "<table width='598' bgcolor='#dcdcdc' cellspacing='0' cellpadding='6'><tr><td>"
-              "<b>Next save:</b> <input type='vmfile' name='vmFile'> <input type='submit' value='Upload'>"
-              "</td></tr></table></form><br>", vmu);
-    sb_puts(b, "<table width='598' cellspacing='0' cellpadding='3'><tr><td colspan='3'><b>In ");
-    sb_esc(b, meta.name);
-    sb_puts(b, " so far</b></td></tr>");
-    for (i = 0; i < n; i++) {
-        const entry_t *x = &e[i];
-        sb_printf(b, "<tr%s><td><b>", i % 2 == 0 ? " bgcolor='#eeeeee'" : "");
-        sb_esc(b, x->s.vmi.vmu_name);
-        sb_puts(b, "</b></td><td><font size='2'>");
-        sb_esc(b, x->in.longd[0] ? x->in.longd : x->in.shortd[0] ? x->in.shortd : x->s.vmi.vmu_name);
-        sb_puts(b, "</font></td><td align='right'><font size='2'>");
-        sb_pl(b, blocks_of(x->s.len), "block");
-        sb_puts(b, "</font></td></tr>");
-    }
-    if (!n)
-        sb_puts(b, "<tr><td colspan='3'><font size='2'>Nothing yet.</font></td></tr>");
-    sb_puts(b, "</table>");
-    sb_puts(b, DC_TAIL);
-    free_entries(e, n);
-    return 0;
 }
 
 /* A save from the Dreamcast into VMU to ("" = Unsorted). Never overwrites: a name
@@ -2113,7 +2066,7 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
             form_str((const uint8_t *)query, strlen(query), "c", want, sizeof want);
             if (!value[0])
                 dc_whole_start(st, "", want, &p);
-            else if (!valid_stem(value) || dc_whole_page(st, value, code, save, &p) < 0) {
+            else if (!valid_stem(value) || dc_vmu_page(st, value, code, save, &p) < 0) {   /* old links */
                 free(p.p);
                 memset(&p, 0, sizeof p);
                 dc_whole_start(st, "That VMU is gone.", NULL, &p);
@@ -2196,7 +2149,7 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
                 uint8_t *dec = NULL;
                 long pl = -1;
                 vmu_save sv;
-                char err[160], to[VMU_MAX_STEM + 1], w[8], code[8], id[2 * VMU_MAX_STEM + 2], where[160], quoted[64], what[112];
+                char err[160], to[VMU_MAX_STEM + 1], code[8], id[2 * VMU_MAX_STEM + 2], where[160], quoted[64], what[112];
                 if (multipart) {
                     pl = multipart_get(ctype, body, (size_t)length, "vmFile", &payload);
                     if (pl < 0)
@@ -2212,7 +2165,6 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
                     payload = (const uint8_t *)"";
                 }
                 post_field(multipart, ctype, body, (size_t)length, "to", to, sizeof to);
-                post_field(multipart, ctype, body, (size_t)length, "w", w, sizeof w);
                 vmu_by_id_or_name(st, to, sizeof to);
                 if (vmu_decode_upload(payload, (size_t)pl, &sv, err, sizeof err) < 0 ||
                     (dc_upload(st, &sv, to, code, id, sizeof id) < 0 && snprintf(err, sizeof err, "could not write the save file") > 0)) {
@@ -2237,10 +2189,7 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
                     snprintf(what, sizeof what, "uploaded %s", id);
                     st->on_change(st->ctx, what);
                 }
-                if (!strcmp(w, "1") && to[0])
-                    snprintf(where, sizeof where, "/whole?v=%s&m=%s&s=%s", to, code, quoted);
-                else
-                    snprintf(where, sizeof where, "/v/%s?m=%s&s=%s", to, code, quoted);
+                snprintf(where, sizeof where, "/v/%s?m=%s&s=%s", to, code, quoted);
                 return redirect_to(where, reply, reply_len);
             }
             if (!strcmp(path, "/whole")) {
@@ -2250,7 +2199,7 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
                 post_field(multipart, ctype, body, (size_t)length, "vmu", vmu, sizeof vmu);
                 vmu_by_id_or_name(st, vmu, sizeof vmu);
                 if (!strcmp(mode, "old") && vmu[0] && read_folder(st, vmu, &meta) == 0) {
-                    snprintf(where, sizeof where, "/whole?v=%s", vmu);
+                    snprintf(where, sizeof where, "/v/%s", vmu);
                     return redirect_to(where, reply, reply_len);
                 }
                 post_field(multipart, ctype, body, (size_t)length, "name", name, sizeof name);
@@ -2262,7 +2211,7 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
                     snprintf(what, sizeof what, "new VMU %s", id);
                     st->on_change(st->ctx, what);
                 }
-                snprintf(where, sizeof where, "/whole?v=%s", id);
+                snprintf(where, sizeof where, "/v/%s", id);
                 return redirect_to(where, reply, reply_len);
             }
             if (!strcmp(path, "/delete") || !strcmp(path, "/delete.php")) {

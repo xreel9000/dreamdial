@@ -172,7 +172,7 @@ def test_dreamcast_uploads_never_overwrite(tmp_path):
     assert msg == "Main already has a save named SONIC2___S01, so this one went to Unsorted."
     assert V.dc_message("ok", "<script>", "Main") == "Backed up <script> to Main."   # escaped by _dc_message
     assert "&lt;script&gt;" in V._dc_message(msg + "<script>")
-    assert V.dc_redirect(v, True, "ok", "A B") == "/whole?v=%s&m=ok&s=A%%20B" % v
+    assert V.dc_redirect(v, True, "ok", "A B") == "/v/%s?m=ok&s=A%%20B" % v   # straight to the VMU's page
     assert V.dc_redirect("", True, "ok", "A") == "/v/?m=ok&s=A"
 
 
@@ -188,12 +188,6 @@ def test_dreamcast_whole_vmu_pages(tmp_path):
     assert "Make a new VMU" in start and "already here" not in start      # only "new": an old VMU = its own page
     start = V.dc_whole_start(st, "", "red").decode("shift_jis")             # clicked Red
     assert "<td bgcolor='#f0661c'><a href='/whole?c=red'>" in start and "name='colour' value='red'" in start
-    st.add(save(b"Char", 2), "PSO______SYS", WHEN, vmu=v)
-    page = V.dc_whole_page(st, v, "same", "PSO______SYS").decode("shift_jis")
-    assert "name='to' value='%s'" % v in page and "name='w' value='1'" in page
-    assert "1 save so far, 2 blocks" in page and "PSO______SYS is already here" in page
-    assert "/icon/" not in page                                             # no icons, to stay quick
-    assert V.dc_whole_page(st, "nope") is None
 
 
 def test_whole_vmu_file_round_trip(tmp_path):

@@ -964,8 +964,8 @@ def _dc_rows(entries):
             "<tr><td><strong>%s</strong> <font size='2'>%s</font></td></tr>"
             "<tr><td><font size='2'>%s (%s) &nbsp; %d block%s</font></td></tr>"
             "</table></td>"
-            "<td width='70' align='right'>"
-            "<form method='get' action='/dl/%s.VMI'><input type='submit' value='Save'></form>"
+            "<td width='110' align='right'>"
+            "<form method='get' action='/dl/%s.VMI'><input type='submit' value='Save to VMU'></form>"
             "<form method='get' action='/delete'><input type='hidden' name='f' value='%s'>"
             "<input type='submit' value='Delete'></form>"
             "</td></tr></table>" % (
@@ -1038,7 +1038,7 @@ def _dc_upload(metas, to, whole_link):
     return ("<table width='598' bgcolor='#dcdcdc' cellspacing='4' cellpadding='4'><tr><td>"
             "<form method='post' action='/upload' enctype='multipart/form-data'>"
             "<b>Back up a save:</b> <input type='vmfile' name='vmFile'>%s "
-            "<input type='submit' value='Upload'></form>%s</td></tr></table><br>" % (sel, link))
+            "<input type='submit' value='Upload to PC'></form>%s</td></tr></table><br>" % (sel, link))
 
 
 def _dc_blocks(used, size):
@@ -1152,42 +1152,11 @@ def dc_whole_start(store, message="", want=None):
               "<form method='post' action='/whole'><input type='hidden' name='mode' value='new'>"
               "<input type='hidden' name='colour' value='%s'>"
               "Name: <input type='text' name='name' value='VMU %d' size='20' maxlength='24'> "
-              "<input type='submit' value='Start'></form></td></tr>"
+              "<input type='submit' value='Create VMU'></form></td></tr>"
               "</table><br>"
               "<table width='598'><tr><td><font size='2'>New VMUs hold 200 blocks, like a real one. You can change that, "
               "the name and colour later in DreamDial on the PC.</font></td></tr></table>"
               % (swatches, pick, len(metas) + 1)
-            + _DC_TAIL).encode("shift_jis", "replace")
-
-
-def dc_whole_page(store, vmu, code="", save=""):
-    """Make a new VMU, step 2 (repeated): the next save goes into vmu. None if it's gone."""
-    meta = store.vmu_meta(vmu) if vmu else None
-    if meta is None:
-        return None
-    es = store.entries(vmu)
-    used = sum(e["blocks"] for e in es)
-    done = ""
-    for i, e in enumerate(es):
-        done += ("<tr%s><td><b>%s</b></td><td><font size='2'>%s</font></td><td align='right'><font size='2'>%s</font></td></tr>"
-                 % (" bgcolor='#eeeeee'" if i % 2 == 0 else "", _e(e["vmu_name"]),
-                    _e(e["long"] or e["short"] or e["vmu_name"]), _pl(e["blocks"], "block")))
-    if not es:
-        done = "<tr><td colspan='3'><font size='2'>Nothing yet.</font></td></tr>"
-    return (_DC_HEAD
-            + "<table width='598' cellpadding='4' cellspacing='0'><tr>"
-              "<td width='52'><img src='/pic/%s.gif' width='40' height='58' alt=''></td>"
-              "<td><font size='5'><b>%s</b></font><br><font size='2'>Add your saves one at a time: %s so far, %s</font></td>"
-              "<td align='right' valign='top'><a href='/v/%s'>Done</a></td></tr></table>" % (
-                  meta["colour"], _e(meta["name"]), _pl(len(es), "save"), _pl(used, "block"), vmu)
-            + _dc_message(dc_message(code, save, meta["name"]))
-            + "<form method='post' action='/upload' enctype='multipart/form-data'>"
-              "<input type='hidden' name='to' value='%s'><input type='hidden' name='w' value='1'>"
-              "<table width='598' bgcolor='#dcdcdc' cellspacing='0' cellpadding='6'><tr><td>"
-              "<b>Next save:</b> <input type='vmfile' name='vmFile'> <input type='submit' value='Upload'>"
-              "</td></tr></table></form><br>" % vmu
-            + "<table width='598' cellspacing='0' cellpadding='3'><tr><td colspan='3'><b>In %s so far</b></td></tr>%s</table>"
-              % (_e(meta["name"]), done)
             + _DC_TAIL).encode("shift_jis", "replace")
 
 
@@ -1219,10 +1188,9 @@ def dc_upload(store, d, to):
 
 
 def dc_redirect(to, whole, code, save):
-    """Where the browser goes after an upload."""
+    """Where the browser goes after an upload: the VMU's page (whole = the old
+    "add saves" page, now that page too)."""
     q = "m=%s&s=%s" % (code, urllib.parse.quote(save, safe=""))
-    if whole and to:
-        return "/whole?v=%s&%s" % (to, q)
     return "/v/%s?%s" % (to, q)
 
 
@@ -1295,7 +1263,7 @@ class _DcHandler(BaseHTTPRequestHandler):
             vmu = (q.get("v") or [""])[0]
             if not vmu:
                 return self._send(200, dc_whole_start(store, "", (q.get("c") or [""])[0]))
-            page = dc_whole_page(store, vmu, code, save) if VmuStore.valid_stem(vmu) else None
+            page = dc_vmu_page(store, vmu, code, save) if VmuStore.valid_stem(vmu) else None   # old links
             return self._send(200, page) if page else self._send(200, dc_whole_start(store, "That VMU is gone."))
         m = re.fullmatch(r"/pic/([a-z]+)\.gif", path)
         if m:
@@ -1353,13 +1321,13 @@ class _DcHandler(BaseHTTPRequestHandler):
             mode = (fields.get("mode") or b"").decode("latin-1")
             vmu = vmu_by_id_or_name(store, (fields.get("vmu") or b"").decode("latin-1"))
             if mode == "old" and vmu and store.vmu_meta(vmu):
-                return self._redirect("/whole?v=" + vmu)
+                return self._redirect("/v/" + vmu)
             colour = (fields.get("colour") or b"").decode("latin-1")
             log.debug("VMU web: new VMU, colour %r from the form", colour)
             vid = store.create_vmu((fields.get("name") or b"").decode("latin-1"), colour)
             if self.server.on_change:
                 self.server.on_change("new VMU " + vid)
-            return self._redirect("/whole?v=" + vid)
+            return self._redirect("/v/" + vid)
         if path in ("/delete", "/delete.php"):
             sid = (fields.get("f") or fields.get("file") or b"").decode("latin-1")
             vmu, stem = split_id(sid)
