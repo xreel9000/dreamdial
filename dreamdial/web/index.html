@@ -352,10 +352,10 @@ body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme
 .vlbl{font-size:11px;letter-spacing:1.1px;text-transform:uppercase;color:var(--muted);font-weight:750;margin-bottom:4px}
 .vsize select{width:100%;padding:5px 28px 5px 9px;border-radius:9px}
 .vsize .d{font-size:11.5px;color:var(--muted);line-height:1.3;margin-top:4px}
-.vdots{display:grid;grid-template-columns:repeat(5,22px);gap:8px}
-.vdots button{width:22px;height:22px;border-radius:50%;border:1px solid color-mix(in srgb,var(--ink) 35%,transparent);cursor:pointer;padding:0;background:var(--c)}
-.vdots button.clear{background:linear-gradient(135deg,var(--c) 0 50%,color-mix(in srgb,var(--c) 45%,transparent) 50%)}
-.vdots button.on{outline:2px solid var(--orange);outline-offset:2px}
+.vcols{display:grid;grid-template-columns:repeat(5,minmax(0,30px));gap:4px}
+.vcols button{border:1px solid var(--edge);background:var(--cellbg,#fff);border-radius:6px;padding:2px 0 1px;cursor:pointer}
+.vcols button img{width:18px;height:26px;object-fit:contain;display:block;margin:0 auto}
+.vcols button.on{outline:2px solid var(--orange);outline-offset:1px}
 .vside .acts2{display:flex;flex-direction:column;gap:6px;margin-top:auto;padding-top:4px}
 .vside .acts2 .btn{padding:5px 10px;font-size:12.5px}
 .vside .acts2 .vdel{color:var(--red);background:transparent;box-shadow:none}
@@ -1666,8 +1666,6 @@ async function vedit(v,patch){
   if(r.error) tell("Couldn't change "+v.name,r.error);
   loadVmu();
 }
-// colour dots: the body colour of each VMU (clear ones drawn half see-through)
-const VDOT={white:"#e9e6df",black:"#1d1d20",crystal:"#cfd6d8",smoke:"#3b3e4c",blue:"#3346b8",aqua:"#1597cf",green:"#16a34a",yellow:"#e9c41a",red:"#d8232c",rose:"#ec8cb6"};
 function vview(){
   const v=vcur===""?null:vfind(vcur), list=vsaves(vcur);
   const body=vel("div","vbody"), side=vel("div","vside"), main=vel("div","vmain");
@@ -1682,11 +1680,12 @@ function vview(){
     const sel=vel("select"); VSIZES.forEach(([n,label])=>sel.append(new Option(label,n))); sel.value=v.size;
     sel.onchange=()=>vedit(v,{size:+sel.value});
     const why=(VSIZES.find(x=>x[0]===v.size)||VSIZES[0])[2];
-    sz.append(sel,vel("div","d",why+" This only limits what DreamDial keeps here; your real VMU isn't touched."));
+    sel.title="This only limits what DreamDial keeps here; your real VMU isn't touched.";
+    sz.append(sel,vel("div","d",why));
     const col=vel("div"); col.append(vel("div","vlbl","Colour"));
-    const dots=vel("div","vdots");
-    VCOLOURS.forEach(([k,label])=>{const b=vel("button",(v.colour===k?"on ":"")+(["white","black"].includes(k)?"":"clear")); b.title=label;
-      b.style.setProperty("--c",VDOT[k]); b.setAttribute("aria-label",label); b.onclick=()=>vedit(v,{colour:k}); dots.append(b)});
+    const dots=vel("div","vcols");
+    VCOLOURS.forEach(([k,label])=>{const b=vel("button",v.colour===k?"on":""); b.title=label; b.setAttribute("aria-label",label);
+      const i=vel("img"); i.src=VART(k); i.alt=""; b.append(i); b.onclick=()=>vedit(v,{colour:k}); dots.append(b)});
     col.append(dots);
     const acts=vel("div","acts2");
     const exp=vel("button","btn","Download as a VMU file"); exp.title="One .bin file with all its saves, for emulators or a VMU tool";
