@@ -449,7 +449,10 @@ static void describe_modems(const char *device, char *label, size_t cap)
         label[0] = 0;
     for (i = 0; i < n; i++) {
         if (device && m[i].port[0] && same_port(device, m[i].port)) {
-            dpc_log(LOG_INFO, "Using modem %s (%s, USB ID %04X:%04X)", device, m[i].name, m[i].vid, m[i].pid);
+            if (m[i].vid)
+                dpc_log(LOG_INFO, "Using modem %s (%s, %s ID %04X:%04X)", device, m[i].name, m[i].bus, m[i].vid, m[i].pid);
+            else
+                dpc_log(LOG_INFO, "Using modem %s (%s)", device, m[i].name);
             if (label)
                 snprintf(label, cap, "%s (%s)", m[i].name, m[i].port);
             return;
@@ -461,12 +464,15 @@ static void describe_modems(const char *device, char *label, size_t cap)
     }
     for (i = 0; i < n; i++) {
         if (!m[i].has_driver)
-            dpc_log(LOG_WARN, "USB device without a driver: %s (USB ID %04X:%04X). If it is the modem, install its "
-                    "driver (Windows XP: drivers\\conexant-usb-modem.inf for Conexant modems)",
-                    m[i].name, m[i].vid, m[i].pid);
+            dpc_log(LOG_WARN, "%s device without a driver: %s (%s ID %04X:%04X). If it is the modem, install its "
+                    "driver%s", m[i].bus[0] ? m[i].bus : "A", m[i].name, m[i].bus[0] ? m[i].bus : "device", m[i].vid,
+                    m[i].pid, strcmp(m[i].bus, "USB") ? "" : " (Windows XP: drivers\\conexant-usb-modem.inf for Conexant modems)");
+        else if (!m[i].port[0] && m[i].vid != 0x05ac)
+            dpc_log(LOG_INFO, "%s modem %s has a driver but no modem port (a winmodem): DreamDial can't use it yet",
+                    m[i].bus[0] ? m[i].bus : "The", m[i].name);
         else if (m[i].port[0])
-            dpc_log(LOG_INFO, "USB modem %s on %s (USB ID %04X:%04X) did not answer AT commands", m[i].name,
-                    m[i].port, m[i].vid, m[i].pid);
+            dpc_log(LOG_INFO, "%s modem %s on %s did not answer AT commands", m[i].bus[0] ? m[i].bus : "The", m[i].name,
+                    m[i].port);
     }
 }
 
@@ -497,6 +503,27 @@ static const char *find_modem(char *buf, size_t cap)
             if (modem_probe(buf))
                 return buf;
         }
+    {   /* PCI hardware modems (a ttyS under a PCI modem card). Not the PC's
+         * own serial ports: those are usually empty or have other gear on
+         * them; a modem there is set under Settings > Advanced. */
+        plat_usb_modem m[16];
+        int n = plat_usb_modems(m, 16);
+        for (i = 0; i < n; i++) {
+            FILE *f;
+            if (strcmp(m[i].bus, "PCI") || !m[i].port[0])
+                continue;
+            snprintf(buf, cap, "%s", m[i].port);
+            if (!(f = fopen(buf, "r"))) {
+                if (errno == EACCES && !g_denied[0])
+                    snprintf(g_denied, sizeof g_denied, "%s", buf);
+                continue;
+            }
+            fclose(f);
+            dpc_log(LOG_INFO, "Probing %s (%s) ...", buf, m[i].name);
+            if (modem_probe(buf))
+                return buf;
+        }
+    }
 #endif
     return NULL;
 }

@@ -427,7 +427,7 @@ def test_other_routes(g):
     st, r = g.request("GET", "/api/modems")
     check(st == 200 and isinstance(r.get("modems"), list), "modems: a list")
     for m in r.get("modems", []):
-        check(set(m) == {"name", "id", "port", "driver"} and len(m["id"]) == 9, "modems: entry " + str(m))
+        check(set(m) == {"name", "id", "port", "driver", "bus"} and len(m["id"]) == 9, "modems: entry " + str(m))
     st, r = g.request("POST", "/api/relaunch", {"interface": "fancy"})
     check(r.get("error") == "unknown interface", "relaunch checks the name")
     st, r = g.request("POST", "/api/about/folder", {"which": "elsewhere"})

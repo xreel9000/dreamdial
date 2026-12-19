@@ -731,18 +731,12 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
     </div>
     <div class="panel">
       <h2>Modem</h2>
-      <select id="modemsel" aria-label="Modem">
-        <option value="auto">Auto (Apple USB Modem as a softmodem if it is plugged in)</option>
-        <option value="softv90">Apple USB Modem - softmodem (up to 48k on the Dreamcast)</option>
-        <option value="at">Voice modem (AT commands, like DreamPi)</option>
-        <option value="ata">Phone adapter (ATA) - softmodem, the adapter powers the line</option>
-      </select>
-      <div class="note" id="atanote" style="display:none"></div>
-      <div id="devrow">
-        <label class="f" for="device">Modem device</label>
-        <input type="text" id="device" placeholder="Auto-detect (e.g. /dev/ttyACM0)">
-        <div class="hint" id="modemlist"></div>
+      <div class="row" style="margin-top:0;flex-wrap:nowrap">
+        <select id="modemsel" aria-label="Modem" style="flex:1;min-width:0"></select>
+        <button class="btn" id="modemscan">Detect modems</button>
       </div>
+      <div class="hint" id="modemlist"></div>
+      <div class="note" id="atanote" style="display:none"></div>
       <div id="tonerow"><label class="f" for="tonesel">Dial tone</label>
       <select id="tonesel" aria-label="Dial tone">
         <option value="north-america">North America (350 + 440 Hz)</option>
@@ -762,7 +756,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
   <div class="spage sgrid" id="sp-ata">
     <!-- not set up yet: find the adapter -->
     <div class="panel wide ata-a" id="ata-find">
-      <h2>Phone adapter <button class="btn pri qh" data-help>Setup help</button></h2>
+      <h2>Phone adapter <span class="tag" style="text-transform:none;letter-spacing:0;font-weight:600" title="Works, but some calls slow down or retrain more than with a modem">Experimental</span> <button class="btn pri qh" data-help>Setup help</button></h2>
       <div class="hint" style="margin-top:0">A phone adapter (ATA) replaces the inducer: it powers the line and plays the dial tone, and the softmodem talks to it over your home network. Plug the Dreamcast into the adapter's phone port and the adapter into your router, then:</div>
       <div class="row" style="margin-top:10px"><button class="btn pri" id="atafind">Find my adapter</button><span class="msg" id="atafmsg"></span></div>
       <div class="found" id="atafound"></div>
@@ -784,7 +778,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
     </div>
     <!-- set up: everyday view -->
     <div class="panel wide ata-b">
-      <h2>Phone adapter <button class="btn pri qh" data-help>Setup help</button></h2>
+      <h2>Phone adapter <span class="tag" style="text-transform:none;letter-spacing:0;font-weight:600" title="Works, but some calls slow down or retrain more than with a modem">Experimental</span> <button class="btn pri qh" data-help>Setup help</button></h2>
       <div class="adrow">
         <div class="adst"><i class="dot" id="atadot"></i><div><b>Phone adapter</b> · <span id="atawhere"></span> <span class="msg" id="atamodel"></span><br><span class="msg" id="atastate">…</span></div></div>
         <button class="btn" id="atacheck">Check settings</button><button class="btn" id="ataweb">Open its web page</button><button class="btn" id="atachange">Change adapter…</button>
@@ -885,6 +879,10 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
     <div class="panel wide"><div class="hint" style="margin:0">The defaults suit almost everyone. Change these only to troubleshoot a game or a modem.</div></div>
     <div class="panel"><h2>Connection</h2><div id="tg-conn"></div></div>
     <div class="panel"><h2>Diagnosis</h2><div id="tg-diag"></div></div>
+    <div class="panel"><h2>Modem port</h2>
+      <input type="text" id="device" aria-label="Modem port" placeholder="Found by itself (e.g. /dev/ttyACM0)">
+      <div class="hint">Leave empty: DreamDial finds the modem. Type a port (like COM5 or /dev/ttyS0) only if a hardware modem is never found, e.g. one on the PC's own serial port; DreamDial then uses that port instead of searching.</div>
+    </div>
   </div>
   <div class="spage sgrid" id="sp-about">
     <div class="panel">
@@ -1087,12 +1085,11 @@ function renderSettings(){
   document.querySelectorAll("#v-settings .tg input").forEach(i=>i.onchange=()=>{
     setSetting({[i.dataset.k]:i.checked});
   });
-  const sv=(s.modem||"auto")==="softv90", isAta=(s.modem||"auto")==="ata";
-  $("devrow").style.display=sv||isAta?"none":""; $("tonerow").style.display=isAta?"none":"";
+  const isAta=(s.modem||"auto")==="ata";
+  modemOptions(); $("tonerow").style.display=isAta?"none":"";
   ataView(); vdeadView(); $("discordrow").style.display=s.discord?"":"none";
   const snd=$("snd"), on=!!s.handshake_sound; snd.classList.toggle("mute",!on); snd.setAttribute("aria-pressed",on);
   snd.title=(on?"Handshake sound on (click to mute)":"Handshake sound off (click to hear it)")+" (softmodem only)";
-  if(document.activeElement!==$("modemsel")) $("modemsel").value=s.modem||"auto";
   if(document.activeElement!==$("tonesel")) $("tonesel").value=s.dial_tone||"north-america";
   for(const [id,k] of [["device","device"],["user","username"],["email","email"],["discordid","discord_app_id"]])
     if(document.activeElement!==$(id)) $(id).value=s[k]||"";
@@ -1121,8 +1118,18 @@ $("golegacy").onclick=async()=>{
   window.close();   // browsers may refuse; then say so instead
   setTimeout(()=>{document.body.innerHTML='<p style="padding:40px;font-size:15px">The legacy app is open. You can close this window.</p>'},400);
 };
-$("device").onchange=()=>api("/api/settings",{device:$("device").value});
-$("modemsel").onchange=()=>setSetting({modem:$("modemsel").value});
+$("device").onchange=()=>{        // a set port = that hardware modem; empty = find it again
+  const d=$("device").value.trim(), m=S.settings.modem||"auto";
+  setSetting(d?{modem:"at",device:d}:m==="at"?{modem:"auto",device:""}:{device:""});
+};
+$("modemsel").onchange=()=>{
+  const v=$("modemsel").value;
+  if(v==="auto") setSetting({modem:"auto",device:""});          // a set port would force a voice modem
+  else if(v==="apple") setSetting({modem:"softv90"});
+  else if(v.startsWith("at:")) setSetting({modem:"at",device:v.slice(3)});
+  else setSetting({modem:v});
+};
+$("modemscan").onclick=()=>loadModems(true);
 $("tonesel").onchange=()=>setSetting({dial_tone:$("tonesel").value});
 $("discordid").onchange=()=>api("/api/settings",{discord_app_id:$("discordid").value.trim()}).then(r=>S.settings=r.settings);
 
@@ -2122,16 +2129,42 @@ document.querySelectorAll(".nav button").forEach(t=>t.onclick=()=>{
   }
 });
 
-/* ---- Settings > Modem: USB modems the system sees (name, USB ID, port) ---- */
-function loadModems(){
+/* ---- Settings > Modem: one list = Auto + the modems found on this PC + the other kinds ----
+   modem setting: auto | softv90 (Apple USB Modem) | at (+ device = its port) | ata */
+let MODEMS=null;                           // /api/modems: [{name,id,port,driver}], null = not asked yet
+const APPLE_ID="05AC:1401";
+const portKey=p=>String(p||"").replace(/^\\\\\.\\/,"").toLowerCase();   // "\\.\COM3" = "COM3"
+function modemOptions(scanned){
+  const s=S.settings, sel=$("modemsel"), ms=MODEMS||[], dev=s.device||"", mode=(s.modem||"auto")==="auto"&&dev?"at":s.modem||"auto";   // Auto with a set port = that port
+  const apple=ms.find(m=>m.id.toUpperCase()===APPLE_ID), ports=ms.filter(m=>m.port&&m.id.toUpperCase()!==APPLE_ID);
+  const nodrv=ms.filter(m=>!m.port&&m.id.toUpperCase()!==APPLE_ID);
+  const o=(v,t,dis)=>`<option value="${esc(v)}"${dis?" disabled":""}>${esc(t)}</option>`;
+  const hit=mode==="at"&&dev&&ports.find(m=>portKey(m.port)===portKey(dev));
+  let found=(apple?o("apple",apple.name+" · softmodem, up to 56k"):"")
+    +ports.map(m=>o("at:"+m.port,m.name+" · "+m.port+" · hardware modem, up to 33.6k")).join("")
+    +nodrv.map(m=>o("",m.name+(m.driver?" · winmodem, no modem port (not supported yet)":" · needs a driver first"),1)).join("");
+  let other=(apple?"":o("apple","Apple USB Modem · softmodem, up to 56k (not plugged in)"))   // always offered: the only softmodem USB modem for now
+    +(hit?"":o("at",dev?"Hardware modem on "+dev+" (port set in Advanced)"   // always offered, like the Apple one
+      :(ports.length?"Other hardware modem":"Hardware modem")+", like DreamPi uses · found when you press Start, up to 33.6k"))
+    +o("ata","Phone adapter (ATA, experimental)"+(s.ata_host?" · "+s.ata_host:"")+" · softmodem, the adapter powers the line");
+  const html=o("auto","Auto-detect (picks the best modem found on this PC)")
+    +(found?`<optgroup label="Found on this PC">${found}</optgroup>`:"")+`<optgroup label="${found?"Other":"Other kinds"}">${other}</optgroup>`;
+  const want=mode==="softv90"?"apple":mode==="at"?(hit?"at:"+hit.port:"at"):mode;
+  if(document.activeElement!==sel){ if(sel.dataset.h!==html){sel.innerHTML=html; sel.dataset.h=html} sel.value=want }
+  const pick=mode!=="auto"?null:apple?apple.name+" (softmodem)":ports[0]?ports[0].name+" on "+ports[0].port:null;
+  const n=ms.length, head=scanned&&n?n+" modem"+(n===1?"":"s")+" found. ":"";
+  $("modemlist").textContent=MODEMS==null?"":scanned&&!n?"No modem found. Plug one in and press Detect modems again (a modem on the PC's own serial port: set its port under Advanced).":(head+(mode==="auto"
+    ?(pick?"Auto will use: "+pick+".":"No modem found yet. Plug one in and press Detect modems (a modem on the PC's own serial port: set its port under Advanced).")
+    :!n?"No modem found. Plug one in and press Detect modems.":"")).trim();
+}
+function loadModems(manual){
+  const b=$("modemscan"); b.disabled=true;
   api("/api/modems").then(r=>{
-    const ms=(r&&r.modems)||[], el=$("modemlist");
-    const port=ms.find(m=>m.port);
-    if(port) $("device").placeholder=`Auto-detect (e.g. ${port.port})`;
-    el.innerHTML=ms.length?"USB modems found:<br>"+ms.map(m=>
-      `${esc(m.name)} · USB ID ${esc(m.id)} · ${m.port?esc(m.port):m.driver?"no port":"<b>no driver yet</b>"}`).join("<br>")
-      :"No USB modem found.";
-  }).catch(()=>{$("modemlist").textContent=""});
+    MODEMS=(r&&r.modems)||[];
+    const port=MODEMS.find(m=>m.port);
+    if(port) $("device").placeholder=`Found by itself (e.g. ${port.port})`;
+    modemOptions(manual);
+  }).catch(()=>{MODEMS=MODEMS||[]; modemOptions()}).finally(()=>{b.disabled=false});
 }
 
 /* ---- welcome block at the top of the log: what's going on today ----

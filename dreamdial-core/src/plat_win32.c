@@ -741,6 +741,79 @@ static void reg_str(HKEY k, const char *name, char *out, size_t cap)
     out[len < cap ? len : cap - 1] = 0;
 }
 
+/* Is needle in any string of the device's hardware or compatible IDs
+ * (REG_MULTI_SZ: strings one after another, an empty one at the end)? */
+static int dev_ids_have(HDEVINFO set, SP_DEVINFO_DATA *dd, const char *needle)
+{
+    static const DWORD props[] = { SPDRP_HARDWAREID, SPDRP_COMPATIBLEIDS };
+    char ids[2048], *p;
+    size_t k;
+    for (k = 0; k < 2; k++) {
+        memset(ids, 0, sizeof ids);
+        if (!SetupDiGetDeviceRegistryPropertyA(set, dd, props[k], NULL, (BYTE *)ids, sizeof ids - 2, NULL))
+            continue;
+        for (p = ids; *p; p += strlen(p) + 1)
+            if (strstr(p, needle))
+                return 1;
+    }
+    return 0;
+}
+
+/* Modems that aren't on USB: every modem Windows has installed (PCI cards,
+ * modems on a serial port, ISA ...), and PCI modem cards with no driver yet
+ * (PCI class 07 03, "CC_0703" in the hardware ID). */
+static int other_modems(plat_usb_modem *out, int max)
+{
+    HDEVINFO set;
+    SP_DEVINFO_DATA dd;
+    DWORD i;
+    int n = 0, pass;
+    for (pass = 0; pass < 2 && n < max; pass++) {
+        set = pass == 0 ? SetupDiGetClassDevsA(&MODEM_CLASS, NULL, NULL, DIGCF_PRESENT)
+                        : SetupDiGetClassDevsA(NULL, "PCI", NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+        if (set == INVALID_HANDLE_VALUE)
+            continue;
+        for (i = 0; n < max; i++) {
+            char hw[512], drv[256], en[32] = "", *p;
+            plat_usb_modem m;
+            HKEY k;
+            memset(&dd, 0, sizeof dd);
+            dd.cbSize = sizeof dd;
+            if (!SetupDiEnumDeviceInfo(set, i, &dd))
+                break;
+            memset(&m, 0, sizeof m);
+            memset(hw, 0, sizeof hw);
+            SetupDiGetDeviceRegistryPropertyA(set, &dd, SPDRP_HARDWAREID, NULL, (BYTE *)hw, sizeof hw - 2, NULL);
+            SetupDiGetDeviceRegistryPropertyA(set, &dd, SPDRP_ENUMERATOR_NAME, NULL, (BYTE *)en, sizeof en - 1, NULL);
+            m.has_driver = SetupDiGetDeviceRegistryPropertyA(set, &dd, SPDRP_DRIVER, NULL, (BYTE *)drv, sizeof drv, NULL);
+            if (!_stricmp(en, "USB") || strstr(hw, "USB\\"))
+                continue;                               /* listed with the USB ones */
+            if (pass == 1 && (m.has_driver || !dev_ids_have(set, &dd, "CC_0703")))
+                continue;                               /* installed ones came in pass 0 */
+            if (!_stricmp(en, "PCI")) {
+                snprintf(m.bus, sizeof m.bus, "PCI");
+                if ((p = strstr(hw, "VEN_")) != NULL)
+                    sscanf(p + 4, "%4x", &m.vid);
+                if ((p = strstr(hw, "DEV_")) != NULL)
+                    sscanf(p + 4, "%4x", &m.pid);
+            }
+            if (!SetupDiGetDeviceRegistryPropertyA(set, &dd, SPDRP_FRIENDLYNAME, NULL, (BYTE *)m.name, sizeof m.name - 1, NULL) &&
+                !SetupDiGetDeviceRegistryPropertyA(set, &dd, SPDRP_DEVICEDESC, NULL, (BYTE *)m.name, sizeof m.name - 1, NULL))
+                snprintf(m.name, sizeof m.name, "%s", m.bus[0] ? "PCI modem" : "Modem");
+            if (m.has_driver &&
+                (k = SetupDiOpenDevRegKey(set, &dd, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_READ)) != INVALID_HANDLE_VALUE) {
+                reg_str(k, "AttachedTo", m.port, sizeof m.port);
+                RegCloseKey(k);
+            }
+            if (m.port[0] && (p = strstr(m.name, " (COM")) != NULL)
+                *p = 0;
+            out[n++] = m;
+        }
+        SetupDiDestroyDeviceInfoList(set);
+    }
+    return n;
+}
+
 /* Present USB devices (SetupAPI, XP and up): COM ports, modems, and anything
  * with no driver yet - a modem before its .inf is installed. */
 int plat_usb_modems(plat_usb_modem *out, int max)
@@ -790,10 +863,11 @@ int plat_usb_modems(plat_usb_modem *out, int max)
         /* "Lenovo USB Modem (COM3)": the port is shown on its own */
         if (m.port[0] && (p = strstr(m.name, " (COM")) != NULL)
             *p = 0;
+        snprintf(m.bus, sizeof m.bus, "USB");
         out[n++] = m;
     }
     SetupDiDestroyDeviceInfoList(set);
-    return n;
+    return n + other_modems(out + n, max - n);
 }
 
 const char *plat_serial_detail(plat_serial *s, char *buf, size_t n)

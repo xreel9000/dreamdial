@@ -1498,10 +1498,25 @@ static int contains_nocase(const char *hay, const char *needle)
     return n == 0;
 }
 
+/* "COM3" and "\\\\.\\COM3" are the same port */
+static int same_port(const char *a, const char *b)
+{
+    if (!strncmp(a, "\\\\.\\", 4))
+        a += 4;
+    if (!strncmp(b, "\\\\.\\", 4))
+        b += 4;
+#ifdef _WIN32
+    return !_stricmp(a, b);
+#else
+    return !strcmp(a, b);
+#endif
+}
+
 /* The modem in plain words, with its chip when it told us (asked once, only while stopped). */
 static void modem_model(gui_ctl *c, char *out, size_t cap)
 {
     char port[GUI_PATH], name[300] = "", text[600];
+    int guessed;
     if (!strcmp(S(c, "modem"), "ata")) {
         snprintf(out, cap, "%s phone adapter (softmodem)", S(c, "ata_model")[0] ? S(c, "ata_model") : "SIP");
         return;
@@ -1511,19 +1526,38 @@ static void modem_model(gui_ctl *c, char *out, size_t cap)
         return;
     }
     snprintf(port, sizeof port, "%s", S(c, "device"));
+    guessed = !port[0];
+    {   /* the modems the system sees: the port (when not set) and the name */
+        plat_usb_modem um[16];
+        int nu = plat_usb_modems(um, 16), i;
+        for (i = 0; !port[0] && i < nu; i++)
+            if (um[i].port[0])
+                snprintf(port, sizeof port, "%s", um[i].port);
+        for (i = 0; i < nu; i++)
+            if (um[i].port[0] && same_port(port, um[i].port)) {
+                if (um[i].vid)
+                    snprintf(name, sizeof name, "%s (%s ID %04X:%04X)", um[i].name, um[i].bus, um[i].vid, um[i].pid);
+                else
+                    snprintf(name, sizeof name, "%s", um[i].name);
+                break;
+            }
+    }
 #ifndef _WIN32
     if (!port[0] && first_modem_port(port, sizeof port) != 0) {
         snprintf(out, cap, "No modem found");
         return;
     }
-    usb_name(port, name, sizeof name);
+    if (!name[0])
+        usb_name(port, name, sizeof name);
 #else
     if (!port[0]) {
-        snprintf(out, cap, "Modem (found when you press Start)");
+        snprintf(out, cap, "No modem found (a modem on a COM port is found when you press Start)");
         return;
     }
 #endif
-    if ((!c->modem_cached || strcmp(c->modem_cache_port, port)) && !ctl_running(c)) {
+    /* only a port the user set gets AT commands here: a guessed one may be a
+     * USB-serial adapter (an Arduino resets when its port opens) */
+    if (!guessed && (!c->modem_cached || strcmp(c->modem_cache_port, port)) && !ctl_running(c)) {
         at_identify(port, c->modem_cache_chip, sizeof c->modem_cache_chip);
         clean_chip(c->modem_cache_chip);
         snprintf(c->modem_cache_port, sizeof c->modem_cache_port, "%s", port);

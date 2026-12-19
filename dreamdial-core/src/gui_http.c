@@ -518,7 +518,7 @@ static int vmu_post(gui_server *s, conn *c, const char *path, const json *body)
     return 1;
 }
 
-/* Settings > Modem: the USB modems the system sees (name, USB ID, port) */
+/* Settings > Modem: the modems the system sees (name, USB/PCI ID, port, bus) */
 static json *modems_json(void)
 {
     plat_usb_modem m[16];
@@ -533,6 +533,7 @@ static json *modems_json(void)
         json_set_str(o, "name", m[i].name);
         json_set_str(o, "id", id);
         json_set_str(o, "port", m[i].port);
+        json_set_str(o, "bus", m[i].bus);
         json_set_bool(o, "driver", m[i].has_driver);
         json_push(list, o);
     }

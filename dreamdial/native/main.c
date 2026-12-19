@@ -82,7 +82,7 @@ static const char *MODEMS[NMODEMS][2] = {
     {"auto", "Auto-detect"},
     {"ata", "Phone adapter (softmodem)"},
     {"softv90", "Apple USB Modem (softmodem)"},
-    {"at", "Voice modem (AT)"},
+    {"at", "Hardware modem (like DreamPi)"},
 };
 
 /* phone adapter (ATA): same choices as the modern page */
@@ -1794,8 +1794,8 @@ static Ihandle *build_settings_tab(void)
     for (i = 0; i < NMODEMS; i++)
         IupSetAttributeId(lst_modem, "", i + 1, MODEMS[i][1]);
     IupSetAttribute(lst_modem, "EXPAND", "HORIZONTAL");
-    IupSetAttribute(lst_modem, "TIP", "Auto-detect uses the Apple USB Modem as a softmodem if it is plugged in, "
-                                      "else a voice modem with AT commands, like DreamPi. "
+    IupSetAttribute(lst_modem, "TIP", "Auto-detect picks the best modem found on this PC. "
+                                      "Hardware modem = any modem like DreamPi uses (up to 33.6k); one without voice mode answers blind. "
                                       "Phone adapter: set it up in the Phone adapter tab.");
     IupSetCallback(lst_modem, "ACTION", (Icallback)modem_pick);
     txt_device = IupText(NULL);

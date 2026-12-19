@@ -8,12 +8,14 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
@@ -386,6 +388,104 @@ static int read_line(const char *dir, const char *name, char *out, size_t cap)
     return out[0] ? 0 : -1;
 }
 
+/* The vendor and device names from pci.ids (hwdata), "" when not there
+ * (want_vendor: "<vendor> PCI modem" when only the vendor is). */
+static void pci_name(unsigned vid, unsigned did, char *out, size_t cap, int want_vendor)
+{
+    static const char *const files[] = {"/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids",
+                                        "/usr/share/pci.ids"};
+    char line[256], ven[96] = "", key[8];
+    FILE *f = NULL;
+    size_t i;
+    out[0] = 0;
+    for (i = 0; !f && i < sizeof files / sizeof files[0]; i++)
+        f = fopen(files[i], "r");
+    if (!f)
+        return;
+    snprintf(key, sizeof key, "%04x", vid);
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!ven[0]) {
+            if (!strncmp(line, key, 4) && line[4] == ' ')
+                snprintf(ven, sizeof ven, "%.90s", line + 6);
+            continue;
+        }
+        if (line[0] != '\t' && line[0] != '#')
+            break;                          /* the next vendor: device not listed */
+        if (line[0] == '\t' && line[1] != '\t' && strtoul(line + 1, NULL, 16) == did && line[5] == ' ') {
+            snprintf(out, cap, "%.40s %.50s", ven, line + 7);
+            break;
+        }
+    }
+    fclose(f);
+    if (!out[0] && ven[0] && want_vendor)
+        snprintf(out, cap, "%.60s PCI modem", ven);
+}
+
+static int contains_ci(const char *hay, const char *needle)
+{
+    size_t n = strlen(needle);
+    for (; *hay; hay++)
+        if (!strncasecmp(hay, needle, n))
+            return 1;
+    return 0;
+}
+
+/* /sys/bus/pci/devices: class 07 03 = modem (a winmodem or a hardware one),
+ * and 07 00 = serial controller when its name says modem (hardware modems
+ * that show up as a 16550 UART, e.g. a USR 5610). The tty is a child. */
+static int pci_modems(plat_usb_modem *out, int max)
+{
+    const char *root = "/sys/bus/pci/devices";
+    DIR *d = max > 0 ? opendir(root) : NULL;
+    struct dirent *e;
+    int n = 0;
+    if (!d)
+        return 0;
+    while (n < max && (e = readdir(d)) != NULL) {
+        char dev[300], tdir[80], buf[64], devreal[PATH_MAX], treal[PATH_MAX];
+        unsigned long cls;
+        plat_usb_modem m;
+        DIR *td;
+        struct dirent *t;
+        if (e->d_name[0] == '.')
+            continue;
+        snprintf(dev, sizeof dev, "%s/%s", root, e->d_name);
+        if (read_line(dev, "class", buf, sizeof buf))
+            continue;
+        cls = strtoul(buf, NULL, 16) >> 8;
+        if (cls != 0x0703 && cls != 0x0700)
+            continue;
+        memset(&m, 0, sizeof m);
+        if (!read_line(dev, "vendor", buf, sizeof buf))
+            m.vid = (unsigned)strtoul(buf, NULL, 16);
+        if (!read_line(dev, "device", buf, sizeof buf))
+            m.pid = (unsigned)strtoul(buf, NULL, 16);
+        pci_name(m.vid, m.pid, m.name, sizeof m.name, cls == 0x0703);
+        if (cls == 0x0700 && !contains_ci(m.name, "modem"))
+            continue;                       /* a plain serial card */
+        if (!m.name[0])
+            snprintf(m.name, sizeof m.name, "PCI modem");
+        /* its tty sits somewhere below it (newer kernels add serial-base
+         * levels in between): match by path */
+        if (realpath(dev, devreal) && (td = opendir("/sys/class/tty")) != NULL) {
+            size_t dl = strlen(devreal);
+            while (!m.port[0] && (t = readdir(td)) != NULL) {
+                snprintf(tdir, sizeof tdir, "/sys/class/tty/%.40s", t->d_name);
+                if (t->d_name[0] != '.' && realpath(tdir, treal) && !strncmp(treal, devreal, dl) && treal[dl] == '/')
+                    snprintf(m.port, sizeof m.port, "/dev/%.40s", t->d_name);
+            }
+            closedir(td);
+        }
+        snprintf(m.bus, sizeof m.bus, "PCI");
+        snprintf(tdir, sizeof tdir, "%.70s/driver", dev);    /* bound to a kernel driver */
+        m.has_driver = m.port[0] || access(tdir, F_OK) == 0;
+        out[n++] = m;
+    }
+    closedir(d);
+    return n;
+}
+
 /* /sys/bus/usb/devices: devices with a communications interface (CDC ACM
  * modems) or a tty, plus the Apple USB Modem (vendor-specific, a softmodem) */
 int plat_usb_modems(plat_usb_modem *out, int max)
@@ -439,11 +539,12 @@ int plat_usb_modems(plat_usb_modem *out, int max)
             snprintf(m.name, sizeof m.name, "%.90s", prod[0] ? prod : "USB modem");
         m.vid = vid;
         m.pid = pid;
+        snprintf(m.bus, sizeof m.bus, "USB");
         m.has_driver = m.port[0] || (vid == 0x05ac && pid == 0x1401);
         out[n++] = m;
     }
     closedir(d);
-    return n;
+    return n + pci_modems(out + n, max - n);
 }
 
 const char *plat_serial_detail(plat_serial *s, char *buf, size_t n)
