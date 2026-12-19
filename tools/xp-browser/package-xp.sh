@@ -32,6 +32,8 @@ open(p, "wb").write(bytes(b))
 PY
 cp -r "$here/dreamdial/web" "$pkg/"
 cp "$here/dreamdial/logo.png" "$pkg/"
+# shipped data read from the app folder: the games list, the server redirect list
+cp "$here/dreamdial/games.json" "$here/dreamdial/dcnat.txt" "$pkg/"
 cp -r "$here/tools/xp-browser/drivers" "$pkg/"
 "$here/tools/xp-browser/make-lite.sh" "$zip_in" "$pkg"
 cat > "$pkg/README.txt" <<'TXT'

@@ -45,6 +45,12 @@ json *feeds_load_games(const char *const *paths, size_t n);   /* {"updated", "ga
 /* history (taken; may be NULL) + who plays now -> the new history */
 json *feeds_record_history(json *history, const json *online, const json *offline, int64_t now_civil);
 json *feeds_popularity(const json *online, const json *offline, const json *history, int64_t now_civil);
+/* Dreamcast Live's games page (dreamcastlive.net/games/): [{name, status,
+ * players, net, features, host}], status = online / offline / wip */
+json *feeds_dcl_games(const char *html);
+/* its statuses and hosts onto our list (matched by name or aka); games it
+ * has that we don't are added. Returns how many were added. */
+int feeds_merge_dcl(json *games, const json *dcl);
 json *feeds_games_with_popularity(const json *games, const json *pop, const json *names);
 json *feeds_player_activity(const json *history, int64_t now_civil, int days);
 

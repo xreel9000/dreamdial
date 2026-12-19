@@ -7,6 +7,7 @@
  *   feeds_tool activity HISTORY.json NOW
  *   feeds_tool events ICS START END GAMES.json
  *   feeds_tool iso TEXT
+ *   feeds_tool dcl PAGE GAMES.json      (Dreamcast Live rows, then our list merged)
  *   feeds_tool playtime SESSIONS.json NOW_EPOCH
  *   feeds_tool emailhash|urlencode FILE
  *   feeds_tool macid TEXT
@@ -99,6 +100,16 @@ int main(int argc, char **argv)
         char *t = slurp(argv[2]);
         out(!strcmp(cmd, "sylverant") ? feeds_sylverant(t) : !strcmp(cmd, "names") ? feeds_dcnow_names(t) :
             !strcmp(cmd, "players") ? feeds_page_players(t) : feeds_clean_about(t));
+        free(t);
+    } else if (!strcmp(cmd, "dcl") && argc > 3) {
+        char *t = slurp(argv[2]);
+        const char *paths[1] = {argv[3]};
+        json *rows = feeds_dcl_games(t), *data = feeds_load_games(paths, 1), *r = json_new(JSON_OBJ);
+        json_set_int(r, "added", feeds_merge_dcl(json_get(data, "games"), rows));
+        json_set(r, "rows", rows);
+        json_set(r, "games", json_copy(json_get(data, "games")));
+        json_free(data);
+        out(r);
         free(t);
     } else if (!strcmp(cmd, "cards") && argc > 3) {
         char *t = slurp(argv[2]);

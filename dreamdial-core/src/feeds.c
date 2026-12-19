@@ -1262,6 +1262,179 @@ static void add_counts(json *row, const json *p)
     }
 }
 
+/* ===================================================== Dreamcast Live's games list */
+
+static char *cell_text(const char *a, const char *b)
+{
+    char *raw = dupn(a, (size_t)(b - a)), *t, *u;
+    size_t n;
+    if (!raw)
+        return NULL;
+    t = strip_tags(raw, "");
+    free(raw);
+    if (!t)
+        return NULL;
+    u = feeds_unescape(t, strlen(t));
+    free(t);
+    if (!u)
+        return NULL;
+    n = strlen(u);
+    while (n && isspace((unsigned char)u[n - 1]))
+        u[--n] = 0;
+    for (t = u; *t && isspace((unsigned char)*t); t++)
+        ;
+    memmove(u, t, strlen(t) + 1);
+    return u;
+}
+
+json *feeds_dcl_games(const char *html)
+{
+    json *out = json_new(JSON_ARR);
+    const char *p = html;
+    while (out && p && (p = strstr(p, "<tr>")) != NULL) {
+        const char *end = strstr(p, "</tr>"), *q;
+        const char *cell[9][2];
+        int nc = 0, name_at, net_at, feat_at, host_at;
+        char *row, *name;
+        const char *status;
+        size_t k;
+        int dup = 0;
+        if (!end)
+            break;
+        if (!(row = dupn(p, (size_t)(end - p))))
+            break;
+        p = end + 5;
+        for (q = row; nc < 9;) {
+            const char *td = strstr(q, "<td"), *gt, *close;
+            if (!td || !(gt = strchr(td, '>')) || !(close = strstr(gt, "</td>")))
+                break;
+            cell[nc][0] = gt + 1;
+            cell[nc][1] = close;
+            nc++;
+            q = close + 5;
+        }
+        /* Multiplayer / BBA tables: cover, name, players, connection, features,
+         * region, status, host; Online Features: the same without players */
+        status = strstr(row, "offline-icon") ? "offline" : strstr(row, "online-icon") ? "online"
+                 : strstr(row, "wip-icon") ? "wip" : NULL;
+        if ((nc != 8 && nc != 7) || !status) {
+            free(row);
+            continue;
+        }
+        name_at = 1;
+        net_at = nc == 8 ? 3 : 2;
+        feat_at = net_at + 1;
+        host_at = nc - 1;
+        name = cell_text(cell[name_at][0], cell[name_at][1]);
+        for (k = 0; name && k < out->len; k++)
+            if (!strcmp(json_get_str(&out->items[k], "name", ""), name))
+                dup = 1;            /* the BBA table repeats games */
+        if (name && name[0] && !dup) {
+            json *g = json_new(JSON_OBJ);
+            char *t;
+            json_set_str(g, "name", name);
+            json_set_str(g, "status", status);
+            if (nc == 8 && (t = cell_text(cell[2][0], cell[2][1])) != NULL) {
+                if (atoi(t) > 0)
+                    json_set_int(g, "players", atoi(t));
+                free(t);
+            }
+            if ((t = cell_text(cell[net_at][0], cell[net_at][1])) != NULL) {
+                json_set_str(g, "net", t);
+                free(t);
+            }
+            if ((t = cell_text(cell[feat_at][0], cell[feat_at][1])) != NULL) {
+                json_set_str(g, "features", t);
+                free(t);
+            }
+            if ((t = cell_text(cell[host_at][0], cell[host_at][1])) != NULL) {
+                json_set_str(g, "host", t);
+                free(t);
+            }
+            json_push(out, g);
+        }
+        free(name);
+        free(row);
+    }
+    return out;
+}
+
+/* lower-case letters and digits only ("4×4 Evolution" = "4x4evolution") */
+static void game_key(const char *s, char *out, size_t cap)
+{
+    size_t n = 0;
+    for (; *s && n + 1 < cap; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == 0xC3 && (unsigned char)s[1] == 0x97) {      /* × */
+            out[n++] = 'x';
+            s++;
+        } else if (isalnum(c) && c < 0x80) {
+            out[n++] = (char)tolower(c);
+        }
+    }
+    out[n] = 0;
+}
+
+static int game_has_key(const json *g, const char *key)
+{
+    char k[256];
+    const json *aka = json_get(g, "aka");
+    size_t i;
+    game_key(json_get_str(g, "name", ""), k, sizeof k);
+    if (!strcmp(k, key))
+        return 1;
+    for (i = 0; aka && aka->type == JSON_ARR && i < aka->len; i++)
+        if (aka->items[i].type == JSON_STR) {
+            game_key(aka->items[i].str, k, sizeof k);
+            if (!strcmp(k, key))
+                return 1;
+        }
+    return 0;
+}
+
+int feeds_merge_dcl(json *games, const json *dcl)
+{
+    size_t i, k, known;
+    int added = 0;
+    if (!games || games->type != JSON_ARR || !dcl || dcl->type != JSON_ARR)
+        return 0;
+    known = games->len;
+    for (i = 0; i < dcl->len; i++) {
+        const json *d = &dcl->items[i];
+        const char *name = json_get_str(d, "name", "");
+        char key[256];
+        json *g = NULL;
+        game_key(name, key, sizeof key);
+        if (!key[0])
+            continue;
+        for (k = 0; k < known && !g; k++)
+            if (game_has_key(&games->items[k], key))
+                g = &games->items[k];
+        if (g) {
+            static const char *const KEEP[] = {"status", "host", "net", "features"};
+            size_t j;
+            for (j = 0; j < sizeof KEEP / sizeof KEEP[0]; j++) {
+                const char *v = json_get_str(d, KEEP[j], "");
+                if (v[0])
+                    json_set_str(g, KEEP[j], v);
+            }
+            if (json_get_int(d, "players", 0) > 0)
+                json_set_int(g, "players", json_get_int(d, "players", 0));
+        } else {
+            json *row = json_copy(d);
+            char id[300];
+            snprintf(id, sizeof id, "dcl-%s", key);
+            json_set_str(row, "id", id);
+            json_set(row, "dcnow", json_new(JSON_ARR));
+            json_set(row, "aka", json_new(JSON_ARR));
+            json_set_str(row, "note", "From Dreamcast Live's games list.");
+            if (json_push(games, row) == 0)
+                added++;
+        }
+    }
+    return added;
+}
+
 json *feeds_games_with_popularity(const json *games, const json *pop, const json *names)
 {
     json *out = json_new(JSON_ARR), *seen = json_new(JSON_ARR);
@@ -3460,6 +3633,49 @@ static void save_history(const feeds_paths *p, const json *hist)
     free(t);
 }
 
+/* Dreamcast Live's games list: downloaded once per run (the first time the
+ * games are asked for), saved for when the site can't be reached. Called with
+ * g_hist_lock held. */
+#define DCL_GAMES "https://dreamcastlive.net/games/"
+static json *g_dcl;
+static int g_dcl_tried;
+
+static json *dcl_list(const feeds_paths *p)
+{
+    char err[200] = "", path[1024], tmp[1040];
+    char *page, *t;
+    json *l;
+    FILE *f;
+    if (g_dcl_tried)
+        return g_dcl;
+    g_dcl_tried = 1;
+    join_path(path, sizeof path, p->config_dir, "dreamcastlive_games.json");
+    page = fetch(DCL_GAMES, "dclgames", 10000, err, sizeof err);
+    l = page ? feeds_dcl_games(page) : NULL;
+    free(page);
+    if (l && l->len >= 20) {        /* a real list, not a changed or broken page */
+        if ((t = json_dump(l, 0)) != NULL) {
+            make_dirs(p->config_dir);
+            snprintf(tmp, sizeof tmp, "%s.tmp", path);
+            if ((f = fopen(tmp, "wb")) != NULL) {
+                int ok = fwrite(t, 1, strlen(t), f) == strlen(t);
+                if (fclose(f) != 0 || !ok || plat_replace_file(tmp, path) != 0)
+                    remove(tmp);
+            }
+            free(t);
+        }
+    } else {
+        json_free(l);
+        l = load_json_file(path);   /* the last good one */
+        if (l && l->type != JSON_ARR) {
+            json_free(l);
+            l = NULL;
+        }
+    }
+    g_dcl = l;
+    return g_dcl;
+}
+
 /* the users of dreamcast.online/now/api/users.json; NULL if unreachable or odd */
 static json *online_users(char *err, size_t errcap)
 {
@@ -3486,6 +3702,8 @@ json *feeds_api_games(const feeds_paths *p)
     char *page;
     int live = 0;
     plat_mutex_lock(g_hist_lock);
+    if (games)
+        feeds_merge_dcl(games, dcl_list(p));
     hist = load_history(p);
     page = cached(0, DCNOW_LIST, "dcnow", 50, 8000, err, sizeof err);
     if (page) {

@@ -350,5 +350,39 @@ import re  # noqa: E402
 for m in ["aa:bb:cc:dd:ee:ff", "AA-BB-CC-DD-EE-FF", "aabbccddeeff", "aa:bbcc-dd:eeff"]:
     same("macid %s" % m, tool("macid", m), py_id_from_mac(m))
 
+# ---------------------------------------------------------- Dreamcast Live's games list (C only)
+ICON = '<img src="https://dreamcastlive.net/wp-content/uploads/2023/03/%s.png" alt="">'
+COVER = '<img src="https://dreamcastlive.net/wp-content/uploads/c.jpg">'
+def mp_row(name, players, net, feat, icon, host):     # Multiplayer / BBA tables: 8 cells
+    return ("<tr><td>%s</td><td><a href=\"/x/\">%s</a></td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>"
+            "<td>%s</td><td>%s</td></tr>" % (COVER, name, players, net, feat, ICON % "us-flag-rnd", ICON % icon, host))
+def of_row(name, net, feat, icon, host):              # Online Features table: 7 cells
+    return ("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+            % (COVER, name, net, feat, ICON % "jp-flag-rnd", ICON % icon, host))
+page = ("<table><thead><tr><th>Game</th><th></th><th>Players</th></tr></thead><tbody>"
+        + mp_row("4&#215;4 Evolution", "4", "Modem", "Multiplayer, DLC", "online-icon", "Dreamcast-Talk")
+        + mp_row("Net Versus: Hanafudu", "2", "Modem", "Multiplayer", "offline-icon", "N/A")
+        + mp_row("Brand New Game", "8", "Modem, BBA", "Multiplayer", "wip-icon", "<a href=\"/s\">Someone</a>")
+        + "</tbody></table><table><tbody>"
+        + mp_row("4&#215;4 Evolution", "4", "BBA", "Multiplayer", "online-icon", "Dreamcast-Talk")  # BBA tab repeat
+        + of_row("Sonic Adventure", "Modem", "Leaderboards, DLC", "online-icon", "DreamPipe")
+        + "<tr><td>no status here</td><td>x</td><td>x</td><td>x</td><td>x</td><td>x</td><td>x</td></tr>"
+        + "</tbody></table>")
+ours = {"updated": "2026-12-01", "games": [
+    {"id": "FOURXFOUR", "name": "4x4 Evolution", "status": "offline", "host": "old", "genre": "Racing"},
+    {"id": "hanafuda", "name": "Net Versus: Hanafuda", "status": "online", "aka": ["Net Versus: Hanafudu"]},
+    {"id": "SONIC", "name": "Sonic Adventure", "status": "offline"},
+    {"id": "only-ours", "name": "Only In Our List", "status": "offline"}]}
+r = tool("dcl", write("dcl.html", page), write("dcl-games.json", json.dumps(ours)))
+same("dcl rows", [[x["name"], x["status"], x.get("players"), x["net"], x["host"]] for x in r["rows"]],
+     [["4\u00d74 Evolution", "online", 4, "Modem", "Dreamcast-Talk"], ["Net Versus: Hanafudu", "offline", 2, "Modem", "N/A"],
+      ["Brand New Game", "wip", 8, "Modem, BBA", "Someone"], ["Sonic Adventure", "online", None, "Modem", "DreamPipe"]])
+g = {x["id"]: x for x in r["games"]}
+same("dcl merged", [r["added"], g["FOURXFOUR"]["status"], g["FOURXFOUR"]["host"], g["FOURXFOUR"]["genre"],
+                    g["hanafuda"]["status"], g["SONIC"]["status"], g["only-ours"]["status"]],
+     [1, "online", "Dreamcast-Talk", "Racing", "offline", "online", "offline"])
+same("dcl new game", {k: g["dcl-brandnewgame"][k] for k in ("name", "status", "players", "dcnow", "aka")},
+     {"name": "Brand New Game", "status": "wip", "players": 8, "dcnow": [], "aka": []})
+
 print("feeds_crosscheck: %d comparisons, %d mismatched" % (compared, failed))
 sys.exit(1 if failed else 0)
