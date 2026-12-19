@@ -35,13 +35,21 @@ cp "$here/dreamdial/logo.png" "$pkg/"
 cp -r "$here/tools/xp-browser/drivers" "$pkg/"
 "$here/tools/xp-browser/make-lite.sh" "$zip_in" "$pkg"
 cat > "$pkg/README.txt" <<'TXT'
-DreamDial - DreamPi and dial-up ISP for desktop
+DreamDial - DreamPi and dial-up ISP for desktop          (beta)
 
-Start DreamDial.exe. Windows XP SP3 or newer, a Pentium 4 or newer
-(the window is a trimmed Supermium browser in browser\, which needs SSE2).
-Your settings and VMU saves are kept in your Application Data folder.
+Needs Windows XP SP3 or newer and a Pentium 4 or newer CPU (the window is a
+trimmed Supermium browser in browser\, which needs SSE2).
 
-Lenovo USB Modem: XP needs drivers\lenovo-usb-modem.inf (see the notes in it).
+1. Plug in the USB modem. Lenovo USB Modem on XP: install its driver first:
+   Device Manager -> the "USB Modem" with a yellow mark -> Update Driver ->
+   "No, not this time" -> "Install from a list or specific location" ->
+   "Don't search. I will choose" -> Have Disk -> this folder's drivers\
+   -> lenovo-usb-modem.inf -> Continue Anyway. It shows up as a COM port.
+2. Start DreamDial.exe and press Start. The dial tone plays.
+3. Dial from the Dreamcast.
+
+Your settings and VMU saves are kept in your Application Data folder, so you
+can replace this folder with a newer one without losing them.
 TXT
 (cd "$out" && rm -f DreamDial-xp.zip && python3 -c "import shutil; shutil.make_archive(\"DreamDial-xp\", \"zip\", \".\", \"DreamDial-xp\")")
 echo "$out/DreamDial-xp.zip: $(du -h "$out/DreamDial-xp.zip" | cut -f1)"
