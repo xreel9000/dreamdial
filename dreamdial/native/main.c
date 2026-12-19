@@ -228,6 +228,8 @@ static void job_run(void *p)
 static void fetch(const char *method, const char *path, const char *tag, cJSON *body)
 {
     Job *j = calloc(1, sizeof *j);
+    if (!j)
+        return;
     copystr(j->method, sizeof j->method, method);
     copystr(j->path, sizeof j->path, path);
     copystr(j->tag, sizeof j->tag, tag);
@@ -390,19 +392,21 @@ static void log_show(const char *line)
 
 static void log_add(const char *raw)
 {
-    char line[2048];
+    char line[2048], *keep;
     size_t n;
     copystr(line, sizeof line, raw);
     n = strlen(line);
     while (n && (line[n - 1] == '\n' || line[n - 1] == '\r'))
         line[--n] = 0;
     /* keep a ring of recent lines so the box can be refilled when it gets long */
-    if (g_logring_n == LOG_KEEP) {
+    if ((keep = malloc(n + 1)) == NULL) {
+        /* out of memory: the line still goes in the box, just not in the ring */
+    } else if (g_logring_n == LOG_KEEP) {
         free(g_logring[g_logring_head]);
-        g_logring[g_logring_head] = strcpy(malloc(n + 1), line);
+        g_logring[g_logring_head] = strcpy(keep, line);
         g_logring_head = (g_logring_head + 1) % LOG_KEEP;
     } else {
-        g_logring[(g_logring_head + g_logring_n) % LOG_KEEP] = strcpy(malloc(n + 1), line);
+        g_logring[(g_logring_head + g_logring_n) % LOG_KEEP] = strcpy(keep, line);
         g_logring_n++;
     }
     if (g_logring_lines >= LOG_KEEP * 2) {                   /* trim: refill with the newest half */
@@ -1247,8 +1251,12 @@ static void load_games(cJSON *data)
     free(g_game_rows);
     g_ngames = cJSON_GetArraySize(rows);
     g_game_rows = calloc((size_t)(g_ngames ? g_ngames : 1), sizeof *g_game_rows);
-    cJSON_ArrayForEach(r, rows) g_game_rows[i++] = r;
-    qsort(g_game_rows, (size_t)g_ngames, sizeof *g_game_rows, game_cmp);
+    if (!g_game_rows)
+        g_ngames = 0;
+    else
+        cJSON_ArrayForEach(r, rows) if (i < g_ngames) g_game_rows[i++] = r;
+    if (g_ngames)
+        qsort(g_game_rows, (size_t)g_ngames, sizeof *g_game_rows, game_cmp);
     IupSetAttribute(lst_games, "REMOVEITEM", "ALL");
     for (i = 0; i < g_ngames; i++) {
         char item[200];

@@ -1158,7 +1158,8 @@ static void header_value(const char *line, size_t n, size_t name_len, char *out,
 static int try_request(gui_server *s, conn *c)
 {
     request r;
-    char *end = NULL, *p, *line, *sp1, *sp2, *q;
+    char *end = NULL, *p, *line, *sp1, *sp2;
+    const char *q;
     size_t head_len, i;
     unsigned long clen = 0;
     int have_clen = 0;

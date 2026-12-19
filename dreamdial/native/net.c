@@ -111,12 +111,21 @@ char *http_request(const char *method, const char *path, const char *json_body)
         CLOSESOCK(s);
         return NULL;
     }
-    buf = malloc(cap);
+    if (!(buf = malloc(cap))) {
+        CLOSESOCK(s);
+        return NULL;
+    }
     for (;;) {                                  /* HTTP/1.0: read until the server closes */
         int k;
         if (cap - len < 4096) {
+            char *nb = realloc(buf, cap * 2);
+            if (!nb) {
+                free(buf);
+                CLOSESOCK(s);
+                return NULL;
+            }
+            buf = nb;
             cap *= 2;
-            buf = realloc(buf, cap);
         }
         k = recv(s, buf + len, (int)(cap - len - 1), 0);
         if (k <= 0)
@@ -131,7 +140,8 @@ char *http_request(const char *method, const char *path, const char *json_body)
         return NULL;
     }
     out = malloc(len - (size_t)(body + 4 - buf) + 1);
-    strcpy(out, body + 4);
+    if (out)
+        strcpy(out, body + 4);
     free(buf);
     return out;
 }
@@ -142,7 +152,11 @@ static qnode *qhead, *qtail;
 
 void queue_push(char *msg)
 {
-    qnode *n = malloc(sizeof *n);
+    qnode *n = msg ? malloc(sizeof *n) : NULL;
+    if (!n) {
+        free(msg);
+        return;
+    }
     n->msg = msg;
     n->next = NULL;
     LOCK();
@@ -176,7 +190,8 @@ char *queue_pop(void)
 static char *dupstr(const char *s)
 {
     char *d = malloc(strlen(s) + 1);
-    strcpy(d, s);
+    if (d)
+        strcpy(d, s);
     return d;
 }
 
@@ -198,6 +213,8 @@ static void *thr_main(void *p)
 void run_thread(void (*fn)(void *), void *arg)
 {
     thr_start *t = malloc(sizeof *t);
+    if (!t)
+        return;
     t->fn = fn;
     t->arg = arg;
 #ifdef _WIN32
@@ -205,6 +222,8 @@ void run_thread(void (*fn)(void *), void *arg)
         HANDLE h = CreateThread(NULL, 0, thr_main, t, 0, NULL);
         if (h)
             CloseHandle(h);
+        else
+            free(t);
     }
 #else
     {
@@ -212,7 +231,8 @@ void run_thread(void (*fn)(void *), void *arg)
         pthread_attr_t at;
         pthread_attr_init(&at);
         pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
-        pthread_create(&th, &at, thr_main, t);
+        if (pthread_create(&th, &at, thr_main, t) != 0)
+            free(t);
         pthread_attr_destroy(&at);
     }
 #endif
@@ -230,12 +250,15 @@ static void events_loop(void *unused)
             char *buf = malloc(cap);
             int past_headers = 0;
             fails = 0;
-            for (;;) {
+            for (; buf;) {
                 char *end;
                 int k;
                 if (cap - len < 8192) {
+                    char *nb = realloc(buf, cap * 2);
+                    if (!nb)
+                        break;
+                    buf = nb;
                     cap *= 2;
-                    buf = realloc(buf, cap);
                 }
                 k = recv(s, buf + len, (int)(cap - len - 1), 0);
                 if (k <= 0)
