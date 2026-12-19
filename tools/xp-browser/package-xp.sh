@@ -34,6 +34,9 @@ cp -r "$here/dreamdial/web" "$pkg/"
 cp "$here/dreamdial/logo.png" "$pkg/"
 # shipped data read from the app folder: the games list, the server redirect list
 cp "$here/dreamdial/games.json" "$here/dreamdial/dcnat.txt" "$pkg/"
+# trusted website certificates (Mozilla's list, from certifi): XP's own are too old for
+# today's sites. Refresh: cp <python>/site-packages/pip/_vendor/certifi/cacert.pem tools/xp-browser/
+cp "$here/tools/xp-browser/cacert.pem" "$pkg/"
 cp -r "$here/tools/xp-browser/drivers" "$pkg/"
 "$here/tools/xp-browser/make-lite.sh" "$zip_in" "$pkg"
 cat > "$pkg/README.txt" <<'TXT'

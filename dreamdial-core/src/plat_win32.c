@@ -1098,13 +1098,39 @@ size_t plat_system_dns(uint32_t *out, size_t max)
 /* Windows fills the ROOT store lazily (Automatic Root Certificates Update):
  * a root nobody on this PC has needed yet may be missing until Windows
  * itself fetches it. */
+/* cacert.pem next to the program (the package ships one): Windows XP's root
+ * store is too old for today's sites (no Let's Encrypt, ...) */
+static int bundled_certs(void (*fn)(void *ctx, const uint8_t *data, size_t n), void *ctx)
+{
+    char path[MAX_PATH + 16], *slash;
+    DWORD len = GetModuleFileNameA(NULL, path, MAX_PATH);
+    FILE *f;
+    long sz = -1;
+    uint8_t *buf = NULL;
+    int got = 0;
+    if (!len || len >= MAX_PATH || !(slash = strrchr(path, '\\')))
+        return 0;
+    strcpy(slash + 1, "cacert.pem");
+    if (!(f = fopen(path, "rb")))
+        return 0;
+    if (fseek(f, 0, SEEK_END) == 0 && (sz = ftell(f)) > 0 && sz < (8L << 20) && fseek(f, 0, SEEK_SET) == 0 &&
+        (buf = malloc((size_t)sz + 1)) && fread(buf, 1, (size_t)sz, f) == (size_t)sz) {
+        buf[sz] = 0;
+        fn(ctx, buf, (size_t)sz + 1);       /* PEM: the parser wants the closing 0 */
+        got = 1;
+    }
+    free(buf);
+    fclose(f);
+    return got;
+}
+
 int plat_ca_certs(void (*fn)(void *ctx, const uint8_t *data, size_t n), void *ctx)
 {
     HCERTSTORE st = CertOpenSystemStoreA(0, "ROOT");
     PCCERT_CONTEXT c = NULL;
     int n = 0;
     if (!st)
-        return 0;
+        return bundled_certs(fn, ctx);
     while ((c = CertEnumCertificatesInStore(st, c)) != NULL) {
         if (c->dwCertEncodingType & X509_ASN_ENCODING) {
             fn(ctx, c->pbCertEncoded, c->cbCertEncoded);
@@ -1112,7 +1138,7 @@ int plat_ca_certs(void (*fn)(void *ctx, const uint8_t *data, size_t n), void *ct
         }
     }
     CertCloseStore(st, 0);
-    return n;
+    return n + bundled_certs(fn, ctx);
 }
 
 /* Python's uuid.getnode() on Windows takes the node of UuidCreateSequential
