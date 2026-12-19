@@ -430,9 +430,10 @@ body[data-theme=classic] .btn.pri,body[data-theme=classic] .go.stop,body[data-th
 body[data-theme=classic] .nav button.on,body[data-theme=classic] .seg button.on,body[data-theme=classic] .go:active,
 body[data-theme=classic] .btn:active,body[data-theme=classic] .snd:active,body[data-theme=classic] .nav button:active{
   box-shadow:var(--sunken);background:#c0c0c0;padding:5px 11px 3px 13px}
-body[data-theme=classic] .nav button.on,body[data-theme=classic] .seg button.on{background:#dcdcdc;font-weight:700}
+body[data-theme=classic] .nav button.on,body[data-theme=classic] .seg button.on{background:#dcdcdc}   /* not bold: bold text would widen the tab */
 body[data-theme=classic] .go:hover,body[data-theme=classic] .btn:hover,body[data-theme=classic] .snd:hover{background:#c0c0c0;filter:none}
 body[data-theme=classic] .go{font-weight:700;min-width:88px;padding:6px 14px;outline:1px solid #000}
+body[data-theme=classic] .go:active{padding:7px 13px 5px 15px}   /* pressed: text moves 1 px, size stays */
 body[data-theme=classic] .btn:focus-visible,body[data-theme=classic] .go:focus-visible{outline:1px dotted #000;outline-offset:-5px}
 body[data-theme=classic] .panel{background:#c0c0c0;border:1px solid #808080;box-shadow:1px 1px 0 #fff,inset 1px 1px 0 #fff;padding:8px 9px}
 body[data-theme=classic] .panel h2{text-transform:none;letter-spacing:0;font-size:12px;font-weight:700;color:#000}
