@@ -521,8 +521,11 @@ void ctl_update_settings(gui_ctl *c, const json *changes)
     save_settings(c);
     update_id(c);
     speaker_set(c->spk, B(c, "handshake_sound"), B(c, "listen_always"));   /* live, mid-call too */
-    if (B(c, "vmu_dead_sites") != was_dead)
+    if (B(c, "vmu_dead_sites") != was_dead) {
         tell_dead_sites(c);
+        ctl_add_log(c, B(c, "vmu_dead_sites") ? "$ in-game browser redirect on (until hang-up)\n"
+                                              : "$ in-game browser redirect off\n");
+    }
 }
 
 static json *int_or_null(time_t since)
@@ -655,6 +658,7 @@ static void set_state(gui_ctl *c, const char *state, const char *detail)
             save_settings(c);
             tell_dead_sites(c);
             set_info(c, "dead_sites", "off");
+            ctl_add_log(c, "$ in-game browser redirect off (the call ended)\n");
         }
         c->connected_since = 0;
         c->push_at = 0;

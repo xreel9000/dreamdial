@@ -1566,7 +1566,12 @@ const vrow=(s,label,newer)=>`<div class="vcmp"><span class="lb">${label}</span><
 // "In-game browser redirect": web links -> VMU Cloud, one call only (the app turns it off at hang-up)
 function vdeadView(){const on=!!(S.settings||{}).vmu_dead_sites, b=$("vdead");
   b.classList.toggle("on",on); b.textContent=on?"In-game browser redirect: on until hang-up":"In-game browser redirect";}
-$("vdead").onclick=()=>setSetting({vmu_dead_sites:!(S.settings||{}).vmu_dead_sites}).then(vdeadView);
+let vdeadBusy=false;     // one change at a time: a second click before the answer would undo the first
+$("vdead").onclick=()=>{
+  if(vdeadBusy||!S.settings) return;
+  vdeadBusy=true;
+  setSetting({vmu_dead_sites:!S.settings.vmu_dead_sites}).catch(()=>{}).finally(()=>{vdeadBusy=false; vdeadView()});
+};
 function vmuHint(){
   const url=S.running&&(S.info||{}).vmu;
   const name=vesc(String(url||"vmu.local").replace(/^https?:\/\//,"").replace(/\/$/,""));
