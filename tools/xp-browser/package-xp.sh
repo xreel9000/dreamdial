@@ -40,11 +40,12 @@ DreamDial - DreamPi and dial-up ISP for desktop          (beta)
 Needs Windows XP SP3 or newer and a Pentium 4 or newer CPU (the window is a
 trimmed Supermium browser in browser\, which needs SSE2).
 
-1. Plug in the USB modem. Lenovo USB Modem on XP: install its driver first:
+1. Plug in the USB modem. Conexant-based USB modems (Lenovo USB Modem and
+   other RD02-D400 / CX93010 ones) need this driver on XP first:
    Device Manager -> the "USB Modem" with a yellow mark -> Update Driver ->
    "No, not this time" -> "Install from a list or specific location" ->
    "Don't search. I will choose" -> Have Disk -> this folder's drivers\
-   -> lenovo-usb-modem.inf -> Continue Anyway. It shows up as a COM port.
+   -> conexant-usb-modem.inf -> Continue Anyway. It shows up as a COM port.
 2. Start DreamDial.exe and press Start. The dial tone plays.
 3. Dial from the Dreamcast.
 

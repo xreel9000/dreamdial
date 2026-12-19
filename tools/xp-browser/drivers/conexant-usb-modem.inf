@@ -1,6 +1,11 @@
-; Lenovo USB Modem (Conexant, USB 17EF:7000) on Windows XP / 2000.
-; It is a standard USB modem (CDC ACM, AT commands): Windows' own usbser.sys
-; drives it and it appears as a COM port that DreamDial finds by itself.
+; Conexant USB modems (RD02-D400 / CX93010 design) on Windows XP / 2000:
+;   17EF:7000  Lenovo USB Modem (tested)
+;   0572:1321  Conexant USB Modem CX93010
+;   0572:1324  Conexant USB Modem RD02-D400
+;   0572:1328  Aztech / Shiro USB Modem UM-3100
+;   0572:1349  Hiro USB Modem H50228
+; They are standard USB modems (CDC ACM, AT commands): Windows' own usbser.sys
+; drives them and they appear as a COM port that DreamDial finds by itself.
 ; Install: Device Manager > the unknown "USB Modem" > Update Driver >
 ; "Install from a list or specific location" > "Don't search" > Have Disk >
 ; this folder. XP warns that it isn't signed: Continue Anyway.
@@ -17,6 +22,10 @@ DriverVer=12/18/2026,1.0.0.0
 
 [DeviceList]
 %DESC%=DriverInstall, USB\VID_17EF&PID_7000
+%DESC%=DriverInstall, USB\VID_0572&PID_1321
+%DESC%=DriverInstall, USB\VID_0572&PID_1324
+%DESC%=DriverInstall, USB\VID_0572&PID_1328
+%DESC%=DriverInstall, USB\VID_0572&PID_1349
 
 [DestinationDirs]
 DefaultDestDir=12
@@ -45,5 +54,5 @@ ServiceBinary=%12%\usbser.sys
 [Strings]
 PROVIDER="DreamDial"
 MFG="Conexant"
-DESC="Lenovo USB Modem"
+DESC="Conexant USB Modem (RD02-D400)"
 SERVICE="USB modem serial driver"
