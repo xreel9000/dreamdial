@@ -425,6 +425,51 @@ static void no_permission(const char *path)
 }
 #endif
 
+/* "COM3" and "\\.\COM3" are the same port */
+static int same_port(const char *a, const char *b)
+{
+    if (!strncmp(a, "\\\\.\\", 4))
+        a += 4;
+    if (!strncmp(b, "\\\\.\\", 4))
+        b += 4;
+#ifdef _WIN32
+    return !_stricmp(a, b);
+#else
+    return !strcmp(a, b);
+#endif
+}
+
+/* The modem's name and USB ID in the log (and its name on Home), or - when
+ * none was found - the USB modems that have no driver yet, with their IDs. */
+static void describe_modems(const char *device, char *label, size_t cap)
+{
+    plat_usb_modem m[16];
+    int n = plat_usb_modems(m, 16), i;
+    if (label)
+        label[0] = 0;
+    for (i = 0; i < n; i++) {
+        if (device && m[i].port[0] && same_port(device, m[i].port)) {
+            dpc_log(LOG_INFO, "Using modem %s (%s, USB ID %04X:%04X)", device, m[i].name, m[i].vid, m[i].pid);
+            if (label)
+                snprintf(label, cap, "%s (%s)", m[i].name, m[i].port);
+            return;
+        }
+    }
+    if (device) {
+        dpc_log(LOG_INFO, "Using modem %s", device);
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        if (!m[i].has_driver)
+            dpc_log(LOG_WARN, "USB device without a driver: %s (USB ID %04X:%04X). If it is the modem, install its "
+                    "driver (Windows XP: drivers\\conexant-usb-modem.inf for Conexant modems)",
+                    m[i].name, m[i].vid, m[i].pid);
+        else if (m[i].port[0])
+            dpc_log(LOG_INFO, "USB modem %s on %s (USB ID %04X:%04X) did not answer AT commands", m[i].name,
+                    m[i].port, m[i].vid, m[i].pid);
+    }
+}
+
 static const char *find_modem(char *buf, size_t cap)
 {
 #ifdef _WIN32
@@ -804,6 +849,7 @@ int main(int argc, char **argv)
                 return 1;
             }
 #endif
+            describe_modems(NULL, NULL, 0);
             status(NULL, "error", "No modem found");
             dpc_log(LOG_ERROR, "No modem found. Plug it in, or pass --device");
             return 1;
@@ -815,8 +861,12 @@ int main(int argc, char **argv)
         return 1;
     }
 #endif
-    if (!use_ata)
-        dpc_log(LOG_INFO, "Using modem %s", dc.device);
+    if (!use_ata) {
+        static char label[160];
+        describe_modems(dc.device, label, sizeof label);
+        if (label[0])
+            dc.device_name = label;
+    }
     if (g_logf)
         dpc_log(LOG_DEBUG, "Log file: %s", log_file);
     if (dc.dial_tone && !use_ata) {

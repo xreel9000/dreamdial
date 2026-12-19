@@ -518,6 +518,31 @@ static int vmu_post(gui_server *s, conn *c, const char *path, const json *body)
     return 1;
 }
 
+/* Settings > Modem: the USB modems the system sees (name, USB ID, port) */
+static json *modems_json(void)
+{
+    plat_usb_modem m[16];
+    int n = plat_usb_modems(m, 16), i;
+    json *v = json_new(JSON_OBJ), *list = json_new(JSON_ARR);
+    for (i = 0; v && list && i < n; i++) {
+        json *o = json_new(JSON_OBJ);
+        char id[16];
+        if (!o)
+            break;
+        snprintf(id, sizeof id, "%04X:%04X", m[i].vid, m[i].pid);
+        json_set_str(o, "name", m[i].name);
+        json_set_str(o, "id", id);
+        json_set_str(o, "port", m[i].port);
+        json_set_bool(o, "driver", m[i].has_driver);
+        json_push(list, o);
+    }
+    if (v)
+        json_set(v, "modems", list);
+    else
+        json_free(list);
+    return v;
+}
+
 static void get_route(gui_server *s, conn *c, const request *r)
 {
     gui_ctl *ctl = s->cfg.ctl;
@@ -541,6 +566,8 @@ static void get_route(gui_server *s, conn *c, const request *r)
         feed_route(s, c, FEED_EVENTS, r);
     } else if (!strcmp(r->path, "/api/players")) {
         feed_route(s, c, FEED_PLAYERS, r);
+    } else if (!strcmp(r->path, "/api/modems")) {
+        respond_json(c, 200, modems_json());
     } else if (!strcmp(r->path, "/api/playtime")) {
         json *v = ctl_playtime(ctl);
         if (v)

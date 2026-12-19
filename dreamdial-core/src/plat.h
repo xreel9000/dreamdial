@@ -75,6 +75,16 @@ long plat_serial_read(plat_serial *s, void *p, size_t n);        /* non-blocking
 long plat_serial_write(plat_serial *s, const void *p, size_t n); /* non-blocking, may be partial */
 int plat_serial_carrier(plat_serial *s);    /* DCD: 1 on, 0 off, -1 unknown */
 long plat_serial_write_wait(plat_serial *s, const void *p, size_t n);   /* before the call only */
+/* USB modems the system sees, with or without a driver, so the user can tell
+ * which COM port / tty is which and read a driverless modem's USB ID. */
+typedef struct {
+    char name[96];          /* the system's name for it ("Lenovo USB Modem") */
+    char port[48];          /* "COM3" / "/dev/ttyACM0"; "" = none (no driver yet) */
+    unsigned vid, pid;
+    int has_driver;
+} plat_usb_modem;
+int plat_usb_modems(plat_usb_modem *out, int max);     /* count found */
+
 const char *plat_serial_detail(plat_serial *s, char *buf, size_t n);   /* for a stuck-write warning */
 void plat_serial_flush_input(plat_serial *s);
 void plat_serial_close(plat_serial *s);

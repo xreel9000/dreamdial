@@ -740,6 +740,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <div id="devrow">
         <label class="f" for="device">Modem device</label>
         <input type="text" id="device" placeholder="Auto-detect (e.g. /dev/ttyACM0)">
+        <div class="hint" id="modemlist"></div>
       </div>
       <div id="tonerow"><label class="f" for="tonesel">Dial tone</label>
       <select id="tonesel" aria-label="Dial tone">
@@ -2106,6 +2107,7 @@ document.querySelectorAll(".nav button").forEach(t=>t.onclick=()=>{
   document.querySelectorAll(".view").forEach(v=>v.classList.toggle("on",v.id==="v-"+t.dataset.v));
   if(t.dataset.v==="sylverant" && (!$("sylframe").src || !$("syldown").hidden)) openSyl(sylUrl);
   if(t.dataset.v==="vmu") loadVmu();
+  if(t.dataset.v==="settings") loadModems();
   clearInterval(gtimer);
   if(t.dataset.v==="games"){
     const refresh=()=>{loadGames(); if(Date.now()-evAt>600000) loadEvents(); if(gpage==="me") loadMe()};
@@ -2113,6 +2115,18 @@ document.querySelectorAll(".nav button").forEach(t=>t.onclick=()=>{
     if(gpage==="cal") renderCal();
   }
 });
+
+/* ---- Settings > Modem: USB modems the system sees (name, USB ID, port) ---- */
+function loadModems(){
+  api("/api/modems").then(r=>{
+    const ms=(r&&r.modems)||[], el=$("modemlist");
+    const port=ms.find(m=>m.port);
+    if(port) $("device").placeholder=`Auto-detect (e.g. ${port.port})`;
+    el.innerHTML=ms.length?"USB modems found:<br>"+ms.map(m=>
+      `${esc(m.name)} · USB ID ${esc(m.id)} · ${m.port?esc(m.port):m.driver?"no port":"<b>no driver yet</b>"}`).join("<br>")
+      :"No USB modem found.";
+  }).catch(()=>{$("modemlist").textContent=""});
+}
 
 /* ---- welcome block at the top of the log: what's going on today ----
    Lines whose data didn't load are left out (the C backend doesn't serve all of it yet). */

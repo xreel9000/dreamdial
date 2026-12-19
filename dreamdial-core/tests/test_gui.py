@@ -424,6 +424,10 @@ def test_other_routes(g):
     for k in ("build", "modem", "engine", "os", "games", "servers", "logs", "config", "vmu"):
         check(k in r, "about has " + k)
     check(r["games"].endswith(")") is False and "games, updated" in r["games"], "about: games list counted")
+    st, r = g.request("GET", "/api/modems")
+    check(st == 200 and isinstance(r.get("modems"), list), "modems: a list")
+    for m in r.get("modems", []):
+        check(set(m) == {"name", "id", "port", "driver"} and len(m["id"]) == 9, "modems: entry " + str(m))
     st, r = g.request("POST", "/api/relaunch", {"interface": "fancy"})
     check(r.get("error") == "unknown interface", "relaunch checks the name")
     st, r = g.request("POST", "/api/about/folder", {"which": "elsewhere"})

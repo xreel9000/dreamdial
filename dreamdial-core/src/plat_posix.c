@@ -368,6 +368,84 @@ long plat_serial_write_wait(plat_serial *s, const void *p, size_t n)
     return plat_serial_write(s, p, n);      /* Linux drivers keep up */
 }
 
+static int read_line(const char *dir, const char *name, char *out, size_t cap)
+{
+    char p[512];
+    FILE *f;
+    size_t n;
+    snprintf(p, sizeof p, "%s/%s", dir, name);
+    out[0] = 0;
+    if (!(f = fopen(p, "r")))
+        return -1;
+    if (!fgets(out, (int)cap, f))
+        out[0] = 0;
+    fclose(f);
+    n = strlen(out);
+    while (n && (out[n - 1] == '\n' || out[n - 1] == '\r' || out[n - 1] == ' '))
+        out[--n] = 0;
+    return out[0] ? 0 : -1;
+}
+
+/* /sys/bus/usb/devices: devices with a communications interface (CDC ACM
+ * modems) or a tty, plus the Apple USB Modem (vendor-specific, a softmodem) */
+int plat_usb_modems(plat_usb_modem *out, int max)
+{
+    const char *root = "/sys/bus/usb/devices";
+    DIR *d = opendir(root), *di;
+    struct dirent *e, *f;
+    int n = 0;
+    if (!d)
+        return 0;
+    while (n < max && (e = readdir(d)) != NULL) {
+        char dev[300], buf[128], prod[96] = "", mfr[64] = "";
+        unsigned vid, pid;
+        int comm = 0;
+        plat_usb_modem m;
+        if (e->d_name[0] == '.' || strchr(e->d_name, ':'))
+            continue;
+        snprintf(dev, sizeof dev, "%s/%s", root, e->d_name);
+        if (read_line(dev, "idVendor", buf, sizeof buf) || sscanf(buf, "%x", &vid) != 1 ||
+            read_line(dev, "idProduct", buf, sizeof buf) || sscanf(buf, "%x", &pid) != 1)
+            continue;
+        memset(&m, 0, sizeof m);
+        /* its interfaces: <dev>:<config>.<n> */
+        if ((di = opendir(dev)) != NULL) {
+            while ((f = readdir(di)) != NULL) {
+                char itf[600], tdir[700];
+                DIR *td;
+                struct dirent *t;
+                if (strncmp(f->d_name, e->d_name, strlen(e->d_name)) || f->d_name[strlen(e->d_name)] != ':')
+                    continue;
+                snprintf(itf, sizeof itf, "%s/%s", dev, f->d_name);
+                if (!read_line(itf, "bInterfaceClass", buf, sizeof buf) && !strcmp(buf, "02"))
+                    comm = 1;
+                snprintf(tdir, sizeof tdir, "%s/tty", itf);
+                if ((td = opendir(tdir)) != NULL) {
+                    while ((t = readdir(td)) != NULL)
+                        if (t->d_name[0] != '.' && !m.port[0])
+                            snprintf(m.port, sizeof m.port, "/dev/%.40s", t->d_name);
+                    closedir(td);
+                }
+            }
+            closedir(di);
+        }
+        if (!(comm || (vid == 0x05ac && pid == 0x1401)))
+            continue;
+        read_line(dev, "product", prod, sizeof prod);
+        read_line(dev, "manufacturer", mfr, sizeof mfr);
+        if (prod[0] && mfr[0] && strncmp(prod, mfr, strlen(mfr)))
+            snprintf(m.name, sizeof m.name, "%.40s %.50s", mfr, prod);
+        else
+            snprintf(m.name, sizeof m.name, "%.90s", prod[0] ? prod : "USB modem");
+        m.vid = vid;
+        m.pid = pid;
+        m.has_driver = m.port[0] || (vid == 0x05ac && pid == 0x1401);
+        out[n++] = m;
+    }
+    closedir(d);
+    return n;
+}
+
 const char *plat_serial_detail(plat_serial *s, char *buf, size_t n)
 {
     int q = 0;

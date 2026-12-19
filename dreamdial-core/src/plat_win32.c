@@ -24,6 +24,7 @@
 #include <rpc.h>
 #include <mmsystem.h>
 #include <wincrypt.h>
+#include <setupapi.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -727,6 +728,72 @@ long plat_serial_write(plat_serial *s, const void *p, size_t n)
 long plat_serial_write_wait(plat_serial *s, const void *p, size_t n)
 {
     return plat_serial_write(s, p, n);
+}
+
+static const GUID PORTS_CLASS = {0x4D36E978, 0xE325, 0x11CE, {0xBF, 0xC1, 0x08, 0x00, 0x2B, 0xE1, 0x03, 0x18}};
+static const GUID MODEM_CLASS = {0x4D36E96D, 0xE325, 0x11CE, {0xBF, 0xC1, 0x08, 0x00, 0x2B, 0xE1, 0x03, 0x18}};
+
+static void reg_str(HKEY k, const char *name, char *out, size_t cap)
+{
+    DWORD type = 0, len = (DWORD)cap - 1;
+    if (RegQueryValueExA(k, name, NULL, &type, (BYTE *)out, &len) != ERROR_SUCCESS || type != REG_SZ)
+        len = 0;
+    out[len < cap ? len : cap - 1] = 0;
+}
+
+/* Present USB devices (SetupAPI, XP and up): COM ports, modems, and anything
+ * with no driver yet - a modem before its .inf is installed. */
+int plat_usb_modems(plat_usb_modem *out, int max)
+{
+    HDEVINFO set = SetupDiGetClassDevsA(NULL, "USB", NULL, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+    SP_DEVINFO_DATA dd;
+    DWORD i;
+    int n = 0;
+    if (set == INVALID_HANDLE_VALUE)
+        return 0;
+    for (i = 0; n < max; i++) {
+        char hw[512], drv[256], *p;
+        plat_usb_modem m;
+        int known, ports, modem;
+        memset(&dd, 0, sizeof dd);
+        dd.cbSize = sizeof dd;
+        if (!SetupDiEnumDeviceInfo(set, i, &dd))
+            break;
+        memset(&m, 0, sizeof m);
+        memset(hw, 0, sizeof hw);
+        if (!SetupDiGetDeviceRegistryPropertyA(set, &dd, SPDRP_HARDWAREID, NULL, (BYTE *)hw, sizeof hw - 2, NULL))
+            continue;
+        if (!(p = strstr(hw, "VID_")) || sscanf(p + 4, "%4x", &m.vid) != 1 || !(p = strstr(hw, "PID_")) ||
+            sscanf(p + 4, "%4x", &m.pid) != 1)
+            continue;
+        m.has_driver = SetupDiGetDeviceRegistryPropertyA(set, &dd, SPDRP_DRIVER, NULL, (BYTE *)drv, sizeof drv, NULL);
+        ports = IsEqualGUID(&dd.ClassGuid, &PORTS_CLASS);
+        modem = IsEqualGUID(&dd.ClassGuid, &MODEM_CLASS);
+        known = m.vid == 0x05ac && m.pid == 0x1401;        /* Apple USB Modem */
+        if (!(ports || modem || known || !m.has_driver))
+            continue;
+        if (!SetupDiGetDeviceRegistryPropertyA(set, &dd, SPDRP_FRIENDLYNAME, NULL, (BYTE *)m.name, sizeof m.name - 1, NULL) &&
+            !SetupDiGetDeviceRegistryPropertyA(set, &dd, SPDRP_DEVICEDESC, NULL, (BYTE *)m.name, sizeof m.name - 1, NULL))
+            snprintf(m.name, sizeof m.name, "USB device");
+        if (m.has_driver) {
+            HKEY k = SetupDiOpenDevRegKey(set, &dd, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ);
+            if (k != INVALID_HANDLE_VALUE) {
+                reg_str(k, "PortName", m.port, sizeof m.port);          /* COM ports */
+                RegCloseKey(k);
+            }
+            if (!m.port[0] && (k = SetupDiOpenDevRegKey(set, &dd, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_READ)) !=
+                                  INVALID_HANDLE_VALUE) {
+                reg_str(k, "AttachedTo", m.port, sizeof m.port);        /* modems */
+                RegCloseKey(k);
+            }
+        }
+        /* "Lenovo USB Modem (COM3)": the port is shown on its own */
+        if (m.port[0] && (p = strstr(m.name, " (COM")) != NULL)
+            *p = 0;
+        out[n++] = m;
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    return n;
 }
 
 const char *plat_serial_detail(plat_serial *s, char *buf, size_t n)

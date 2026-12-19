@@ -66,7 +66,7 @@ int daemon_run(const daemon_config_t *cfg)
         status("error", "Could not open the modem - see the log");
         return 1;
     }
-    status("modem", cfg->device);
+    status("modem", cfg->device_name ? cfg->device_name : cfg->device);
     if (!data_only) {
         r = modem_supports_voice(&m);
         if (r == MODEM_STOPPED)

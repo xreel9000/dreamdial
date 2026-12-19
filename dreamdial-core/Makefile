@@ -351,7 +351,7 @@ WIN_SRCS := $(filter-out src/plat_posix.c,$(SRCS)) src/plat_win32.c src/main.c s
 WIN_CFLAGS := -std=c99 -O2 -mcrtdll=msvcrt-os -fstack-protector-strong -D_FORTIFY_SOURCE=2 -D_WIN32_WINNT=0x0501 \
               -D__USE_MINGW_ANSI_STDIO=1 $(LWIP_INC) -I../src -Wall -Wno-address
 WIN_LDFLAGS := -static -mcrtdll=msvcrt-os -Wl,--dynamicbase,--nxcompat
-WIN_LIBS := -lws2_32 -liphlpapi -lrpcrt4 -lwinmm -ladvapi32 -lcrypt32 -lshell32 -lssp
+WIN_LIBS := -lws2_32 -lsetupapi -liphlpapi -lrpcrt4 -lwinmm -ladvapi32 -lcrypt32 -lshell32 -lssp
 
 build/win64/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h build/win64/libmbedtls.a
 	@mkdir -p build/win64

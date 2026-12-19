@@ -9,6 +9,7 @@
 
 typedef struct {
     const char *device;
+    const char *device_name;    /* shown on Home: "Lenovo USB Modem (COM3)"; NULL = device */
     int dial_tone;              /* 0 = silence (Dreamcast set to blind dial) */
     double tone_dbm0;
     const modem_tone_region *tone_region;   /* NULL = North America */
