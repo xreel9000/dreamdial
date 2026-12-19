@@ -430,7 +430,7 @@ static const char *find_modem(char *buf, size_t cap)
 #ifdef _WIN32
     int i;
     for (i = 1; i <= 32; i++) {
-        snprintf(buf, cap, "\\\\.\\COM%d", i);
+        snprintf(buf, cap, "COM%d", i);     /* plat_serial_open adds the \\\\.\\ prefix */
         if (modem_probe(buf))
             return buf;
     }
@@ -500,7 +500,7 @@ static void usage(void)
            "                       default: this PC's own)\n"
            "  --vmu-dir DIR        folder for VMU saves (default: shared with the DreamDial app)\n"
            "  --no-vmu             no VMU saves page (http://vmu.local) for the Dreamcast\n"
-           "  --dead-sites-to-vmu  websites that no longer exist open the VMU page (a game's old home page)\n"
+           "  --dead-sites-to-vmu  in-game browser redirect: web pages (and dead sites) open the VMU page\n"
            "  --log-file PATH      full debug log of this run (default: per-user folder;\n"
            "                       the run before is kept as PATH.1)\n"
            "  --no-log-file        don't write one\n"
@@ -899,7 +899,7 @@ int main(int argc, char **argv)
             nc->dead_names_local = plat_dead_sites;
             if (dead_to_vmu) {
                 plat_set_dead_sites(1);
-                dpc_log(LOG_INFO, "Websites that no longer exist open the VMU page");
+                dpc_log(LOG_INFO, "In-game browser redirect on: web pages open the VMU page");
             }
         } else {
             dpc_log(LOG_WARN, "VMU saves page off: no folder for the saves (pass --vmu-dir)");

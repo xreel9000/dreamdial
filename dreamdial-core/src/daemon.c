@@ -31,8 +31,12 @@ static void cleanup(modem_t *m)
         return;
     m->ignore_stop = 1;
     if (m->in_voice_tx) {
+        /* out for sure (a dial tone write may still be going), then let the
+         * modem play what it has and leave voice mode */
+        uint64_t until = plat_now_ms() + 2000;
         m->in_voice_tx = 0;
-        plat_serial_write(m->ser, end_tx, 2);
+        while (plat_serial_write(m->ser, end_tx, 2) != 2 && plat_now_ms() < until)
+            plat_sleep_ms(10);
         plat_sleep_ms(500);
     }
     modem_hang_up(m);

@@ -72,7 +72,7 @@ static const sdef DEFAULTS[] = {
     {"ata_impedance", S_STR, "600", 0},
     {"ata_down_max", S_INT, NULL, 0},
     {"ata_step_retrain", S_BOOL, NULL, 1},   /* speed step-down -> full retrain */
-    {"vmu_dead_sites", S_BOOL, NULL, 0},   /* one call: dead websites open VMU Cloud */
+    {"vmu_dead_sites", S_BOOL, NULL, 0},   /* one call: in-game browser links (web pages) open VMU Cloud */
 };
 #define NDEFAULTS (sizeof DEFAULTS / sizeof DEFAULTS[0])
 
@@ -497,7 +497,7 @@ json *ctl_public_settings(const gui_ctl *c)
     return out;
 }
 
-/* the running engine follows the "dead websites open VMU Cloud" switch live */
+/* the running engine follows the "in-game browser redirect" switch live */
 static void tell_dead_sites(gui_ctl *c)
 {
     if (c->proc) {

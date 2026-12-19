@@ -280,6 +280,22 @@ static void serve_logo(gui_server *s, conn *c)
     respond_error(c, 404, "no logo");
 }
 
+/* the XP package's emoji font (browser/NotoEmoji.ttf); 404 elsewhere */
+static void serve_emoji_font(gui_server *s, conn *c)
+{
+    char path[GUI_PATH];
+    size_t n;
+    char *data;
+    int k = snprintf(path, sizeof path, "%s%cbrowser%cNotoEmoji.ttf", ctl_paths(s->cfg.ctl)->here, PLAT_DIRSEP,
+                     PLAT_DIRSEP);
+    if (k > 0 && (size_t)k < sizeof path && (data = gui_read_file(path, 16 << 20, &n)) != NULL) {
+        respond(c, 200, "font/ttf", data, n, NULL);
+        free(data);
+        return;
+    }
+    respond_error(c, 404, "no emoji font");
+}
+
 static int starts_with(const char *s, const char *p)
 {
     return strncmp(s, p, strlen(p)) == 0;
@@ -511,6 +527,8 @@ static void get_route(gui_server *s, conn *c, const request *r)
         start_events(s, c);
     } else if (!strcmp(r->path, "/logo")) {
         serve_logo(s, c);
+    } else if (!strcmp(r->path, "/font/emoji.ttf")) {
+        serve_emoji_font(s, c);
     } else if (!strcmp(r->path, "/api/about")) {
         respond_json(c, 200, ctl_about(ctl));
     } else if (!strcmp(r->path, "/api/vmu") || starts_with(r->path, "/vmu/") || starts_with(r->path, "/vmu-art/")) {

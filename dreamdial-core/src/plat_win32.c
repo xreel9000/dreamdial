@@ -475,6 +475,15 @@ struct plat_serial {
     SOCKET sock;                    /* plat_serial_from_sock, else INVALID_SOCKET */
     int (*carrier)(void *ctx);
     void *ctx;
+    /* Writes are overlapped and never cancelled: one at a time from our own
+     * buffer, the call loop goes on while it is out. (XP's usbser.sys - USB
+     * modems - jammed for good after write timeouts cancelled transfers.) */
+    OVERLAPPED wov, rov;
+    int wbusy;
+    DWORD wlen;
+    uint64_t wsince;
+    uint8_t wbuf[SERIAL_QUEUE];
+    DWORD dbg_err, dbg_put;              /* the last write, for plat_serial_detail */
 };
 
 /* No socketpair() on Windows: a loopback TCP connection does the same job. */
@@ -562,7 +571,7 @@ plat_serial *plat_serial_open(const char *path, unsigned baud, char *err, size_t
     else
         snprintf(full, sizeof full, "\\\\.\\%s", path);
     /* share mode 0: nobody else can open it while we have it */
-    h = CreateFileA(full, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    h = CreateFileA(full, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
     if (h == INVALID_HANDLE_VALUE) {
         win_error(err, errlen, GetLastError());
         return NULL;
@@ -598,14 +607,10 @@ plat_serial *plat_serial_open(const char *path, unsigned baud, char *err, size_t
         CloseHandle(h);
         return NULL;
     }
-    /* reads return at once with what is there; writes give up after 20 ms
-     * and report what went out */
+    /* reads return at once with what is there; writes have no time limit
+     * (they are overlapped, see struct plat_serial) */
     memset(&to, 0, sizeof to);
     to.ReadIntervalTimeout = MAXDWORD;
-    to.ReadTotalTimeoutMultiplier = 0;
-    to.ReadTotalTimeoutConstant = 0;
-    to.WriteTotalTimeoutMultiplier = 0;
-    to.WriteTotalTimeoutConstant = 20;
     SetCommTimeouts(h, &to);
     PurgeComm(h, PURGE_RXCLEAR | PURGE_TXCLEAR | PURGE_RXABORT | PURGE_TXABORT);
     s = calloc(1, sizeof *s);
@@ -616,6 +621,13 @@ plat_serial *plat_serial_open(const char *path, unsigned baud, char *err, size_t
     }
     s->h = h;
     s->sock = INVALID_SOCKET;
+    s->wov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    s->rov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    if (!s->wov.hEvent || !s->rov.hEvent) {
+        snprintf(err, errlen, "out of system resources");
+        plat_serial_close(s);
+        return NULL;
+    }
     return s;
 }
 
@@ -639,30 +651,94 @@ long plat_serial_read(plat_serial *s, void *p, size_t n)
         long r = plat_recv((plat_sock)s->sock, p, n);
         return r == 0 ? PLAT_ERR : r;       /* the softmodem side went away */
     }
+    /* only what is already there, so the read finishes at once (Wine keeps
+     * an overlapped read waiting for data despite ReadIntervalTimeout) */
+    {
+        COMSTAT st;
+        DWORD errs = 0;
+        if (!ClearCommError(s->h, &errs, &st))
+            return PLAT_ERR;            /* unplugged */
+        if (!st.cbInQue)
+            return PLAT_AGAIN;
+        if (n > st.cbInQue)
+            n = st.cbInQue;
+    }
     if (n > 65536)
         n = 65536;
-    if (!ReadFile(s->h, p, (DWORD)n, &got, NULL))
-        return PLAT_ERR;
+    ResetEvent(s->rov.hEvent);
+    if (!ReadFile(s->h, p, (DWORD)n, &got, &s->rov)) {
+        if (GetLastError() != ERROR_IO_PENDING)
+            return PLAT_ERR;
+        /* with ReadIntervalTimeout = MAXDWORD it returns at once anyway */
+        if (!GetOverlappedResult(s->h, &s->rov, &got, TRUE))
+            return PLAT_ERR;
+    }
     return got ? (long)got : PLAT_AGAIN;
+}
+
+/* is the write that is out finished? (1 = free for the next one) */
+static int write_done(plat_serial *s)
+{
+    DWORD put = 0;
+    if (!s->wbusy)
+        return 1;
+    if (!GetOverlappedResult(s->h, &s->wov, &put, FALSE)) {
+        DWORD e = GetLastError();
+        if (e == ERROR_IO_INCOMPLETE)
+            return 0;
+        s->dbg_err = e;
+    } else {
+        s->dbg_err = 0;
+    }
+    s->dbg_put = put;
+    s->wbusy = 0;
+    return 1;
 }
 
 long plat_serial_write(plat_serial *s, const void *p, size_t n)
 {
-    DWORD in, out, room, put = 0;
+    DWORD put = 0;
     if (s->sock != INVALID_SOCKET)
         return plat_send((plat_sock)s->sock, p, n);
-    queues(s, &in, &out);
-    room = out < SERIAL_QUEUE ? SERIAL_QUEUE - out : 0;
-    if (room == 0)
+    if (!write_done(s))
         return PLAT_AGAIN;
-    if (n > room)
-        n = room;
-    if (!WriteFile(s->h, p, (DWORD)n, &put, NULL)) {
-        if (GetLastError() == ERROR_TIMEOUT || GetLastError() == ERROR_COUNTER_TIMEOUT)
-            return put ? (long)put : PLAT_AGAIN;
-        return PLAT_ERR;
+    if (s->dbg_err && s->dbg_err != ERROR_OPERATION_ABORTED) {
+        s->dbg_err = 0;
+        return PLAT_ERR;            /* the last one failed: the port is gone */
     }
-    return put ? (long)put : PLAT_AGAIN;
+    if (n > sizeof s->wbuf)
+        n = sizeof s->wbuf;
+    memcpy(s->wbuf, p, n);
+    s->wlen = (DWORD)n;
+    ResetEvent(s->wov.hEvent);
+    if (!WriteFile(s->h, s->wbuf, s->wlen, &put, &s->wov)) {
+        if (GetLastError() != ERROR_IO_PENDING) {
+            s->dbg_err = GetLastError();
+            return PLAT_ERR;
+        }
+        s->wbusy = 1;
+        s->wsince = plat_now_ms();
+    }
+    return (long)n;                 /* ours now: it goes out in the background */
+}
+
+/* Before the call (dial tone, AT commands); the same now that writes never
+ * block. */
+long plat_serial_write_wait(plat_serial *s, const void *p, size_t n)
+{
+    return plat_serial_write(s, p, n);
+}
+
+const char *plat_serial_detail(plat_serial *s, char *buf, size_t n)
+{
+    if (s->sock != INVALID_SOCKET)
+        snprintf(buf, n, "softmodem link");
+    else
+        snprintf(buf, n, "a %lu-byte write unfinished for %lu ms; the one before sent %lu bytes, error %lu",
+                 s->wbusy ? (unsigned long)s->wlen : 0UL,
+                 s->wbusy ? (unsigned long)(plat_now_ms() - s->wsince) : 0UL, (unsigned long)s->dbg_put,
+                 (unsigned long)s->dbg_err);
+    return buf;
 }
 
 int plat_serial_carrier(plat_serial *s)
@@ -690,10 +766,21 @@ void plat_serial_close(plat_serial *s)
 {
     if (!s)
         return;
-    if (s->sock != INVALID_SOCKET)
+    if (s->sock != INVALID_SOCKET) {
         closesocket(s->sock);
-    else
+    } else {
+        if (s->wbusy) {         /* let it finish (the hang-up); our buffer must outlive it */
+            DWORD d;
+            if (WaitForSingleObject(s->wov.hEvent, 2000) != WAIT_OBJECT_0)
+                CancelIo(s->h);
+            GetOverlappedResult(s->h, &s->wov, &d, TRUE);
+        }
         CloseHandle(s->h);
+        if (s->wov.hEvent)
+            CloseHandle(s->wov.hEvent);
+        if (s->rov.hEvent)
+            CloseHandle(s->rov.hEvent);
+    }
     free(s);
 }
 
@@ -706,7 +793,8 @@ static int serial_ready(plat_serial *ser, int want)
     queues(ser, &in, &out);
     if ((want & PLAT_READ) && in)
         got |= PLAT_READ;
-    if ((want & PLAT_WRITE) && out < SERIAL_QUEUE)
+    (void)out;
+    if ((want & PLAT_WRITE) && write_done(ser))
         got |= PLAT_WRITE;
     return got;
 }
@@ -965,10 +1053,27 @@ int plat_ca_certs(void (*fn)(void *ctx, const uint8_t *data, size_t n), void *ct
 int plat_mac(uint8_t out[6])
 {
     UUID u;
-    if (UuidCreateSequential(&u) != RPC_S_OK)     /* RPC_S_UUID_LOCAL_ONLY = no adapter */
-        return -1;
-    memcpy(out, u.Data4 + 2, 6);
-    return (out[0] | out[1] | out[2] | out[3] | out[4] | out[5]) ? 0 : -1;
+    if (UuidCreateSequential(&u) == RPC_S_OK) {   /* RPC_S_UUID_LOCAL_ONLY = no adapter */
+        memcpy(out, u.Data4 + 2, 6);
+        if (out[0] | out[1] | out[2] | out[3] | out[4] | out[5])
+            return 0;
+    }
+    {   /* XP can say "local only" with a network card there: the first
+         * Ethernet adapter's address (the one UuidCreateSequential would use) */
+        ULONG len = 0;
+        IP_ADAPTER_INFO *list, *a;
+        int ok = -1;
+        if (GetAdaptersInfo(NULL, &len) != ERROR_BUFFER_OVERFLOW || !len || !(list = malloc(len)))
+            return -1;
+        if (GetAdaptersInfo(list, &len) == NO_ERROR)
+            for (a = list; a && ok != 0; a = a->Next)
+                if (a->Type == MIB_IF_TYPE_ETHERNET && a->AddressLength == 6) {
+                    memcpy(out, a->Address, 6);
+                    ok = (out[0] | out[1] | out[2] | out[3] | out[4] | out[5]) ? 0 : -1;
+                }
+        free(list);
+        return ok;
+    }
 }
 
 /* ------------------------------------------------------------ the GUI backend */

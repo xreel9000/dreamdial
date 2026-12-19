@@ -367,6 +367,18 @@ build/win64/fake_engine.exe: tests/fake_engine.c
 	@mkdir -p build/win64
 	$(WIN64CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/fake_engine.c
 
+# the window on Windows: a native frame holding the bundled browser (XP and up)
+build/win32/window_res.o: port/win/window.rc port/win/dreamdial.ico
+	@mkdir -p build/win32
+	i686-w64-mingw32-windres -I port/win -o $@ port/win/window.rc
+build/win64/window_res.o: port/win/window.rc port/win/dreamdial.ico
+	@mkdir -p build/win64
+	x86_64-w64-mingw32-windres -I port/win -o $@ port/win/window.rc
+build/win32/dreamdial-window.exe: src/win_window.c build/win32/window_res.o
+	$(WIN32CC) -std=c99 -O2 -Wall -mcrtdll=msvcrt-os -D_WIN32_WINNT=0x0501 -mwindows -static -o $@ src/win_window.c build/win32/window_res.o
+build/win64/dreamdial-window.exe: src/win_window.c build/win64/window_res.o
+	$(WIN64CC) -std=c99 -O2 -Wall -mcrtdll=msvcrt-os -D_WIN32_WINNT=0x0501 -mwindows -static -o $@ src/win_window.c build/win64/window_res.o
+
 build/win32/fake_engine.exe: tests/fake_engine.c
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/fake_engine.c
@@ -416,7 +428,7 @@ $(eval $(call WIN_TLS,win64,WIN64CC))
 $(eval $(call WIN_TLS,win32,WIN32CC))
 
 win: build/win64/dreamdial-gui.exe build/win32/dreamdial-gui.exe build/win64/fake_engine.exe build/win32/fake_engine.exe build/win64/test_https.exe build/win32/test_https.exe build/win64/dreamdial-core.exe build/win32/dreamdial-core.exe build/win64/test_plat.exe build/win32/test_plat.exe \
-     build/win64/test_vmu.exe build/win32/test_vmu.exe
+     build/win64/test_vmu.exe build/win32/test_vmu.exe build/win64/dreamdial-window.exe build/win32/dreamdial-window.exe
 
 # Windows checks under Wine, in a private prefix (build/wineprefix): the
 # platform layer, then a whole fake call against each .exe on COM42 (a

@@ -363,6 +363,22 @@ long plat_serial_write(plat_serial *s, const void *p, size_t n)
     return ret(write(s->fd, p, n));
 }
 
+long plat_serial_write_wait(plat_serial *s, const void *p, size_t n)
+{
+    return plat_serial_write(s, p, n);      /* Linux drivers keep up */
+}
+
+const char *plat_serial_detail(plat_serial *s, char *buf, size_t n)
+{
+    int q = 0;
+#ifdef TIOCOUTQ
+    if (ioctl(s->fd, TIOCOUTQ, &q) < 0)
+        q = -1;
+#endif
+    snprintf(buf, n, "send queue %d bytes", q);
+    return buf;
+}
+
 int plat_serial_carrier(plat_serial *s)
 {
     int bits = 0;

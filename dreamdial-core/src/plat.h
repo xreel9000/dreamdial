@@ -74,6 +74,8 @@ plat_serial *plat_serial_open(const char *path, unsigned baud, char *err, size_t
 long plat_serial_read(plat_serial *s, void *p, size_t n);        /* non-blocking */
 long plat_serial_write(plat_serial *s, const void *p, size_t n); /* non-blocking, may be partial */
 int plat_serial_carrier(plat_serial *s);    /* DCD: 1 on, 0 off, -1 unknown */
+long plat_serial_write_wait(plat_serial *s, const void *p, size_t n);   /* before the call only */
+const char *plat_serial_detail(plat_serial *s, char *buf, size_t n);   /* for a stuck-write warning */
 void plat_serial_flush_input(plat_serial *s);
 void plat_serial_close(plat_serial *s);
 
@@ -97,7 +99,7 @@ int plat_poll_serial(plat_pollent *e, size_t n, plat_serial *ser, int ser_want,
  * "stop" line or end of stdin (how the GUI stops us) set the stop flag. */
 void plat_stop_watch(int watch_stdin);
 int plat_stop_requested(void);
-/* websites that no longer exist open the VMU page (--dead-sites-to-vmu, or the
+/* in-game browser redirect: web pages (and sites that no longer exist) open the VMU page (--dead-sites-to-vmu, or the
  * GUI's "dead-sites 0/1" stdin lines during a run) */
 void plat_set_dead_sites(int on);
 int plat_dead_sites(void);

@@ -1,0 +1,47 @@
+#!/bin/sh
+# DreamDial for Windows XP and up (32-bit): the C programs, the page and the
+# bundled lite browser in one folder, zipped.
+#
+#   tools/xp-browser/package-xp.sh supermium_NNN_32_nonsetup.zip [OUTDIR]
+#
+# Run DreamDial.exe from the folder. Builds dreamdial-core first.
+set -eu
+here=$(cd "$(dirname "$0")/../.." && pwd)
+zip_in=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+out=${2:-$here/dist}
+make -s -C "$here/dreamdial-core" build/win32/dreamdial-gui.exe build/win32/dreamdial-core.exe build/win32/dreamdial-window.exe
+pkg="$out/DreamDial-xp"
+rm -rf "$pkg"
+mkdir -p "$pkg"
+# the one to run gets the plain name
+cp "$here/dreamdial-core/build/win32/dreamdial-gui.exe" "$pkg/DreamDial.exe"
+cp "$here/dreamdial-core/build/win32/dreamdial-core.exe" "$here/dreamdial-core/build/win32/dreamdial-window.exe" "$pkg/"
+# a windowed program, not a console one: no command window when double-clicked
+# (PE optional header Subsystem 3 -> 2; the build itself stays a console
+# program for the tests)
+python3 - "$pkg/DreamDial.exe" <<'PY'
+import struct, sys
+p = sys.argv[1]
+b = bytearray(open(p, "rb").read())
+pe = struct.unpack_from("<I", b, 0x3C)[0]
+assert b[pe:pe + 4] == b"PE\0\0"
+off = pe + 24 + 68                      # Subsystem in the optional header
+assert struct.unpack_from("<H", b, off)[0] in (2, 3)
+struct.pack_into("<H", b, off, 2)
+open(p, "wb").write(bytes(b))
+PY
+cp -r "$here/dreamdial/web" "$pkg/"
+cp "$here/dreamdial/logo.png" "$pkg/"
+cp -r "$here/tools/xp-browser/drivers" "$pkg/"
+"$here/tools/xp-browser/make-lite.sh" "$zip_in" "$pkg"
+cat > "$pkg/README.txt" <<'TXT'
+DreamDial - DreamPi and dial-up ISP for desktop
+
+Start DreamDial.exe. Windows XP SP3 or newer, a Pentium 4 or newer
+(the window is a trimmed Supermium browser in browser\, which needs SSE2).
+Your settings and VMU saves are kept in your Application Data folder.
+
+Lenovo USB Modem: XP needs drivers\lenovo-usb-modem.inf (see the notes in it).
+TXT
+(cd "$out" && rm -f DreamDial-xp.zip && python3 -c "import shutil; shutil.make_archive(\"DreamDial-xp\", \"zip\", \".\", \"DreamDial-xp\")")
+echo "$out/DreamDial-xp.zip: $(du -h "$out/DreamDial-xp.zip" | cut -f1)"

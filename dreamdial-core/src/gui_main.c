@@ -14,9 +14,11 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <string.h>
 
 #ifdef _WIN32
+#include <windows.h>
 #define EXE ".exe"
 #else
 #define EXE ""
@@ -36,6 +38,8 @@ typedef struct {
     int windows;                /* our own window programs still open */
     unsigned window_gen;
     int modern_gen;             /* number of the modern window (exit 3 = no WebKitGTK: fall back) */
+    int bundled_gen;            /* number of the bundled browser window (Windows) */
+    uint64_t bundled_at;        /* when it started */
     struct {
         unsigned gen;
         plat_thread *t;
@@ -286,6 +290,130 @@ static int open_legacy(app *a)
     return launch(a, argv, env) ? 0 : -1;
 }
 
+#ifdef _WIN32
+/* file:/// URL for a Windows path: forward slashes, anything unusual %-encoded */
+static int file_url(char *out, size_t cap, const char *path)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    size_t n = 0;
+    const char *pre = "file:///";
+    if (strlen(pre) >= cap)
+        return -1;
+    strcpy(out, pre);
+    n = strlen(pre);
+    for (; *path; path++) {
+        unsigned char ch = (unsigned char)*path;
+        if (n + 4 >= cap)
+            return -1;
+        if (ch == '\\')
+            out[n++] = '/';
+        else if (isalnum(ch) || strchr("/:._-~", ch))
+            out[n++] = (char)ch;
+        else {
+            out[n++] = '%';
+            out[n++] = hex[ch >> 4];
+            out[n++] = hex[ch & 15];
+        }
+    }
+    out[n] = 0;
+    return 0;
+}
+
+/* Supermium's chrome://flags live in the profile's "Local State" file, not on
+ * the command line: turn off its Windows 10-style title bar (drawn on top of
+ * XP's own, so the window showed two sets of buttons). Ours alone, so the list
+ * is simply replaced. */
+static void bundled_browser_flags(const char *prof)
+{
+    static const char *const FLAGS[] = {"disable-windows-10-custom-titlebar@1", "force-xp-theme@1"};
+    char path[GUI_PATH];
+    size_t n = 0, i;
+    char *text, *out;
+    json *st = NULL, *browser, *list;
+    FILE *f;
+    if (join(path, sizeof path, prof, "Local State") != 0)
+        return;
+    if ((text = gui_read_file(path, 4 << 20, &n)) != NULL) {
+        st = json_parse(text, n, NULL, 0);
+        free(text);
+    }
+    if (!st || st->type != JSON_OBJ) {
+        json_free(st);
+        if (!(st = json_new(JSON_OBJ)))
+            return;
+    }
+    browser = json_get(st, "browser");
+    if (!browser || browser->type != JSON_OBJ) {
+        json_set(st, "browser", json_new(JSON_OBJ));
+        browser = json_get(st, "browser");
+    }
+    list = json_new(JSON_ARR);
+    for (i = 0; list && i < sizeof FLAGS / sizeof FLAGS[0]; i++)
+        json_push(list, json_new_str(FLAGS[i]));
+    if (browser && list && json_set(browser, "enabled_labs_experiments", list) == 0 &&
+        (out = json_dump(st, 0)) != NULL) {
+        if ((f = fopen(path, "wb")) != NULL) {
+            fputs(out, f);
+            fclose(f);
+        }
+        free(out);
+    }
+    json_free(st);
+}
+
+/* The bundled browser (tools/xp-browser/make-lite.sh: a trimmed Supermium,
+ * Chromium for XP and up) as the modern window, in app mode with its own
+ * profile. The token doesn't go on its command line (other users can read
+ * that): a start page in our own folder forwards to the real address.
+ * 0 = no bundled browser or it didn't start. */
+static unsigned open_bundled_browser(app *a)
+{
+    char bdir[GUI_PATH], chrome[GUI_PATH], prof[GUI_PATH], start[GUI_PATH], url[GUI_PATH * 3], host[GUI_PATH];
+    char arg_app[GUI_PATH * 3 + 8], arg_prof[GUI_PATH + 20];
+    const char *argv[26];
+    FILE *f;
+    int n = 0;
+    if (join(bdir, sizeof bdir, a->paths.here, "browser") != 0 || join(chrome, sizeof chrome, bdir, "chrome.exe") != 0 ||
+        !is_file(chrome))
+        return 0;
+    if (plat_mkdir(a->paths.state_dir) != 0 || join(prof, sizeof prof, a->paths.state_dir, "window") != 0 ||
+        plat_mkdir(prof) != 0 || join(start, sizeof start, prof, "start.html") != 0)
+        return 0;
+    bundled_browser_flags(prof);
+    if (!(f = fopen(start, "wb")))
+        return 0;
+    fprintf(f, "<!doctype html><html><head><title>DreamDial</title>"
+               "<meta http-equiv=\"refresh\" content=\"0;url=http://127.0.0.1:%u/?t=%s\">"
+               "<script>location.replace(\"http://127.0.0.1:%u/?t=%s\")</script></head>"
+               "<body style=\"background:#ece9e2\"></body></html>",
+            (unsigned)a->port, a->token, (unsigned)a->port, a->token);
+    if (fclose(f) != 0 || file_url(url, sizeof url, start) != 0)
+        return 0;
+    snprintf(arg_app, sizeof arg_app, "--app=%s", url);
+    snprintf(arg_prof, sizeof arg_prof, "--user-data-dir=%s", prof);
+    /* in our own native window (system title bar) when it is there */
+    if (join(host, sizeof host, a->paths.here, "dreamdial-window.exe") == 0 && is_file(host))
+        argv[n++] = host;
+    argv[n++] = chrome;
+    argv[n++] = arg_app;
+    argv[n++] = arg_prof;
+    argv[n++] = "--window-size=1000,700";
+    argv[n++] = "--no-first-run";
+    argv[n++] = "--no-default-browser-check";
+    argv[n++] = "--disable-extensions";
+    argv[n++] = "--disable-default-apps";
+    argv[n++] = "--disable-sync";
+    argv[n++] = "--disable-background-networking";
+    argv[n++] = "--disable-component-update";
+    argv[n++] = "--disable-breakpad";
+    argv[n++] = "--disable-encryption";        /* Supermium's portable options: no DPAPI / machine id */
+    argv[n++] = "--disable-machine-id";
+    argv[n++] = "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication";
+    argv[n] = NULL;
+    return launch(a, argv, NULL);
+}
+#endif
+
 /* The interface the user picked. Modern: the page in a plain window, else the
  * legacy window, else the browser. Legacy: the native C window. */
 static void open_frontend(app *a)
@@ -298,6 +426,13 @@ static void open_frontend(app *a)
     int n = 0;
     if (!strcmp(json_get_str(s, "interface", "modern"), "legacy") && open_legacy(a) == 0)
         return;
+#ifdef _WIN32
+    if ((gen = open_bundled_browser(a)) != 0) {
+        a->bundled_gen = (int)gen;
+        a->bundled_at = plat_now_ms();
+        return;
+    }
+#endif
     snprintf(env_url, sizeof env_url, "DREAMDIAL_URL=http://127.0.0.1:%u/?t=%s", (unsigned)a->port, a->token);
     argv[n++] = a->paths.web_app;
     if (icon_path(a, icon, sizeof icon)) {
@@ -352,6 +487,14 @@ static void on_mail(void *ctx, int kind, unsigned gen, int code)
         a->modern_gen = 0;
         if (open_legacy(a) != 0)
             open_browser(a);
+        a->last_client_seen = plat_now_ms() + START_GRACE_MS;
+        return;
+    }
+    if ((int)gen == a->bundled_gen && code != 0 && plat_now_ms() - a->bundled_at < 30000) {
+        /* the bundled browser failed to start on this PC: the user's own browser */
+        printf("The built-in window didn't start (exit code %d): opening a web browser instead.\n", code);
+        a->bundled_gen = 0;
+        open_browser(a);
         a->last_client_seen = plat_now_ms() + START_GRACE_MS;
         return;
     }
@@ -413,6 +556,14 @@ int main(int argc, char **argv)
     int no_window = 0, i;
     unsigned port = 0;
 
+#ifdef _WIN32
+    {   /* double-clicked: Windows made a console just for us; let it go (from a
+         * command prompt the console is shared and our messages stay there) */
+        DWORD ids[2];
+        if (GetConsoleProcessList(ids, 2) == 1)
+            FreeConsole();
+    }
+#endif
     for (i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--no-window") || !strcmp(argv[i], "--no-browser")) {
             no_window = 1;

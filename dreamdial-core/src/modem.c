@@ -146,7 +146,7 @@ static int write_all(modem_t *m, const void *p, size_t n)
     const uint8_t *b = p;
     uint64_t deadline = plat_now_ms() + 5000;
     while (n) {
-        long w = plat_serial_write(m->ser, b, n);
+        long w = plat_serial_write_wait(m->ser, b, n);
         if (w > 0) {
             b += w;
             n -= (size_t)w;
@@ -157,7 +157,8 @@ static int write_all(modem_t *m, const void *p, size_t n)
             return MODEM_FAIL;
         }
         if (plat_now_ms() > deadline) {
-            dpc_log(LOG_WARN, "Write to the modem timed out");
+            char why[128];
+            dpc_log(LOG_WARN, "Write to the modem timed out (%s)", plat_serial_detail(m->ser, why, sizeof why));
             return MODEM_FAIL;
         }
         if (stopped(m))
@@ -315,6 +316,12 @@ int modem_reset(modem_t *m)
         if (r == MODEM_STOPPED)
             return r;
         dpc_log(LOG_DEBUG, "reset attempt %d failed", attempt + 1);
+        {   /* still in voice mode from before (sending sound): leave it */
+            static const uint8_t end_tx[2] = { DLE, ETX };
+            if (write_all(m, end_tx, 2) == MODEM_STOPPED || wait_m(m, 500) == MODEM_STOPPED)
+                return MODEM_STOPPED;
+            drain(m);
+        }
         if (escape_to_command_mode(m) == MODEM_STOPPED)
             return MODEM_STOPPED;
         if (modem_command(m, "ATH0", 3000, 0, NULL, 0) == MODEM_STOPPED)

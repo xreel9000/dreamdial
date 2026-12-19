@@ -1,0 +1,49 @@
+; Lenovo USB Modem (Conexant, USB 17EF:7000) on Windows XP / 2000.
+; It is a standard USB modem (CDC ACM, AT commands): Windows' own usbser.sys
+; drives it and it appears as a COM port that DreamDial finds by itself.
+; Install: Device Manager > the unknown "USB Modem" > Update Driver >
+; "Install from a list or specific location" > "Don't search" > Have Disk >
+; this folder. XP warns that it isn't signed: Continue Anyway.
+
+[Version]
+Signature="$Windows NT$"
+Class=Ports
+ClassGuid={4D36E978-E325-11CE-BFC1-08002BE10318}
+Provider=%PROVIDER%
+DriverVer=12/18/2026,1.0.0.0
+
+[Manufacturer]
+%MFG%=DeviceList
+
+[DeviceList]
+%DESC%=DriverInstall, USB\VID_17EF&PID_7000
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[DriverInstall.nt]
+include=mdmcpq.inf
+CopyFiles=FakeModemCopyFileSection
+AddReg=DriverInstall.nt.AddReg
+
+[DriverInstall.nt.AddReg]
+HKR,,DevLoader,,*ntkern
+HKR,,NTMPDriver,,usbser.sys
+HKR,,EnumPropPages32,,"MsPorts.dll,SerialPortPropPageProvider"
+
+[DriverInstall.nt.Services]
+include=mdmcpq.inf
+AddService=usbser, 0x00000002, DriverService
+
+[DriverService]
+DisplayName=%SERVICE%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\usbser.sys
+
+[Strings]
+PROVIDER="DreamDial"
+MFG="Conexant"
+DESC="Lenovo USB Modem"
+SERVICE="USB modem serial driver"

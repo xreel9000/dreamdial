@@ -4,6 +4,11 @@
 <title>DreamDial</title>
 <link rel="icon" href="/logo?t=__TOKEN__">
 <style>
+/* emoji and flags in player names on systems without an emoji font (Windows XP):
+   the XP package ships one; elsewhere this is never asked for (the system font
+   has them first) */
+@font-face{font-family:"DD Emoji";src:url("/font/emoji.ttf?t=__TOKEN__") format("truetype");
+  unicode-range:U+00A9,U+00AE,U+203C-3299,U+1F000-1FAFF,U+E0020-E007F,U+FE0F,U+200D}
 :root{
   --plastic:#e9e7e1; --plastic2:#f6f5f1; --edge:#cfccc3; --shadow:0 1px 0 #fff inset,0 2px 6px rgba(60,50,30,.12);
   --ink:#2a2a2c; --muted:#5c5952; --orange:#f0661c; --orange2:#ff8a3d; --blue:#2f6fd0;
@@ -11,7 +16,7 @@
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;overflow:hidden;color:var(--ink);background:linear-gradient(#efeee9,#dddbd4) fixed;
-  font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif}
+  font:13px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif,"DD Emoji"}
 .wrap{height:100vh;display:flex;flex-direction:column;gap:10px;padding:10px 12px 12px;max-width:1200px;margin:0 auto;min-width:0;overflow-x:clip}
 header{display:flex;align-items:center;gap:10px;flex:none}
 .logo{width:34px;height:34px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.15))}
@@ -685,7 +690,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
         <button class="btn pri" id="vadd">Add saves…</button>
         <button class="btn" id="vaddvmu" title="A whole VMU file (.bin, .vmu or .dcm, e.g. from an emulator) becomes a new VMU here">Add a whole VMU…</button>
         <button class="btn" id="vfolder">Open folder</button>
-        <button class="btn" id="vdead" title="For games whose web button opens a website that no longer exists: that website opens VMU Cloud on the Dreamcast instead. Websites that still work aren't touched. Turns itself off when the call ends.">Game website → VMU Cloud</button>
+        <button class="btn" id="vdead" title="While this is on, most links in a game's built-in web browser open VMU Cloud on the Dreamcast instead of their website, so you can back up and restore saves from inside the game. Game servers aren't affected. Turns itself off when the call ends.">In-game browser redirect</button>
         <input type="file" id="vfile" multiple accept=".vms,.vmi,.dci,.VMS,.VMI,.DCI" style="display:none">
         <input type="file" id="vimg" multiple accept=".bin,.vmu,.dcm,.BIN,.VMU,.DCM" style="display:none">
       </div>
@@ -1557,9 +1562,9 @@ function vask(title,html,buttons){
 }
 const vrow=(s,label,newer)=>`<div class="vcmp"><span class="lb">${label}</span><b>${vesc(vtitle(s))}</b><span>${vesc(s.date)} · ${vpl(s.blocks,"block")}${newer?' · <em class="vnew">newer</em>':""}</span></div>`;
 
-// "Game website -> VMU Cloud": one call only (the app turns it off at hang-up)
+// "In-game browser redirect": web links -> VMU Cloud, one call only (the app turns it off at hang-up)
 function vdeadView(){const on=!!(S.settings||{}).vmu_dead_sites, b=$("vdead");
-  b.classList.toggle("on",on); b.textContent=on?"Game website → VMU Cloud: on until hang-up":"Game website → VMU Cloud";}
+  b.classList.toggle("on",on); b.textContent=on?"In-game browser redirect: on until hang-up":"In-game browser redirect";}
 $("vdead").onclick=()=>setSetting({vmu_dead_sites:!(S.settings||{}).vmu_dead_sites}).then(vdeadView);
 function vmuHint(){
   const url=S.running&&(S.info||{}).vmu;
@@ -2120,6 +2125,9 @@ function welcomeRows(){      // each line = [[text, class], ...]
     rows.push([[`${on} player${on===1?"":"s"} online now`,"g"],[`, ${today} seen today.`,""]]);
   }
   if(WEL.events){
+    const tmOf=d=>d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"});
+    WEL.events.filter(e=>!e.tba&&new Date(e.start)<=now&&new Date(e.end)>now).slice(0,2).forEach(e=>
+      rows.push([["On now","w"],[`: ${e.title}`,""],[e.all_day?".":` (until ${tmOf(new Date(e.end))}).`,""]]));
     const nx=WEL.events.filter(e=>!e.tba&&new Date(e.start)>now).sort((a,b)=>new Date(a.start)-new Date(b.start))[0];
     if(nx){const d=new Date(nx.start), days=Math.round((day(d)-day(now))/864e5), tm=nx.all_day?"":" "+d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"});
       const when=days===0?(d.getHours()>=17?"Tonight":"Today"):days===1?"Tomorrow":d.toLocaleDateString(undefined,{weekday:"long"});
