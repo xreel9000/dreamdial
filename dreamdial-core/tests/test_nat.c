@@ -182,7 +182,7 @@ typedef struct {
     uint32_t dst;
     uint16_t sport, dport;
     uint32_t snd_nxt, rcv_nxt;
-    uint8_t got[8192];
+    uint8_t got[48 * 1024];
     size_t ngot;
     int fin, rst, synack;
     int seen;     /* rx[] index already processed */
@@ -373,13 +373,15 @@ static int svc_handle(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t 
     svc_calls++;
     for (i = 0; i + 3 < n; i++)
         if (!memcmp(req + i, "\r\n\r\n", 4)) {
-            uint8_t *r = malloc(5000);
+            /* "GET /big": 41000 bytes, a .VMS-sized answer (a 40 KB save once never left) */
+            size_t len = n >= 8 && !memcmp(req, "GET /big", 8) ? 41000 : 5000;
+            uint8_t *r = malloc(len);
             if (!r)
                 return -1;
-            for (i = 0; i < 5000; i++)
+            for (i = 0; i < len; i++)
                 r[i] = (uint8_t)('a' + i % 26);
             *reply = r;
-            *reply_len = 5000;
+            *reply_len = len;
             return 1;
         }
     return 0;
@@ -546,6 +548,22 @@ int main(int argc, char **argv)
         CHECK(t.fin && !t.rst);
         tcp_send(&t, 0x11, NULL, 0);
         pump(50);
+        /* a 41000-byte answer (a big VMU save) arrives whole */
+        {
+            dctcp b;
+            int k;
+            tcp_open(&b, LOCAL, 1041, 80);
+            CHECK(b.synack);
+            tcp_send(&b, 0x18, "GET /big HTTP/1.0\r\n\r\n", 22);
+            for (k = 0; k < 400 && !b.fin; k++) {
+                pump(20);
+                tcp_take(&b);
+            }
+            CHECK(b.ngot == 41000 && b.got[40999] == 'a' + 40999 % 26);
+            CHECK(b.fin && !b.rst);
+            tcp_send(&b, 0x11, NULL, 0);
+            pump(50);
+        }
         nat_get_stats(&st);
         CHECK(st.tcp_open == st0.tcp_open && st.tcp_total == st0.tcp_total);   /* never became a relay */
         /* "game website -> VMU page" on: a web page anywhere opens the service too */

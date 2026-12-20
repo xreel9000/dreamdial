@@ -20,6 +20,10 @@
 #define MAX_TCP_FWD 128     /* PC listeners for inbound TCP game ports */
 #define MAX_SVC 6
 #define SVC_IDLE_MS 60000
+/* While a reply is going out, the Dreamcast may stop reading for minutes: its browser
+ * shows "which VMU?" and writes the save before it takes the rest of the .VMS. lwIP's
+ * own retransmit/persist timers still drop a Dreamcast that is really gone. */
+#define SVC_REPLY_IDLE_MS 600000
 #define MAX_POLL 1024
 #define UDP_MAPS 8
 #define DOWN_BUF 4096
@@ -101,6 +105,7 @@ typedef struct {
     size_t rlen, roff;
     int replying;
     uint64_t last;
+    uint64_t last_note;           /* last "reply stalled" log line */
 } svc_conn;
 
 typedef struct {
@@ -499,6 +504,11 @@ static int svc_push(svc_conn *c)
             break;
         if (chunk > room)
             chunk = room;
+        /* a few segments per write: tcp_write is all-or-nothing, and an uncopied write
+         * takes two queue entries per segment, so one big write (a 40 KB .VMS) could
+         * never fit TCP_SND_QUEUELEN and nothing at all went out */
+        if (chunk > 4u * tcp_mss(c->pcb))
+            chunk = 4u * tcp_mss(c->pcb);
         if (tcp_write(c->pcb, c->reply + c->roff, (u16_t)chunk, 0) != ERR_OK)
             break;
         c->roff += chunk;
@@ -1597,9 +1607,28 @@ void nat_tick(uint64_t now)
             push_down(r);
         }
     }
+    for (i = 0; i < MAX_SVC; i++) {
+        svc_conn *c = &N.svc[i];
+        /* safety net: a reply with nothing in flight gets no "sent" callback, so push it here */
+        if (c->used && c->replying && c->pcb && c->roff < c->rlen && tcp_sndqueuelen(c->pcb) == 0)
+            if (svc_push(c) != 0)
+                continue;
+        /* a reply not moving for 5 s: say how far it got and what the Dreamcast allows */
+        if (c->used && c->replying && c->pcb && now - c->last >= 5000 && now - c->last_note >= 5000) {
+            c->last_note = now;
+            nlog(1, "Our port %u: reply stalled %llu s: %zu of %zu bytes handed over, %u segment(s) unacknowledged, "
+                 "Dreamcast window %u, our send room %u",
+                 c->svc->port, (unsigned long long)((now - c->last) / 1000), c->roff, c->rlen,
+                 (unsigned)tcp_sndqueuelen(c->pcb), (unsigned)c->pcb->snd_wnd, (unsigned)tcp_sndbuf(c->pcb));
+        }
+    }
     for (i = 0; i < MAX_SVC; i++)
-        if (N.svc[i].used && now - N.svc[i].last > SVC_IDLE_MS)
+        if (N.svc[i].used &&
+            now - N.svc[i].last > (N.svc[i].replying ? SVC_REPLY_IDLE_MS : SVC_IDLE_MS)) {
+            nlog(1, "Our port %u: the Dreamcast went quiet %s; connection closed",
+                 N.svc[i].svc->port, N.svc[i].replying ? "while we were sending (10 min)" : "before its request (60 s)");
             svc_abort(&N.svc[i]);
+        }
     for (i = 0; i < MAX_LISTEN; i++) {
         tcp_listener *l = &N.lis[i];
         if (l->used && now - l->last > LISTEN_IDLE_MS) {
