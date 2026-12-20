@@ -37,6 +37,9 @@ static void (*wk_download_cancel)(void *download);
 static gboolean (*wk_hit_editable)(void *hit);
 static gboolean (*wk_hit_selection)(void *hit);
 static void (*wk_set_zoom)(void *view, double zoom);
+static gboolean (*wk_fc_multiple)(void *request);
+static void (*wk_fc_select)(void *request, const gchar *const *files);
+static void (*wk_fc_cancel)(void *request);
 
 enum { NAVIGATION_ACTION = 0, NEW_WINDOW_ACTION = 1, RESPONSE = 2 };   /* WebKitPolicyDecisionType */
 enum { COOKIE_ACCEPT_ALWAYS = 0 };                                     /* WebKitCookieAcceptPolicy */
@@ -73,6 +76,9 @@ static int load_webkit(void)
     SYM(wk_hit_editable, "webkit_hit_test_result_context_is_editable");
     SYM(wk_hit_selection, "webkit_hit_test_result_context_is_selection");
     SYM(wk_set_zoom, "webkit_web_view_set_zoom_level");
+    SYM(wk_fc_multiple, "webkit_file_chooser_request_get_select_multiple");
+    SYM(wk_fc_select, "webkit_file_chooser_request_select_files");
+    SYM(wk_fc_cancel, "webkit_file_chooser_request_cancel");
 #undef SYM
     return 1;
 }
@@ -175,6 +181,54 @@ static gboolean on_decide_destination(void *download, const char *suggested, gpo
     return TRUE;
 }
 
+/* "Add saves": our own file picker. WebKit's filters by MIME type, and the system knows no
+ * type for .VMS/.VMI files, so it would refuse some of them; and it may ignore "multiple".
+ * Match by extension (either case) instead, with "All files" as the other choice. */
+static gboolean on_file_chooser(void *view, void *request, gpointer data)
+{
+    static const char *const EXT[] = {"vms", "vmi", "dci", "bin", "vmu", "dcm"};
+    GtkWidget *dlg = gtk_file_chooser_dialog_new("Add saves", GTK_WINDOW(win), GTK_FILE_CHOOSER_ACTION_OPEN,
+                                                 "_Cancel", GTK_RESPONSE_CANCEL, "_Open", GTK_RESPONSE_ACCEPT, NULL);
+    GtkFileFilter *saves = gtk_file_filter_new(), *all = gtk_file_filter_new();
+    size_t i;
+    (void)view;
+    (void)data;
+    gtk_file_filter_set_name(saves, "VMU saves (.VMS, .VMI, .DCI, VMU files)");
+    for (i = 0; i < sizeof EXT / sizeof EXT[0]; i++) {
+        char lo[8], up[8];
+        size_t k;
+        for (k = 0; EXT[i][k]; k++) {
+            lo[k] = EXT[i][k];
+            up[k] = (char)(EXT[i][k] - 'a' + 'A');
+        }
+        lo[k] = up[k] = 0;
+        char pl[12], pu[12];
+        snprintf(pl, sizeof pl, "*.%s", lo);
+        snprintf(pu, sizeof pu, "*.%s", up);
+        gtk_file_filter_add_pattern(saves, pl);
+        gtk_file_filter_add_pattern(saves, pu);
+    }
+    gtk_file_filter_set_name(all, "All files");
+    gtk_file_filter_add_pattern(all, "*");
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dlg), saves);
+    gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dlg), all);
+    gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(dlg), wk_fc_multiple(request));
+    if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
+        GSList *list = gtk_file_chooser_get_filenames(GTK_FILE_CHOOSER(dlg)), *l;
+        guint n = g_slist_length(list), j = 0;
+        const gchar **files = g_new0(const gchar *, n + 1);
+        for (l = list; l; l = l->next)
+            files[j++] = l->data;
+        wk_fc_select(request, files);
+        g_free(files);
+        g_slist_free_full(list, g_free);
+    } else {
+        wk_fc_cancel(request);
+    }
+    gtk_widget_destroy(dlg);
+    return TRUE;
+}
+
 static void on_download_started(void *context, void *download, gpointer data)
 {
     (void)context;
@@ -250,6 +304,7 @@ int main(int argc, char **argv)
     wk_cookie_policy(wk_cookie_manager(ctx), COOKIE_ACCEPT_ALWAYS);
     g_signal_connect(ctx, "download-started", G_CALLBACK(on_download_started), NULL);
     g_signal_connect(view, "decide-policy", G_CALLBACK(on_decide_policy), NULL);
+    g_signal_connect(view, "run-file-chooser", G_CALLBACK(on_file_chooser), NULL);
     g_signal_connect(view, "create", G_CALLBACK(on_create), NULL);
     g_signal_connect(view, "context-menu", G_CALLBACK(on_context_menu), NULL);
     g_signal_connect(view, "notify::title", G_CALLBACK(on_title), NULL);
