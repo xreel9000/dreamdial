@@ -7,11 +7,11 @@
 
 CC      ?= cc
 BUILD   := build
-SRCS    := src/hdlc.c src/nat.c src/plat_posix.c src/log.c src/modem.c src/link.c src/daemon.c src/dnsq.c src/vmu.c src/json.c src/upnp.c src/shaper.c src/dcnat.c src/sip.c src/softcall.c src/softdaemon.c
+SRCS    := src/hdlc.c src/nat.c src/plat_posix.c src/log.c src/modem.c src/link.c src/daemon.c src/dnsq.c src/vmu.c src/json.c src/upnp.c src/shaper.c src/dcnat.c src/sip.c src/softcall.c src/softdaemon.c src/apple.c
 LIBS    := -lpthread -lm
 OBJS    := $(SRCS:src/%.c=$(BUILD)/%.o)
 # without the softmodem (tests that build the core from source and don't need SoftV90)
-NOSV_SRCS := $(filter-out src/softcall.c src/softdaemon.c,$(SRCS))
+NOSV_SRCS := $(filter-out src/softcall.c src/softdaemon.c src/apple.c,$(SRCS))
 HDRS    := $(wildcard src/*.h)
 
 WARN    := -Wall -Wextra -Wshadow -Wformat=2 -Wvla -Wpointer-arith -Wstrict-prototypes \
@@ -116,13 +116,30 @@ $(BUILD)/libsoftv90.a: $(SV_OBJS)
 
 # the program: main + lwIP glue (real clock)
 $(BUILD)/dreamdial-core: src/main.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/libsoftv90.a $(HTTPS_LIBS)
-	$(CC) $(CFLAGS) $(LWIP_INC) $(MBEDTLS_INC) $(LDFLAGS) -o $@ src/main.c src/glue.c $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/libsoftv90.a $(LIBS)
+	$(CC) $(CFLAGS) $(LWIP_INC) $(MBEDTLS_INC) $(LDFLAGS) -o $@ src/main.c src/glue.c $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/libsoftv90.a $(APPLE_LIBS) $(LIBS)
 
 $(BUILD)/%.o: src/%.c $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(LWIP_INC) -c -o $@ $<
 
-$(BUILD)/libdpcore.a: $(OBJS)
+# The Apple USB Modem (src/apple.c + src/rtline.c, which has src/applemodem.c inside) needs
+# libusb-1.0. Found by pkg-config: built in; not found (or Windows): apple.c says so at run time.
+USB_CFLAGS := $(shell pkg-config --cflags libusb-1.0 2>/dev/null)
+USB_LIBS   := $(shell pkg-config --libs libusb-1.0 2>/dev/null)
+ifneq ($(USB_LIBS),)
+APPLE_OBJS := $(BUILD)/rtline.o
+APPLE_LIBS := $(USB_LIBS)
+$(BUILD)/apple.o: src/apple.c $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -DDPC_APPLE -c -o $@ $<
+# rtline.c / applemodem.c are C11 + GNU (pthreads, libusb), shared with src/hw/rtline.py's librtline.so
+$(BUILD)/rtline.o: src/rtline.c src/applemodem.c
+	@mkdir -p $(BUILD)
+	$(CC) -O2 -g -std=c11 $(HARDEN) $(USB_CFLAGS) -Wall -Wextra -Wno-unused-function -Wno-unused-variable \
+	  -Wno-unused-parameter -c -o $@ $<
+endif
+
+$(BUILD)/libdpcore.a: $(OBJS) $(APPLE_OBJS)
 	rm -f $@
 	ar rcs $@ $^
 
@@ -219,6 +236,14 @@ $(BUILD)/test_dcnow_san: tests/test_dcnow.c $(HTTPS_SRCS) src/dnsq.c src/log.c s
 $(BUILD)/test_softv90_loop: tests/test_softv90_loop.c $(BUILD)/libsoftv90.a
 	$(CC) $(CFLAGS) -Isrc $(LDFLAGS) -o $@ $< $(BUILD)/libsoftv90.a $(LIBS)
 
+$(BUILD)/test_apple: tests/test_apple.c src/apple.c src/apple.h src/softcall.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -Isrc $(LDFLAGS) -o $@ tests/test_apple.c src/apple.c -lm
+
+$(BUILD)/test_apple_san: tests/test_apple.c src/apple.c src/apple.h src/softcall.h
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) -Isrc -o $@ tests/test_apple.c src/apple.c -lm
+
 $(BUILD)/test_softcall: tests/test_softcall.c src/softcall.c src/softcall.h src/softv90.h src/sip.c src/log.c src/plat_posix.c $(BUILD)/libsoftv90.a
 	$(CC) $(CFLAGS) -Isrc $(LDFLAGS) -o $@ tests/test_softcall.c src/softcall.c src/sip.c src/log.c src/plat_posix.c $(BUILD)/libsoftv90.a $(LIBS)
 
@@ -247,6 +272,7 @@ test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUIL
       $(BUILD)/test_https $(BUILD)/test_https_san $(BUILD)/test_dcnat $(BUILD)/test_dcnat_san \
       $(BUILD)/test_dcnow $(BUILD)/test_dcnow_san $(BUILD)/test_softv90_loop \
       $(BUILD)/test_sip $(BUILD)/test_sip_san $(BUILD)/test_softcall $(BUILD)/test_softcall_san $(BUILD)/test_softcall_tsan \
+      $(BUILD)/test_apple $(BUILD)/test_apple_san \
       $(BUILD)/test_json $(BUILD)/test_json_san $(BUILD)/dreamdial-gui $(BUILD)/dreamdial-gui-san $(BUILD)/fake_engine \
       $(BUILD)/test_ata $(BUILD)/test_ata_san $(BUILD)/feeds_tool
 	$(BUILD)/test_plat
@@ -262,6 +288,8 @@ test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUIL
 	$(BUILD)/test_softcall
 	$(BUILD)/test_softcall_san
 	$(BUILD)/test_softcall_tsan
+	$(BUILD)/test_apple
+	$(BUILD)/test_apple_san
 	$(BUILD)/test_dcnat
 	$(BUILD)/test_dcnat_san
 	$(BUILD)/test_dcnow

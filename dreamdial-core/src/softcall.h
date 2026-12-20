@@ -53,6 +53,11 @@ typedef struct {
     const char *(*ended)(void *ctx);   /* why the far end ended the call, NULL while it is up */
     size_t (*drop_backlog)(void *ctx); /* drop queued audio (it would be delay); returns samples dropped; may be NULL */
     void (*hang_up)(void *ctx, const char *why);   /* we end the call */
+    /* samples per read/write: 0 = 80 (10 ms, the adapter's RTP packets). The
+     * Apple USB modem uses 8 (1 ms, one USB packet), as librtline did: less
+     * delay on the line. Must divide 80. The 10 ms work (status, data, speaker,
+     * recording) still runs every 80 samples. */
+    int chunk;
 } softline;
 
 typedef struct softcall softcall;

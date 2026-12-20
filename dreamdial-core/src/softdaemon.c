@@ -184,9 +184,42 @@ static int wait_for_call(sip_t *sip)
     return -1;
 }
 
+/* apple.c's status (state: listening, hangup_wait) */
+static void apple_status(void *ctx, const char *key, const char *value)
+{
+    (void)ctx;
+    status(key, value);
+}
+
+/* the Apple modem: off-hook until the Dreamcast dials. 0 = call, -1 = stop, 1 = can't go on */
+static int apple_wait(apple_cfg *ac, char *number, size_t cap)
+{
+    char err[200];
+    int r;
+    if (apple_open(ac, err, sizeof err) != 0) {
+        dpc_log(LOG_ERROR, "%s", err);
+        dpc_log(LOG_ERROR, "Is it plugged in? On Linux it needs dreamdial/60-dreampi-modems.rules "
+                           "(sudo cp it to /etc/udev/rules.d, then unplug and replug the modem).");
+        status("error", "Can't use the Apple USB Modem - see the log");
+        return 1;
+    }
+    r = apple_wait_call(number, cap);
+    if (r == -2) {
+        apple_close();
+        dpc_log(LOG_ERROR, "The Apple USB Modem stopped sending audio (unplugged?)");
+        status("error", "The Apple USB Modem stopped - see the log");
+        return 1;
+    }
+    if (r != 0)
+        apple_close();
+    return r;
+}
+
 int softdaemon_run(const softdaemon_config_t *cfg)
 {
     static sip_t sip;
+    apple_cfg ac = cfg->apple_line;
+    char number[sizeof sip.number];
     uint16_t sport = cfg->sip_port ? cfg->sip_port : 5060, rport = cfg->rtp_port ? cfg->rtp_port : 40000;
     softcall_cfg sc_cfg = cfg->call;
     link_config_t lc;
@@ -202,15 +235,27 @@ int softdaemon_run(const softdaemon_config_t *cfg)
     lc.line_stopped = line_stopped;
     sc_cfg.ctx = NULL;
     sc_cfg.status = call_status;
-    if (sip_open(&sip, sport, rport, 0) != 0) {
-        dpc_log(LOG_ERROR, "SIP port %u or RTP port %u is in use (another DreamDial or a SIP program running?)",
-                sport, rport);
-        status("error", "The phone adapter's SIP port is busy - see the log");
-        return 1;
+    ac.ctx = NULL;
+    ac.status = apple_status;
+    if (cfg->apple) {
+        if (!apple_supported()) {
+            dpc_log(LOG_ERROR, "This build of dreamdial-core has no Apple USB Modem support (built without libusb)");
+            status("error", "No Apple USB Modem support in this build - see the log");
+            return 1;
+        }
+        status("modem", "Apple USB Modem (softmodem)");
+        dpc_log(LOG_INFO, "SoftV90 on the Apple USB Modem (our V.90 software modem, up to 56k)");
+    } else {
+        if (sip_open(&sip, sport, rport, 0) != 0) {
+            dpc_log(LOG_ERROR, "SIP port %u or RTP port %u is in use (another DreamDial or a SIP program running?)",
+                    sport, rport);
+            status("error", "The phone adapter's SIP port is busy - see the log");
+            return 1;
+        }
+        status("modem", "phone adapter (softmodem)");
+        dpc_log(LOG_INFO, "SoftV90 on a phone adapter%s%s: waiting for its call on SIP port %u",
+                cfg->ata_host ? " at " : "", cfg->ata_host ? cfg->ata_host : "", sport);
     }
-    status("modem", "phone adapter (SoftV90)");
-    dpc_log(LOG_INFO, "SoftV90 on a phone adapter%s%s: waiting for its call on SIP port %u",
-            cfg->ata_host ? " at " : "", cfg->ata_host ? cfg->ata_host : "", sport);
     dpc_log(LOG_INFO, cfg->gui ? "Ready." : "Ready. Press Ctrl+C to stop.");
 
     while (!plat_stop_requested()) {
@@ -221,27 +266,45 @@ int softdaemon_run(const softdaemon_config_t *cfg)
         long log_from;
         char end[160] = "";
 
-        status("state", "listening");
-        if (wait_for_call(&sip) != 0)
-            break;
+        if (cfg->apple) {
+            int w = apple_wait(&ac, number, sizeof number);
+            if (w != 0) {
+                ret = w > 0;
+                break;
+            }
+        } else {
+            status("state", "listening");
+            if (wait_for_call(&sip) != 0)
+                break;
+            snprintf(number, sizeof number, "%s", sip.number);
+        }
         log_from = log_size();
-        dpc_log(LOG_INFO, "Dreamcast dialled %s", sip.number[0] ? sip.number : "(no number)");
+        dpc_log(LOG_INFO, "Dreamcast dialled %s", number[0] ? number : "(no number)");
         status("state", "answering");
         if (plat_sockpair(sp) != 0) {
             dpc_log(LOG_ERROR, "Could not make the softmodem's data channel");
-            sip_hang_up(&sip, "no data channel");
+            if (cfg->apple)
+                apple_close();
+            else
+                sip_hang_up(&sip, "no data channel");
             ret = 1;
             break;
         }
         g_rate = 0;
-        softline_ata(&line, &sip);
-        /* from here until softcall_finish the DSP thread owns sip */
+        if (cfg->apple)
+            softline_apple(&line);
+        else
+            softline_ata(&line, &sip);
+        /* from here until softcall_finish the DSP thread owns the line */
         g_sc = softcall_start(&sc_cfg, &line, sp[0]);
         if (!g_sc) {
             dpc_log(LOG_ERROR, "Could not start the softmodem thread");
             plat_close(sp[0]);
             plat_close(sp[1]);
-            sip_hang_up(&sip, "no softmodem");
+            if (cfg->apple)
+                apple_close();
+            else
+                sip_hang_up(&sip, "no softmodem");
             ret = 1;
             break;
         }
@@ -290,7 +353,10 @@ int softdaemon_run(const softdaemon_config_t *cfg)
         softcall_finish(g_sc, end, sizeof end);
         g_sc = NULL;
         plat_close(sp[0]);
-        sip.ev_call = sip.ev_end = 0;   /* sip is ours again */
+        if (cfg->apple)
+            apple_close();          /* on-hook; the next call opens it again */
+        else
+            sip.ev_call = sip.ev_end = 0;   /* sip is ours again */
         calls++;
         if (why == LINK_END_STOP || plat_stop_requested())
             break;
@@ -311,6 +377,9 @@ int softdaemon_run(const softdaemon_config_t *cfg)
             break;
     }
     dpc_log(LOG_INFO, "Stopping...");
-    sip_close(&sip);
+    if (cfg->apple)
+        apple_close();
+    else
+        sip_close(&sip);
     return ret;
 }

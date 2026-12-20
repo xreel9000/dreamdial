@@ -318,6 +318,10 @@ int rt_open(const char *logpath, int reg26, int lc_ms, int npkt, int nxfer, int 
     g_pipe_target = (unsigned)(target < 0 ? 0 : target);
     g_pipe_slack = 80;                       /* pass mode: Python writes 10 ms blocks */
     g_src = SRC_PIPE; g_pipe = 0; g_stop = 0; g_inflight = 0;
+    /* a fresh playback timeline: dreamdial-core opens the modem again for every call in one process */
+    g_pipe_armed = 0; g_pipe_clean = 0; g_pipe_debt = 0; g_pipe_hold = 0; g_clamp_armed = 0;
+    PR_SET_R(g_pr_w);
+    g_rx_r = LD(g_rx_w);
     g_rec_hook = rec_hook;
     int r = libusb_init(NULL);
     if (r) { die_usb("libusb_init", r); return -2; }
@@ -388,6 +392,33 @@ int rt_write(const int16_t *buf, int n)
     for (; k < n && w - r < PIPE_RING; k++) g_pring[w++ & (PIPE_RING - 1)] = buf[k];
     PR_SET_W(w);
     return k;
+}
+
+/* ---- dreamdial-core: the session stays on softcall's DSP thread, which reads and writes 1 ms chunks
+ * through rt_read / rt_write (pass mode). These three do what rt_attach does for its own DSP thread. */
+
+/* captured samples not read yet */
+int rt_rx_backlog(void) { return (int)(LD(g_rx_w) - g_rx_r); }
+
+/* drop the oldest n captured samples (they would only be delay); returns how many */
+int rt_rx_skip(int n)
+{
+    unsigned have = LD(g_rx_w) - g_rx_r;
+    if (n < 0) n = 0;
+    if ((unsigned)n > have) n = (int)have;
+    ST(g_rx_r, g_rx_r + (unsigned)n);
+    return n;
+}
+
+/* the session answers now: small trim slack for 1 ms writes, a new timeline that arms on the session's
+ * own stream, and the guard against the modem's 9 x 9-zero-sample glitch (see g_clamp_armed) */
+void rt_answer(void)
+{
+    g_pipe_slack = 8 * (unsigned)g_npkt + 8;
+    g_pipe_armed = 0; g_pipe_clean = 0; g_pipe_debt = 0;
+    g_clamp_armed = 1;
+    fprintf(stderr, "rtline: answering in pass mode (ring %u, capture backlog %u)\n",
+            g_pr_w - PR_R(), LD(g_rx_w) - g_rx_r);
 }
 
 /* hand the session to the DSP thread from the next captured sample on */
@@ -545,6 +576,7 @@ void rt_close(void)
 {
     if (!g_open) return;
     rt_detach();
+    g_clamp_armed = 0;
     g_lc_quit = 1;
     g_stop = 1;                                   /* callbacks stop resubmitting */
     for (int i = 0; i < g_nxfer; i++) {

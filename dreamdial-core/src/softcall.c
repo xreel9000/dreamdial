@@ -1004,9 +1004,11 @@ static void dsp_main(void *a)
 {
     softcall *sc = a;
     double rx[BLOCK], out[BLOCK], tx[BLOCK];
+    double rxb[BLOCK], txb[BLOCK];      /* chunks gathered into 10 ms blocks (speaker, recording) */
     unsigned answer_n = (unsigned)((uint64_t)sc->cfg.answer_delay_ms * FS / 1000);
     const char *far_end = NULL;
-    int i, rt = plat_thread_realtime();
+    int i, staged = 0, rt = plat_thread_realtime();
+    int chunk = sc->line.chunk > 0 && sc->line.chunk < BLOCK && BLOCK % sc->line.chunk == 0 ? sc->line.chunk : BLOCK;
     size_t dropped;
 
     slog(sc, LOG_DEBUG, "Softmodem started%s; answering in %.1f s", rt ? " (real-time priority)" : "",
@@ -1015,7 +1017,7 @@ static void dsp_main(void *a)
         slog(sc, LOG_DEBUG, "dropped %.0f ms of queued adapter audio (before the first block) so it adds no delay",
              dropped * 1000.0 / FS);
     for (;;) {
-        int r = sc->line.read(sc->line.ctx, rx, BLOCK, 2000);
+        int r = sc->line.read(sc->line.ctx, rx, chunk, 2000);
         if (r < 0) {
             far_end = sc->line.ended ? sc->line.ended(sc->line.ctx) : NULL;
             snprintf(sc->why, sizeof sc->why, "%s", far_end ? far_end : "line stream ended");
@@ -1027,6 +1029,8 @@ static void dsp_main(void *a)
             snprintf(sc->why, sizeof sc->why, "no audio from the line for 2 s");
             break;
         }
+        if (r > chunk)
+            r = chunk;
         if (!sc->sess && sc->n >= (long)answer_n) {
             if (sc->line.drop_backlog && (dropped = sc->line.drop_backlog(sc->line.ctx)))
                 slog(sc, LOG_DEBUG, "dropped %.0f ms of queued adapter audio (at the answer) so it adds no delay",
@@ -1040,22 +1044,31 @@ static void dsp_main(void *a)
         }
         if (sc->sess) {
             uint64_t t0 = plat_now_ms(), dt;
-            sv_sess_run(sc->sess, rx, out, BLOCK);
+            sv_sess_run(sc->sess, rx, out, r);
             dt = plat_now_ms() - t0;
             if (dt > sc->run_ms_max)
                 sc->run_ms_max = dt;
             if (dt > 5)
                 sc->blocks_slow++;
-            for (i = 0; i < BLOCK; i++)
+            for (i = 0; i < r; i++)
                 tx[i] = out[i] * sc->cfg.gain;
         } else {
-            memset(tx, 0, sizeof tx);
+            memset(tx, 0, (size_t)r * sizeof *tx);
         }
-        sc->line.write(sc->line.ctx, tx, BLOCK);
-        speaker(sc, rx, tx, LD(sc->stop) || sc->ending || sc->ended);
+        sc->line.write(sc->line.ctx, tx, r);
+        sc->n += r;
+        /* the rest runs every 10 ms, also when the line works in smaller chunks */
+        if (staged + r > BLOCK)
+            staged = 0;                     /* a short read broke the block grid: start a new block */
+        memcpy(rxb + staged, rx, (size_t)r * sizeof *rx);
+        memcpy(txb + staged, tx, (size_t)r * sizeof *tx);
+        staged += r;
+        if (staged < BLOCK)
+            continue;
+        staged = 0;
+        speaker(sc, rxb, txb, LD(sc->stop) || sc->ending || sc->ended);
         if (sc->ring_cap)
-            ring_put(sc, rx, tx);
-        sc->n += BLOCK;
+            ring_put(sc, rxb, txb);
         if (!sc->sess) {
             if (LD(sc->stop)) {             /* before the answer: nothing to clear down */
                 snprintf(sc->why, sizeof sc->why, "%s", sc->stop_why);
@@ -1103,8 +1116,8 @@ static void dsp_main(void *a)
             sv_sess_txq(sc->sess, q);
         slog(sc, LOG_DEBUG, "SoftV90: %lu bytes upstream, %lu bytes queued downstream, %ld sent%s",
              sc->up_bytes, sc->down_bytes, q[1], sc->up_dropped ? " (some upstream dropped: PPP side not reading)" : "");
-        slog(sc, LOG_DEBUG, "softmodem timing: slowest 10 ms block took %u ms, %lu blocks over 5 ms",
-             (unsigned)sc->run_ms_max, sc->blocks_slow);
+        slog(sc, LOG_DEBUG, "softmodem timing: slowest %g ms block took %u ms, %lu blocks over 5 ms",
+             chunk * 1000.0 / FS, (unsigned)sc->run_ms_max, sc->blocks_slow);
         sv_sess_free(sc->sess);
         sc->sess = NULL;
     }

@@ -1005,6 +1005,26 @@ char **ctl_core_args(gui_ctl *c)
         /* test switch: extra engine options, e.g. DREAMDIAL_CORE_EXTRA="--retrain-at 600" */
         if ((extra = getenv("DREAMDIAL_CORE_EXTRA")) != NULL)
             split_extra(&a, extra);
+    } else if (uses_apple_softmodem(c)) {       /* SoftV90 on the Apple USB Modem: our dial tone */
+        arg(&a, "--modem");
+        arg(&a, "apple");
+        if (is_one_of(S(c, "dial_tone"), DIAL_TONE_REGIONS, sizeof DIAL_TONE_REGIONS / sizeof DIAL_TONE_REGIONS[0])) {
+            arg(&a, "--dial-tone");
+            arg(&a, S(c, "dial_tone"));
+        }
+        if (c->spk) {
+            arg(&a, "--listen");
+            arg(&a, speaker_where(c->spk));
+            arg(&a, "--listen-always");
+        }
+        if (B(c, "record_calls"))
+            arg(&a, "--record-calls");
+        if (c->paths.captures_dir[0]) {
+            arg(&a, "--captures-dir");
+            arg(&a, c->paths.captures_dir);
+        }
+        if ((extra = getenv("DREAMDIAL_CORE_EXTRA")) != NULL)
+            split_extra(&a, extra);
     } else {
         if (B(c, "data_only"))
             arg(&a, "--data-only");
@@ -1057,12 +1077,6 @@ void ctl_start(gui_ctl *c)
         return;
     }
     reset_for_start(c);
-    if (uses_apple_softmodem(c)) {
-        ctl_add_log(c, "SoftV90 on the Apple USB Modem isn't in this version yet: use the Python app "
-                       "(dreamdial_gui.py) for it, or pick another modem in Settings.\n");
-        set_state(c, "error", "The Apple USB Modem needs the Python app for now - see the log");
-        return;
-    }
     if (!c->paths.core[0]) {
         ctl_add_log(c, "The C engine isn't built yet: run  make -C dreamdial-core  in the project folder.\n");
         set_state(c, "error", "The engine is missing - see the log");
@@ -1518,11 +1532,11 @@ static void modem_model(gui_ctl *c, char *out, size_t cap)
     char port[GUI_PATH], name[300] = "", text[600];
     int guessed;
     if (!strcmp(S(c, "modem"), "ata")) {
-        snprintf(out, cap, "%s phone adapter (SoftV90)", S(c, "ata_model")[0] ? S(c, "ata_model") : "SIP");
+        snprintf(out, cap, "%s phone adapter (softmodem)", S(c, "ata_model")[0] ? S(c, "ata_model") : "SIP");
         return;
     }
     if (uses_apple_softmodem(c)) {
-        snprintf(out, cap, "Apple USB Modem (SoftV90)");
+        snprintf(out, cap, "Apple USB Modem (softmodem)");
         return;
     }
     snprintf(port, sizeof port, "%s", S(c, "device"));
@@ -1648,9 +1662,7 @@ json *ctl_about(gui_ctl *c)
     json_set_str(a, "dreampi", GUI_DREAMPI_COMPARED);
     modem_model(c, text, sizeof text);
     json_set_str(a, "modem", text);
-    if (uses_apple_softmodem(c))
-        snprintf(text, sizeof text, "Apple USB Modem with SoftV90: not in the C version yet");
-    else if (c->paths.core[0])
+    if (c->paths.core[0])
         snprintf(text, sizeof text, "C engine (dreamdial-core %s)", GUI_APP_VERSION);
     else
         snprintf(text, sizeof text, "C engine: not built yet");

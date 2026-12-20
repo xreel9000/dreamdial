@@ -1,13 +1,15 @@
-/* softdaemon.h - the softmodem call loop for a phone adapter (ATA): wait
- * for the adapter's SIP call (it plays the dial tone and collects the
- * number), answer with the softmodem (softcall.h), run PPP + NAT over it,
- * hang up, repeat until asked to stop. The counterpart of daemon.c for
- * hardware modems; same status keys for the GUI. */
+/* softdaemon.h - the softmodem call loop: wait for the Dreamcast's call,
+ * answer with SoftV90 (softcall.h), run PPP + NAT over it, hang up, repeat
+ * until asked to stop. Two lines: a phone adapter (ATA: its SIP call; it
+ * plays the dial tone and collects the number) or the Apple USB Modem
+ * (apple.h: off-hook, our dial tone, the digits). The counterpart of
+ * daemon.c for hardware modems; same status keys for the GUI. */
 #ifndef DPC_SOFTDAEMON_H
 #define DPC_SOFTDAEMON_H
 
 #include <stdint.h>
 
+#include "apple.h"
 #include "link.h"
 #include "softcall.h"
 
@@ -15,6 +17,8 @@ typedef struct {
     uint16_t sip_port;          /* 0 = 5060 */
     uint16_t rtp_port;          /* 0 = 40000 */
     const char *ata_host;       /* shown in the log only (the adapter's address) */
+    int apple;                  /* the Apple USB Modem instead of an adapter */
+    apple_cfg apple_line;       /* its dial tone; ctx / status are set by softdaemon_run */
     softcall_cfg call;          /* status / ctx are set by softdaemon_run */
     link_config_t link;
     double shape;               /* download shaper: fraction of the line speed; 0 = off */
@@ -32,7 +36,7 @@ typedef struct {
     void (*status)(void *ctx, const char *key, const char *value);
 } softdaemon_config_t;
 
-/* 0 = stopped normally, 1 = could not run (SIP port busy etc.) */
+/* 0 = stopped normally, 1 = could not run (SIP port busy, no Apple modem etc.) */
 int softdaemon_run(const softdaemon_config_t *cfg);
 
 #endif

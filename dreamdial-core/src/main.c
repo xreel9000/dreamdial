@@ -537,6 +537,8 @@ static void usage(void)
            "  --modem ata          the Dreamcast is on a phone adapter (SIP ATA); the PC's\n"
            "                       softmodem answers its call\n"
            "  --ata-host IP        the adapter's address (for the log)\n"
+           "  --modem apple        the Apple USB Modem: the PC's softmodem (SoftV90) answers,\n"
+           "                       with our dial tone (--dial-tone, --no-dial-tone)\n"
            "  --down-max BPS       cap the downstream (33600 or less = V.34 only)\n"
            "  --info1-add-pwr-red DB  experiment: let the client transmit up to DB (0-7) dB quieter\n"
            "  --step-down-retrain  when the client steps the speed down, retrain fully instead\n"
@@ -604,7 +606,7 @@ int main(int argc, char **argv)
     daemon_config_t dc;
     static softdaemon_config_t sd;
     static char capbuf[512];
-    int use_ata = 0;
+    int use_ata = 0, use_apple = 0;
     nat_config_t *nc = &dc.link.nat;
     char devbuf[64];
     static vmu_store vmu;
@@ -736,8 +738,10 @@ int main(int argc, char **argv)
             NEED_VALUE();
             if (!strcmp(v, "ata")) {
                 use_ata = 1;
+            } else if (!strcmp(v, "apple") || !strcmp(v, "softv90")) {
+                use_apple = 1;
             } else if (strcmp(v, "at") && strcmp(v, "auto")) {
-                fprintf(stderr, "--modem %s: this version drives hardware (AT) modems and phone adapters (ata)\n", v);
+                fprintf(stderr, "--modem %s: use at (hardware modem), apple (Apple USB Modem) or ata (phone adapter)\n", v);
                 return 2;
             }
         } else if (!strcmp(a, "--ata-host")) {
@@ -867,7 +871,7 @@ int main(int argc, char **argv)
         }
     }
 
-    if (!use_ata && !dc.device) {
+    if (!use_ata && !use_apple && !dc.device) {
         dc.device = find_modem(devbuf, sizeof devbuf);
         if (!dc.device) {
 #ifndef _WIN32
@@ -883,12 +887,12 @@ int main(int argc, char **argv)
         }
     }
 #ifndef _WIN32
-    if (!use_ata && access(dc.device, R_OK | W_OK) != 0 && errno == EACCES) {
+    if (!use_ata && !use_apple && access(dc.device, R_OK | W_OK) != 0 && errno == EACCES) {
         no_permission(dc.device);
         return 1;
     }
 #endif
-    if (!use_ata) {
+    if (!use_ata && !use_apple) {
         static char label[160];
         describe_modems(dc.device, label, sizeof label);
         if (label[0])
@@ -991,7 +995,26 @@ int main(int argc, char **argv)
     }
 
     lwip_init();
-    if (use_ata) {
+    if (use_ata || use_apple) {
+        if (use_apple) {
+            const modem_tone_region *r = dc.tone_region ? dc.tone_region : &MODEM_TONE_REGIONS[0];
+            static char amlog[540];
+            sd.apple = 1;
+            /* the Apple modem's analog line: src/hw/pppbridge.py's Dreamcast values (gain 1.4,
+             * INFO0d -4.5 dBm0), and line.py's 0.5 s between the last digit and the answer */
+            sd.call.gain = 1.4;
+            sd.call.answer_delay_ms = 500;
+            sd.apple_line.dial_tone = dc.dial_tone;
+            sd.apple_line.f1 = r->f1;
+            sd.apple_line.f2 = r->f2;
+            sd.apple_line.tone_dbm0 = dc.tone_dbm0;
+            /* applemodem's own messages (USB packets, DAA, dropouts) next to the log file */
+            if (g_logf && log_file) {
+                const char *sl = strrchr(log_file, '/');
+                snprintf(amlog, sizeof amlog, "%.*sapplemodem.log", sl ? (int)(sl + 1 - log_file) : 0, log_file);
+                sd.apple_line.log_path = amlog;
+            }
+        }
         sd.link = dc.link;
         sd.shape = dc.shape;
         sd.status = status;

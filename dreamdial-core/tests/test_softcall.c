@@ -96,6 +96,8 @@ static void ll_hang_up(void *ctx, const char *why)
     hangups++;
 }
 
+static int g_chunk;                 /* softline.chunk for the next calls: 0 = 10 ms, 8 = the Apple modem's 1 ms */
+
 static void loop_init(loopline *l, softline *sl)
 {
     int mc[SV_V8_N], i0[SV_INFO0_N];
@@ -113,6 +115,7 @@ static void loop_init(loopline *l, softline *sl)
     sl->write = ll_write;
     sl->ended = ll_ended;
     sl->hang_up = ll_hang_up;
+    sl->chunk = g_chunk;
 }
 
 /* ------------------------------------------------------------------ calls */
@@ -192,8 +195,8 @@ static void run(how_t how)
         plat_sleep_ms(5);
     }
     softcall_finish(sc, why, sizeof why);
-    printf("  %s: ended \"%s\", up %d/%d, down %d/%d bytes, caller data at %.1f s, hang-ups sent %d\n",
-           how == END_STOP ? "our stop" : how == END_CALLER ? "caller hangs up" : "PPP closes", why,
+    printf("  %s%s: ended \"%s\", up %d/%d, down %d/%d bytes, caller data at %.1f s, hang-ups sent %d\n",
+           g_chunk ? "1 ms chunks, " : "", how == END_STOP ? "our stop" : how == END_CALLER ? "caller hangs up" : "PPP closes", why,
            nup, l.nsent, l.ngot, ndn, l.data_at / (double)FS, hangups);
     CHECK(carrier_seen);
     CHECK(statuses_speed >= 1);
@@ -285,6 +288,11 @@ int main(void)
     run(END_CALLER);
     run(END_PPP_CLOSE);
     run_stop_early();
+    g_chunk = 8;                    /* the Apple USB modem's line: same calls in 1 ms chunks */
+    run(END_STOP);
+    run(END_CALLER);
+    run_stop_early();
+    g_chunk = 0;
     printf("test_softcall: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

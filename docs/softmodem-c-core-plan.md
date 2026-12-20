@@ -10,7 +10,7 @@ stays working the whole time. It is the reference: every C call is compared agai
 ## What is already C
 
 - The modem itself: `src/modem/*.c`, `src/dsp/*.c`, and the `sv_sess_*` session API in `src/api/api.c`.
-- The Apple modem USB driver: `src/hw/applemodem.c`. `src/hw/rtline.c` already runs Apple USB and
+- The Apple modem USB driver: `dreamdial-core/src/applemodem.c`. `dreamdial-core/src/rtline.c` already runs Apple USB and
   the session on a DSP thread, and only hands bytes to pppd.
 - PPP, NAT, shaper, DC Now and VMU: `dreamdial-core` (lwIP), used today for hardware modems.
 
@@ -63,7 +63,17 @@ stays working the whole time. It is the reference: every C call is compared agai
    46667/28800, LAPM + V.42bis, SNR 34.5-35.2, slowest block 3 ms. Still to do: live Dreamcast call
    (PPP + NAT, no root needed), GUI switch to the C engine for ATA (option to fall back to Python),
    then the PSO comparison.
-6. Apple modem backend (rtline's USB thread, udev rule already gives the user access).
+6. Apple modem backend. Code done 2026-12-19, **not yet tried on a real call**: `src/apple.c`
+   (line.py's DreamcastAnswer + Dtmf: off-hook, stale-call wait, dial tone, digits, *70 / *69, blind
+   answer after 15 s; `softline_apple` with hang-up after 3 s without loop current) on `src/rtline.c` /
+   `src/applemodem.c` (moved here from src/hw; pass mode + `rt_answer`, which arms the 9-zero glitch
+   clamp). softcall now runs SoftV90 in the line's chunk size: 1 ms for the Apple modem (as librtline),
+   10 ms for the adapter; the 10 ms work (checks, data, speaker, ring) stays on the 10 ms grid.
+   `dreamdial-core --modem apple`, chosen by the GUI for the softv90 / auto-with-Apple setting. Runs as
+   the user (udev rule), no root. libusb-1.0 via pkg-config (none: apple.c says so). Tests: test_softcall
+   in 1 ms chunks (plain, ASan/UBSan, TSan), test_apple (DTMF), test_gui; 10 s live open/off-hook/on-hook
+   smoke on the real modem. To do: Dreamcast calls vs the Python path (speed, retrains, drops), the dial
+   tone in the PC speaker (the handshake already plays), Windows (libusbK / WinUSB, iso transfers).
 7. Windows: plat_win32 pieces (sockpair, threads), then the adapter path first.
 
 ## Not moving (diagnostics stay Python)

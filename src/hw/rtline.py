@@ -1,4 +1,4 @@
-"""Python side of build/librtline.so (src/hw/rtline.c): the live call loop in C.
+"""Python side of build/librtline.so (dreamdial-core/src/rtline.c): the live call loop in C.
 
 RtModem replaces AppleModem (applemodem --pipe) for live calls. Before the answer it behaves the same
 (read() 80-sample blocks, write() samples: dial tone, DTMF); attach(link) hands the SoftV90 session to
