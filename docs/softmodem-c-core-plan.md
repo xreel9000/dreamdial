@@ -72,8 +72,8 @@ stays working the whole time. It is the reference: every C call is compared agai
    `dreamdial-core --modem apple`, chosen by the GUI for the softv90 / auto-with-Apple setting. Runs as
    the user (udev rule), no root. libusb-1.0 via pkg-config (none: apple.c says so). Tests: test_softcall
    in 1 ms chunks (plain, ASan/UBSan, TSan), test_apple (DTMF), test_gui; 10 s live open/off-hook/on-hook
-   smoke on the real modem. To do: Dreamcast calls vs the Python path (speed, retrains, drops), the dial
-   tone in the PC speaker (the handshake already plays), Windows (libusbK / WinUSB, iso transfers).
+   smoke on the real modem. The dial tone and digits play in the PC speaker
+   as in the Python path. To do: Dreamcast calls vs the Python path (speed, retrains, drops), Windows (libusbK / WinUSB, iso transfers).
 7. Windows: plat_win32 pieces (sockpair, threads), then the adapter path first.
 
 ## Not moving (diagnostics stay Python)

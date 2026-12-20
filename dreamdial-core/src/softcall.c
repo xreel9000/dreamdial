@@ -124,8 +124,8 @@ struct softcall {
     HANDLE spk_h;
     int spk_pad;                    /* a full pipe took half a sample: one byte owed */
 #endif
-    long spk_retry, spk_n;
-    double spk_gain;
+    long spk_retry;
+    softcall_spk_level spk_lv;
 };
 
 static void sstatus(softcall *sc, const char *key, const char *fmt, ...);
@@ -901,11 +901,37 @@ static int spk_write(softcall *sc, const void *p, size_t n)
 #endif
 }
 
+void softcall_spk_mix(softcall_spk_level *l, const double *rx, const double *tx, int16_t *out, int last)
+{
+    double mix[BLOCK], e = 0.0, want, g0, g1;
+    int i;
+    if (l->n == 0)
+        l->gain = 1.0;
+    for (i = 0; i < BLOCK; i++) {         /* rx already carries some of our own echo */
+        mix[i] = rx[i] + 0.5 * tx[i];
+        e += mix[i] * mix[i];
+    }
+    want = SPK_CAP_RMS / (sqrt(e / BLOCK) + 1e-9);
+    if (want > 1.0)
+        want = 1.0;
+    g0 = l->gain;                         /* down in one block, up over ~0.3 s */
+    g1 = want < g0 ? want : g0 + (want - g0) * 0.03;
+    l->gain = g1;
+    for (i = 0; i < BLOCK; i++) {
+        double env = g0 + (g1 - g0) * i / (BLOCK - 1), v;
+        if (l->n + i < SPK_FADE)
+            env *= (double)(l->n + i) / SPK_FADE;
+        if (last)
+            env *= 1.0 - (double)i / (BLOCK - 1);
+        v = mix[i] * env;
+        out[i] = (int16_t)lrint(v > 32767 ? 32767 : v < -32767 ? -32767 : v);
+    }
+    l->n += BLOCK;
+}
+
 static void speaker(softcall *sc, const double *rx, const double *tx, int last)
 {
     int16_t out[BLOCK];
-    double mix[BLOCK], e = 0.0, want, g0, g1;
-    int i;
     if (!sc->cfg.listen || !sc->cfg.listen[0] || sc->spk_done)
         return;
     if (!last && sc->data && !sc->cfg.listen_always && sc->n - sc->data_n > FS / 2)
@@ -921,28 +947,11 @@ static void speaker(softcall *sc, const double *rx, const double *tx, int last)
         sc->spk_fd = spk_open(sc);
         if (sc->spk_fd < 0)
             return;
-        sc->spk_n = 0;
+        /* the Apple modem's dial tone kept the stream going: no fade-in again */
+        sc->spk_lv.n = sc->cfg.listen_continues ? SPK_FADE : 0;
+        sc->spk_lv.gain = 1.0;
     }
-    for (i = 0; i < BLOCK; i++) {         /* rx already carries some of our own echo */
-        mix[i] = rx[i] + 0.5 * tx[i];
-        e += mix[i] * mix[i];
-    }
-    want = SPK_CAP_RMS / (sqrt(e / BLOCK) + 1e-9);
-    if (want > 1.0)
-        want = 1.0;
-    g0 = sc->spk_gain;                    /* down in one block, up over ~0.3 s */
-    g1 = want < g0 ? want : g0 + (want - g0) * 0.03;
-    sc->spk_gain = g1;
-    for (i = 0; i < BLOCK; i++) {
-        double env = g0 + (g1 - g0) * i / (BLOCK - 1), v;
-        if (sc->spk_n + i < SPK_FADE)
-            env *= (double)(sc->spk_n + i) / SPK_FADE;
-        if (last)
-            env *= 1.0 - (double)i / (BLOCK - 1);
-        v = mix[i] * env;
-        out[i] = (int16_t)lrint(v > 32767 ? 32767 : v < -32767 ? -32767 : v);
-    }
-    sc->spk_n += BLOCK;
+    softcall_spk_mix(&sc->spk_lv, rx, tx, out, last);
     if (spk_write(sc, out, sizeof out) < 0)
         spk_close(sc);                    /* the player went away: try again later */
     if (last && sc->spk_fd >= 0) {
@@ -1180,7 +1189,6 @@ softcall *softcall_start(const softcall_cfg *cfg, const softline *line, plat_soc
     sc->stage = -1;
     sc->p4_seen_state = -1;
     sc->spk_fd = -1;
-    sc->spk_gain = 1.0;
     sc->p3_seen = sc->v34_seen = sc->rn_seen = sc->v42_seen = sc->p4t_seen = -1;
     if (sc->cfg.ring_secs) {
         size_t cap = (size_t)sc->cfg.ring_secs * FS;

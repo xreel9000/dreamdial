@@ -107,6 +107,10 @@ char apple_dtmf_feed(apple_dtmf *d, const double *block)
 
 #ifdef DPC_APPLE
 
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
+
 /* rtline.c (with applemodem.c inside): the USB side */
 int rt_open(const char *logpath, int reg26, int lc_ms, int npkt, int nxfer, int target);
 int rt_read(short *buf, int n, int timeout_ms);
@@ -142,6 +146,10 @@ static struct {
     /* the call (softline) */
     long call_seq;
     int call_off, hung, dead;
+    /* the modem speaker (cfg.listen): the dial tone and the digits, then softcall's handshake */
+    int spk_fd;
+    long spk_retry;
+    softcall_spk_level spk_lv;
 } A;
 
 int apple_supported(void) { return 1; }
@@ -160,6 +168,7 @@ int apple_open(const apple_cfg *cfg, char *err, size_t errcap)
         return 0;
     memset(&A, 0, sizeof A);
     A.cfg = *cfg;
+    A.spk_fd = -1;
     amp = 32767 * 0.6134 * pow(10.0, cfg->tone_dbm0 / 20);    /* line.py dial_tone */
     for (i = 0; i < FS; i++) {
         double t = (double)i / FS;
@@ -179,10 +188,59 @@ int apple_open(const apple_cfg *cfg, char *err, size_t errcap)
     return 0;
 }
 
+/* ------------------------------------------------------------------ the modem speaker */
+
+/* Like pppbridge.py's HandshakeSpeaker: what is on the line from the dial tone
+ * on (our tone, the Dreamcast's digits) goes to the GUI's FIFO, the same mix
+ * and level as softcall's. The FIFO stays open into the call, so the GUI hears
+ * one stream from the dial tone through the handshake; it is closed on-hook.
+ * Never blocks: no reader = try again in a second, full pipe = block dropped. */
+static void spk_close(int fade)
+{
+    if (A.spk_fd < 0)
+        return;
+    if (fade) {
+        double z[BLOCK] = {0};
+        int16_t out[BLOCK];
+        softcall_spk_mix(&A.spk_lv, z, z, out, 1);
+        if (write(A.spk_fd, out, sizeof out) < 0) {
+            /* gone or full: nothing to fade */
+        }
+    }
+    close(A.spk_fd);
+    A.spk_fd = -1;
+}
+
+static void spk_feed(const double *rx, const double *tx)
+{
+    int16_t out[BLOCK];
+    if (!A.cfg.listen || !A.cfg.listen[0])
+        return;
+    if (A.spk_fd < 0) {
+        if (A.n < A.spk_retry)
+            return;
+        A.spk_retry = A.n + FS;
+        A.spk_fd = open(A.cfg.listen, O_WRONLY | O_NONBLOCK);
+        if (A.spk_fd < 0)
+            return;
+        fcntl(A.spk_fd, F_SETFD, FD_CLOEXEC);
+        memset(&A.spk_lv, 0, sizeof A.spk_lv);
+    }
+    softcall_spk_mix(&A.spk_lv, rx, tx, out, 0);
+    if (write(A.spk_fd, out, sizeof out) < 0 && errno != EAGAIN)
+        spk_close(0);                       /* the player went away: try again later */
+}
+
+int apple_speaker_on(void)
+{
+    return A.spk_fd >= 0;
+}
+
 void apple_close(void)
 {
     if (!A.open)
         return;
+    spk_close(0);                           /* softcall faded it out already */
     rt_close();
     A.open = 0;
     dpc_log(LOG_DEBUG, "hook: on-hook (Apple modem)");
@@ -283,6 +341,7 @@ int apple_wait_call(char *number, size_t cap)
         if (A.st == W_DIALTONE || A.st == W_DIGITS) {
             if (A.off_count >= 5) {                 /* 1 s without current: hung up before dialling */
                 dpc_log(LOG_INFO, "Dreamcast hung up before dialling; ready. Start a dial-up on the Dreamcast now");
+                spk_close(1);
                 A.st = W_WAIT;
                 A.on_count = 0;
                 A.break_n = 0;
@@ -327,6 +386,8 @@ int apple_wait_call(char *number, size_t cap)
                 return 0;
             }
         }
+        if (A.st == W_DIALTONE || A.st == W_DIGITS)
+            spk_feed(rx, tx);
         to_s16(tx, out, BLOCK);
         rt_write(out, BLOCK);
         A.n += BLOCK;
@@ -431,6 +492,8 @@ int apple_wait_call(char *number, size_t cap)
 }
 
 void softline_apple(softline *out) { memset(out, 0, sizeof *out); }
+
+int apple_speaker_on(void) { return 0; }
 
 void apple_close(void) {}
 

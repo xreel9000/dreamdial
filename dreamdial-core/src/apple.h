@@ -17,6 +17,7 @@ typedef struct {
     double f1, f2;              /* dial tone, Hz; f2 = 0 for one tone */
     double tone_dbm0;           /* level per tone */
     const char *log_path;       /* applemodem's own messages (USB, DAA, dropouts); NULL = none */
+    const char *listen;         /* modem speaker FIFO (softcall_cfg.listen): the dial tone and digits; NULL = none */
     void *ctx;
     void (*status)(void *ctx, const char *key, const char *value);   /* state: listening, hangup_wait */
 } apple_cfg;
@@ -35,6 +36,10 @@ int apple_wait_call(char *number, size_t cap);
 /* The answered call's line for softcall_start (1 ms chunks). Call right
  * before softcall_start: it also arms rtline's answer mode. */
 void softline_apple(softline *out);
+
+/* The speaker FIFO is open (the dial tone was heard): the call carries on
+ * the same stream (softcall_cfg.listen_continues). */
+int apple_speaker_on(void);
 
 /* On-hook, release the modem. */
 void apple_close(void);

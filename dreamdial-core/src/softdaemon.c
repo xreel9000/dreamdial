@@ -237,6 +237,8 @@ int softdaemon_run(const softdaemon_config_t *cfg)
     sc_cfg.status = call_status;
     ac.ctx = NULL;
     ac.status = apple_status;
+    if (!ac.listen)
+        ac.listen = cfg->call.listen;     /* the speaker hears our dial tone too */
     if (cfg->apple) {
         if (!apple_supported()) {
             dpc_log(LOG_ERROR, "This build of dreamdial-core has no Apple USB Modem support (built without libusb)");
@@ -291,9 +293,10 @@ int softdaemon_run(const softdaemon_config_t *cfg)
             break;
         }
         g_rate = 0;
-        if (cfg->apple)
+        if (cfg->apple) {
+            sc_cfg.listen_continues = apple_speaker_on();
             softline_apple(&line);
-        else
+        } else
             softline_ata(&line, &sip);
         /* from here until softcall_finish the DSP thread owns the line */
         g_sc = softcall_start(&sc_cfg, &line, sp[0]);

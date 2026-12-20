@@ -36,6 +36,7 @@ typedef struct {
     unsigned max_queue;         /* downstream bytes queued in SoftV90; 0 = 512 */
     const char *listen;         /* modem speaker: FIFO (Windows: named pipe) for the line audio (8 kHz mono s16); NULL = none */
     int listen_always;          /* keep it on for the whole call, not just the handshake */
+    int listen_continues;       /* the line already writes to listen (the Apple modem's dial tone): no fade-in */
     unsigned ring_secs;         /* keep the last this many seconds of line audio for softcall_save; 0 = none */
 
     void *ctx;
@@ -89,6 +90,13 @@ void softcall_finish(softcall *sc, char *why, size_t whylen);
 
 /* The phone adapter as the line: audio of the call sip has answered. */
 void softline_ata(softline *out, sip_t *sip);
+
+/* The modem speaker's sound for one 10 ms block (80 samples): both sides of
+ * the line (rx + tx / 2), level-capped at ~ -22 dBFS, faded in over 30 ms
+ * from the first block and out over this block when last. Used by the call
+ * and by the Apple modem's dial tone (apple.c), so both sound the same. */
+typedef struct { double gain; long n; } softcall_spk_level;   /* zero it to start */
+void softcall_spk_mix(softcall_spk_level *l, const double *rx, const double *tx, int16_t *out, int last);
 
 /* G.711 mu-law, the same quantiser as src/sim/mulaw.py */
 double softcall_ulaw_decode(uint8_t c);
