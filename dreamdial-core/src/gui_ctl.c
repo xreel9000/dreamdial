@@ -374,6 +374,8 @@ static void load_settings(gui_ctl *c)
         json_set(c->settings, DEFAULTS[i].key, val ? val : default_value(&DEFAULTS[i]));
     }
     json_free(file);
+    /* one call only: never carried over from an app that closed in the middle of a call */
+    json_set_bool(c->settings, "vmu_dead_sites", 0);
 }
 
 static const char *S(const gui_ctl *c, const char *key)
@@ -809,6 +811,12 @@ void ctl_engine_exit(gui_ctl *c, unsigned gen, int code)
     }
     plat_proc_free(c->proc);
     c->proc = NULL;
+    if (B(c, "vmu_dead_sites")) {           /* one call only: the engine is gone, so is the call */
+        json_set_bool(c->settings, "vmu_dead_sites", 0);
+        save_settings(c);
+        set_info(c, "dead_sites", "off");
+        ctl_add_log(c, "$ in-game browser redirect off (DreamDial stopped)\n");
+    }
     if (code != 0 && strcmp(c->state, "stopped") && strcmp(c->state, "error"))
         set_state(c, "error", "DreamDial's engine exited with an error - see the log");
     else if (strcmp(c->state, "error"))

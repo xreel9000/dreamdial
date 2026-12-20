@@ -1035,6 +1035,7 @@ class Controller:
         self.play = PlayLog()
         self.lock = threading.Lock()
         self.settings = load_settings()
+        self.settings["vmu_dead_sites"] = False   # one call only: never carried over from a closed app
         self.id = dcnow_id(self.settings)
         self.proc = None
         self.state = "stopped"

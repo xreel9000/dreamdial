@@ -218,6 +218,7 @@ def test_settings(g):
     check(s["verbose"] is False, "wrong-typed value in the file ignored")
     check(s["modem"] == "at" and s["ata_gain"] == -3, "values from the file kept")
     check("zzz" not in s, "unknown key in the file dropped")
+    check(s["vmu_dead_sites"] is False, "in-game browser redirect never carried over from the last session")
     check(len(snap["id"]) == 64 and snap["own_id"] is True, "Dreamcast Now ID")
     check(isinstance(snap["log"], list) and snap["connected_for"] is None, "snapshot fields")
 
@@ -1117,7 +1118,8 @@ def main():
             shutil.rmtree(CONFIG, ignore_errors=True)
         else:
             CONFIG = os.path.join(tmp, "config", "dreamdial")
-        write_settings({"ata_pass": "secret", "modem": "at", "zzz": 1, "verbose": "yes", "ata_gain": -3})
+        write_settings({"ata_pass": "secret", "modem": "at", "zzz": 1, "verbose": "yes", "ata_gain": -3,
+                        "vmu_dead_sites": True})   # left on by an app closed mid-call
         PLAY_SESSIONS[:] = make_play_sessions()
         with open(os.path.join(CONFIG, "playtime.json"), "w") as f:
             json.dump({"sessions": PLAY_SESSIONS}, f)
