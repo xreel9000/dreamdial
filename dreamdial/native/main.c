@@ -100,10 +100,10 @@ static const char *IMPS[NIMPS][2] = {
     {"220+820||115nF", "220+820\xe2\x80\x96" "115n"},
     {"370+620||310nF", "370+620\xe2\x80\x96" "310n"},
 };
-#define NSPEEDS 6
-static const int SPEEDS[NSPEEDS] = {0, 52000, 48000, 44000, 40000, 33600};
+#define NSPEEDS 7
+static const int SPEEDS[NSPEEDS] = {0, 52000, 48000, 44000, 42667, 40000, 33600};
 static const char *SPEED_NAMES[NSPEEDS] = {"Highest (default)", "52k (V.90)", "48k (V.90)",
-                                           "44k (V.90)", "40k (V.90)", "33.6k (V.34)"};
+                                           "44k (V.90)", "42.7k (V.90)", "40k (V.90)", "33.6k (V.34)"};
 
 #define NTONES 5
 static const char *TONES[NTONES][2] = {
