@@ -107,7 +107,7 @@ struct softcall {
     char why[160];
     int up_shown;                   /* the speed status has the upstream */
     /* step logs (line.py _check / _check_v34 / _log_reneg, pppbridge.py V.42) */
-    long v34_seen, rn_seen, v42_seen;
+    long v34_seen, rn_seen, v42_seen, p4t_seen;
     int peer_disc;                /* V.42 released by the client's DISC: it hung up properly */
     /* the last cfg.ring_secs of line audio (softcall_save) */
     int16_t *ring_rx, *ring_tx;
@@ -297,6 +297,36 @@ static void check_v90(softcall *sc, long rt)
         sess_end(sc, why);
         return;
     }
+    /* phase 4 steps of a training (first or after a retrain): what we send, and whether the client's
+     * CPt / CP got through. A client that retrains ~2 s into phase 4 and no "CPt received" = we never
+     * decoded its CPt, so we stayed on Ri and never sent Ri-bar / TRN2d / MP. */
+    if (!pi[SV_P4_RENEGS] && pi[SV_P4_STATE] != SV_P4_DATA) {
+        static const char *const st[] = { "Ri", "Ri-bar", "TRN2d", "MP", "Ed", "B1d", "data", "failed", "Rd", "Rd-bar",
+                                          "silence", "Rt", "Rt-bar" };
+        long key = (pi[SV_P4_STATE] & 255) | (pi[SV_P4_CPT_OK] > 0) << 8 | (pi[SV_P4_CP_OK] > 0) << 9 |
+                   (pi[SV_P4_CPP_AT] > 0) << 10 | (pi[SV_P4_E_AT] > 0) << 11;
+        if (key != sc->p4t_seen) {
+            long was = sc->p4t_seen < 0 ? 0 : sc->p4t_seen;
+            if ((sc->p4t_seen < 0 || (was & 255) != (key & 255)) && pi[SV_P4_STATE] >= 0 && pi[SV_P4_STATE] <= 12)
+                slog(sc, LOG_DEBUG, "SoftV90: phase 4: sending %s", st[pi[SV_P4_STATE]]);
+            if ((key & 256) && !(was & 256)) {
+                int cp[SV_CP_N];
+                static uint8_t masks[12 * 128];
+                if (sv_p4d_cp(p4, 0, cp, masks) > 0)
+                    slog(sc, LOG_DEBUG, "SoftV90: phase 4: client CPt received (drn %d)", cp[SV_CP_DRN]);
+                else
+                    slog(sc, LOG_DEBUG, "SoftV90: phase 4: client CPt received");
+            }
+            if ((key & 512) && !(was & 512))
+                slog(sc, LOG_DEBUG, "SoftV90: phase 4: client CP received (it accepted our TRN2d)");
+            if ((key & 1024) && !(was & 1024))
+                slog(sc, LOG_DEBUG, "SoftV90: phase 4: client CP' received (it accepted our MP)");
+            if ((key & 2048) && !(was & 2048))
+                slog(sc, LOG_DEBUG, "SoftV90: phase 4: client E received");
+            sc->p4t_seen = key;
+        }
+    } else if (pi[SV_P4_STATE] == SV_P4_DATA)
+        sc->p4t_seen = -1;              /* the next training logs from its first step */
     /* rate renegotiation progress */
     if (pi[SV_P4_RENEGS] != sc->reneg_seen) {
         if (pi[SV_P4_RENEGS] > sc->reneg_seen) {   /* (a retrain may start the count again) */
@@ -1151,7 +1181,7 @@ softcall *softcall_start(const softcall_cfg *cfg, const softline *line, plat_soc
     sc->p4_seen_state = -1;
     sc->spk_fd = -1;
     sc->spk_gain = 1.0;
-    sc->p3_seen = sc->v34_seen = sc->rn_seen = sc->v42_seen = -1;
+    sc->p3_seen = sc->v34_seen = sc->rn_seen = sc->v42_seen = sc->p4t_seen = -1;
     if (sc->cfg.ring_secs) {
         size_t cap = (size_t)sc->cfg.ring_secs * FS;
         sc->ring_rx = malloc(cap * sizeof *sc->ring_rx);
