@@ -583,12 +583,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
 </style></head>
 <body><div class="wrap">
 <header>
-  <img class="logo" id="userlogo" alt="" style="display:none;object-fit:contain">
-  <svg class="logo" id="deflogo" viewBox="0 0 48 48" aria-hidden="true">
-    <circle cx="24" cy="24" r="22" fill="#f6f5f1" stroke="#cfccc3" stroke-width="1.5"/>
-    <path d="M24 24c0-2 1.6-3.4 3.4-3.2 2.8.3 4.3 3.3 3.6 5.9-1 3.8-5.3 5.7-8.9 4.8-4.9-1.2-7.5-6.6-6.2-11.3 1.6-6 8.3-9.2 14.1-7.4 7.1 2.2 10.7 10.1 8.5 16.9" fill="none" stroke="#f0661c" stroke-width="3.2" stroke-linecap="round"/>
-    <circle cx="37.4" cy="38.3" r="2.6" fill="#2f6fd0"/>
-  </svg>
+  <img class="logo" id="userlogo" src="/logo?t=__TOKEN__" alt="" style="object-fit:contain" onerror="this.style.visibility='hidden'">
   <div><h1>Dream<span>Dial</span></h1><div class="sub">DreamPi and dial-up ISP for desktop</div></div>
   <nav class="nav"><button class="on" data-v="home">Home</button><button data-v="games">Games &amp; Events</button><button data-v="vmu">VMU Cloud</button><button data-v="sylverant">Sylverant</button><button data-v="settings">Settings</button></nav>
 </header>
@@ -962,7 +957,6 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
 
 <script>
 const T="__TOKEN__", $=id=>document.getElementById(id);
-(()=>{const l=$("userlogo"); l.onload=()=>{l.style.display="";$("deflogo").style.display="none"}; l.src="/logo?t="+T})();
 const api=(p,b)=>fetch(p,{method:b===undefined?"GET":"POST",headers:{"X-Token":T,"Content-Type":"application/json"},
   body:b===undefined?undefined:JSON.stringify(b)}).then(r=>r.json());
 const STATES={
