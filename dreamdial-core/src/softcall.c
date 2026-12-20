@@ -126,6 +126,7 @@ struct softcall {
 #endif
     long spk_retry;
     softcall_spk_level spk_lv;
+    long report_n;                  /* line.report: sample count of the last one */
 };
 
 static void sstatus(softcall *sc, const char *key, const char *fmt, ...);
@@ -669,6 +670,24 @@ static void forced_test(softcall *sc)
     }
 }
 
+/* A line test asked for live (plat_take_line_test: the GUI or SIGUSR1 /
+ * SIGUSR2): a rate renegotiation or a full retrain now, if the line is in
+ * data mode and not already changing. Otherwise it's dropped, with a note. */
+static void live_test(softcall *sc)
+{
+    int kind = plat_take_line_test(), ok;
+    const char *what = kind == 2 ? "a full retrain" : "a rate renegotiation";
+    if (!kind)
+        return;
+    if (!sc->sess || !sc->data || !flowing(sc)) {
+        slog(sc, LOG_INFO, "line test: %s asked for, but the line is not in data mode now (skipped)", what);
+        return;
+    }
+    ok = kind == 2 ? sv_sess_retrain(sc->sess) : sv_sess_reneg(sc->sess);
+    slog(sc, LOG_INFO, "line test: asking for %s, downstream was %ld bit/s (%s)", what, sc->down_rate,
+         ok ? "started" : "not possible now");
+}
+
 /* cfg.step_down_retrain (phone adapters): a rate renegotiation only changes
  * the speed, the Dreamcast keeps its echo canceller from the start of the
  * call. When that has drifted (Rockwell guide 15.1.7: the modem warming up)
@@ -1117,6 +1136,12 @@ static void dsp_main(void *a)
         speaker(sc, rxb, txb, LD(sc->stop) || sc->ending || sc->ended);
         if (sc->ring_cap)
             ring_put(sc, rxb, txb);
+        if (sc->line.report && sc->n - sc->report_n >= FS) {
+            char news[240];
+            sc->report_n = sc->n;
+            while (sc->line.report(sc->line.ctx, news, sizeof news))
+                slog(sc, LOG_INFO, "%s", news);
+        }
         if (!sc->sess) {
             if (LD(sc->stop)) {             /* before the answer: nothing to clear down */
                 snprintf(sc->why, sizeof sc->why, "%s", sc->stop_why);
@@ -1128,6 +1153,7 @@ static void dsp_main(void *a)
         data_io(sc);
         auto_reneg(sc);
         forced_test(sc);
+        live_test(sc);
         step_down_retrain(sc);
         report(sc);
         if (sc->ended && sc->end_at == 0)

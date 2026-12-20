@@ -120,6 +120,13 @@ int rt_rx_backlog(void);
 int rt_rx_skip(int n);
 void rt_answer(void);
 void rt_close(void);
+void rt_stats(long *o);
+
+/* rt_stats: the values the reports use */
+enum { ST_UNDERRUN = 0, ST_DROPPED = 1, ST_TRIMMED = 2, ST_HELD = 3, ST_LEVEL_MIN = 6, ST_LEVEL_MAX = 7,
+       ST_RX_OVER = 13, ST_ALIVE = 15, ST_ZERO_RUNS = 16, ST_ZERO_AT = 17, ST_ZERO_LEN = 18, ST_REC_EMPTY = 19,
+       ST_REC_ODD = 20, ST_REC_BAD = 21, ST_USB_ERR = 22, ST_REC_PKTS = 23, ST_CLAMPED = 24, ST_CLAMP_EVENTS = 25,
+       ST_N = 26 };
 
 /* src/hw/rtline.py RtModem: 3 transfers of one 1 ms packet, 4 ms playback cushion,
  * loop current every 200 ms, DAA DC termination 0xC2 before off-hook (line.py reg26) */
@@ -146,6 +153,9 @@ static struct {
     /* the call (softline) */
     long call_seq;
     int call_off, hung, dead;
+    /* the call's USB news (softline report, as rtline.py report()): counters at the last report */
+    long st_last[ST_N], st_now[ST_N], st_base[ST_N];   /* base: at the answer */
+    int st_step, st_call;
     /* the modem speaker (cfg.listen): the dial tone and the digits, then softcall's handshake */
     int spk_fd;
     long spk_retry;
@@ -240,6 +250,17 @@ void apple_close(void)
 {
     if (!A.open)
         return;
+    if (A.st_call) {                        /* rtline.py close(): the call's playback in one line */
+        long s[ST_N];
+        rt_stats(s);
+        const long *b = A.st_base;
+        dpc_log(LOG_INFO, "rtline: this call's playback: level %ld..%ld, underrun %ld samples (%ld late dropped), "
+                          "trimmed %ld, held %ld; capture overflow %ld; glitches absorbed %ld",
+                s[ST_LEVEL_MIN], s[ST_LEVEL_MAX], s[ST_UNDERRUN] - b[ST_UNDERRUN], s[ST_DROPPED] - b[ST_DROPPED],
+                s[ST_TRIMMED] - b[ST_TRIMMED], s[ST_HELD] - b[ST_HELD], s[ST_RX_OVER] - b[ST_RX_OVER],
+                s[ST_CLAMP_EVENTS] - b[ST_CLAMP_EVENTS]);
+        A.st_call = 0;
+    }
     spk_close(0);                           /* softcall faded it out already */
     rt_close();
     A.open = 0;
@@ -452,6 +473,73 @@ static size_t ap_drop_backlog(void *ctx)
     return b > 2 * CHUNK ? (size_t)rt_rx_skip(b) : 0;
 }
 
+/* softline report: what changed in the USB counters since the last one, one line per kind
+ * (rtline.py report(), same wording). The DSP thread calls it about once a second. */
+static int ap_report(void *ctx, char *buf, size_t cap)
+{
+    const long *s = A.st_now, *l = A.st_last;
+    (void)ctx;
+    if (A.st_step == 0)
+        rt_stats(A.st_now);
+    for (;;) {
+        switch (A.st_step++) {
+        case 0:
+            if (s[ST_UNDERRUN] != l[ST_UNDERRUN]) {
+                snprintf(buf, cap, "rtline: playback underrun %ld samples (total %ld), %ld late samples dropped "
+                                   "to keep the timeline", s[ST_UNDERRUN] - l[ST_UNDERRUN], s[ST_UNDERRUN], s[ST_DROPPED]);
+                return 1;
+            }
+            break;
+        case 1:
+            if (s[ST_TRIMMED] != l[ST_TRIMMED] || s[ST_HELD] != l[ST_HELD]) {
+                snprintf(buf, cap, "rtline: playback trimmed %ld samples, held %ld (totals %ld, %ld)",
+                         s[ST_TRIMMED] - l[ST_TRIMMED], s[ST_HELD] - l[ST_HELD], s[ST_TRIMMED], s[ST_HELD]);
+                return 1;
+            }
+            break;
+        case 2:
+            if (s[ST_RX_OVER] != l[ST_RX_OVER]) {
+                snprintf(buf, cap, "rtline: capture overflow %ld", s[ST_RX_OVER]);
+                return 1;
+            }
+            break;
+        case 3:
+            if (s[ST_CLAMP_EVENTS] != l[ST_CLAMP_EVENTS]) {
+                snprintf(buf, cap, "rtline: modem glitch absorbed: ignored %ld extra zero samples so the downstream "
+                                   "keeps its timing (#%ld)", s[ST_CLAMPED] - l[ST_CLAMPED], s[ST_CLAMP_EVENTS]);
+                return 1;
+            }
+            break;
+        case 4:
+            if (s[ST_ZERO_RUNS] != l[ST_ZERO_RUNS]) {
+                snprintf(buf, cap, "rtline: CAPTURE DROPOUT: %ld zero samples from the modem at %.2f s of the stream "
+                                   "(#%ld; packets so far: %ld empty, %ld odd size, %ld bad, %ld USB errors; details "
+                                   "in applemodem.log)", s[ST_ZERO_LEN], s[ST_ZERO_AT] / 8000.0, s[ST_ZERO_RUNS],
+                         s[ST_REC_EMPTY], s[ST_REC_ODD], s[ST_REC_BAD], s[ST_USB_ERR]);
+                return 1;
+            }
+            if (s[ST_REC_EMPTY] != l[ST_REC_EMPTY] || s[ST_REC_ODD] != l[ST_REC_ODD] ||
+                s[ST_REC_BAD] != l[ST_REC_BAD] || s[ST_USB_ERR] != l[ST_USB_ERR]) {
+                snprintf(buf, cap, "rtline: USB capture packets: %ld empty, %ld odd size, %ld bad, %ld USB errors "
+                                   "(of %ld)", s[ST_REC_EMPTY], s[ST_REC_ODD], s[ST_REC_BAD], s[ST_USB_ERR],
+                         s[ST_REC_PKTS]);
+                return 1;
+            }
+            break;
+        case 5:
+            if (!s[ST_ALIVE] && l[ST_ALIVE]) {
+                snprintf(buf, cap, "rtline: USB streaming stopped");
+                return 1;
+            }
+            break;
+        default:
+            memcpy(A.st_last, A.st_now, sizeof A.st_last);
+            A.st_step = 0;
+            return 0;
+        }
+    }
+}
+
 static void ap_hang_up(void *ctx, const char *why)
 {
     (void)ctx;
@@ -467,8 +555,13 @@ void softline_apple(softline *out)
     out->ended = ap_ended;
     out->drop_backlog = ap_drop_backlog;
     out->hang_up = ap_hang_up;
+    out->report = ap_report;
     out->chunk = CHUNK;
     A.hung = A.dead = A.call_off = 0;
+    rt_stats(A.st_last);                    /* the call's news only (not the wait's dropouts) */
+    memcpy(A.st_base, A.st_last, sizeof A.st_base);
+    A.st_step = 0;
+    A.st_call = 1;
     rt_lc(&lc, &A.call_seq);
     rt_answer();
 }

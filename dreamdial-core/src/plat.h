@@ -115,6 +115,11 @@ int plat_stop_requested(void);
  * GUI's "dead-sites 0/1" stdin lines during a run) */
 void plat_set_dead_sites(int on);
 int plat_dead_sites(void);
+/* a line test asked for during a call: "line-test reneg" / "line-test retrain" on stdin (the GUI),
+ * or SIGUSR1 / SIGUSR2 (POSIX). Returns 1 = rate renegotiation, 2 = full retrain, 0 = none,
+ * and clears it. */
+void plat_set_line_test(int kind);
+int plat_take_line_test(void);
 void plat_request_stop(void);
 void plat_stop_clear(void);     /* tests */
 

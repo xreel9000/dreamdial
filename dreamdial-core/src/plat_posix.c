@@ -646,6 +646,27 @@ static void on_signal(int sig)
 }
 
 static volatile sig_atomic_t g_dead_sites;
+static volatile sig_atomic_t g_line_test;
+
+#ifdef SIGUSR1
+static void on_line_test(int sig)
+{
+    g_line_test = sig == SIGUSR2 ? 2 : 1;
+}
+#endif
+
+void plat_set_line_test(int kind)
+{
+    g_line_test = kind;
+}
+
+int plat_take_line_test(void)
+{
+    int k = g_line_test;
+    if (k)
+        g_line_test = 0;            /* (a second request in between is the same test) */
+    return k;
+}
 
 /* "dead-sites 1" / "dead-sites 0" on stdin (the GUI's live switch) */
 void plat_set_dead_sites(int on)
@@ -667,6 +688,8 @@ static void *stdin_reader(void *arg)
             break;
         if (strncmp(line, "dead-sites ", 11) == 0)
             plat_set_dead_sites(line[11] == '1');
+        if (strncmp(line, "line-test ", 10) == 0)
+            plat_set_line_test(strncmp(line + 10, "retrain", 7) == 0 ? 2 : 1);
     }
     g_stop = 1;
     return NULL;
@@ -681,6 +704,11 @@ void plat_stop_watch(int watch_stdin)
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGHUP, &sa, NULL);
+#ifdef SIGUSR1
+    sa.sa_handler = on_line_test;
+    sigaction(SIGUSR1, &sa, NULL);
+    sigaction(SIGUSR2, &sa, NULL);
+#endif
     signal(SIGPIPE, SIG_IGN);
     if (watch_stdin) {
         pthread_t th;

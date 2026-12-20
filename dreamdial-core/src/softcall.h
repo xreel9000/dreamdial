@@ -60,6 +60,10 @@ typedef struct {
      * delay on the line. Must divide 80. The 10 ms work (status, data, speaker,
      * recording) still runs every 80 samples. */
     int chunk;
+    /* optional, from the DSP thread about once a second: 1 = buf holds a line
+     * for the log (the line's own news: playback underruns, USB glitches);
+     * call again for the next; 0 = nothing more. Must not block. */
+    int (*report)(void *ctx, char *buf, size_t cap);
 } softline;
 
 typedef struct softcall softcall;

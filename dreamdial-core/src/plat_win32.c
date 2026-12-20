@@ -1045,6 +1045,17 @@ static BOOL WINAPI on_console(DWORD ev)
 }
 
 static volatile LONG g_dead_sites;
+static volatile LONG g_line_test;
+
+void plat_set_line_test(int kind)
+{
+    InterlockedExchange(&g_line_test, kind);
+}
+
+int plat_take_line_test(void)
+{
+    return (int)InterlockedExchange(&g_line_test, 0);
+}
 
 /* "dead-sites 1" / "dead-sites 0" on stdin (the GUI's live switch) */
 void plat_set_dead_sites(int on)
@@ -1066,6 +1077,8 @@ static DWORD WINAPI stdin_reader(LPVOID arg)
             break;
         if (strncmp(line, "dead-sites ", 11) == 0)
             plat_set_dead_sites(line[11] == '1');
+        if (strncmp(line, "line-test ", 10) == 0)
+            plat_set_line_test(strncmp(line + 10, "retrain", 7) == 0 ? 2 : 1);
     }
     InterlockedExchange(&g_stop, 1);
     return 0;
