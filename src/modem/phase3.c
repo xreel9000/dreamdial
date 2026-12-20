@@ -760,6 +760,7 @@ void p3d_run(p3d *d, const double *rx, double *tx, int n)
         switch (d->state) {
         case P3D_RX:
             if (d->rx.dil_count > 0) enter(d, P3D_WAIT);
+            else if (d->n - d->t_state >= P3D_RX_MAX + d->rtd) enter(d, P3D_FAILED);
             break;
         case P3D_WAIT:
             if (d->k >= P3D_JA_WAIT) enter(d, P3D_SD);

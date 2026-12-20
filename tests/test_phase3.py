@@ -182,3 +182,14 @@ def test_dreamcast_session_replay_answers_ja_in_time():
     m = int(19.0 * 8000) - start
     sd_at = (start + m + np.nonzero(np.abs(out[m:]) > 0)[0][0]) / 8000
     assert 19.6 < sd_at < 19.9, sd_at
+
+
+def test_p3d_gives_up_on_silence():
+    """No S..Ja from the client (an ATA keeps sending silent RTP): phase 3 must fail after
+    P3D_RX_MAX (10 s), so the session retrains or ends instead of waiting for ever."""
+    P3D_FAILED, P3D_RX = 9, 0
+    srv = N.P3D(93)
+    srv.process(np.zeros(79000))
+    assert srv.info()["state"] == P3D_RX
+    srv.process(np.zeros(2000))
+    assert srv.info()["state"] == P3D_FAILED
