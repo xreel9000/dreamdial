@@ -108,6 +108,7 @@ struct softcall {
     int up_shown;                   /* the speed status has the upstream */
     /* step logs (line.py _check / _check_v34 / _log_reneg, pppbridge.py V.42) */
     long v34_seen, rn_seen, v42_seen;
+    int peer_disc;                /* V.42 released by the client's DISC: it hung up properly */
     /* the last cfg.ring_secs of line audio (softcall_save) */
     int16_t *ring_rx, *ring_tx;
     size_t ring_cap, ring_w, ring_len;
@@ -260,7 +261,10 @@ static void v42_log(softcall *sc)
     else if (v[0] == 3)
         slog(sc, LOG_INFO, "V.42: async - no V.42 from the client, plain async");
     else if (v[0] == 4)
+    {
+        ST(sc->peer_disc, v[19] == 1);
         slog(sc, LOG_INFO, "V.42: down - released: %s", v[19] >= 0 && v[19] <= 6 ? rel[v[19]] : "?");
+    }
     else
         slog(sc, LOG_DEBUG, "V.42: %s", phases[v[0]]);
 }
@@ -1184,6 +1188,11 @@ int softcall_stopped(void *sc)
 int softcall_answered(softcall *sc)
 {
     return LD(sc->done) && sc->answer_n > 0;
+}
+
+int softcall_peer_disc(softcall *sc)
+{
+    return LD(sc->peer_disc);
 }
 
 const char *softcall_why(softcall *sc)

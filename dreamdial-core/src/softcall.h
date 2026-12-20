@@ -70,6 +70,8 @@ int softcall_done(softcall *sc);           /* the DSP thread has finished */
 /* Why the call ended, once the carrier is gone ("" before): any thread */
 const char *softcall_why(softcall *sc);
 int softcall_answered(softcall *sc);
+/* the Dreamcast's modem ended V.42 with DISC (a proper hang-up): any thread */
+int softcall_peer_disc(softcall *sc);
 /* data mode, but the line moves nothing (retrain / renegotiation): any thread */
 int softcall_stopped(void *sc);       /* after softcall_done: the softmodem answered */
 void softcall_stop(softcall *sc, const char *why);   /* end it (V.34: cleardown first) */

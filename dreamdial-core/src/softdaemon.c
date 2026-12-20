@@ -43,7 +43,7 @@ static void call_status(void *ctx, const char *key, const char *value)
 static int hung_up(void *ctx)
 {
     (void)ctx;
-    return g_sc && !strncmp(softcall_why(g_sc), "Dreamcast hung up", 17);
+    return g_sc && (!strncmp(softcall_why(g_sc), "Dreamcast hung up", 17) || softcall_peer_disc(g_sc));
 }
 
 /* link.c: the softmodem is retraining (no echo reply can come through) */
@@ -262,7 +262,7 @@ int softdaemon_run(const softdaemon_config_t *cfg)
         plat_sock sp[2];
         softline line;
         link_end_t why = LINK_END_ERROR;
-        int ran_ppp = 0, normal;
+        int ran_ppp = 0, normal, disc;
         long log_from;
         char end[160] = "";
 
@@ -345,7 +345,10 @@ int softdaemon_run(const softdaemon_config_t *cfg)
         snprintf(end, sizeof end, "%s", softcall_why(g_sc));
         /* the Dreamcast hangs up after we ended PPP (it stopped answering, an error):
          * that is a drop, whoever put the phone down last */
-        normal = (!strncmp(end, "Dreamcast hung up", 17) || !strcmp(end, "stopped") ||
+        disc = softcall_peer_disc(g_sc);
+        /* V.42 DISC from the Dreamcast, then cleardown: its modem hung up properly (over the
+         * phone adapter the on-hook itself reaches us later, if at all) */
+        normal = (!strncmp(end, "Dreamcast hung up", 17) || !strcmp(end, "stopped") || disc ||
                   (ran_ppp && why == LINK_END_HANGUP) || why == LINK_END_STOP || plat_stop_requested()) &&
                  !(ran_ppp && (why == LINK_END_SILENT || why == LINK_END_ERROR));
         if (softcall_answered(g_sc) && (!normal || C->record_all))
@@ -362,7 +365,8 @@ int softdaemon_run(const softdaemon_config_t *cfg)
             break;
         if (normal) {
             if (ran_ppp)
-                dpc_log(LOG_INFO, "Call ended, ready for the next one");
+                dpc_log(LOG_INFO, disc ? "Call ended: the Dreamcast hung up. Ready for the next one"
+                                                           : "Call ended, ready for the next one");
             status("state", "ended");
         } else {
             /* "PPP ended": we hung up because PPP did - the link knows why */
