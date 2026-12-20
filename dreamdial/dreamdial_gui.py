@@ -15,6 +15,7 @@ Closing the window stops DreamDial and quits. Standard library only.
 import base64
 import datetime
 import fcntl
+import getpass
 import hashlib
 import html
 import platform
@@ -121,6 +122,7 @@ DEFAULTS = {
     "discord": False, "discord_app_id": "",
     "device": "", "username": "", "email": "", "modem": "auto", "handshake_sound": True,
     "listen_always": False, "record_calls": False, "data_only": False,
+    "vmu_dead_sites": False,   # one call: in-game browser links (web pages) open VMU Cloud; off at hang-up
     "dial_tone": "north-america",   # region (dreamdial_engine.DIAL_TONE_REGIONS)
     "friends": [],           # Dreamcast Now names starred in the player list
     "dcnow_id": "",          # empty = this PC's own ID; else e.g. the ID of the user's Raspberry Pi DreamPi
@@ -304,13 +306,107 @@ def _first_modem_port():
     return None
 
 
+def _pci_name(vid, did, want_vendor):
+    """'<vendor> <device>' from pci.ids, '' when not there ('<vendor> PCI modem' if want_vendor)."""
+    for p in ("/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids"):
+        try:
+            f = open(p, encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        ven = ""
+        with f:
+            for line in f:
+                line = line.rstrip("\r\n")
+                if not ven:
+                    if line[:4].lower() == "%04x" % vid and line[4:5] == " ":
+                        ven = line[6:].strip()
+                    continue
+                if line[:1] not in ("\t", "#"):
+                    break                           # next vendor: device not listed
+                if line[:1] == "\t" and line[1:2] != "\t" and line[5:6] == " ":
+                    try:
+                        if int(line[1:5], 16) == did:
+                            return "%s %s" % (ven, line[7:].strip())
+                    except ValueError:
+                        pass
+        return "%s PCI modem" % ven if ven and want_vendor else ""
+    return ""
+
+
+def list_modems():
+    """Modems the system sees, like dreamdial-core's plat_usb_modems (Settings > Modem > Detect):
+    USB devices with a communications interface or a tty, the Apple USB Modem, and PCI class
+    07 03 (modem) or 07 00 named "modem". [{name, id, port, bus, driver}]"""
+    out = []
+    root = "/sys/bus/usb/devices"
+    try:
+        devs = sorted(os.listdir(root))
+    except OSError:
+        devs = []
+    for d in devs:
+        if d.startswith(".") or ":" in d:
+            continue
+        dev = os.path.join(root, d)
+        try:
+            vid, pid = int(_sysfs(dev + "/idVendor"), 16), int(_sysfs(dev + "/idProduct"), 16)
+        except ValueError:
+            continue
+        comm, port = False, ""
+        try:
+            itfs = [f for f in os.listdir(dev) if f.startswith(d + ":")]
+        except OSError:
+            itfs = []
+        for itf in sorted(itfs):
+            if _sysfs(os.path.join(dev, itf, "bInterfaceClass")) == "02":
+                comm = True
+            try:
+                ttys = sorted(t for t in os.listdir(os.path.join(dev, itf, "tty")) if not t.startswith("."))
+            except OSError:
+                ttys = []
+            if ttys and not port:
+                port = "/dev/" + ttys[0]
+        apple = (vid, pid) == (0x05AC, 0x1401)
+        if not (comm or apple):
+            continue
+        prod, mfr = _sysfs(dev + "/product"), _sysfs(dev + "/manufacturer")
+        name = "%s %s" % (mfr, prod) if prod and mfr and not prod.startswith(mfr) else (prod or "USB modem")
+        out.append(dict(name=name, id="%04X:%04X" % (vid, pid), port=port, bus="USB",
+                        driver=bool(port) or apple))
+    root = "/sys/bus/pci/devices"
+    try:
+        devs = sorted(os.listdir(root))
+        ttys = [t for t in os.listdir("/sys/class/tty") if not t.startswith(".")]
+    except OSError:
+        devs, ttys = [], []
+    for d in devs:
+        dev = os.path.join(root, d)
+        try:
+            cls = int(_sysfs(dev + "/class"), 16) >> 8
+            vid, did = int(_sysfs(dev + "/vendor"), 16), int(_sysfs(dev + "/device"), 16)
+        except ValueError:
+            continue
+        if cls not in (0x0703, 0x0700):
+            continue
+        name = _pci_name(vid, did, cls == 0x0703)
+        if cls == 0x0700 and "modem" not in name.lower():
+            continue                                # a plain serial card
+        real, port = os.path.realpath(dev) + "/", ""
+        for t in sorted(ttys):                      # its tty sits somewhere below it
+            if os.path.realpath("/sys/class/tty/" + t).startswith(real):
+                port = "/dev/" + t
+                break
+        out.append(dict(name=name or "PCI modem", id="%04X:%04X" % (vid, did), port=port, bus="PCI",
+                        driver=bool(port) or os.path.exists(dev + "/driver")))
+    return out
+
+
 def modem_model(ctrl):
     """The modem in plain words, with its chip when it told us (asked once, only while stopped)."""
     s = ctrl.settings
     if s["modem"] == "ata":
-        return "%s phone adapter (softmodem)" % (s.get("ata_model") or "SIP")
+        return "%s phone adapter (SoftV90)" % (s.get("ata_model") or "SIP")
     if s["modem"] == "softv90" or (s["modem"] == "auto" and ctrl.uses_softmodem()):
-        return "Apple USB Modem (softmodem)"
+        return "Apple USB Modem (SoftV90)"
     port = s["device"] or _first_modem_port()
     if not port:
         return "No modem found"
@@ -384,7 +480,7 @@ def resolve_dcnow_id(text):
     host = t or "dreampi.local"
     if not re.fullmatch(r"[A-Za-z0-9.-]+", host):
         raise ValueError("Type the DreamPi's IP address (like 192.168.1.50), dreampi.local, "
-                         "its MAC address or its ID.")
+                         "its MAC address or its ID, or paste the ID copied from your other PC.")
     # DreamPi's server only listens on IPv4, but dreampi.local often resolves to the Pi's
     # IPv6 address first (connection refused), so look up the IPv4 address ourselves.
     try:
@@ -1052,6 +1148,15 @@ class Controller:
             self.play.start(self.info.get("speed", ""))
             threading.Thread(target=self._push_profile, daemon=True).start()
         elif state in ("listening", "stopped", "ended", "dropped", "error"):
+            if self.connected_since and self.settings.get("vmu_dead_sites"):   # one call only: off at hang-up
+                self.settings["vmu_dead_sites"] = False
+                try:
+                    save_settings(self.settings)
+                except OSError:
+                    pass
+                self.tell_dead_sites()
+                self.set_info("dead_sites", "off")
+                self.add_log("$ in-game browser redirect off (the call ended)\n")
             self.connected_since = None
             self.play.stop("dropped" if state in ("dropped", "error") else "ended")
             if self.info.get("game"):
@@ -1176,6 +1281,8 @@ class Controller:
                 args += ["--device", s["device"]]
         VMU_STORE.ensure()
         args += ["--vmu-dir", VMU_STORE.path]
+        if s["vmu_dead_sites"]:
+            args.append("--dead-sites-to-vmu")
         return args
 
     def backend_args(self):
@@ -1215,6 +1322,8 @@ class Controller:
             args += ["--device", s["device"]]
         VMU_STORE.ensure()       # created as you, so the backend's files stay yours
         args += ["--vmu-dir", VMU_STORE.path]
+        if s["vmu_dead_sites"]:
+            args.append("--dead-sites-to-vmu")
         return args
 
     def start(self, password=None):
@@ -1239,7 +1348,7 @@ class Controller:
             else:
                 return "need_password"
             self._reset_for_start()
-            self.add_log("$ starting the softmodem engine as root (%s)\n" % mode)
+            self.add_log("$ starting the SoftV90 engine as root (%s)\n" % mode)
             try:
                 self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                              stderr=subprocess.STDOUT, text=True, bufsize=1)
@@ -1356,7 +1465,17 @@ class Controller:
         elif key == "vmu":
             self.emit({"type": "vmu", "what": value})
 
+    def tell_dead_sites(self):
+        """The in-game browser redirect switch, live: both engines read 'dead-sites 0/1' on stdin."""
+        if self.running():
+            try:
+                self.proc.stdin.write("dead-sites %d\n" % (1 if self.settings.get("vmu_dead_sites") else 0))
+                self.proc.stdin.flush()
+            except (OSError, ValueError):
+                pass
+
     def update_settings(self, new):
+        was_dead = self.settings.get("vmu_dead_sites")
         for k, v in new.items():
             if k in DEFAULTS and isinstance(v, type(DEFAULTS[k])):
                 if isinstance(v, list):
@@ -1366,6 +1485,10 @@ class Controller:
             save_settings(self.settings)
         except OSError:
             pass
+        if self.settings.get("vmu_dead_sites") != was_dead:
+            self.tell_dead_sites()
+            self.add_log("$ in-game browser redirect on (until hang-up)\n" if self.settings["vmu_dead_sites"]
+                         else "$ in-game browser redirect off\n")
         if "discord" in new or "discord_app_id" in new:
             if self.settings.get("discord"):
                 self.update_discord()
@@ -1509,6 +1632,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"error": str(e)})
         if path == "/api/about":
             return self._send(200, about_info(CTRL))
+        if path == "/api/modems":
+            return self._send(200, {"modems": list_modems()})
         if path == "/api/vmu":
             return self._send(200, VMU_STORE.overview())
         m = re.fullmatch(r"/vmu-art/vmu-([a-z]+)\.png", path)
@@ -1608,7 +1733,14 @@ class Handler(BaseHTTPRequestHandler):
                                      (None if size is None else -1))
             return self._send(200, {"error": err} if err else {"ok": True})
         if path == "/api/vmu/remove":
-            return self._send(200, {"ok": VMU_STORE.remove_vmu(str(body.get("vmu") or ""))})
+            try:
+                return self._send(200, {"ok": VMU_STORE.remove_vmu(str(body.get("vmu") or ""))})
+            except PermissionError:
+                return self._send(200, {"error": "DreamDial isn't allowed to change its folder (%s): it's "
+                                        "owned by another user, probably root. Fix it with: sudo chown -R %s "
+                                        "\"%s\"" % (body.get("vmu"), getpass.getuser(), VMU_STORE.path)})
+            except OSError as e:
+                return self._send(200, {"error": str(e)})
         if path == "/api/vmu/transfer":
             return self._send(200, VMU_STORE.transfer(body.get("id"), str(body.get("to") or ""),
                                                       body.get("mode"), bool(body.get("replace"))))

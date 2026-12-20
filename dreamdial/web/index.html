@@ -757,7 +757,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
     <!-- not set up yet: find the adapter -->
     <div class="panel wide ata-a" id="ata-find">
       <h2>Phone adapter <span class="tag" style="text-transform:none;letter-spacing:0;font-weight:600" title="Works, but some calls slow down or retrain more than with a modem">Experimental</span> <button class="btn pri qh" data-help>Setup help</button></h2>
-      <div class="hint" style="margin-top:0">A phone adapter (ATA) replaces the inducer: it powers the line and plays the dial tone, and the softmodem talks to it over your home network. Plug the Dreamcast into the adapter's phone port and the adapter into your router, then:</div>
+      <div class="hint" style="margin-top:0">A phone adapter (ATA) replaces the inducer: it powers the line and plays the dial tone, and SoftV90, DreamDial's software modem, talks to it over your home network. Plug the Dreamcast into the adapter's phone port and the adapter into your router, then:</div>
       <div class="row" style="margin-top:10px"><button class="btn pri" id="atafind">Find my adapter</button><span class="msg" id="atafmsg"></span></div>
       <div class="found" id="atafound"></div>
       <div class="idgrid" style="margin-top:8px">
@@ -847,8 +847,8 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <h2>Dreamcast Now</h2>
       <div id="tg-dcnow"></div>
       <div class="idgrid">
-        <label class="f span" for="idfrom">Use your Raspberry Pi DreamPi's ID <span style="font-weight:500">(same player on both)</span></label>
-        <input type="text" id="idfrom" placeholder="dreampi.local, IP, MAC or ID"><button class="btn" id="idimport">Use DreamPi's ID</button>
+        <label class="f span" for="idfrom">Use the ID from your DreamPi or another PC <span style="font-weight:500">(same player on both)</span></label>
+        <input type="text" id="idfrom" placeholder="DreamPi's address, or an ID copied from another PC"><button class="btn" id="idimport">Use this ID</button>
         <div class="msg gmsg span" id="idmsg" style="min-height:0"></div>
         <label class="f span" for="user">Username</label>
         <input type="text" id="user" maxlength="500" placeholder="Shown on Dreamcast Now"><button class="btn" id="idreset" style="visibility:hidden" title="Go back to this PC's own ID">Use this PC's ID</button>
@@ -862,7 +862,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <div class="panel">
         <h2>Your ID</h2>
         <div class="idrow"><code id="dcid"></code><button class="btn" id="idshow" style="width:72px">Show</button><button class="btn" id="copy">Copy</button></div>
-        <div class="hint"><span id="idwho"></span> · name: <b id="idname">…</b><br>Keep it private: anyone with it can rename you.</div>
+        <div class="hint"><span id="idwho"></span> · name: <b id="idname">…</b><br>Moving to another PC? Copy it here, then paste it under Use the ID from your DreamPi or another PC on that PC. Keep it private: anyone with it can rename you.</div>
       </div>
       <div class="panel">
         <h2>Discord</h2>
@@ -909,6 +909,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <h2>Credits</h2>
       <ul class="abcred">
         <li><b>DreamPi</b> by Kazade (Luke Benstead) <span>· MIT licence · the project DreamDial grew from: game fixes, server redirects and Dreamcast Now support</span></li>
+        <li><b>SoftV90</b> by Xreel <span>· DreamDial's own V.90 software modem: answers the Dreamcast at up to 56k through the Apple USB Modem or a phone adapter</span></li>
         <li><b>Dreamcast Now</b> <span>· dreamcast.online · who's online, player profiles, events</span></li>
         <li><b>dreamcast-cloud-vmu</b> by Robert Dale Smith and <b>dreamuploader</b> by ticky <span>· MIT licence · the VMU saves page (vmu.local) follows their work</span></li>
         <li><b>Sylverant</b> <span>· Phantasy Star Online server status</span></li>
@@ -977,8 +978,8 @@ const STATES={
 };
 const TOGGLES={
   sound:[
-    ["handshake_sound","Hear the handshake (softmodem only)","Play the dial tone and modem handshake through your PC speakers, like an old modem. Also the speaker button next to Start."],
-    ["listen_always","Keep listening during the call (softmodem only)","Leave the modem sound on for the whole call, so you hear retrains and renegotiations.","handshake_sound"]],
+    ["handshake_sound","Hear the handshake (SoftV90 only)","Play the dial tone and modem handshake through your PC speakers, like an old modem. Also the speaker button next to Start."],
+    ["listen_always","Keep listening during the call (SoftV90 only)","Leave the modem sound on for the whole call, so you hear retrains and renegotiations.","handshake_sound"]],
   dcnow:[
     ["dcnow","Report to Dreamcast Now","Show up on dreamcast.online/now while you play."]],
   discord:[
@@ -990,7 +991,7 @@ const TOGGLES={
     ["pap","Ask for a login (PAP)","Try this if a game fails while logging in."],
     ["data_only","Data-only answer (blind dial)","No dial tone, the modem just answers. Set the Dreamcast to blind dial. Games that can't blind dial (e.g. Quake III Arena) won't connect. Turns on by itself for modems without voice mode."]],
   diag:[
-    ["record_calls","Record calls","Save every call's line audio (last 30 min) and logs in the captures folder, to find out why a call dropped (softmodem only)."],
+    ["record_calls","Record calls","Save every call's line audio (last 30 min) and logs in the captures folder, to find out why a call dropped (SoftV90 only)."],
     ["verbose","Verbose log","Show every modem command and pppd's debug output in the log."]]
 };
 let S={settings:{},running:false,id:""}, since=null, me=new Set(), list="online", PL={online:[],offline:[]};
@@ -1089,7 +1090,7 @@ function renderSettings(){
   modemOptions(); $("tonerow").style.display=isAta?"none":"";
   ataView(); vdeadView(); $("discordrow").style.display=s.discord?"":"none";
   const snd=$("snd"), on=!!s.handshake_sound; snd.classList.toggle("mute",!on); snd.setAttribute("aria-pressed",on);
-  snd.title=(on?"Handshake sound on (click to mute)":"Handshake sound off (click to hear it)")+" (softmodem only)";
+  snd.title=(on?"Handshake sound on (click to mute)":"Handshake sound off (click to hear it)")+" (SoftV90 only)";
   if(document.activeElement!==$("tonesel")) $("tonesel").value=s.dial_tone||"north-america";
   for(const [id,k] of [["device","device"],["user","username"],["email","email"],["discordid","discord_app_id"]])
     if(document.activeElement!==$(id)) $(id).value=s[k]||"";
@@ -1377,7 +1378,7 @@ let idShown=false;
 function idText(){ return idShown?S.id:(S.id||"").slice(0,6)+"••••••••••••" }
 function showId(){
   $("dcid").textContent=idText();
-  $("idwho").textContent=S.own_id?"This PC's own ID":"Your DreamPi's ID";
+  $("idwho").textContent=S.own_id?"This PC's own ID":"Imported ID";
   $("idreset").style.visibility=S.own_id?"hidden":"visible";
   loadSiteName();
 }
@@ -1402,10 +1403,10 @@ async function setId(body){
   if(r.error){m.className="msg gmsg span err"; m.textContent=r.error; return}
   S.id=r.id; S.own_id=r.own_id; if(r.settings) S.settings=r.settings;
   siteNameFor=S.id; $("dcid").textContent=idText(); showSiteName(r.profile);
-  $("idwho").textContent=S.own_id?"This PC's own ID":"Your DreamPi's ID";
+  $("idwho").textContent=S.own_id?"This PC's own ID":"Imported ID";
   $("idreset").style.visibility=S.own_id?"hidden":"visible";
   renderSettings(); renderPlayers();
-  m.className="msg gmsg span ok"; m.textContent=(body.reset?"Back to this PC's ID.":"Done, using your DreamPi's ID.")+(r.running?" Applies at next Start.":""); m.title=r.source||"";
+  m.className="msg gmsg span ok"; m.textContent=(body.reset?"Back to this PC's ID.":"Done, using the ID from "+(r.source&&r.source.startsWith("DreamPi")?"your DreamPi":"the other PC")+".")+(r.running?" Applies at next Start.":""); m.title=r.source||"";
   if(!body.reset) $("idfrom").value="";
 }
 $("idimport").onclick=()=>setId({from:$("idfrom").value});
@@ -1733,7 +1734,7 @@ function vview(){
       if(!await vask(`Delete ${v.name}?`,n?`Its ${vpl(n,"save")} move to <b>Unsorted</b>; nothing else is deleted.`:"It's empty.",
         [["Delete VMU",1,"danger"],["Cancel",null]])) return;
       const r=await api("/api/vmu/remove",{vmu:v.id}).catch(()=>({}));
-      if(!r.ok) tell("Couldn't delete "+v.name,"It may already be gone.");
+      if(!r.ok) tell("Couldn't delete "+v.name,r.error?vesc(r.error):"It may already be gone.");
       else vtoast(n?`Deleted ${v.name}. Its saves are in Unsorted.`:`Deleted ${v.name}.`);
       vcur=null; loadVmu()};
     acts.append(exp,del);
@@ -1808,7 +1809,9 @@ async function vtransfer(s,to){
 }
 async function vnew(){
   const taken=VS.vmus.map(v=>v.colour), c=(VCOLOURS.find(([k])=>!taken.includes(k))||VCOLOURS[0])[0];
-  const r=await api("/api/vmu/new",{name:"VMU "+(VS.vmus.length+1),colour:c}).catch(()=>({}));
+  const names=VS.vmus.map(v=>v.name.toLowerCase()); let n=VS.vmus.length+1;
+  while(names.includes("vmu "+n)) n++;     // count+1 can be taken after a delete
+  const r=await api("/api/vmu/new",{name:"VMU "+n,colour:c}).catch(()=>({}));
   if(!r.id) return tell("Couldn't make a VMU","The saves folder may not be writable.");
   vcur=null; await loadVmu(); vopen(r.id);
   setTimeout(()=>{const n=document.querySelector(".vopenv .vname"); if(n){n.focus(); n.select()}},360);
@@ -2140,18 +2143,18 @@ function modemOptions(scanned){
   const nodrv=ms.filter(m=>!m.port&&m.id.toUpperCase()!==APPLE_ID);
   const o=(v,t,dis)=>`<option value="${esc(v)}"${dis?" disabled":""}>${esc(t)}</option>`;
   const hit=mode==="at"&&dev&&ports.find(m=>portKey(m.port)===portKey(dev));
-  let found=(apple?o("apple",apple.name+" · softmodem, up to 56k"):"")
+  let found=(apple?o("apple",apple.name+" · SoftV90 software modem, up to 56k"):"")
     +ports.map(m=>o("at:"+m.port,m.name+" · "+m.port+" · hardware modem, up to 33.6k")).join("")
     +nodrv.map(m=>o("",m.name+(m.driver?" · winmodem, no modem port (not supported yet)":" · needs a driver first"),1)).join("");
-  let other=(apple?"":o("apple","Apple USB Modem · softmodem, up to 56k (not plugged in)"))   // always offered: the only softmodem USB modem for now
+  let other=(apple?"":o("apple","Apple USB Modem · SoftV90 software modem, up to 56k (not plugged in)"))   // always offered: the only softmodem USB modem for now
     +(hit?"":o("at",dev?"Hardware modem on "+dev+" (port set in Advanced)"   // always offered, like the Apple one
       :(ports.length?"Other hardware modem":"Hardware modem")+", like DreamPi uses · found when you press Start, up to 33.6k"))
-    +o("ata","Phone adapter (ATA, experimental)"+(s.ata_host?" · "+s.ata_host:"")+" · softmodem, the adapter powers the line");
+    +o("ata","Phone adapter (ATA, experimental)"+(s.ata_host?" · "+s.ata_host:"")+" · SoftV90, the adapter powers the line");
   const html=o("auto","Auto-detect (picks the best modem found on this PC)")
     +(found?`<optgroup label="Found on this PC">${found}</optgroup>`:"")+`<optgroup label="${found?"Other":"Other kinds"}">${other}</optgroup>`;
   const want=mode==="softv90"?"apple":mode==="at"?(hit?"at:"+hit.port:"at"):mode;
   if(document.activeElement!==sel){ if(sel.dataset.h!==html){sel.innerHTML=html; sel.dataset.h=html} sel.value=want }
-  const pick=mode!=="auto"?null:apple?apple.name+" (softmodem)":ports[0]?ports[0].name+" on "+ports[0].port:null;
+  const pick=mode!=="auto"?null:apple?apple.name+" (SoftV90)":ports[0]?ports[0].name+" on "+ports[0].port:null;
   const n=ms.length, head=scanned&&n?n+" modem"+(n===1?"":"s")+" found. ":"";
   $("modemlist").textContent=MODEMS==null?"":scanned&&!n?"No modem found. Plug one in and press Detect modems again (a modem on the PC's own serial port: set its port under Advanced).":(head+(mode==="auto"
     ?(pick?"Auto will use: "+pick+".":"No modem found yet. Plug one in and press Detect modems (a modem on the PC's own serial port: set its port under Advanced).")

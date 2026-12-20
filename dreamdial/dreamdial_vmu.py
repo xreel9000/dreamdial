@@ -531,6 +531,16 @@ def clean_vmu_name(name):
     return re.sub(r"\s+", " ", name).strip()[:VMU_NAME_MAX].strip()
 
 
+def free_vmu_name(metas):
+    """'VMU n' for a new VMU: n = how many there are + 1, moved up past names
+    already in use (after a delete, count + 1 can be taken)."""
+    names = {m["name"].lower() for m in metas}
+    n = len(metas) + 1
+    while "vmu %d" % n in names:
+        n += 1
+    return "VMU %d" % n
+
+
 def split_id(sid):
     """'STEM' or 'VMUID/STEM' -> (vmu, stem); (None, None) if malformed."""
     parts = str(sid or "").split("/")
@@ -648,12 +658,17 @@ class VmuStore:
         tmp = path + ".tmp"
         with open(tmp, "wb") as f:
             f.write(data)
-        if os.geteuid() == 0:
-            # Running as root (dreamdial_engine.py): keep the files owned by the folder's owner.
-            st = os.stat(d)
-            os.chown(tmp, st.st_uid, st.st_gid)
+        self._own(tmp, d)
         os.chmod(tmp, 0o644)
         os.replace(tmp, path)
+
+    @staticmethod
+    def _own(path, like):
+        """Running as root (dreamdial_engine.py): give path to the owner of folder like,
+        so the PC app (not root) can still change or delete it."""
+        if os.geteuid() == 0:
+            st = os.stat(like)
+            os.chown(path, st.st_uid, st.st_gid)
 
     def _new_stem(self, vmu_name, vmu=""):
         base = re.sub(r"[^A-Z0-9]", "", vmu_name.upper())[:8] or "SAVE"
@@ -848,6 +863,7 @@ class VmuStore:
         tmp = os.path.join(d, VMU_META + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"name": meta["name"], "colour": meta["colour"], "size": meta["size"]}, f)
+        self._own(tmp, d)
         os.replace(tmp, os.path.join(d, VMU_META))
 
     def create_vmu(self, name, colour="white"):
@@ -862,6 +878,7 @@ class VmuStore:
                 n += 1
                 vid = "%s-%d" % (base, n)
             os.makedirs(os.path.join(self.path, vid))
+            self._own(os.path.join(self.path, vid), self.path)
             self._write_meta(vid, {"name": name, "colour": colour, "size": VMU_BLOCKS})
         log.info("VMU: new VMU %s (%s)", name, vid)
         return vid
@@ -1151,12 +1168,12 @@ def dc_whole_start(store, message="", want=None):
               "<table cellspacing='2' cellpadding='3'><tr align='center'>%s</tr></table>"
               "<form method='post' action='/whole'><input type='hidden' name='mode' value='new'>"
               "<input type='hidden' name='colour' value='%s'>"
-              "Name: <input type='text' name='name' value='VMU %d' size='20' maxlength='24'> "
+              "Name: <input type='text' name='name' value='%s' size='20' maxlength='24'> "
               "<input type='submit' value='Create VMU'></form></td></tr>"
               "</table><br>"
               "<table width='598'><tr><td><font size='2'>New VMUs hold 200 blocks, like a real one. You can change that, "
               "the name and colour later in DreamDial on the PC.</font></td></tr></table>"
-              % (swatches, pick, len(metas) + 1)
+              % (swatches, pick, free_vmu_name(metas))
             + _DC_TAIL).encode("shift_jis", "replace")
 
 

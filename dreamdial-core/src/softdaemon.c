@@ -208,8 +208,8 @@ int softdaemon_run(const softdaemon_config_t *cfg)
         status("error", "The phone adapter's SIP port is busy - see the log");
         return 1;
     }
-    status("modem", "phone adapter (softmodem)");
-    dpc_log(LOG_INFO, "Softmodem on a phone adapter%s%s: waiting for its call on SIP port %u",
+    status("modem", "phone adapter (SoftV90)");
+    dpc_log(LOG_INFO, "SoftV90 on a phone adapter%s%s: waiting for its call on SIP port %u",
             cfg->ata_host ? " at " : "", cfg->ata_host ? cfg->ata_host : "", sport);
     dpc_log(LOG_INFO, cfg->gui ? "Ready." : "Ready. Press Ctrl+C to stop.");
 

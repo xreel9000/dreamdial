@@ -390,7 +390,7 @@ int site_resolve_id(const char *text, char id[65], char *src, size_t srccap, cha
     int st;
     if (strlen(text) >= sizeof t) {
         snprintf(err, errcap, "Type the DreamPi's IP address (like 192.168.1.50), dreampi.local, "
-                              "its MAC address or its ID.");
+                              "its MAC address or its ID, or paste the ID copied from your other PC.");
         return -1;
     }
     trim_copy(text, t, sizeof t);
@@ -417,7 +417,7 @@ int site_resolve_id(const char *text, char id[65], char *src, size_t srccap, cha
             break;
     if (host[i] || strlen(host) > 253) {
         snprintf(err, errcap, "Type the DreamPi's IP address (like 192.168.1.50), dreampi.local, "
-                              "its MAC address or its ID.");
+                              "its MAC address or its ID, or paste the ID copied from your other PC.");
         return -1;
     }
     /* DreamPi's server only listens on IPv4, but dreampi.local often resolves to the

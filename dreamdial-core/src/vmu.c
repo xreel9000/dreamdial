@@ -1714,6 +1714,8 @@ static void dc_whole_start(const vmu_store *st, const char *message, const char 
     size_t nv = 0, i, c;
     vmu_folder *vmus = list_vmus(st, &nv);
     const char *pick = COLOURS[0];
+    char free_name[24];
+    unsigned n;
     for (c = 0; c < N_COLOURS; c++) {
         int taken = 0;
         for (i = 0; i < nv && !taken; i++)
@@ -1726,6 +1728,15 @@ static void dc_whole_start(const vmu_store *st, const char *message, const char 
     for (c = 0; want && c < N_COLOURS; c++)
         if (!strcmp(want, COLOURS[c]))
             pick = COLOURS[c];
+    /* 'VMU n': n = count + 1, moved up past names in use (after a delete, count + 1 can be taken) */
+    for (n = (unsigned)nv + 1;; n++) {
+        int used = 0;
+        snprintf(free_name, sizeof free_name, "VMU %u", n);
+        for (i = 0; i < nv && !used; i++)
+            used = !strcasecmp_ascii(vmus[i].name, free_name);
+        if (!used)
+            break;
+    }
     sb_puts(b, DC_HEAD);
     sb_puts(b, "<table width='598' cellpadding='4' cellspacing='0'><tr><td><font size='5'><b>Make a new VMU</b></font><br>"
             "<font size='2'>Pick its colour and name, then add your saves to it one at a time.</font></td>"
@@ -1740,8 +1751,8 @@ static void dc_whole_start(const vmu_store *st, const char *message, const char 
                   COLOURS[c] == pick ? " bgcolor='#f0661c'" : "", COLOURS[c], COLOURS[c], COLOUR_LABELS[c]);
     sb_printf(b, "</tr></table><form method='post' action='/whole'><input type='hidden' name='mode' value='new'>"
               "<input type='hidden' name='colour' value='%s'>"
-              "Name: <input type='text' name='name' value='VMU %u' size='20' maxlength='24'> "
-              "<input type='submit' value='Create VMU'></form></td></tr>", pick, (unsigned)nv + 1);
+              "Name: <input type='text' name='name' value='%s' size='20' maxlength='24'> "
+              "<input type='submit' value='Create VMU'></form></td></tr>", pick, free_name);
     sb_puts(b, "</table><br>"
             "<table width='598'><tr><td><font size='2'>New VMUs hold 200 blocks, like a real one. You can change that, "
             "the name and colour later in DreamDial on the PC.</font></td></tr></table>");

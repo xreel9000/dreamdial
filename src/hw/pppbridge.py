@@ -307,8 +307,9 @@ class PtyBridge:
             else:
                 p4 = eng.link.sess.p4()
                 u = p4.up_info()
-                g = p4.guard_info()               # counters persist across renegotiations
-                if g["events"] != getattr(self, "bg_seen", 0):
+                # counters persist across renegotiations; the Apple modem's live snapshot view has none
+                g = p4.guard_info() if hasattr(p4, "guard_info") else None
+                if g and g["events"] != getattr(self, "bg_seen", 0):
                     log(f"upstream burst guard: rode through {g['events'] - getattr(self, 'bg_seen', 0)} burst(s) "
                         f"(total {g['events']}, tap rollbacks {g['rollbacks']}, longer than 0.5 s {g['giveups']})")
                     self.bg_seen = g["events"]

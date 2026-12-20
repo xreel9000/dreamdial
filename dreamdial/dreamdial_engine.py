@@ -106,13 +106,36 @@ def status(key, value=""):
         print("@@%s %s" % (key, value), flush=True)
 
 
+class DeadSites:
+    """In-game browser redirect (--dead-sites-to-vmu, or the GUI's live 'dead-sites 0/1' line): while on,
+    every web page (TCP port 80, any address) the Dreamcast opens goes to the VMU page, and names the real
+    DNS says don't exist (NXDOMAIN) get our address. Game servers use other ports and aren't touched."""
+    on = False
+    listeners = []          # fn(on), called on every change
+
+    @classmethod
+    def set(cls, on):
+        on = bool(on)
+        if on == cls.on:
+            return
+        cls.on = on
+        log.info("In-game browser redirect %s", "on: web pages open the VMU page" if on else "off")
+        for fn in cls.listeners:
+            try:
+                fn(on)
+            except Exception:
+                log.exception("in-game browser redirect switch failed")
+
+
 def watch_gui_stdin():
     """In --gui mode the GUI stops us by writing 'stop' or closing our stdin.
-    (We run as root, so the GUI can't signal us directly.)"""
+    (We run as root, so the GUI can't signal us directly.) It also sends 'dead-sites 0/1'."""
     def reader():
         for line in sys.stdin:
             if line.strip() == "stop":
                 break
+            if line.startswith("dead-sites "):
+                DeadSites.set(line.strip().endswith("1"))
         os.kill(os.getpid(), signal.SIGTERM)
     threading.Thread(target=reader, daemon=True).start()
 
@@ -871,6 +894,23 @@ table ip dreamdial {
             self._ipt("filter", "INPUT", ["-s", self.dc_ip, "-d", local_ip, "-p", "tcp",
                                           "--dport", str(port), "-j", "ACCEPT"])
 
+    def web_to_local(self, on, local_ip, port):
+        """In-game browser redirect: the Dreamcast's TCP port 80 connections (any address) -> our VMU page."""
+        if not self._need_iptables("In-game browser redirect"):
+            return
+        rule = ["-s", self.dc_ip, "-p", "tcp", "--dport", "80", "!", "-d", local_ip,
+                "-j", "DNAT", "--to-destination", "%s:%d" % (local_ip, port)]
+        if on and not getattr(self, "web_redirect_on", False):
+            run(["iptables", "-t", "nat", "-I", "PREROUTING"] + rule, check=False)
+            self.web_redirect_on = True
+            if not getattr(self, "web_redirect_undo", False):     # cleanup at exit, if still on then
+                self.web_redirect_undo = True
+                self._add(lambda: self.web_redirect_on and
+                          run(["iptables", "-t", "nat", "-D", "PREROUTING"] + rule, check=False))
+        elif not on and getattr(self, "web_redirect_on", False):
+            run(["iptables", "-t", "nat", "-D", "PREROUTING"] + rule, check=False)
+            self.web_redirect_on = False
+
     def add_packet_fixes(self, queue):
         """Send the packets DreamPi's dcgamespy/dc2k2/dcvoip handle to our
         NFQUEUE. --queue-bypass lets traffic through if the handler isn't running."""
@@ -1025,8 +1065,9 @@ def dns_local_answer(msg, ip):
 
 
 class DnsProxy(threading.Thread):
-    def __init__(self, listen_ip, upstreams, on_query=None, local_names=None):
+    def __init__(self, listen_ip, upstreams, on_query=None, local_names=None, dead_to=None):
         super().__init__(daemon=True)
+        self.dead_to = dead_to                 # IP for NXDOMAIN names while DeadSites.on (None = never)
         self.upstreams = upstreams
         self.on_query = on_query
         self.local_names = local_names or {}   # name -> IP we answer ourselves
@@ -1065,6 +1106,10 @@ class DnsProxy(threading.Thread):
             try:
                 s.sendto(msg, (server, 53))
                 reply = s.recv(4096)
+                if (self.dead_to and DeadSites.on and name and "." in name and len(reply) > 3
+                        and reply[3] & 0x0F == 3):     # NXDOMAIN: the site is gone -> VMU page
+                    log.info("In-game browser redirect: %s no longer exists, sent to the VMU page", name)
+                    reply = dns_local_answer(msg, self.dead_to)
                 self.sock.sendto(reply, client)
                 return
             except OSError:
@@ -1763,6 +1808,7 @@ def start_services(opts, net, local_ip, dc_ip, dcnow, upnp):
                 threads.append(web)
                 net.allow_tcp(local_ip, web.port)
                 local_names = {name: local_ip for name in vmu.HOSTNAMES}
+                DeadSites.listeners.append(lambda on, p=web.port: net.web_to_local(on, local_ip, p))
                 url = web.url if not opts.no_dns_proxy else "http://%s%s/" % (
                     local_ip, "" if web.port == 80 else ":%d" % web.port)
                 log.info("VMU saves page: %s in the Dreamcast's browser (saves in %s)",
@@ -1779,7 +1825,7 @@ def start_services(opts, net, local_ip, dc_ip, dcnow, upnp):
             status("dns", name)
             dcnow.saw_query(name)
         try:
-            proxy = DnsProxy(local_ip, upstream, on_query, local_names)
+            proxy = DnsProxy(local_ip, upstream, on_query, local_names, dead_to=local_ip if local_names else None)
             proxy.start()
             threads.append(proxy)
             net.allow_dns(local_ip)
@@ -1788,6 +1834,12 @@ def start_services(opts, net, local_ip, dc_ip, dcnow, upnp):
         except OSError as e:
             log.warning("DNS proxy unavailable (%s); Dreamcast will use %s directly "
                         "(Dreamcast Now can't see which game is played)", e, ", ".join(upstream))
+
+    if opts.dead_sites_to_vmu:
+        DeadSites.set(True)
+    elif DeadSites.on and DeadSites.listeners:     # switched on before the services were up
+        DeadSites.on = False
+        DeadSites.set(True)
 
     # dcnatrules
     if not opts.no_redirects:
@@ -1837,8 +1889,8 @@ def start_services(opts, net, local_ip, dc_ip, dcnow, upnp):
 def run_softv90(opts, net, local_ip, dc_ip, dcnow, upnp, threads):
     """The softmodem call loop (one pppbridge.py run per call): Apple USB Modem, or a phone adapter (ATA)."""
     if opts.modem == "ata":
-        log.info("Using the phone adapter at %s with the softmodem", opts.ata_host)
-        status("modem", "Phone adapter (%s)" % opts.ata_host)
+        log.info("Using the phone adapter at %s with SoftV90 (our V.90 software modem)", opts.ata_host)
+        status("modem", "Phone adapter at %s (SoftV90)" % opts.ata_host)
     else:
         log.info("Using the Apple USB Modem with SoftV90 (our V.90 software modem)")
         status("modem", "Apple USB Modem (SoftV90)")
@@ -1938,6 +1990,8 @@ def main():
                     help="give the Dreamcast the upstream DNS servers directly")
     ap.add_argument("--no-vmu", action="store_true",
                     help="don't serve the VMU saves page (http://vmu.local) to the Dreamcast")
+    ap.add_argument("--dead-sites-to-vmu", action="store_true",
+                    help="in-game browser redirect: web pages (and dead sites) open the VMU page")
     ap.add_argument("--vmu-dir", metavar="DIR",
                     help="folder for VMU saves (default ~/.local/share/dreamdial/vmu)")
     ap.add_argument("-v", "--verbose", action="store_true")

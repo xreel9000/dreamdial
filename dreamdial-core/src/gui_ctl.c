@@ -1058,7 +1058,7 @@ void ctl_start(gui_ctl *c)
     }
     reset_for_start(c);
     if (uses_apple_softmodem(c)) {
-        ctl_add_log(c, "The Apple USB Modem's softmodem isn't in this version yet: use the Python app "
+        ctl_add_log(c, "SoftV90 on the Apple USB Modem isn't in this version yet: use the Python app "
                        "(dreamdial_gui.py) for it, or pick another modem in Settings.\n");
         set_state(c, "error", "The Apple USB Modem needs the Python app for now - see the log");
         return;
@@ -1518,11 +1518,11 @@ static void modem_model(gui_ctl *c, char *out, size_t cap)
     char port[GUI_PATH], name[300] = "", text[600];
     int guessed;
     if (!strcmp(S(c, "modem"), "ata")) {
-        snprintf(out, cap, "%s phone adapter (softmodem)", S(c, "ata_model")[0] ? S(c, "ata_model") : "SIP");
+        snprintf(out, cap, "%s phone adapter (SoftV90)", S(c, "ata_model")[0] ? S(c, "ata_model") : "SIP");
         return;
     }
     if (uses_apple_softmodem(c)) {
-        snprintf(out, cap, "Apple USB Modem (softmodem)");
+        snprintf(out, cap, "Apple USB Modem (SoftV90)");
         return;
     }
     snprintf(port, sizeof port, "%s", S(c, "device"));
@@ -1649,7 +1649,7 @@ json *ctl_about(gui_ctl *c)
     modem_model(c, text, sizeof text);
     json_set_str(a, "modem", text);
     if (uses_apple_softmodem(c))
-        snprintf(text, sizeof text, "Apple USB Modem softmodem: not in the C version yet");
+        snprintf(text, sizeof text, "Apple USB Modem with SoftV90: not in the C version yet");
     else if (c->paths.core[0])
         snprintf(text, sizeof text, "C engine (dreamdial-core %s)", GUI_APP_VERSION);
     else
