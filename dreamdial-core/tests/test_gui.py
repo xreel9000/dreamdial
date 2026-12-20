@@ -26,6 +26,7 @@ import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DREAMDIAL = os.path.normpath(os.path.join(HERE, "..", "..", "dreamdial"))
+PYAPP = os.path.normpath(os.path.join(HERE, "..", "..", "archive", "python-app"))   # the archived Python app, to compare
 sys.path.insert(0, HERE)
 import fake_spa  # noqa: E402
 
@@ -476,7 +477,7 @@ def ata(g, cmd, body=None, timeout=10):
 
 def python_report(spa, port, me, gain, imp):
     """The Python version's report on the same fake adapter (to compare)."""
-    sys.path.insert(0, DREAMDIAL)
+    sys.path.insert(0, PYAPP)
     sys.path.insert(0, os.path.join(DREAMDIAL, "..", "src", "hw"))
     import dreamdial_ata
     return dreamdial_ata.Spa("127.0.0.1:%d" % spa.http_port, spa.user, spa.password).report(port, me, gain, imp)
@@ -681,7 +682,7 @@ def test_vmu(g):
     import datetime
     import shutil
     import struct
-    sys.path.insert(0, DREAMDIAL)
+    sys.path.insert(0, PYAPP)
     import dreamdial_vmu as V
     cdir = os.path.join(CONFIG, "vmu") if g.wine else os.path.join(g.tmp, "data", "dreamdial", "vmu")
     pdir = os.path.join(g.tmp, "py-vmu")
@@ -977,7 +978,7 @@ def make_play_sessions():
 
 
 def test_dcnow(g, feeds):
-    sys.path.insert(0, os.path.join(DREAMDIAL))
+    sys.path.insert(0, PYAPP)
     import dreamdial_games as GAMES
     st, r = g.request("GET", "/api/playtime")
     want = json.loads(json.dumps(GAMES.playtime_summary(PLAY_SESSIONS)))

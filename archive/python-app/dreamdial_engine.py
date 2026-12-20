@@ -521,7 +521,7 @@ def find_modem():
 # (../src/hw/pppbridge.py: dial tone, DTMF, answer, V.90/V.42/V.42bis, pppd on a pty)
 # --------------------------------------------------------------------------- #
 
-PPPBRIDGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "hw", "pppbridge.py")
+PPPBRIDGE = os.path.join(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."), "src", "hw", "pppbridge.py")
 APPLE_MODEM = ("05ac", "1401")
 
 
@@ -634,7 +634,7 @@ class SoftV90Call:
         if record_calls:
             self.argv.append("--ring-save-always")
         # developer tests: extra pppbridge options from a file next to this script (read at every call)
-        extra = os.path.join(os.path.dirname(os.path.abspath(__file__)), "softv90-test-args.txt")
+        extra = os.path.join(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dreamdial"), "softv90-test-args.txt")
         if os.path.exists(extra):
             with open(extra) as f:
                 opts = shlex.split(" ".join(l for l in f.read().splitlines() if not l.lstrip().startswith("#")))
@@ -1431,7 +1431,7 @@ DCNAT_URL = "https://shumania.ddns.net/dnat.txt"
 
 
 def load_redirects():
-    cache = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dcnat.txt")
+    cache = os.path.join(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dreamdial"), "dcnat.txt")
     text = None
     try:
         with urllib.request.urlopen(DCNAT_URL, timeout=5) as r:

@@ -1024,7 +1024,7 @@ def _dc_rows(entries):
 
 # The page is the same byte for byte in dreamdial-core/src/vmu.c (checked by
 # dreamdial-core/tests/vmu_crosscheck.py): change both together.
-DC_PICS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "vmu", "dc")
+DC_PICS = os.path.join(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dreamdial"), "web", "vmu", "dc")
 DC_COLOUR_LABELS = VMU_COLOUR_LABELS
 _DC_HEAD = ("<html><head><meta http-equiv='Content-Type' content='text/html; charset=Shift_JIS'>"
             "<title>DreamDial VMU Cloud</title></head>"

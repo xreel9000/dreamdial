@@ -837,7 +837,7 @@ def main():
     hostnet = None
     if a.nat:
         import logging
-        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "dreamdial"))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "archive", "python-app"))
         import dreamdial_engine as DL
         logging.basicConfig(level=logging.INFO, format="[nat] %(message)s")
         if not a.dns:

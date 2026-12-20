@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "..", "dreamdial"))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "archive", "python-app"))
 import dreamdial_vmu as V  # noqa: E402
 
 tool = sys.argv[1]

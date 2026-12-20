@@ -5,7 +5,7 @@ import json
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_spec = importlib.util.spec_from_file_location("dreamdial_games", os.path.join(ROOT, "dreamdial", "dreamdial_games.py"))
+_spec = importlib.util.spec_from_file_location("dreamdial_games", os.path.join(ROOT, "archive", "python-app", "dreamdial_games.py"))
 G = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(G)
 UTC = dt.timezone.utc

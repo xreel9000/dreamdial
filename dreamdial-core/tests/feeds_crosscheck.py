@@ -20,7 +20,7 @@ import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "..", "dreamdial"))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "archive", "python-app"))
 import dreamdial_games as G  # noqa: E402
 
 TOOL = os.path.abspath(sys.argv[1])

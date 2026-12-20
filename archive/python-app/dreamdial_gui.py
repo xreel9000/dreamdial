@@ -41,18 +41,22 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Archived: this file lives in archive/python-app; the shared files (web page, games.json,
+# logos, native windows) stay in dreamdial/ for the C app.
+ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
+APP = os.path.join(ROOT, "dreamdial")
 BACKEND = os.path.join(HERE, "dreamdial_engine.py")   # Python engine: only for the softmodem now
 _EXE = ".exe" if os.name == "nt" else ""
 # The C engine (../dreamdial-core, `make -C dreamdial-core`): hardware modems, no root needed.
 # A packaged app puts it next to this file.
-CORE_CANDIDATES = (os.path.join(HERE, "dreamdial-core" + _EXE),
-                   os.path.join(HERE, "..", "dreamdial-core", "build", "dreamdial-core" + _EXE))
-PPPBRIDGE = os.path.join(HERE, "..", "src", "hw", "pppbridge.py")
+CORE_CANDIDATES = (os.path.join(APP, "dreamdial-core" + _EXE),
+                   os.path.join(ROOT, "dreamdial-core", "build", "dreamdial-core" + _EXE))
+PPPBRIDGE = os.path.join(ROOT, "src", "hw", "pppbridge.py")
 APPLE_MODEM = ("05ac", "1401")
 # Native windows (native/, built with `make -C native`): the modern interface in a plain
 # WebKitGTK window, and the legacy interface (C + IUP).
-WEB_APP = os.path.join(HERE, "native", "dreamdial-web" + _EXE)
-LEGACY_APP = os.path.join(HERE, "native", "dreamdial-legacy" + _EXE)
+WEB_APP = os.path.join(APP, "native", "dreamdial-web" + _EXE)
+LEGACY_APP = os.path.join(APP, "native", "dreamdial-legacy" + _EXE)
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
                           "dreamdial")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "settings.json")
@@ -191,11 +195,11 @@ def about_info(ctrl):
     else:
         engine = ("C engine (dreamdial-core %s)" % APP_VERSION) if core else "C engine: not built yet"
     try:
-        games = GAMES.load_games(os.path.join(CONFIG_DIR, "games.json"), os.path.join(HERE, "games.json"))
+        games = GAMES.load_games(os.path.join(CONFIG_DIR, "games.json"), os.path.join(APP, "games.json"))
         games_txt = "%d games, updated %s" % (len(games["games"]), games.get("updated", "?"))
     except Exception:
         games_txt = "?"
-    dcnat = os.path.join(HERE, "dcnat.txt")
+    dcnat = os.path.join(APP, "dcnat.txt")
     try:
         dcnat_date = datetime.date.fromtimestamp(os.path.getmtime(dcnat)).isoformat()
     except OSError:
@@ -673,7 +677,7 @@ def load_history():
 
 def games_list():
     """Our games list with popularity from Dreamcast Now (if reachable)."""
-    data = GAMES.load_games(os.path.join(CONFIG_DIR, "games.json"), os.path.join(HERE, "games.json"))
+    data = GAMES.load_games(os.path.join(CONFIG_DIR, "games.json"), os.path.join(APP, "games.json"))
     hist = load_history()
     try:
         page = dcnow_page()
@@ -720,7 +724,7 @@ def events_list(start=None, end=None):
     b = when(end, now + datetime.timedelta(days=21))
     b = min(b, a + datetime.timedelta(days=62))
     evs = GAMES.parse_events(ics, a, b)
-    games = GAMES.load_games(os.path.join(CONFIG_DIR, "games.json"), os.path.join(HERE, "games.json"))["games"]
+    games = GAMES.load_games(os.path.join(CONFIG_DIR, "games.json"), os.path.join(APP, "games.json"))["games"]
     for e in evs:
         e["game"] = GAMES.event_game(e["title"], games, e["about"])
     return {"events": evs, "source": "Dreamcast Live calendar"}
@@ -1269,7 +1273,7 @@ class Controller:
             if s["record_calls"]:
                 args.append("--record-calls")
             if os.path.isdir(os.path.dirname(PPPBRIDGE)):     # a source checkout: captures/ like the Python path
-                args += ["--captures-dir", os.path.normpath(os.path.join(HERE, "..", "captures"))]
+                args += ["--captures-dir", os.path.normpath(os.path.join(ROOT, "captures"))]
             # test switch like DREAMDIAL_ATA_ENGINE: extra engine options for experiments,
             # e.g. DREAMDIAL_CORE_EXTRA="--info1-add-pwr-red 7"
             args += shlex.split(os.environ.get("DREAMDIAL_CORE_EXTRA", ""))
@@ -1606,7 +1610,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/logo":
             for name, ctype in (("logo.svg", "image/svg+xml"), ("logo.png", "image/png"),
                                 ("logo.webp", "image/webp")):
-                f = os.path.join(HERE, name)
+                f = os.path.join(APP, name)
                 if os.path.isfile(f):
                     with open(f, "rb") as fh:
                         return self._send(200, fh.read(), ctype)
@@ -1639,7 +1643,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, VMU_STORE.overview())
         m = re.fullmatch(r"/vmu-art/vmu-([a-z]+)\.png", path)
         if m and m.group(1) in VMU.VMU_COLOURS:
-            with open(os.path.join(HERE, "web", "vmu", "vmu-%s.png" % m.group(1)), "rb") as fh:
+            with open(os.path.join(APP, "web", "vmu", "vmu-%s.png" % m.group(1)), "rb") as fh:
                 return self._send(200, fh.read(), "image/png", cache=True)
         m = re.fullmatch(r"/vmu/icon/((?:[A-Za-z0-9_\-]+/)?[A-Za-z0-9_\-]+)\.gif", path)
         if m:
@@ -1871,7 +1875,7 @@ def _launch(cmd, env):
 
 def _icon():
     for name in ("logo.svg", "logo.png", "logo-dreamcast.svg"):
-        f = os.path.join(HERE, name)
+        f = os.path.join(APP, name)
         if os.path.isfile(f):
             return f
     return None
@@ -2019,7 +2023,7 @@ def main():
 # --------------------------------------------------------------------------- #
 
 # The page lives in web/index.html, shared with the C backend (dreamdial-core serves the same file).
-with open(os.path.join(HERE, "web", "index.html"), encoding="utf-8") as _f:
+with open(os.path.join(APP, "web", "index.html"), encoding="utf-8") as _f:
     PAGE = _f.read()
 
 if __name__ == "__main__":

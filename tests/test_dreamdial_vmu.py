@@ -6,7 +6,7 @@ import os
 import struct
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_spec = importlib.util.spec_from_file_location("dreamdial_vmu", os.path.join(ROOT, "dreamdial", "dreamdial_vmu.py"))
+_spec = importlib.util.spec_from_file_location("dreamdial_vmu", os.path.join(ROOT, "archive", "python-app", "dreamdial_vmu.py"))
 V = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(V)
 

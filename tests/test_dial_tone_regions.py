@@ -8,7 +8,7 @@ import sys
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_spec = importlib.util.spec_from_file_location("dreamdial_engine", os.path.join(ROOT, "dreamdial", "dreamdial_engine.py"))
+_spec = importlib.util.spec_from_file_location("dreamdial_engine", os.path.join(ROOT, "archive", "python-app", "dreamdial_engine.py"))
 D = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(D)
 sys.path.insert(0, os.path.join(ROOT, "src", "hw"))
@@ -27,7 +27,7 @@ def test_same_regions_everywhere():
     core = core_regions()
     assert core == {k: v[1] for k, v in D.DIAL_TONE_REGIONS.items()}
     assert core == {k: tuple(float(f) for f in v) for k, v in L.DIAL_TONES.items()}
-    gui = open(os.path.join(ROOT, "dreamdial", "dreamdial_gui.py")).read()
+    gui = open(os.path.join(ROOT, "archive", "python-app", "dreamdial_gui.py")).read()
     assert "DIAL_TONE_REGIONS = (%s)" % ", ".join('"%s"' % k for k in core) in gui
 
 

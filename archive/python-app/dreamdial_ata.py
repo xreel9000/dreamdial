@@ -10,7 +10,7 @@ Safety: an adapter registered with a phone company (or managed remotely by one) 
 """
 import hashlib, html, http.server, ipaddress, os, re, socket, sys, threading, time, urllib.parse, urllib.request, uuid
 
-HW = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "hw")
+HW = os.path.join(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."), "src", "hw")
 sys.path.insert(0, HW)
 import ataprov  # noqa: E402  (spa_params, spa_xml, check, local_ip_towards)
 

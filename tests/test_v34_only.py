@@ -33,7 +33,7 @@ def test_v90_caller_gets_a_v34_call():
 
 
 def test_engine_turns_33600_into_v34_only():
-    spec = importlib.util.spec_from_file_location("dreamdial_engine", ROOT / "dreamdial" / "dreamdial_engine.py")
+    spec = importlib.util.spec_from_file_location("dreamdial_engine", ROOT / "archive" / "python-app" / "dreamdial_engine.py")
     E = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(E)
     v34 = E.SoftV90Call("10.0.0.1", "10.0.0.2", [], False, False, ata_host="10.0.0.9", down_max=33600).argv

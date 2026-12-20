@@ -3,7 +3,7 @@ import importlib.util
 import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_spec = importlib.util.spec_from_file_location("dreamdial_ata", os.path.join(ROOT, "dreamdial", "dreamdial_ata.py"))
+_spec = importlib.util.spec_from_file_location("dreamdial_ata", os.path.join(ROOT, "archive", "python-app", "dreamdial_ata.py"))
 A = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(A)
 

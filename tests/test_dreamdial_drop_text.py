@@ -2,7 +2,7 @@
 problems (including ATA-side ones) still must be."""
 import os, sys
 from types import SimpleNamespace
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "dreamdial"))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "archive", "python-app"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src", "hw"))
 import dreamdial_engine as e
 import sipline
