@@ -71,7 +71,7 @@ static const sdef DEFAULTS[] = {
     {"ata_gain", S_INT, NULL, -6},
     {"ata_impedance", S_STR, "600", 0},
     {"ata_down_max", S_INT, NULL, 0},
-    {"ata_step_retrain", S_BOOL, NULL, 1},   /* speed step-down -> full retrain */
+    {"ata_step_retrain", S_BOOL, NULL, 0},   /* speed step-down -> full retrain (test; off: 14 s gaps, no gain) */
     {"vmu_dead_sites", S_BOOL, NULL, 0},   /* one call: in-game browser links (web pages) open VMU Cloud */
 };
 #define NDEFAULTS (sizeof DEFAULTS / sizeof DEFAULTS[0])

@@ -794,7 +794,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <label class="f" for="ataspeed">Fastest download speed to offer</label>
       <select id="ataspeed"><option value="0">Highest the line allows (default)</option><option value="52000">52k (V.90)</option><option value="48000">48k (V.90)</option><option value="44000">44k (V.90)</option><option value="42667">42.7k (V.90)</option><option value="40000">40k (V.90)</option><option value="33600">33.6k (V.34)</option></select>
       <div class="hint">Leave it on the highest unless calls drop or slow down after a minute. A slightly slower call that stays up is better for games. Many phone adapters hold 42.7k steadily. Takes effect after Stop, then Start, on Home.</div>
-      <div class="tg" style="margin-top:12px"><div><div class="t">Retrain when the speed drops</div><div class="d">When the Dreamcast lowers the speed during a call, start the connection over instead (a few seconds of pause). Stops the speed from sliding down step by step until the call drops. Takes effect after Stop, then Start, on Home.</div></div>
+      <div class="tg" style="margin-top:12px"><div><div class="t">Retrain when the speed drops (test)</div><div class="d">When the Dreamcast lowers the speed during a call, start the connection over instead. Each restart cuts the connection for about 14 seconds, enough to lose a game, and in our tests it never brought the speed back. Leave it off unless you are testing. Takes effect after Stop, then Start, on Home.</div></div>
         <label class="sw"><input type="checkbox" id="atastep"><span></span></label></div>
     </div>
     <div class="panel ata-b ata-man">
@@ -1140,7 +1140,7 @@ function ataView(){
   $("atago").disabled=!AT.pick||AT.pick.profile!=="spa"; $("atamanual").disabled=!AT.pick;
   if($("atasound").disabled){$("atagain").value=String(s.ata_gain); $("ataimp").value=s.ata_impedance}
   if(document.activeElement!==$("ataspeed")) $("ataspeed").value=String(s.ata_down_max||0);
-  $("atastep").checked=s.ata_step_retrain!==false;
+  $("atastep").checked=s.ata_step_retrain===true;
   // the port only means something for adapters DreamDial set up itself and that have more than one
   const portTxt=s.ata_profile==="spa"&&s.ata_ports!==1?", Phone "+(s.ata_port||1):"";
   $("atawhere").textContent=(s.ata_host||"")+portTxt.replace(",", " ·");
