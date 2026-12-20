@@ -558,6 +558,13 @@ static void win_error(char *err, size_t errlen, DWORD code)
     snprintf(err, errlen, "%s (error %lu)", msg[0] ? msg : "Windows error", (unsigned long)code);
 }
 
+static int g_open_why;
+
+int plat_serial_open_why(void)
+{
+    return g_open_why;
+}
+
 plat_serial *plat_serial_open(const char *path, unsigned baud, char *err, size_t errlen)
 {
     char full[64];
@@ -573,8 +580,14 @@ plat_serial *plat_serial_open(const char *path, unsigned baud, char *err, size_t
         snprintf(full, sizeof full, "\\\\.\\%s", path);
     /* share mode 0: nobody else can open it while we have it */
     h = CreateFileA(full, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    g_open_why = PLAT_OPEN_OTHER;
     if (h == INVALID_HANDLE_VALUE) {
-        win_error(err, errlen, GetLastError());
+        DWORD e = GetLastError();
+        /* a COM port another program holds answers "access denied" on Windows */
+        g_open_why = e == ERROR_ACCESS_DENIED || e == ERROR_SHARING_VIOLATION ? PLAT_OPEN_BUSY
+                   : e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? PLAT_OPEN_GONE
+                   : PLAT_OPEN_OTHER;
+        win_error(err, errlen, e);
         return NULL;
     }
     SetupComm(h, SERIAL_QUEUE, SERIAL_QUEUE);

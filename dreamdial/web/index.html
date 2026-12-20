@@ -64,6 +64,7 @@ header .sub{color:var(--muted);font-size:11.5px}
 .screen{background:#14161b;border-radius:10px;border:4px solid #2b2c30;box-shadow:inset 0 0 0 1px #000,0 1px 0 #fff;
   flex:1;min-height:0;overflow:auto;padding:8px 10px;font:12px/1.5 ui-monospace,"DejaVu Sans Mono",monospace;color:#cfd6e2;white-space:pre-wrap;overflow-wrap:anywhere}
 .screen .w{color:#f5c542}.screen .e{color:#ff7b7b}.screen .c{color:var(--orange2)}.screen .g{color:#7ee2a0}
+.screen .t{color:#6f7787}.screen .fix{color:#9fd0ff}.screen .d{color:#7f8899}
 .seg{display:flex;background:var(--plastic);border:1px solid var(--edge);border-radius:999px;padding:3px;margin-left:auto}
 .seg button{border:0;background:none;font:inherit;font-size:12px;font-weight:700;color:var(--muted);padding:4px 12px;border-radius:999px;cursor:pointer}
 .seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.15)}
@@ -793,8 +794,8 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <h2>Speed</h2>
       <label class="f" for="ataspeed">Fastest download speed to offer</label>
       <select id="ataspeed"><option value="0">Highest the line allows (default)</option><option value="52000">52k (V.90)</option><option value="48000">48k (V.90)</option><option value="44000">44k (V.90)</option><option value="42667">42.7k (V.90)</option><option value="40000">40k (V.90)</option><option value="33600">33.6k (V.34)</option></select>
-      <div class="hint">Leave it on the highest unless calls drop or slow down after a minute. A slightly slower call that stays up is better for games. Many phone adapters hold 42.7k steadily. Takes effect after Stop, then Start, on Home.</div>
-      <div class="tg" style="margin-top:12px"><div><div class="t">Retrain when the speed drops (test)</div><div class="d">When the Dreamcast lowers the speed during a call, start the connection over instead. Each restart cuts the connection for about 14 seconds, enough to lose a game, and in our tests it never brought the speed back. Leave it off unless you are testing. Takes effect after Stop, then Start, on Home.</div></div>
+      <div class="hint">Leave it on the highest unless calls drop or slow down after a minute. A slightly slower call that stays up is better for games. Many phone adapters hold 42.7k steadily. Takes effect after Disconnect, then Start, on Home.</div>
+      <div class="tg" style="margin-top:12px"><div><div class="t">Retrain when the speed drops (test)</div><div class="d">When the Dreamcast lowers the speed during a call, start the connection over instead. Each restart cuts the connection for about 14 seconds, enough to lose a game, and in our tests it never brought the speed back. Leave it off unless you are testing. Takes effect after Disconnect, then Start, on Home.</div></div>
         <label class="sw"><input type="checkbox" id="atastep"><span></span></label></div>
     </div>
     <div class="panel ata-b ata-man">
@@ -968,7 +969,7 @@ const STATES={
   ended:["Disconnected","Resetting the modem…"],
   dropped:["Call dropped","The connection was lost."],
   hangup_wait:["Line in use","The Dreamcast is still on the last call. Cancel or hang up on the Dreamcast, then connect again."],
-  error:["Error","Check the log below."]
+  error:["Error","Press Start to try again."]
 };
 const TOGGLES={
   sound:[
@@ -992,7 +993,10 @@ let S={settings:{},running:false,id:""}, since=null, me=new Set(), list="online"
 let siteNameFor=null, siteName="";
 
 function setState(st,detail,cf,running){
-  const [label,hint]=STATES[st]||[st,""];
+  let [label,hint]=STATES[st]||[st,""];
+  // Errors come as "Title: what to do": the title goes in large letters (docs/error-messages-mockup.html)
+  const tm=(st==="error"||st==="dropped")&&detail&&/^([^:]{2,24}): (.+)$/s.exec(detail);
+  if(tm){ label=tm[1]; detail=tm[2]; }
   $("state").textContent=label; $("state").classList.toggle("blink",st==="answering");
   $("detail").textContent=detail||hint; $("detail").title=detail||hint;
   $("lcd").dataset.tone={connected:"on",listening:(detail&&/^(Call dropped|Couldn't)/.test(detail))?"err":"ready",starting:"busy",
@@ -1003,7 +1007,7 @@ function setState(st,detail,cf,running){
   $("ic-net").classList.toggle("on",st==="connected");
   S.state=st; showGame();
   S.running=running; $("go").classList.toggle("stop",running);
-  $("go").textContent=running?"Stop":"Start"; vmuHint();
+  $("go").textContent=running?"Disconnect":"Start"; vmuHint();
 }
 function tick(){
   if(since==null){$("timer").textContent="";return}
@@ -1040,12 +1044,32 @@ function logSetup(el){
   el.addEventListener("scroll",()=>{ if(el.clientHeight) logFollow=el.scrollTop+el.clientHeight>=el.scrollHeight-24 });
   if(window.ResizeObserver) new ResizeObserver(()=>{ if(logFollow) logToEnd(el) }).observe(el);
 }
+// Engine lines are "12:00:00 LEVEL   message". Shown as the time, then ✖ for errors and ⚠ for
+// warnings instead of the level; "-> " lines (what to try) in blue as →, "details: " dimmed,
+// both under the line they belong to without a time (docs/error-messages-mockup.html).
+const LOGLINE=/^(\d\d:\d\d:\d\d) (DEBUG|INFO|WARNING|ERROR|CRITICAL) +([^]*)$/;
 function addLog(line){
   const el=$("log"), sp=document.createElement("span");
   if(!logInit) logSetup(el);
-  sp.textContent=line;
-  if(isErr(line)) sp.className="e"; else if(/WARNING/.test(line)) sp.className="w";
-  else if(line.startsWith("$")) sp.className="c"; else if(/connected|Hearing digits|dialled/i.test(line)) sp.className="g";
+  const m=LOGLINE.exec(line);
+  if(m){
+    const [,t,lv,msg]=m, ts=document.createElement("span"), tx=document.createElement("span");
+    ts.className="t";
+    if(msg.startsWith("-> ")){ ts.textContent="         "; tx.textContent="\u2192 "+msg.slice(3); tx.className="fix"; }
+    else if(msg.startsWith("details: ")){ ts.textContent="         "; tx.textContent="  "+msg; tx.className="d"; }
+    else{
+      ts.textContent=t+" ";
+      if(lv==="ERROR"||lv==="CRITICAL"){ tx.textContent="\u2716 "+msg; tx.className="e"; }
+      else if(lv==="WARNING"){ tx.textContent="\u26A0 "+msg; tx.className="w"; }
+      else{ tx.textContent=msg; if(lv==="DEBUG") tx.className="d"; else if(isErr(line)) tx.className="e";
+            else if(/connected|Hearing digits|dialled/i.test(msg)) tx.className="g"; }
+    }
+    sp.append(ts,tx);
+  } else {
+    sp.textContent=line;
+    if(isErr(line)) sp.className="e"; else if(/WARNING/.test(line)) sp.className="w";
+    else if(line.startsWith("$")) sp.className="c"; else if(/connected|Hearing digits|dialled/i.test(line)) sp.className="g";
+  }
   el.appendChild(sp); while(el.childNodes.length>2000) el.removeChild(el.firstChild);
   if(logFollow) logToEnd(el);
 }

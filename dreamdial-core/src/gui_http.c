@@ -994,7 +994,7 @@ static void ata_route(gui_server *s, conn *c, const char *cmd, const json *body)
     changing = j->args.host[0] && (!strcmp(cmd, "setup") || !strcmp(cmd, "undo"));
     if (changing && ctl_running(ctl)) {
         free(j);
-        respond_error(c, 200, "Press Stop first: changing the adapter would cut a call.");
+        respond_error(c, 200, "Press Disconnect first: changing the adapter would cut a call.");
         return;
     }
     if (changing && s->changing_ata) {

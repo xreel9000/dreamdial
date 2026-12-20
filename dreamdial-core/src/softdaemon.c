@@ -8,6 +8,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "advice.h"
 #include "log.h"
 #include "shaper.h"
 #include "sip.h"
@@ -191,23 +192,30 @@ static void apple_status(void *ctx, const char *key, const char *value)
     status(key, value);
 }
 
+/* 1 if the Apple USB Modem is on the USB bus (to tell "not plugged in" from "not allowed") */
+static int apple_present(void)
+{
+    plat_usb_modem m[16];
+    int n = plat_usb_modems(m, 16), i;
+    for (i = 0; i < n; i++)
+        if (m[i].vid == 0x05ac && m[i].pid == 0x1401)
+            return 1;
+    return 0;
+}
+
 /* the Apple modem: off-hook until the Dreamcast dials. 0 = call, -1 = stop, 1 = can't go on */
 static int apple_wait(apple_cfg *ac, char *number, size_t cap)
 {
     char err[200];
     int r;
     if (apple_open(ac, err, sizeof err) != 0) {
-        dpc_log(LOG_ERROR, "%s", err);
-        dpc_log(LOG_ERROR, "Is it plugged in? On Linux it needs dreamdial/60-dreampi-modems.rules "
-                           "(sudo cp it to /etc/udev/rules.d, then unplug and replug the modem).");
-        status("error", "Can't use the Apple USB Modem - see the log");
+        status("error", advice_apple_open(apple_present(), err));
         return 1;
     }
     r = apple_wait_call(number, cap);
     if (r == -2) {
         apple_close();
-        dpc_log(LOG_ERROR, "The Apple USB Modem stopped sending audio (unplugged?)");
-        status("error", "The Apple USB Modem stopped - see the log");
+        status("error", advice_apple_lost());
         return 1;
     }
     if (r != 0)
@@ -241,17 +249,21 @@ int softdaemon_run(const softdaemon_config_t *cfg)
         ac.listen = cfg->call.listen;     /* the speaker hears our dial tone too */
     if (cfg->apple) {
         if (!apple_supported()) {
-            dpc_log(LOG_ERROR, "This build of dreamdial-core has no Apple USB Modem support (built without libusb)");
-            status("error", "No Apple USB Modem support in this build - see the log");
+            dpc_log(LOG_ERROR, "This copy of DreamDial was built without Apple USB Modem support.");
+            dpc_fix("Install DreamDial from a package, or install libusb-1.0 (its development files) and build it again:");
+            dpc_fix("  make -C dreamdial-core");
+            dpc_details("dreamdial-core built without libusb");
+            status("error", "No Apple modem support: This copy was built without it. See the log below.");
             return 1;
         }
         status("modem", "Apple USB Modem (softmodem)");
         dpc_log(LOG_INFO, "SoftV90 on the Apple USB Modem (our V.90 software modem, up to 56k)");
     } else {
         if (sip_open(&sip, sport, rport, 0) != 0) {
-            dpc_log(LOG_ERROR, "SIP port %u or RTP port %u is in use (another DreamDial or a SIP program running?)",
-                    sport, rport);
-            status("error", "The phone adapter's SIP port is busy - see the log");
+            dpc_log(LOG_ERROR, "Can't listen for the phone adapter: another program is using its network ports.");
+            dpc_fix("Close the other program (another DreamDial, or a phone or SIP program), then press Start.");
+            dpc_details("UDP port %u (SIP) or %u-%u (RTP) is in use", sport, rport, rport + 1);
+            status("error", "Port in use: Another program is using the phone adapter's ports. Close it, then press Start.");
             return 1;
         }
         status("modem", "phone adapter (softmodem)");

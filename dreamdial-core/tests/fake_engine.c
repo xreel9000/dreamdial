@@ -5,7 +5,9 @@
  * What it does comes from the file named in FAKE_ENGINE_MODE_FILE (one word):
  *   call   start, listen, take a call (speed, DNS lookup), wait for stop
  *   quake  the same, but the lookup is a game server nobody knows yet
- *   crash  start, listen, then exit with code 3
+ *   crash  start, listen, then really crash (a null write: SIGSEGV / 0xC0000005)
+ *   fail   start, listen, log an ERROR line, then exit with code 2 (a problem
+ *          the engine didn't explain to the display)
  *   error  report an error, then "stopped", exit 0 (like "No modem found")
  *   speaker  like call, and writes call audio to --listen: 1 s of 1000s
  *          before the speed line, 2 s of 2000s after it (in real time)
@@ -103,7 +105,9 @@ int main(int argc, char **argv)
 
     say("@@state starting");
     if (!strcmp(mode, "error")) {
-        say("@@error No modem found");
+        say("21:00:00 ERROR   No modem found.");          /* like advice_no_modem() */
+        say("21:00:00 INFO    -> Plug in the modem, then press Start.");
+        say("@@error No modem: Plug in the modem, then press Start.");
         say("@@state stopped");
         return 0;
     }
@@ -111,8 +115,16 @@ int main(int argc, char **argv)
     say("@@state listening");
     say("21:00:00 INFO    waiting for a call");
     if (!strcmp(mode, "crash")) {
+        volatile int *volatile nowhere = NULL;
         nap();
+        fflush(stdout);
+        *nowhere = 1;
         return 3;
+    }
+    if (!strcmp(mode, "fail")) {
+        nap();
+        say("21:00:01 ERROR   Network start-up failed");
+        return 2;
     }
     nap();
     say("@@state answering");

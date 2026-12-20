@@ -24,6 +24,7 @@
 
 #include "lwip/init.h"
 
+#include "advice.h"
 #include "daemon.h"
 #include "softdaemon.h"
 #include "dcnat.h"
@@ -408,20 +409,22 @@ static int upnp_setup(upnp_t *u)
 #ifndef _WIN32
 static char g_denied[64];   /* first modem port we weren't allowed to open */
 
+static int same_port(const char *a, const char *b);
+
 /* The program runs as the desktop user, so a modem port it may not open is the
- * usual first-run problem on Linux. Say which port and how to fix it. */
+ * usual first-run problem on Linux. advice.c picks the fix: DreamDial's modem rule
+ * if it lists this modem, else the port's group. */
 static void no_permission(const char *path)
 {
-    struct stat st;
-    const struct group *g = stat(path, &st) == 0 ? getgrgid(st.st_gid) : NULL;
-    char msg[160];
-    snprintf(msg, sizeof msg, "No permission to use the modem (%s) - see the log", path);
-    status(NULL, "error", msg);
-    dpc_log(LOG_ERROR, "No permission to use the modem %s.", path);
-    if (g && strcmp(g->gr_name, "root") != 0)
-        dpc_log(LOG_ERROR, "Fix: add yourself to the '%s' group (sudo usermod -aG %s $USER), then log out and back in.",
-                g->gr_name, g->gr_name);
-    dpc_log(LOG_ERROR, "Or install dreamdial/60-dreampi-modems.rules if your modem is listed in it.");
+    plat_usb_modem m[16];
+    int n = plat_usb_modems(m, 16), i;
+    unsigned vid = 0, pid = 0;
+    for (i = 0; i < n; i++)
+        if (m[i].port[0] && same_port(path, m[i].port) && !strcmp(m[i].bus, "USB")) {
+            vid = m[i].vid;
+            pid = m[i].pid;
+        }
+    status(NULL, "error", advice_no_permission(path, vid, pid));
 }
 #endif
 
@@ -894,8 +897,7 @@ int main(int argc, char **argv)
             }
 #endif
             describe_modems(NULL, NULL, 0);
-            status(NULL, "error", "No modem found");
-            dpc_log(LOG_ERROR, "No modem found. Plug it in, or pass --device");
+            status(NULL, "error", advice_no_modem());
             return 1;
         }
     }

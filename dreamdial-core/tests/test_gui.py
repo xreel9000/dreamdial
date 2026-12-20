@@ -374,16 +374,38 @@ def test_failures(g):
     ev.wait(lambda e: e["type"] == "snapshot")
     g.mode("crash")
     g.request("POST", "/api/start", {})
-    e = ev.wait(lambda e: e["type"] == "state" and e["state"] == "error", what="crash error")
-    check(e and "exited with an error" in e["detail"], "crash shown")
+    seen = []
+    e = ev.wait(lambda e: (seen.append(e), e["type"] == "state" and e["state"] == "error")[1], what="crash error")
+    check(e and e["detail"] == "Engine crashed: This is a bug in DreamDial. Press Start to go on.", "crash shown")
     check(e and e["running"] is False, "not running after a crash")
+    lines = [x["line"] for x in seen if x["type"] == "log"]
+    check(any("ERROR   DreamDial's engine crashed" in l for l in lines), "crash: said in the log")
+    check(any("INFO    -> Press Start to go on" in l for l in lines), "crash: what to do in the log")
+    check(any("INFO    details: dreamdial-core " in l for l in lines), "crash: details in the log")
+
+    # stopped with a problem it didn't explain: say we don't know, show its last error, no made-up fix
+    g.mode("fail")
+    g.request("POST", "/api/start", {})
+    seen = []
+    e = ev.wait(lambda e: (seen.append(e), e["type"] == "state" and e["state"] == "error")[1], what="unknown error")
+    check(e and e["detail"] == "Error: Network start-up failed Press Start to try again.", "unknown: its last error shown")
+    lines = [x["line"] for x in seen if x["type"] == "log"]
+    check(any("ERROR   DreamDial stopped because of a problem it doesn't know how to fix." in l for l in lines),
+          "unknown: says it doesn't know")
+    check(any("details: dreamdial-core exit code 2; its last error: Network start-up failed" in l for l in lines),
+          "unknown: details in the log")
 
     g.mode("error")
     g.request("POST", "/api/start", {})
-    e = ev.wait(lambda e: e["type"] == "log" and "ERROR   No modem found" in e["line"], what="error in log")
+    seen = []
+    e = ev.wait(lambda e: (seen.append(e), e["type"] == "log" and "ERROR   No modem found" in e["line"])[1],
+                what="error in log")
     check(e is not None, "error written to the log")
-    e = ev.wait(lambda e: e["type"] == "state" and e["running"] is False, what="end of error run")
-    check(e and e["state"] == "error" and e["detail"] == "No modem found", "error stays on the LCD")
+    e = ev.wait(lambda e: (seen.append(e), e["type"] == "state" and e["running"] is False)[1], what="end of error run")
+    check(e and e["state"] == "error" and e["detail"] == "No modem: Plug in the modem, then press Start.",
+          "error stays on the LCD")
+    check(not any(x["type"] == "log" and "No modem: Plug in" in x["line"] for x in seen),
+          "the display text isn't copied into the log")
 
     g.request("POST", "/api/settings", {"modem": "softv90", "dial_tone": "uk", "record_calls": True})
     g.mode("crash")
@@ -561,7 +583,7 @@ def test_ata(g, spa):
     g.mode("call")
     g.request("POST", "/api/start", {})
     ev.state("connected")
-    check(ata(g, "setup").get("error") == "Press Stop first: changing the adapter would cut a call.", "not in a call")
+    check(ata(g, "setup").get("error") == "Press Disconnect first: changing the adapter would cut a call.", "not in a call")
     g.request("POST", "/api/stop", {})
     ev.state("stopped", 10)
     ev.close()

@@ -310,13 +310,26 @@ static speed_t baud_const(unsigned baud)
     }
 }
 
+static int g_open_why;
+
+int plat_serial_open_why(void)
+{
+    return g_open_why;
+}
+
 plat_serial *plat_serial_open(const char *path, unsigned baud, char *err, size_t errlen)
 {
     struct termios t;
     plat_serial *s;
     int fd = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+    g_open_why = PLAT_OPEN_OTHER;
     if (fd < 0) {
-        snprintf(err, errlen, "%s", strerror(errno));
+        int e = errno;
+        g_open_why = e == EBUSY ? PLAT_OPEN_BUSY                    /* another program has it (TIOCEXCL) */
+                   : e == EACCES || e == EPERM ? PLAT_OPEN_DENIED
+                   : e == ENOENT || e == ENODEV || e == ENXIO ? PLAT_OPEN_GONE
+                   : PLAT_OPEN_OTHER;
+        snprintf(err, errlen, "%s", strerror(e));
         return NULL;
     }
 #ifdef TIOCEXCL

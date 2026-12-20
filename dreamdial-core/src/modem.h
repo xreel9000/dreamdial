@@ -50,6 +50,8 @@ typedef struct {
     unsigned guard;                  /* +++ guard time: 1200 */
     unsigned atz_settle;             /* after ATZ: 1000 */
     char carrier[16];                /* last "+MCR: V90" (AT+MR=2), "" if none */
+    char open_err[160];              /* why the last modem_open failed (the system's words) */
+    int open_why;                    /* ... as PLAT_OPEN_* */
 } modem_t;
 
 /* dial_tone = 0 plays silence instead (the Dreamcast must be set to blind dial). */

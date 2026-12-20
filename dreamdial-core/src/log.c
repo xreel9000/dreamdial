@@ -13,6 +13,29 @@ void dpc_log_set_sink(dpc_log_sink fn, void *ctx)
     g_ctx = ctx;
 }
 
+static void log_prefixed(const char *prefix, const char *fmt, va_list ap)
+{
+    char msg[512];
+    vsnprintf(msg, sizeof msg, fmt, ap);
+    dpc_log(LOG_INFO, "%s%s", prefix, msg);
+}
+
+void dpc_fix(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    log_prefixed("-> ", fmt, ap);          /* plain ASCII: Windows consoles; the app shows → */
+    va_end(ap);
+}
+
+void dpc_details(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    log_prefixed("details: ", fmt, ap);
+    va_end(ap);
+}
+
 void dpc_log(int level, const char *fmt, ...)
 {
     char msg[512];

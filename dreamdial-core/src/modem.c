@@ -92,7 +92,9 @@ int modem_open(modem_t *m)
     dpc_log(LOG_INFO, "Opening modem %s", m->path);
     m->ser = plat_serial_open(m->path, MODEM_SERIAL_SPEED, err, sizeof err);
     if (!m->ser) {
-        dpc_log(LOG_ERROR, "Can't open the modem %s: %s", m->path, err);
+        /* the caller tells the user (advice.c): it knows whether this is the start or a reopen */
+        snprintf(m->open_err, sizeof m->open_err, "%s", err);
+        m->open_why = plat_serial_open_why();
         return MODEM_FAIL;
     }
     m->rxn = 0;

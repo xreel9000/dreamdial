@@ -10,6 +10,7 @@
 
 #include "gui.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -288,6 +289,7 @@ struct gui_ctl {
     char state[24];
     char *detail;
     char *last_drop;
+    char last_error[300];       /* the engine's last ERROR line this run ("" = none) */
     int stop_asked;
     json *info;
     time_t connected_since;     /* 0 = not connected */
@@ -607,6 +609,29 @@ static void emit_state(gui_ctl *c, int running)
     emit_json(c, ev);
 }
 
+/* a log line in the engine's format ("12:00:00 ERROR   ..."), for the app's own errors */
+#if defined(__GNUC__)
+__attribute__((format(printf, 3, 4)))
+#endif
+static void ctl_logf(gui_ctl *c, const char *level, const char *fmt, ...)
+{
+    char msg[900], line[1000], hms[16];
+    time_t now = time(NULL);
+    struct tm tmv;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof msg, fmt, ap);
+    va_end(ap);
+#ifdef _WIN32
+    localtime_s(&tmv, &now);
+#else
+    localtime_r(&now, &tmv);
+#endif
+    strftime(hms, sizeof hms, "%H:%M:%S", &tmv);
+    snprintf(line, sizeof line, "%s %-7s %s\n", hms, level, msg);
+    ctl_add_log(c, line);
+}
+
 static void set_state(gui_ctl *c, const char *state, const char *detail)
 {
     static const char *const CLEARS_DROP[] = {"answering", "connected", "stopped"};
@@ -619,19 +644,8 @@ static void set_state(gui_ctl *c, const char *state, const char *detail)
         state = "error";
         snprintf(det, sizeof det, "%s", c->detail);
     }
-    if (!strcmp(state, "error") && det[0] && (strcmp(state, c->state) || strcmp(det, c->detail))) {
-        char line[1300], hms[16];
-        time_t now = time(NULL);
-        struct tm tmv;
-#ifdef _WIN32
-        localtime_s(&tmv, &now);
-#else
-        localtime_r(&now, &tmv);
-#endif
-        strftime(hms, sizeof hms, "%H:%M:%S", &tmv);
-        snprintf(line, sizeof line, "%s ERROR   %s\n", hms, det);     /* LCD text, kept in red */
-        ctl_add_log(c, line);
-    }
+    /* No copy of the display text in the log: whoever reports an error logs it
+     * with its fix and details (the engine's advice.c, or ctl_logf here). */
     if (!strcmp(state, "dropped"))
         set_str(&c->last_drop, det);
     else if (is_one_of(state, CLEARS_DROP, 3))
@@ -798,6 +812,13 @@ void ctl_engine_line(gui_ctl *c, unsigned gen, const char *line)
         on_status(c, t[0] == ' ' ? t + 1 : t);
         return;
     }
+    if (strlen(line) > 17 && !strncmp(line + 8, " ERROR   ", 9)) {     /* "12:00:00 ERROR   ..." */
+        size_t n;
+        snprintf(c->last_error, sizeof c->last_error, "%s", line + 17);
+        n = strlen(c->last_error);
+        while (n && (c->last_error[n - 1] == '\n' || c->last_error[n - 1] == '\r'))
+            c->last_error[--n] = 0;
+    }
     ctl_add_log(c, line);
 }
 
@@ -817,8 +838,40 @@ void ctl_engine_exit(gui_ctl *c, unsigned gen, int code)
         set_info(c, "dead_sites", "off");
         ctl_add_log(c, "$ in-game browser redirect off (DreamDial stopped)\n");
     }
-    if (code != 0 && strcmp(c->state, "stopped") && strcmp(c->state, "error"))
-        set_state(c, "error", "DreamDial's engine exited with an error - see the log");
+    if (code != 0 && strcmp(c->state, "stopped") && strcmp(c->state, "error")) {
+        /* It stopped without telling the display why. Only a crash is surely our bug;
+         * anything else we don't know, and we say so instead of guessing a fix. */
+        char lf[GUI_PATH], also[GUI_PATH + 40];
+#ifdef _WIN32
+        int crashed = code < 0;              /* 0xC0000005 and friends */
+#else
+        int crashed = code > 128 && code < 160;   /* 128 + signal */
+#endif
+        log_file_path(c, lf, sizeof lf);
+        snprintf(also, sizeof also, "If it happens again, please send us the log file%s%s.", lf[0] ? ": " : "", lf);
+        if (crashed) {
+            ctl_logf(c, "ERROR", "DreamDial's engine crashed. This is a bug in DreamDial, not something you did.");
+            ctl_logf(c, "INFO", "-> Press Start to go on. %s", also);
+#ifdef _WIN32
+            ctl_logf(c, "INFO", "details: dreamdial-core exit code 0x%08X", (unsigned)code);
+#else
+            ctl_logf(c, "INFO", "details: dreamdial-core ended by signal %d", code - 128);
+#endif
+            set_state(c, "error", "Engine crashed: This is a bug in DreamDial. Press Start to go on.");
+        } else {
+            ctl_logf(c, "ERROR", "DreamDial stopped because of a problem it doesn't know how to fix.");
+            ctl_logf(c, "INFO", "-> Press Start to try again. %s", also);
+            ctl_logf(c, "INFO", "details: dreamdial-core exit code %d%s%s", code,
+                     c->last_error[0] ? "; its last error: " : "", c->last_error);
+            if (c->last_error[0]) {
+                char det[400];
+                snprintf(det, sizeof det, "Error: %s Press Start to try again.", c->last_error);
+                set_state(c, "error", det);
+            } else {
+                set_state(c, "error", "Error: Something went wrong, and DreamDial doesn't know why. Press Start to try again.");
+            }
+        }
+    }
     else if (strcmp(c->state, "error"))
         set_state(c, "stopped", "");
     else
@@ -1069,6 +1122,7 @@ static void reset_for_start(gui_ctl *c)
     json_free(c->info);
     c->info = json_new(JSON_OBJ);
     c->stop_asked = 0;
+    c->last_error[0] = 0;
     emit_json(c, event("info_reset"));
     log_file_path(c, lf, sizeof lf);
     set_info(c, "logfile", lf);
@@ -1081,19 +1135,29 @@ void ctl_start(gui_ctl *c)
     if (ctl_running(c))
         return;
     if (!strcmp(S(c, "modem"), "ata") && !S(c, "ata_host")[0]) {
-        set_state(c, "error", "Set up the phone adapter first (Settings \xE2\x80\xBA Phone adapter)");
+        ctl_logf(c, "ERROR", "The modem is set to a phone adapter, but no adapter is set up yet.");
+        ctl_logf(c, "INFO", "-> Set it up in Settings \xE2\x80\xBA Phone adapter, then press Start.");
+        set_state(c, "error", "Not set up: Set up the phone adapter first (Settings \xE2\x80\xBA Phone adapter).");
         return;
     }
     reset_for_start(c);
     if (!c->paths.core[0]) {
-        ctl_add_log(c, "The C engine isn't built yet: run  make -C dreamdial-core  in the project folder.\n");
-        set_state(c, "error", "The engine is missing - see the log");
+        ctl_logf(c, "ERROR", "DreamDial's engine (dreamdial-core) is missing.");
+        if (c->paths.captures_dir[0]) {     /* a source checkout: it isn't built yet */
+            ctl_logf(c, "INFO", "-> Build it: make -C dreamdial-core (in the DreamDial folder), then press Start.");
+            set_state(c, "error", "Engine missing: Build it (make -C dreamdial-core), then press Start.");
+        } else {
+            ctl_logf(c, "INFO", "-> Reinstall DreamDial, then press Start.");
+            set_state(c, "error", "Engine missing: Part of DreamDial is missing. Reinstall it.");
+        }
         return;
     }
     ctl_add_log(c, "$ starting the engine (dreamdial-core)\n");
     args = ctl_core_args(c);
     if (!args) {
-        set_state(c, "error", "Could not start: out of memory");
+        ctl_logf(c, "ERROR", "Can't start DreamDial's engine: this PC is out of memory.");
+        ctl_logf(c, "INFO", "-> Close some programs, then press Start.");
+        set_state(c, "error", "Can't start: Out of memory. Close some programs, then press Start.");
         return;
     }
     /* own session: a signal to the GUI's process group must not cut the engine off
@@ -1101,9 +1165,10 @@ void ctl_start(gui_ctl *c)
     c->proc = plat_proc_start((const char *const *)args, NULL, 1, err, sizeof err);
     ctl_free_args(args);
     if (!c->proc) {
-        char msg[400];
-        snprintf(msg, sizeof msg, "Could not start: %s", err);
-        set_state(c, "error", msg);
+        ctl_logf(c, "ERROR", "Can't start DreamDial's engine.");
+        ctl_logf(c, "INFO", "-> Press Start to try again. If it keeps happening, reinstall DreamDial.");
+        ctl_logf(c, "INFO", "details: %s: %s", c->paths.core, err);
+        set_state(c, "error", "Can't start: The engine wouldn't start. Press Start to try again.");
         return;
     }
     c->gen++;
@@ -1119,7 +1184,10 @@ void ctl_start(gui_ctl *c)
         plat_proc_wait(c->proc);
         plat_proc_free(c->proc);
         c->proc = NULL;
-        set_state(c, "error", "Could not start: no thread");
+        ctl_logf(c, "ERROR", "Can't start DreamDial's engine.");
+        ctl_logf(c, "INFO", "-> Press Start to try again. If it keeps happening, restart the PC.");
+        ctl_logf(c, "INFO", "details: no thread for the engine's output");
+        set_state(c, "error", "Can't start: The engine wouldn't start. Press Start to try again.");
         return;
     }
     set_state(c, "starting", "");

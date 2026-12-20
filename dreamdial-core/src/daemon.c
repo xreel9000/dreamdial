@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "advice.h"
 #include "log.h"
 #include "shaper.h"
 
@@ -63,7 +64,7 @@ int daemon_run(const daemon_config_t *cfg)
     if (cfg->tune_modem)
         cfg->tune_modem(&m);
     if (modem_open(&m) != MODEM_OK) {
-        status("error", "Could not open the modem - see the log");
+        status("error", advice_modem_open(m.path, m.open_err, m.open_why));
         return 1;
     }
     status("modem", cfg->device_name ? cfg->device_name : cfg->device);
@@ -109,11 +110,11 @@ int daemon_run(const daemon_config_t *cfg)
             break;
         if (r != MODEM_OK) {
             /* the modem stopped responding: try a fresh open once */
-            dpc_log(LOG_WARN, "Modem problem, reopening it");
+            dpc_log(LOG_WARN, "The modem stopped answering: opening it again");
             if (modem_wait(1000) != MODEM_OK)
                 break;
             if (modem_open(&m) != MODEM_OK) {
-                status("error", "Lost the modem - see the log");
+                status("error", advice_modem_lost(m.path, m.open_err));
                 ret = 1;
                 break;
             }

@@ -71,6 +71,9 @@ typedef struct plat_serial plat_serial;
 /* Raw 8N1, no flow control change (like pppd without crtscts), exclusive.
  * On failure returns NULL and puts a reason in err. */
 plat_serial *plat_serial_open(const char *path, unsigned baud, char *err, size_t errlen);
+/* why the last plat_serial_open failed, to tell the user what to do */
+enum { PLAT_OPEN_OTHER = 0, PLAT_OPEN_BUSY, PLAT_OPEN_GONE, PLAT_OPEN_DENIED };
+int plat_serial_open_why(void);
 long plat_serial_read(plat_serial *s, void *p, size_t n);        /* non-blocking */
 long plat_serial_write(plat_serial *s, const void *p, size_t n); /* non-blocking, may be partial */
 int plat_serial_carrier(plat_serial *s);    /* DCD: 1 on, 0 off, -1 unknown */
