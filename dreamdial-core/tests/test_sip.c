@@ -394,6 +394,52 @@ static void test_garbage(void)
     rtp_flush(&S.rtp);
 }
 
+/* the receive timeline, packet by packet: follows the timestamps and the size of the
+ * packet before, not only sequence gaps */
+static void feed(rtp_t *r, uint16_t seq, uint32_t ts, uint32_t ssrc, size_t n)
+{
+    uint8_t p[12 + 400];
+    memset(p, 0x55, sizeof p);
+    p[0] = 0x80; p[1] = SIP_PCMU;
+    p[2] = (uint8_t)(seq >> 8); p[3] = (uint8_t)seq;
+    p[4] = (uint8_t)(ts >> 24); p[5] = (uint8_t)(ts >> 16); p[6] = (uint8_t)(ts >> 8); p[7] = (uint8_t)ts;
+    p[8] = (uint8_t)(ssrc >> 24); p[9] = (uint8_t)(ssrc >> 16); p[10] = (uint8_t)(ssrc >> 8); p[11] = (uint8_t)ssrc;
+    rtp_input(r, p, 12 + n, 1000);
+}
+
+static void test_rtp_timeline(void)
+{
+    static rtp_t r;
+    char rep[512];
+    memset(&r, 0, sizeof r);
+    feed(&r, 1, 1000, 7, 160);
+    feed(&r, 2, 1160, 7, 80);                   /* size changes: still on time */
+    feed(&r, 3, 1240, 7, 160);                  /* follows the 80-sample packet: no gap */
+    CHECK(r.appended == 400 && r.concealed == 0 && r.ts_jumps == 0);
+    feed(&r, 5, 1560, 7, 160);                  /* one packet lost: 160 filled */
+    CHECK(r.lost == 1 && r.concealed == 160 && r.appended == 720 && r.ts_jumps == 0);
+    feed(&r, 6, 1800, 7, 160);                  /* next seq, but 80 samples missing */
+    CHECK(r.concealed == 240 && r.ts_jumps == 1 && r.appended == 960);
+    feed(&r, 7, 1900, 7, 160);                  /* overlaps the one before: nothing filled */
+    CHECK(r.ts_jumps == 2 && r.concealed == 240);
+    feed(&r, 8, 1900 + 160 + 4000, 7, 160);     /* 500 ms missing (a jump too): 200 ms filled, the rest skipped */
+    CHECK(r.concealed == 240 + 1600 && r.skipped == 2400);
+    feed(&r, 8, 9999, 7, 160);                  /* duplicate: dropped, counted */
+    CHECK(r.late == 1 && r.discarded == 160);
+    {
+        unsigned long before = r.concealed;
+        feed(&r, 500, 123456789, 99, 160);      /* a new stream (SSRC): no gap filled */
+        CHECK(r.restarts == 1 && r.concealed == before);
+        feed(&r, 501, 123456789 + 160 + 80000, 99, 160);   /* 10 s jump, same stream: a restart */
+        CHECK(r.restarts == 2 && r.concealed == before);
+        feed(&r, 502, 123456789 + 320 + 80000, 99, 160);
+        CHECK(r.concealed == before && r.ts_jumps == 3);
+    }
+    r.tx_err = 3;
+    rtp_report(&r, rep, sizeof rep);
+    CHECK(strstr(rep, "tx 0 pkts, 3 failed") != NULL && strstr(rep, "stream restarts 2") != NULL);
+}
+
 int main(void)
 {
     plat_init();
@@ -407,6 +453,7 @@ int main(void)
         CHECK(sip_open(&S, 0, rp, LO) == 0);
     }
     test_parsers();
+    test_rtp_timeline();
     test_register_options();
     test_no_pcmu();
     test_call();

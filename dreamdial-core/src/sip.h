@@ -44,13 +44,19 @@ typedef struct {
     /* receive statistics */
     int have_last;
     uint16_t last_seq;
-    uint32_t last_ts;
+    uint32_t last_ts, last_ssrc;
+    size_t last_plen;               /* the timeline: the next packet should start at last_ts + last_plen */
     double transit, jitter, max_jitter;   /* RFC 3550 interarrival jitter, samples */
     uint64_t last_arrival_ms, first_arrival_ms;
     unsigned long pkts, lost, late, bad, cn, other_pt, odd_size, overflow, tx_pkts, tx_err;
     unsigned long gaps;             /* arrival gaps over 40 ms */
     unsigned gap_max_ms;
     unsigned long appended, dropped;   /* samples queued / flushed */
+    unsigned long concealed;        /* samples of silence put in for missing audio (gaps up to 200 ms) */
+    unsigned long skipped;          /* samples missing beyond that (the timeline jumped) */
+    unsigned long discarded;        /* samples in late / duplicate packets, dropped */
+    unsigned long ts_jumps;         /* timestamp gaps or overlaps between packets that follow each other */
+    unsigned long restarts;         /* a new stream (SSRC changed, or the timestamp jumped over 2 s) */
 } rtp_t;
 
 /* Feed one received UDP packet (now = plat_now_ms()). */

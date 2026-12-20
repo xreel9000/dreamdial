@@ -38,7 +38,7 @@ void rtp_input(rtp_t *r, const uint8_t *pkt, size_t n, uint64_t now_ms)
     unsigned cc = b0 & 0x0F, pt = b1 & 0x7F;
     size_t plen, fill = 0, i;
     const uint8_t *payload;
-    (void)rd_u32(&rd);                          /* SSRC */
+    uint32_t ssrc = rd_u32(&rd);
     if (rd.err || (b0 >> 6) != 2) {
         r->bad++;
         return;
@@ -78,16 +78,33 @@ void rtp_input(rtp_t *r, const uint8_t *pkt, size_t n, uint64_t now_ms)
     r->pkts++;
     if (plen != RTP_SPP)
         r->odd_size++;
+    if (r->have_last && ssrc != r->last_ssrc) {
+        r->restarts++;                          /* the adapter started a new stream: no gap to fill */
+        r->have_last = 0;
+    }
     if (r->have_last) {
         uint16_t d = (uint16_t)(seq - r->last_seq);
+        /* where this packet starts on the timeline, from the timestamps and the size of the
+         * packet before it (not this one's: sizes can change) */
+        int32_t gap = (int32_t)(ts - (r->last_ts + (uint32_t)r->last_plen));
         if (d == 0 || d > 0x8000) {
             r->late++;                          /* duplicate / out of order: drop */
+            r->discarded += plen;
             return;
         }
-        if (d > 1) {
-            uint32_t gap = ts - r->last_ts - (uint32_t)plen;
+        if (d > 1)
             r->lost += (unsigned long)(d - 1);
-            fill = gap < FS / 5 ? gap : FS / 5;     /* keep the timeline, at most 200 ms */
+        if (gap > 2 * FS || gap < -2 * FS) {
+            r->restarts++;                      /* a new timeline: start from here */
+            r->have_last = 0;
+        } else if (gap > 0) {
+            fill = (size_t)gap < FS / 5 ? (size_t)gap : FS / 5;     /* keep the timeline, at most 200 ms */
+            r->concealed += fill;
+            r->skipped += (unsigned long)gap - fill;
+            if (d == 1)
+                r->ts_jumps++;                  /* audio missing but no packet lost */
+        } else if (gap < 0) {
+            r->ts_jumps++;                      /* overlaps the packet before: nothing to fill */
         }
     }
     {
@@ -107,6 +124,8 @@ void rtp_input(rtp_t *r, const uint8_t *pkt, size_t n, uint64_t now_ms)
     r->have_last = 1;
     r->last_seq = seq;
     r->last_ts = ts;
+    r->last_ssrc = ssrc;
+    r->last_plen = plen;
     for (i = 0; i < fill; i++)
         rx_push(r, SIP_SILENCE);
     for (i = 0; i < plen; i++)
@@ -176,9 +195,12 @@ void rtp_report(const rtp_t *r, char *out, size_t outlen)
     double secs = r->first_arrival_ms ? (double)(r->last_arrival_ms - r->first_arrival_ms) / 1000.0 : 0;
     snprintf(out, outlen,
              "RTP rx %lu pkts in %.1f s, lost %lu, late %lu, jitter %.2f ms (max %.2f), longest gap %u ms "
-             "(%lu over %d ms), odd sizes %lu, comfort noise %lu, other types %lu, bad %lu, overflow %lu; tx %lu pkts",
+             "(%lu over %d ms), odd sizes %lu, comfort noise %lu, other types %lu, bad %lu, overflow %lu; "
+             "samples concealed %lu, skipped %lu, discarded %lu; timestamp jumps %lu, stream restarts %lu; "
+             "tx %lu pkts, %lu failed",
              r->pkts, secs, r->lost, r->late, r->jitter / 8.0, r->max_jitter / 8.0, r->gap_max_ms, r->gaps,
-             GAP_LOG_MS, r->odd_size, r->cn, r->other_pt, r->bad, r->overflow, r->tx_pkts);
+             GAP_LOG_MS, r->odd_size, r->cn, r->other_pt, r->bad, r->overflow,
+             r->concealed, r->skipped, r->discarded, r->ts_jumps, r->restarts, r->tx_pkts, r->tx_err);
 }
 
 static void rtp_reset(rtp_t *r)
@@ -563,12 +585,15 @@ static void sdp(sip_t *s, uint32_t towards, char *out, size_t cap)
 
 static void end_call(sip_t *s, const char *why)
 {
-    char rep[400];
+    char rep[512];
     if (s->state == SIP_IDLE)
         return;
     rtp_report(&s->rtp, rep, sizeof rep);
     dpc_log(LOG_INFO, "Call ended: %s", why);
     dpc_log(LOG_DEBUG, "%s", rep);
+    if (s->rtp.tx_err)
+        dpc_log(LOG_WARN, "%lu audio packets to the adapter could not be sent: the Dreamcast heard gaps. "
+                "Check the network cable between this PC and the adapter", s->rtp.tx_err);
     /* settings on the adapter that hurt a modem call (sipline.py's warnings) */
     if (s->rtp.cn)
         dpc_log(LOG_WARN, "The adapter sent comfort-noise packets: turn off silence suppression (VAD) on it");
