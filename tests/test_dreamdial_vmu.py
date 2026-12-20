@@ -183,11 +183,11 @@ def test_dreamcast_whole_vmu_pages(tmp_path):
     v = st.create_vmu("PSO - Hunter", "white")
     start = V.dc_whole_start(st).decode("shift_jis")
     assert "<select" not in start and "type='radio'" not in start          # the DC's browser ignores what you pick
-    assert "<td bgcolor='#f0661c'><a href='/whole?c=black'>" in start      # first colour not used yet
-    assert "name='colour' value='black'" in start
+    assert "<td bgcolor='#f0661c'><a href='/whole?c=red'>" in start        # first colour not used yet
+    assert "name='colour' value='red'" in start
     assert "Make a new VMU" in start and "already here" not in start      # only "new": an old VMU = its own page
-    start = V.dc_whole_start(st, "", "red").decode("shift_jis")             # clicked Red
-    assert "<td bgcolor='#f0661c'><a href='/whole?c=red'>" in start and "name='colour' value='red'" in start
+    start = V.dc_whole_start(st, "", "green").decode("shift_jis")           # clicked Green
+    assert "<td bgcolor='#f0661c'><a href='/whole?c=green'>" in start and "name='colour' value='green'" in start
 
 
 def test_whole_vmu_file_round_trip(tmp_path):

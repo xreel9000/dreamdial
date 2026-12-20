@@ -1542,8 +1542,7 @@ $("sylretry").onclick=()=>openSyl(sylUrl);
 // ---- VMU Cloud ----
 // VMUs are folders of saves (200 / 241 blocks or no limit). A VMU opens in a
 // panel under its row of tiles; saves drag onto any tile to move or copy.
-const VCOLOURS=[["white","White"],["black","Black"],["crystal","Clear"],["smoke","Clear black"],["blue","Clear blue"],
-  ["aqua","Clear aqua"],["green","Clear green"],["yellow","Clear yellow"],["red","Clear red"],["rose","Clear pink"]];
+const VCOLOURS=[["white","White"],["red","Clear red"],["blue","Clear blue"],["green","Clear green"],["yellow","Clear yellow"],["black","Black"],["crystal","Clear"],["smoke","Clear black"],["aqua","Clear aqua"],["rose","Clear pink"]];  // the common colours first
 const VSIZES=[[200,"200 blocks","Fits any VMU."],[241,"241 blocks","Fits a VMU that has its 41 extra blocks unlocked."],
   [0,"No limit","Too big to copy onto one VMU in one go."]];
 const VART=c=>`/vmu-art/vmu-${c}.png?t=${T}`;
@@ -1767,6 +1766,7 @@ function vsaveCard(s){
   const nm=vel("div","n",s.vmu_name);
   nm.append(vel("span","tag"+(s.type==="game"?" game":""),s.type.toUpperCase()));
   if(s.protected){const l=vel("span","tag lock","NO COPY"); l.title="Copy-protected: the game may refuse it on another VMU"; nm.append(l)}
+  if(s.no_vmi){const l=vel("span","tag lock","MISSING .VMI"); l.title="This save came without its .VMI file, so it doesn't have its real name and probably won't work. Add its .VMI file and it's fixed."; nm.append(l)}
   const m=vel("div","m",`${s.date} · ${vpl(s.blocks,"block")}`);
   const a=vel("div","acts");
   const mv=vel("select"); mv.title="Move or copy to another VMU"; mv.append(new Option("Move to…",""));

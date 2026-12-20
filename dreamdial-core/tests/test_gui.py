@@ -660,7 +660,7 @@ def vmu_norm(x):
         if k in ("sort", "mtime"):
             v = int(v)
         out[k] = vmu_norm(v)
-    if out.get("vmu_name") == "NOVMI":
+    if out.get("vmu_name") in ("NOVMI", "BIG", "LATE"):     # stamped "now"
         for k in ("date", "weekday", "sort"):
             out.pop(k, None)
     out.pop("mtime", None)
@@ -743,6 +743,19 @@ def test_vmu(g):
     r = both("/api/vmu/import", {"files": files, "vmu": ""}, "import into Unsorted")
     check(len(r.get("added", [])) == 11 and len(r.get("vmus", [])) == 2 and len(r.get("errors", [])) == 6,
           "import counts %s" % r)
+    # a .VMS on its own is added, marked; its .VMI added later puts the real name back
+    late = header(b"LATE", b"vmi comes later") + bytes(512)
+    r = both("/api/vmu/import", {"files": [f("LATE.VMS", late)], "vmu": ""}, "lone .VMS")
+    ov = same_overview("lone .VMS")
+    got = [s for s in ov["saves"] if s["vmu_name"] == "LATE"]
+    check(got and got[0]["no_vmi"] is True, "lone .VMS marked: missing .VMI")
+    r = both("/api/vmu/import", {"files": [f("LATE.VMI", V.make_vmi("LATE", "LATE_REAL_01", len(late), when))],
+                                 "vmu": ""}, "its .VMI later")
+    ov = same_overview("its .VMI later")
+    got = [s for s in ov["saves"] if s["vmu_name"] == "LATE_REAL_01"]
+    check(len(r.get("added", [])) == 1 and got and got[0]["no_vmi"] is False and got[0]["date"] == "2026-12-17 09:05"
+          and not [s for s in ov["saves"] if s["vmu_name"] == "LATE"], "the .VMI put the real name and date back")
+    both("/api/vmu/delete", {"id": got[0]["id"] if got else "x"}, "delete the late one")
     ov = same_overview("import")
     jps = [s for s in ov["saves"] if s["vmu_name"] == "JAPAN"]
     check(jps and jps[0]["short"] == "ﾃｽﾄ セーブ" and jps[0]["long"].startswith("あい\ufffd?\ufffd@"),

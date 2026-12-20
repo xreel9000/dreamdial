@@ -96,6 +96,10 @@ def vmi_checksum(resource):
     return struct.unpack("<I", bytes(a & b for a, b in zip(r, b"SEGA")))[0]
 
 
+# the copyright field (unused by the Dreamcast) marks a save that came without its .VMI
+NO_VMI_MARK = b"DreamDial (no VMI)"     # vmu.c NO_VMI_MARK
+
+
 def make_vmi(resource, vmu_name, size, when, game=False, protected=False,
              description=b"", copyright=b"DreamDial"):
     mode = (MODE_GAME if game else 0) | (MODE_PROTECT if protected else 0)
@@ -119,7 +123,7 @@ def parse_vmi(data):
             "resource": resource.split(b"\0", 1)[0].decode("ascii", "replace"),
             "vmu_name": name.split(b"\0", 1)[0].decode("ascii", "replace"),
             "game": bool(mode & MODE_GAME), "protected": bool(mode & MODE_PROTECT),
-            "size": size}
+            "size": size, "no_vmi": copyr.split(b"\0", 1)[0] == NO_VMI_MARK}
 
 
 # --------------------------------------------------------------------------- #
@@ -502,8 +506,8 @@ def decode_upload(text):
 # Saves in the top folder are "Unsorted". Save ids: "STEM" (Unsorted) or
 # "VMUID/STEM".
 VMU_META = "vmu.json"
-VMU_COLOURS = ("white", "black", "crystal", "smoke", "blue", "aqua", "green", "yellow", "red", "rose")
-VMU_COLOUR_LABELS = ("White", "Black", "Clear", "Smoke", "Blue", "Aqua", "Green", "Yellow", "Red", "Pink")
+VMU_COLOURS = ("white", "red", "blue", "green", "yellow", "black", "crystal", "smoke", "aqua", "rose")   # the common colours first
+VMU_COLOUR_LABELS = ("White", "Red", "Blue", "Green", "Yellow", "Black", "Clear", "Smoke", "Aqua", "Pink")
 
 
 def _ascii_lower(t):
@@ -630,7 +634,8 @@ class VmuStore:
             out.append({
                 "id": join_id(vmu, stem), "stem": stem, "vmu": vmu,
                 "vmu_name": vmi["vmu_name"], "type": kind,
-                "protected": vmi["protected"], "short": info["short"], "long": info["long"],
+                "protected": vmi["protected"], "no_vmi": vmi["no_vmi"],
+                "short": info["short"], "long": info["long"],
                 "blocks": math.ceil(len(vms) / BLOCK), "size": len(vms),
                 "frames": len(info["frames"]),
                 "date": vmi["when"].strftime("%Y-%m-%d %H:%M"),
@@ -699,7 +704,7 @@ class VmuStore:
             raise ValueError("doesn't fit: needs %d block%s, %s has %d free" % (
                 blocks, "" if blocks == 1 else "s", meta["name"], max(0, meta["size"] - used)))
 
-    def add(self, vms, vmu_name, when, game=False, protected=False, vmu="", replacing=None):
+    def add(self, vms, vmu_name, when, game=False, protected=False, vmu="", replacing=None, no_vmi=False):
         """Store one save (in a VMU: checked for room, name clash and the one
         mini-game rule). Returns its id."""
         if not vms or len(vms) > MAX_SAVE:
@@ -715,7 +720,7 @@ class VmuStore:
             stem = self._new_stem(vmu_name, vmu)
             self._write(stem + ".VMS", vms, vmu)
             self._write(stem + ".VMI", make_vmi(stem, vmu_name, len(vms), when, game,
-                                                protected, desc), vmu)
+                                                protected, desc, NO_VMI_MARK if no_vmi else b"DreamDial"), vmu)
             if replacing:
                 self.delete(replacing, vmu)
         log.info("VMU: stored %s (%s, %d blocks)", vmu_name, join_id(vmu, stem), math.ceil(len(vms) / BLOCK))
@@ -753,11 +758,17 @@ class VmuStore:
                         added.append(self.add(vms, v["vmu_name"] or stem, v["when"] or datetime.datetime.now(),
                                               v["game"], v["protected"], vmu))
                     else:
-                        # No VMI: guess. Game files have their header in the second block.
+                        # no VMI: guess, and mark it (shown on the save) until its .VMI is added.
+                        # Game files have their header in the second block.
                         game = not looks_like_header(vms, 0) and looks_like_header(vms, BLOCK)
-                        added.append(self.add(vms, stem[:12], datetime.datetime.now(), game, False, vmu))
+                        added.append(self.add(vms, stem[:12], datetime.datetime.now(), game, False, vmu,
+                                              no_vmi=True))
                 elif ".VMI" in parts:
-                    errors.append("%s: needs its .VMS file too" % parts[".VMI"][0])
+                    got = self._attach_vmi(vmu, stem, parts[".VMI"][1])
+                    if got:
+                        added.append(got)
+                    else:
+                        errors.append("%s: add its .VMS first, then this .VMI" % parts[".VMI"][0])
                 else:
                     for n, _ in parts.values():
                         errors.append("%s: not a VMU save (.VMS, .VMI or .DCI)" % n)
@@ -765,6 +776,23 @@ class VmuStore:
                 first = next(iter(parts.values()))[0]
                 errors.append("%s: %s" % (first, e))
         return added, errors
+
+    def _attach_vmi(self, vmu, key, data):
+        """A .VMI added on its own: the save in this VMU that came without it (marked
+        no_vmi, named after the file, same size) gets its real name, date and flags
+        back. Returns its new id, or None when no save is waiting for it."""
+        v = parse_vmi(data)         # ValueError: "VMI file too short"
+        res = data[80:88].split(b"\0", 1)[0].decode("ascii", "replace").upper()
+        for e in self.entries(vmu):
+            if (not e["no_vmi"] or e["size"] != v["size"] or
+                    e["vmu_name"].upper() not in (key.upper(), res)):
+                continue
+            vms, old = self.load(e["stem"], vmu)
+            raw = data[88:100].split(b"\0", 1)[0]
+            name = "".join(chr(b) for b in raw) or old["vmu_name"]
+            return self.add(vms, name, v["when"] or old["when"], v["game"], v["protected"], vmu,
+                            replacing=e["stem"])
+        return None
 
     def export(self, stem, fmt, vmu=""):
         """(filename, mime, bytes) for 'vms', 'vmi' or 'dci'."""
@@ -912,7 +940,7 @@ class VmuStore:
                 return False
             for e in self.entries(vmu):
                 vms, vmi = self.load(e["stem"], vmu)
-                self.add(vms, vmi["vmu_name"], vmi["when"], vmi["game"], vmi["protected"])
+                self.add(vms, vmi["vmu_name"], vmi["when"], vmi["game"], vmi["protected"], no_vmi=vmi["no_vmi"])
                 self.delete(e["stem"], vmu)
             d = os.path.join(self.path, vmu)
             os.remove(os.path.join(d, VMU_META))
@@ -945,7 +973,7 @@ class VmuStore:
                     return {"clash": clash}
             try:
                 new = self.add(vms, vmi["vmu_name"], vmi["when"], vmi["game"], vmi["protected"], to,
-                               replacing=clash["stem"] if clash else None)
+                               replacing=clash["stem"] if clash else None, no_vmi=vmi["no_vmi"])
             except (ValueError, OSError) as e:
                 return {"error": str(e)[:1].upper() + str(e)[1:] + "."}
             if mode == "move":
@@ -971,8 +999,10 @@ def _dc_rows(entries):
         bg = " bgcolor='#eeeeee'" if n % 2 == 0 else ""
         title = e["long"] or e["short"] or e["vmu_name"]
         kind = {"icon": "ICON", "game": "GAME", "data": "DATA"}[e["type"]]
-        icon = ("<img src='/icon/%s.gif' width='64' height='64' alt='' border='0'>" % e["id"]
-                if e["frames"] else "&nbsp;")
+        # like dreamcast-cloud-vmu: the icon is a plain link to the .VMI and the button jumps
+        # there too; the Dreamcast's browser then asks which VMU to save to
+        icon = ("<a href='/dl/%s.VMI'><img src='/icon/%s.gif' width='64' height='64' alt='' border='0'></a>"
+                % (e["id"], e["id"]) if e["frames"] else "&nbsp;")
         rows.append(
             "<table width='598' cellspacing='0' cellpadding='2' border='0'><tr%s>"
             "<td width='68' align='center'>%s</td>"
@@ -982,7 +1012,7 @@ def _dc_rows(entries):
             "<tr><td><font size='2'>%s (%s) &nbsp; %d block%s</font></td></tr>"
             "</table></td>"
             "<td width='110' align='right'>"
-            "<form method='get' action='/dl/%s.VMI'><input type='submit' value='Save to VMU'></form>"
+            "<form><input type='button' value='Save to VMU' onclick='window.location.href=\"/dl/%s.VMI\"'></form>"
             "<form method='get' action='/delete'><input type='hidden' name='f' value='%s'>"
             "<input type='submit' value='Delete'></form>"
             "</td></tr></table>" % (

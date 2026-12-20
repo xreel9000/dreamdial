@@ -60,6 +60,7 @@ typedef struct {
 } vmu_file;
 /* .VMS (+ .VMI), .DCI into vmu ("" = Unsorted); whole-VMU files (.bin .vmu
  * .dcm) each become a new VMU. {"added": ids, "errors": texts, "vmus": ids} */
+/* a .VMS without its .VMI is added marked no_vmi; that .VMI added later puts its real name back */
 json *vmu_import(vmu_store *st, const vmu_file *files, size_t n, const char *vmu);
 /* a save as "vms", "vmi" or "dci" (malloc'd; fname = the download's name) */
 uint8_t *vmu_export(const vmu_store *st, const char *id, const char *fmt, char *fname, size_t fcap,
@@ -82,6 +83,7 @@ typedef struct {
     char vmu_name[13];
     vmu_time when;
     int game, protect;
+    int no_vmi;            /* came without its .VMI: the name is a guess (shown on the save) */
 } vmu_save;
 
 /* The browser's vmFile field -> save. 0 ok; -1 with a reason in err. */
@@ -97,6 +99,6 @@ uint8_t *vmu_icon_gif(const uint8_t *vms, size_t len, int game, const char *vmu_
                       int scale, long bg, size_t *gif_len);
 
 void vmu_make_vmi(uint8_t out[108], const char *stem, const char *vmu_name, uint32_t size,
-                  const vmu_time *when, int game, int protect, const uint8_t *desc, size_t desc_len);
+                  const vmu_time *when, int game, int protect, int no_vmi, const uint8_t *desc, size_t desc_len);
 
 #endif

@@ -446,6 +446,8 @@ uint8_t *vmu_icon_gif(const uint8_t *vms, size_t len, int game, const char *vmu_
 
 /* ---------------------------------------------------------------- VMI */
 
+#define NO_VMI_MARK "DreamDial (no VMI)"   /* dreamdial_vmu.py NO_VMI_MARK */
+
 static void fixed(uint8_t *dst, const void *src, size_t srclen, size_t n)
 {
     memset(dst, 0, n);
@@ -453,9 +455,10 @@ static void fixed(uint8_t *dst, const void *src, size_t srclen, size_t n)
 }
 
 void vmu_make_vmi(uint8_t out[108], const char *stem, const char *vmu_name, uint32_t size,
-                  const vmu_time *when, int game, int protect, const uint8_t *desc, size_t desc_len)
+                  const vmu_time *when, int game, int protect, int no_vmi, const uint8_t *desc, size_t desc_len)
 {
-    static const char copyr[] = "DreamDial";
+    /* the copyright field (unused by the Dreamcast) marks a save that came without its .VMI */
+    const char *copyr = no_vmi ? NO_VMI_MARK : "DreamDial";
     uint8_t res[8];
     uint32_t ck;
     memset(out, 0, 108);
@@ -464,7 +467,7 @@ void vmu_make_vmi(uint8_t out[108], const char *stem, const char *vmu_name, uint
          (uint32_t)(res[3] & 'A') << 24;
     put32le(out, ck);
     fixed(out + 4, desc, desc_len, 32);
-    fixed(out + 36, copyr, sizeof copyr - 1, 32);
+    fixed(out + 36, copyr, strlen(copyr), 32);
     put16le(out + 68, (unsigned)when->year);
     out[70] = (uint8_t)when->month;
     out[71] = (uint8_t)when->day;
@@ -485,6 +488,7 @@ typedef struct {
     char vmu_name[13];
     vmu_time when;         /* year 0 = invalid */
     int game, protect;
+    int no_vmi;            /* our NO_VMI_MARK in the copyright field */
 } vmi_t;
 
 static int parse_vmi(const uint8_t *d, size_t n, vmi_t *v)
@@ -505,6 +509,7 @@ static int parse_vmi(const uint8_t *d, size_t n, vmi_t *v)
         v->vmu_name[i] = (d[88 + i] >= 0x20 && d[88 + i] < 0x7F) ? (char)d[88 + i] : '?';
     v->game = (le16(d + 100) & 2) != 0;
     v->protect = (le16(d + 100) & 1) != 0;
+    v->no_vmi = !memcmp(d + 36, NO_VMI_MARK, sizeof NO_VMI_MARK - 1) && !d[36 + sizeof NO_VMI_MARK - 1];
     return 0;
 }
 
@@ -739,9 +744,9 @@ static void clean_name(const char *in, char *out)
     out[k] = 0;
 }
 
-static const char *const META_COLOURS[] = { "white", "black", "crystal", "smoke", "blue", "aqua", "green", "yellow", "red", "rose" };
+static const char *const META_COLOURS[] = { "white", "red", "blue", "green", "yellow", "black", "crystal", "smoke", "aqua", "rose" };
 /* what the Dreamcast pages show for them (COLOUR_LABELS below) */
-static const char *const META_COLOUR_LABELS[] = { "White", "Black", "Clear", "Smoke", "Blue", "Aqua", "Green", "Yellow", "Red", "Pink" };
+static const char *const META_COLOUR_LABELS[] = { "White", "Red", "Blue", "Green", "Yellow", "Black", "Clear", "Smoke", "Aqua", "Pink" };
 
 static int strcasecmp_ascii(const char *a, const char *b)
 {
@@ -938,7 +943,7 @@ static int add_to(vmu_store *st, const char *vmu, const vmu_save *s, char *stem,
     if (!l.names)
         return -1;
     if (new_stem(&l, name, stem, stemcap) == 0) {
-        vmu_make_vmi(vmi, stem, name, (uint32_t)s->len, &s->when, s->game, s->protect,
+        vmu_make_vmi(vmi, stem, name, (uint32_t)s->len, &s->when, s->game, s->protect, s->no_vmi,
                      (const uint8_t *)desc, strlen(desc));
         snprintf(fname, sizeof fname, "%s.VMS", stem);
         if (write_file(dir, fname, s->vms, s->len) == 0) {
@@ -1412,7 +1417,8 @@ static unsigned dc_rows(const entry_t *e, size_t n, sb_t *rows)
         sb_printf(rows, "<table width='598' cellspacing='0' cellpadding='2' border='0'><tr%s>"
                   "<td width='68' align='center'>", i % 2 == 0 ? " bgcolor='#eeeeee'" : "");
         if (x->in.nframes)
-            sb_printf(rows, "<img src='/icon/%s.gif' width='64' height='64' alt='' border='0'>", x->s.id);
+            sb_printf(rows, "<a href='/dl/%s.VMI'><img src='/icon/%s.gif' width='64' height='64' alt='' border='0'></a>",
+                      x->s.id, x->s.id);   /* like dreamcast-cloud-vmu: a plain link to the .VMI */
         else
             sb_puts(rows, "&nbsp;");
         sb_puts(rows, "</td><td><table width='100%' cellspacing='0' cellpadding='0' border='0'><tr><td>");
@@ -1423,7 +1429,7 @@ static unsigned dc_rows(const entry_t *e, size_t n, sb_t *rows)
         sb_esc(rows, x->in.shortd);
         sb_printf(rows, "</font></td></tr><tr><td><font size='2'>%04d-%02d-%02d %02d:%02d (%s) &nbsp; %u block%s</font>"
                   "</td></tr></table></td><td width='110' align='right'>"
-                  "<form method='get' action='/dl/%s.VMI'><input type='submit' value='Save to VMU'></form>"
+                  "<form><input type='button' value='Save to VMU' onclick='window.location.href=\"/dl/%s.VMI\"'></form>"
                   "<form method='get' action='/delete'><input type='hidden' name='f' value='%s'>"
                   "<input type='submit' value='Delete'></form></td></tr></table>",
                   w->year, w->month, w->day, w->hour, w->minute, WEEKDAYS[weekday(w->year, w->month, w->day)],
@@ -1434,8 +1440,8 @@ static unsigned dc_rows(const entry_t *e, size_t n, sb_t *rows)
 
 /* ---- the pages (dreamdial_vmu.py's dc_*; byte for byte the same) ---- */
 
-static const char *const COLOURS[] = { "white", "black", "crystal", "smoke", "blue", "aqua", "green", "yellow", "red", "rose" };
-static const char *const COLOUR_LABELS[] = { "White", "Black", "Clear", "Smoke", "Blue", "Aqua", "Green", "Yellow", "Red", "Pink" };
+static const char *const COLOURS[] = { "white", "red", "blue", "green", "yellow", "black", "crystal", "smoke", "aqua", "rose" };
+static const char *const COLOUR_LABELS[] = { "White", "Red", "Blue", "Green", "Yellow", "Black", "Clear", "Smoke", "Aqua", "Pink" };
 #define N_COLOURS 10
 
 static const char DC_HEAD[] = "<html><head><meta http-equiv='Content-Type' content='text/html; charset=Shift_JIS'>"
@@ -2396,6 +2402,7 @@ static json *entry_json(const entry_t *e, const char *vmu)
     json_set_str(o, "vmu_name", s->vmi.vmu_name);
     json_set_str(o, "type", save_type(s));
     json_set_bool(o, "protected", s->vmi.protect);
+    json_set_bool(o, "no_vmi", s->vmi.no_vmi);
     json_set_str(o, "short", shortd ? shortd : "");
     json_set_str(o, "long", longd ? longd : "");
     json_set_int(o, "blocks", blocks_of(s->len));
@@ -2563,6 +2570,7 @@ static void save_from(vmu_save *out, const loaded_t *s)
     out->when = s->vmi.when;
     out->game = s->vmi.game;
     out->protect = s->vmi.protect;
+    out->no_vmi = s->vmi.no_vmi;
 }
 
 /* ---- VMUs ---- */
@@ -3077,6 +3085,51 @@ static const vmu_file *part_of(const group_t *g, const char *ext)
     return NULL;
 }
 
+/* A .VMI added on its own: the save in this VMU that came without it (marked no_vmi, named
+ * after the file, same size) gets its real name, date and flags back (VmuStore._attach_vmi) */
+static int attach_vmi(vmu_store *st, const char *vmu, const char *key, const uint8_t *d, size_t len,
+                      char *id, size_t idcap, char *err, size_t errcap)
+{
+    entry_t *e;
+    size_t n = 0, k, j;
+    char res[9];
+    vmi_t v;
+    int r = -1, found = 0;
+    if (len < 108 || parse_vmi(d, len, &v) < 0) {
+        snprintf(err, errcap, "VMI file too short");
+        return -1;
+    }
+    for (j = 0; j < 8 && d[80 + j]; j++)
+        res[j] = (char)d[80 + j];
+    res[j] = 0;
+    upper(res);
+    e = folder_entries(st, vmu, &n);
+    for (k = 0; k < n && !found; k++) {
+        const loaded_t *x = &e[k].s;
+        vmu_save s;
+        if (!x->vmi.no_vmi || x->len != le32(d + 104) ||
+            (strcasecmp_ascii(x->vmi.vmu_name, key) && strcasecmp_ascii(x->vmi.vmu_name, res)))
+            continue;
+        found = 1;
+        save_from(&s, x);
+        memset(s.vmu_name, 0, sizeof s.vmu_name);
+        for (j = 0; j < 12 && d[88 + j]; j++)
+            s.vmu_name[j] = (char)d[88 + j];
+        if (!s.vmu_name[0])
+            snprintf(s.vmu_name, sizeof s.vmu_name, "%s", x->vmi.vmu_name);
+        if (v.when.year && ok_date(&v.when))
+            s.when = v.when;
+        s.game = v.game;
+        s.protect = v.protect;
+        s.no_vmi = 0;
+        r = store_add(st, vmu, &s, x->stem, id, idcap, err, errcap);
+    }
+    free_entries(e, n);
+    if (!found)
+        snprintf(err, errcap, "add its .VMS first, then this .VMI");
+    return r;
+}
+
 /* VmuStore.import_files: .DCI, .VMS (+ .VMI) */
 static void import_saves(vmu_store *st, const vmu_file *files, size_t nfiles, const char *vmu, json *added, json *errors)
 {
@@ -3139,15 +3192,20 @@ static void import_saves(vmu_store *st, const vmu_file *files, size_t nfiles, co
                     r = store_add(st, vmu, &s, NULL, id, sizeof id, err, sizeof err);
                 }
             } else {
-                /* no VMI: guess. Game files have their header in the second block. */
+                /* no VMI: guess, and mark it (shown on the save) until its .VMI is added.
+                 * Game files have their header in the second block. */
                 s.game = !looks_like_header(s.vms, s.len, 0) && looks_like_header(s.vms, s.len, VMU_BLOCK);
                 name_from_utf8(x->key, s.vmu_name);
                 now_time(&s.when);
+                s.no_vmi = 1;
                 r = store_add(st, vmu, &s, NULL, id, sizeof id, err, sizeof err);
             }
         } else if (vmi) {
-            add_error(errors, vmi->name, "needs its .VMS file too");
-            continue;
+            r = attach_vmi(st, vmu, x->key, vmi->data, vmi->len, id, sizeof id, err, sizeof err);
+            if (r != 0) {
+                add_error(errors, vmi->name, err);
+                continue;
+            }
         } else {
             for (k = 0; k < x->nparts; k++)
                 add_error(errors, x->part[k].f->name, "not a VMU save (.VMS, .VMI or .DCI)");
