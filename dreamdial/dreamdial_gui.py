@@ -404,9 +404,9 @@ def modem_model(ctrl):
     """The modem in plain words, with its chip when it told us (asked once, only while stopped)."""
     s = ctrl.settings
     if s["modem"] == "ata":
-        return "%s phone adapter (SoftV90)" % (s.get("ata_model") or "SIP")
+        return "%s phone adapter (softmodem)" % (s.get("ata_model") or "SIP")
     if s["modem"] == "softv90" or (s["modem"] == "auto" and ctrl.uses_softmodem()):
-        return "Apple USB Modem (SoftV90)"
+        return "Apple USB Modem (softmodem)"
     port = s["device"] or _first_modem_port()
     if not port:
         return "No modem found"

@@ -605,7 +605,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <button class="go" id="go">Start</button>
     </div>
     <div class="info">
-      <span>Playing: <b id="i-game">-</b></span><span>Modem: <b id="i-modem">-</b></span><span>Speed: <b id="i-speed">-</b></span><span>Last lookup: <b id="i-lookup">-</b></span>
+      <span>Modem: <b id="i-modem">-</b></span><span>Speed: <b id="i-speed">-</b></span><span>Last lookup: <b id="i-lookup">-</b></span>
       <span>Dreamcast Now: <b id="i-dcnow">-</b></span><span>Game fixes: <b id="i-fixes">-</b></span>
     </div>
   </div>
@@ -757,7 +757,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
     <!-- not set up yet: find the adapter -->
     <div class="panel wide ata-a" id="ata-find">
       <h2>Phone adapter <span class="tag" style="text-transform:none;letter-spacing:0;font-weight:600" title="Works, but some calls slow down or retrain more than with a modem">Experimental</span> <button class="btn pri qh" data-help>Setup help</button></h2>
-      <div class="hint" style="margin-top:0">A phone adapter (ATA) replaces the inducer: it powers the line and plays the dial tone, and SoftV90, DreamDial's software modem, talks to it over your home network. Plug the Dreamcast into the adapter's phone port and the adapter into your router, then:</div>
+      <div class="hint" style="margin-top:0">A phone adapter (ATA) replaces the inducer: it powers the line and plays the dial tone, and the softmodem talks to it over your home network. Plug the Dreamcast into the adapter's phone port and the adapter into your router, then:</div>
       <div class="row" style="margin-top:10px"><button class="btn pri" id="atafind">Find my adapter</button><span class="msg" id="atafmsg"></span></div>
       <div class="found" id="atafound"></div>
       <div class="idgrid" style="margin-top:8px">
@@ -978,8 +978,8 @@ const STATES={
 };
 const TOGGLES={
   sound:[
-    ["handshake_sound","Hear the handshake (SoftV90 only)","Play the dial tone and modem handshake through your PC speakers, like an old modem. Also the speaker button next to Start."],
-    ["listen_always","Keep listening during the call (SoftV90 only)","Leave the modem sound on for the whole call, so you hear retrains and renegotiations.","handshake_sound"]],
+    ["handshake_sound","Hear the handshake (softmodem only)","Play the dial tone and modem handshake through your PC speakers, like an old modem. Also the speaker button next to Start."],
+    ["listen_always","Keep listening during the call (softmodem only)","Leave the modem sound on for the whole call, so you hear retrains and renegotiations.","handshake_sound"]],
   dcnow:[
     ["dcnow","Report to Dreamcast Now","Show up on dreamcast.online/now while you play."]],
   discord:[
@@ -991,7 +991,7 @@ const TOGGLES={
     ["pap","Ask for a login (PAP)","Try this if a game fails while logging in."],
     ["data_only","Data-only answer (blind dial)","No dial tone, the modem just answers. Set the Dreamcast to blind dial. Games that can't blind dial (e.g. Quake III Arena) won't connect. Turns on by itself for modems without voice mode."]],
   diag:[
-    ["record_calls","Record calls","Save every call's line audio (last 30 min) and logs in the captures folder, to find out why a call dropped (SoftV90 only)."],
+    ["record_calls","Record calls","Save every call's line audio (last 30 min) and logs in the captures folder, to find out why a call dropped (softmodem only)."],
     ["verbose","Verbose log","Show every modem command and pppd's debug output in the log."]]
 };
 let S={settings:{},running:false,id:""}, since=null, me=new Set(), list="online", PL={online:[],offline:[]};
@@ -1090,7 +1090,7 @@ function renderSettings(){
   modemOptions(); $("tonerow").style.display=isAta?"none":"";
   ataView(); vdeadView(); $("discordrow").style.display=s.discord?"":"none";
   const snd=$("snd"), on=!!s.handshake_sound; snd.classList.toggle("mute",!on); snd.setAttribute("aria-pressed",on);
-  snd.title=(on?"Handshake sound on (click to mute)":"Handshake sound off (click to hear it)")+" (SoftV90 only)";
+  snd.title=(on?"Handshake sound on (click to mute)":"Handshake sound off (click to hear it)")+" (softmodem only)";
   if(document.activeElement!==$("tonesel")) $("tonesel").value=s.dial_tone||"north-america";
   for(const [id,k] of [["device","device"],["user","username"],["email","email"],["discordid","discord_app_id"]])
     if(document.activeElement!==$(id)) $(id).value=s[k]||"";
@@ -2143,18 +2143,18 @@ function modemOptions(scanned){
   const nodrv=ms.filter(m=>!m.port&&m.id.toUpperCase()!==APPLE_ID);
   const o=(v,t,dis)=>`<option value="${esc(v)}"${dis?" disabled":""}>${esc(t)}</option>`;
   const hit=mode==="at"&&dev&&ports.find(m=>portKey(m.port)===portKey(dev));
-  let found=(apple?o("apple",apple.name+" · SoftV90 software modem, up to 56k"):"")
+  let found=(apple?o("apple",apple.name+" · softmodem, up to 56k"):"")
     +ports.map(m=>o("at:"+m.port,m.name+" · "+m.port+" · hardware modem, up to 33.6k")).join("")
     +nodrv.map(m=>o("",m.name+(m.driver?" · winmodem, no modem port (not supported yet)":" · needs a driver first"),1)).join("");
-  let other=(apple?"":o("apple","Apple USB Modem · SoftV90 software modem, up to 56k (not plugged in)"))   // always offered: the only softmodem USB modem for now
+  let other=(apple?"":o("apple","Apple USB Modem · softmodem, up to 56k (not plugged in)"))   // always offered: the only softmodem USB modem for now
     +(hit?"":o("at",dev?"Hardware modem on "+dev+" (port set in Advanced)"   // always offered, like the Apple one
       :(ports.length?"Other hardware modem":"Hardware modem")+", like DreamPi uses · found when you press Start, up to 33.6k"))
-    +o("ata","Phone adapter (ATA, experimental)"+(s.ata_host?" · "+s.ata_host:"")+" · SoftV90, the adapter powers the line");
+    +o("ata","Phone adapter (ATA, experimental)"+(s.ata_host?" · "+s.ata_host:"")+" · softmodem, the adapter powers the line");
   const html=o("auto","Auto-detect (picks the best modem found on this PC)")
     +(found?`<optgroup label="Found on this PC">${found}</optgroup>`:"")+`<optgroup label="${found?"Other":"Other kinds"}">${other}</optgroup>`;
   const want=mode==="softv90"?"apple":mode==="at"?(hit?"at:"+hit.port:"at"):mode;
   if(document.activeElement!==sel){ if(sel.dataset.h!==html){sel.innerHTML=html; sel.dataset.h=html} sel.value=want }
-  const pick=mode!=="auto"?null:apple?apple.name+" (SoftV90)":ports[0]?ports[0].name+" on "+ports[0].port:null;
+  const pick=mode!=="auto"?null:apple?apple.name+" (softmodem)":ports[0]?ports[0].name+" on "+ports[0].port:null;
   const n=ms.length, head=scanned&&n?n+" modem"+(n===1?"":"s")+" found. ":"";
   $("modemlist").textContent=MODEMS==null?"":scanned&&!n?"No modem found. Plug one in and press Detect modems again (a modem on the PC's own serial port: set its port under Advanced).":(head+(mode==="auto"
     ?(pick?"Auto will use: "+pick+".":"No modem found yet. Plug one in and press Detect modems (a modem on the PC's own serial port: set its port under Advanced).")

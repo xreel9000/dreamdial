@@ -1890,10 +1890,10 @@ def run_softv90(opts, net, local_ip, dc_ip, dcnow, upnp, threads):
     """The softmodem call loop (one pppbridge.py run per call): Apple USB Modem, or a phone adapter (ATA)."""
     if opts.modem == "ata":
         log.info("Using the phone adapter at %s with SoftV90 (our V.90 software modem)", opts.ata_host)
-        status("modem", "Phone adapter at %s (SoftV90)" % opts.ata_host)
+        status("modem", "Phone adapter at %s (softmodem)" % opts.ata_host)
     else:
         log.info("Using the Apple USB Modem with SoftV90 (our V.90 software modem)")
-        status("modem", "Apple USB Modem (SoftV90)")
+        status("modem", "Apple USB Modem (softmodem)")
     log.info("PPP link: PC %s <-> Dreamcast %s", local_ip, dc_ip)
     net.setup()
     dns, more = start_services(opts, net, local_ip, dc_ip, dcnow, upnp)
