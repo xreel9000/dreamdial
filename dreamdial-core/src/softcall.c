@@ -802,6 +802,11 @@ static void new_session(softcall *sc)
         slog(sc, LOG_INFO, "EXPERIMENT: INFO1d lets the client transmit up to %d dB quieter (bits 15:17)",
              sc->cfg.info1_add_pwr_red);
     }
+    if (sc->cfg.reneg_trn2d_ms) {
+        int len = (int)sc->cfg.reneg_trn2d_ms * 8;
+        sv_sess_set_rtrn2d(sc->sess, len > 15996 ? 15996 : len);    /* its limit; above it means the default */
+        slog(sc, LOG_INFO, "EXPERIMENT: renegotiation TRN2d %u ms (normally 255 ms)", sc->cfg.reneg_trn2d_ms);
+    }
     sv_sess_set_v34_auto(sc->sess, 1);
     if (sc->cfg.v42)
         sv_sess_set_v42(sc->sess, sc->cfg.v42bis ? 2 : 1);

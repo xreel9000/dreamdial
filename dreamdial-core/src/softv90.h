@@ -38,6 +38,8 @@ int sv_sess_read(void *h, uint8_t *buf, int max);
 void sv_sess_txq(void *h, long *out);                    /* [bytes queued, bytes sent] */
 void sv_sess_set_up_max(void *h, int drn);
 void sv_sess_set_down_max(void *h, int max_bps);
+/* TRN2d before MP in a rate renegotiation, samples (multiple of 6, <= 15996); 0 = 2040 */
+void sv_sess_set_rtrn2d(void *h, int len);
 void sv_sess_set_info1_add_pwr_red(void *h, int db);  /* INFO1d bits 15:17 (dB, 0-7) */
 void sv_sess_set_v42(void *h, int on);
 void sv_sess_set_v34_auto(void *h, int on);

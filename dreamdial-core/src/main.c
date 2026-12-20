@@ -541,6 +541,9 @@ static void usage(void)
            "                       with our dial tone (--dial-tone, --no-dial-tone)\n"
            "  --down-max BPS       cap the downstream (33600 or less = V.34 only)\n"
            "  --info1-add-pwr-red DB  experiment: let the client transmit up to DB (0-7) dB quieter\n"
+           "  --reneg-trn2d MS     experiment: TRN2d before our MP in a rate renegotiation, ms\n"
+           "                       (1-2000; default 255): a client still training on it\n"
+           "                       may not read the MP\n"
            "  --step-down-retrain  when the client steps the speed down, retrain fully instead\n"
            "                       (new echo canceller; at most 3 a call, 60 s apart)\n"
            "  --retrain-at SECS    test: force one full retrain SECS seconds into each call\n"
@@ -760,6 +763,16 @@ int main(int argc, char **argv)
                 sd.call.v34_only = 1;       /* V.90's lowest rates are above this: V.34 only */
             else
                 sd.call.down_max = (int)bps;
+        } else if (!strcmp(a, "--reneg-trn2d")) {
+            char *end;
+            long ms;
+            NEED_VALUE();
+            ms = strtol(v, &end, 10);
+            if (*end || ms < 1 || ms > 2000) {
+                fprintf(stderr, "--reneg-trn2d: 1 to 2000 (ms)\n");
+                return 2;
+            }
+            sd.call.reneg_trn2d_ms = (unsigned)ms;
         } else if (!strcmp(a, "--step-down-retrain")) {
             sd.call.step_down_retrain = 1;
         } else if (!strcmp(a, "--retrain-at") || !strcmp(a, "--reneg-at")) {
