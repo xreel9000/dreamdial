@@ -838,6 +838,8 @@ static void new_session(softcall *sc)
     if (!sc->sess)
         return;
     sv_sess_set_up_max(sc->sess, sc->cfg.up_max);
+    if (sc->cfg.up_max < 14)
+        slog(sc, LOG_INFO, "EXPERIMENT: upstream capped at %d bit/s", sc->cfg.up_max * 2400);
     sv_sess_set_down_max(sc->sess, sc->cfg.down_max);
     if (sc->cfg.info1_add_pwr_red > 0) {
         sv_sess_set_info1_add_pwr_red(sc->sess, sc->cfg.info1_add_pwr_red);

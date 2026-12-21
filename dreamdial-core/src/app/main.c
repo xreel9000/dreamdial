@@ -563,6 +563,8 @@ static void usage(void)
            "  --modem apple        the Apple USB Modem: the PC's softmodem (SoftV90) answers,\n"
            "                       with our dial tone (--dial-tone, --no-dial-tone)\n"
            "  --down-max BPS       cap the downstream (33600 or less = V.34 only)\n"
+           "  --up-max BPS         experiment: cap the upstream the client may pick\n"
+           "                       (4800-33600, steps of 2400; default 33600)\n"
            "  --info1-add-pwr-red DB  experiment: let the client transmit up to DB (0-7) dB quieter\n"
            "  --reneg-trn2d MS     experiment: TRN2d before our MP in a rate renegotiation, ms\n"
            "                       (1-2000; default 255): a client still training on it\n"
@@ -786,6 +788,16 @@ int main(int argc, char **argv)
                 sd.call.v34_only = 1;       /* V.90's lowest rates are above this: V.34 only */
             else
                 sd.call.down_max = (int)bps;
+        } else if (!strcmp(a, "--up-max")) {
+            char *end;
+            long bps;
+            NEED_VALUE();
+            bps = strtol(v, &end, 10);
+            if (*end || bps < 4800 || bps > 33600 || bps % 2400) {
+                fprintf(stderr, "--up-max: 4800 to 33600, in steps of 2400 (bit/s)\n");
+                return 2;
+            }
+            sd.call.up_max = (int)(bps / 2400);
         } else if (!strcmp(a, "--reneg-trn2d")) {
             char *end;
             long ms;
