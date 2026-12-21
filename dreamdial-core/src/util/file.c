@@ -20,7 +20,7 @@ char *file_read(const char *path, size_t cap, size_t *len)
 {
     FILE *f = fopen(path, "rb");
     char *buf;
-    size_t n = 0, have = 4096;
+    size_t n = 0, have = cap < 4096 ? cap : 4096;
     if (len)
         *len = 0;
     if (!f)

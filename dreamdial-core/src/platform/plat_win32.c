@@ -1180,6 +1180,12 @@ int64_t plat_file_mtime(const char *path)
     return (int64_t)(t / 10000000u) - 11644473600LL;   /* 1601 -> 1970 */
 }
 
+int plat_is_link(const char *path)
+{
+    DWORD a = GetFileAttributesA(path);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+
 /* ---- for the HTTPS client ---- */
 
 size_t plat_system_dns(uint32_t *out, size_t max)

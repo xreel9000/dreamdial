@@ -31,9 +31,17 @@ struct.pack_into("<H", b, off, 2)
 open(p, "wb").write(bytes(b))
 PY
 cp -r "$here/dreamdial/web" "$pkg/"
-cp "$here/dreamdial/logo.png" "$pkg/"
-# shipped data read from the app folder: the games list, the server redirect list
-cp "$here/dreamdial/games.json" "$here/dreamdial/dcnat.txt" "$pkg/"
+# shipped data read from the app folder: the games list, the server redirect list.
+# logo.png and dcnat.txt aren't in git (dreamdial/.gitignore): put them in
+# dreamdial/ by hand; the package still builds without them, with a warning.
+cp "$here/dreamdial/games.json" "$pkg/"
+for f in logo.png dcnat.txt; do
+    if [ -f "$here/dreamdial/$f" ]; then
+        cp "$here/dreamdial/$f" "$pkg/"
+    else
+        echo "warning: dreamdial/$f is missing, the package goes without it" >&2
+    fi
+done
 # trusted website certificates (Mozilla's list, from certifi): XP's own are too old for
 # today's sites. Refresh: cp <python>/site-packages/pip/_vendor/certifi/cacert.pem tools/xp-browser/
 cp "$here/tools/xp-browser/cacert.pem" "$pkg/"

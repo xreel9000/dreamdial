@@ -134,7 +134,7 @@ $(BUILD)/modem/apple.o: src/modem/apple.c $(HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDPC_APPLE -c -o $@ $<
 # rtline.c / applemodem.c are C11 + GNU (pthreads, libusb), shared with src/hw/rtline.py's librtline.so
-$(BUILD)/modem/rtline.o: src/modem/rtline.c src/modem/applemodem.c
+$(BUILD)/modem/rtline.o: src/modem/rtline.c src/modem/applemodem.c src/modem/softv90.h
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -std=c11 $(HARDEN) $(USB_CFLAGS) -Wall -Wextra -Wno-unused-function -Wno-unused-variable \
 	  -Wno-unused-parameter -c -o $@ $<
@@ -393,11 +393,11 @@ WIN_CFLAGS := -std=c99 -O2 -mcrtdll=msvcrt-os -fstack-protector-strong -D_FORTIF
 WIN_LDFLAGS := -static -mcrtdll=msvcrt-os -Wl,--dynamicbase,--nxcompat
 WIN_LIBS := -lws2_32 -lsetupapi -liphlpapi -lrpcrt4 -lwinmm -ladvapi32 -lcrypt32 -lshell32 -lssp
 
-build/win64/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h build/win64/libmbedtls.a
+build/win64/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(SV_HDRS) $(LWIP_SRCS) port/lwipopts.h port/dpc_hooks.h port/arch/cc.h build/win64/libmbedtls.a
 	@mkdir -p build/win64
 	$(WIN64CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(WIN_LDFLAGS) -Wl,--high-entropy-va -o $@ $(WIN_SRCS) $(LWIP_SRCS) build/win64/libmbedtls.a $(WIN_LIBS)
 
-build/win32/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h build/win32/libmbedtls.a
+build/win32/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(SV_HDRS) $(LWIP_SRCS) port/lwipopts.h port/dpc_hooks.h port/arch/cc.h build/win32/libmbedtls.a
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_SRCS) $(LWIP_SRCS) build/win32/libmbedtls.a $(WIN_LIBS)
 

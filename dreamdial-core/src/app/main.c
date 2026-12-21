@@ -718,12 +718,10 @@ static int parse_options(int argc, char **argv, options *o)
         if (!strcmp(a, "--dial-tone")) {
             NEED_VALUE();
             if (!strcmp(v, "recording")) {
-            NEED_VALUE();
                 /* the Python app's DreamPi-recording option: this program only makes its own */
                 fprintf(stderr, "Note: --dial-tone recording is not in dreamdial-core; using the standard tone\n");
                 o->dc.tone_region = NULL;
             } else if (!(o->dc.tone_region = modem_find_tone_region(v))) {
-            NEED_VALUE();
                 BAD("--dial-tone: north-america, uk, europe, france or japan\n");
             }
         } else if (!strcmp(a, "--tone-level")) {

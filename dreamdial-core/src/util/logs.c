@@ -122,12 +122,19 @@ static void free_names(names *l)
     free(l->v);
 }
 
-/* a folder and what's in it, depth levels of sub-folders at most */
+/* a folder and what's in it, depth levels of sub-folders at most. A link
+ * (symbolic link, Windows junction) is removed itself, never followed: what
+ * it points to may be outside the logs folder. */
 static void remove_tree(const char *dir, int depth)
 {
     names l;
     size_t i;
     char p[1000];
+    if (plat_is_link(dir)) {
+        if (remove(dir) != 0)
+            plat_rmdir(dir);            /* a Windows folder junction */
+        return;
+    }
     if (list(dir, &l) == 0) {
         for (i = 0; i < l.n; i++)
             if (join(p, sizeof p, dir, l.v[i]) == 0 && remove(p) != 0 && depth > 0)
@@ -185,12 +192,13 @@ logs_pruned logs_prune(const char *logs_dir, time_t t)
             out.days++;
             continue;
         }
-        if (list(dp, &calls) != 0)
+        if (plat_is_link(dp) || list(dp, &calls) != 0)
             continue;
         for (j = 0; j < calls.n; j++) {
             char cp[850];
             names files;
-            if (strncmp(calls.v[j], "call-", 5) || join(cp, sizeof cp, dp, calls.v[j]) != 0 || list(cp, &files) != 0)
+            if (strncmp(calls.v[j], "call-", 5) || join(cp, sizeof cp, dp, calls.v[j]) != 0 || plat_is_link(cp) ||
+                list(cp, &files) != 0)
                 continue;
             for (k = 0; k < files.n; k++) {
                 rec *r;
@@ -205,7 +213,8 @@ logs_pruned logs_prune(const char *logs_dir, time_t t)
                     caprec = cap;
                 }
                 r = &recs[nrec];
-                if (join(r->path, sizeof r->path, cp, files.v[k]) != 0 || (r->size = file_size(r->path)) < 0)
+                if (join(r->path, sizeof r->path, cp, files.v[k]) != 0 || plat_is_link(r->path) ||
+                    (r->size = file_size(r->path)) < 0)
                     continue;
                 r->old = today - d > LOGS_KEEP_REC_DAYS;
                 total += r->size;

@@ -21,7 +21,7 @@ build/applemodem: dreamdial-core/src/modem/applemodem.c
 
 # Live call loop in C (USB + SoftV90 + pppd pty threads), loaded by src/hw/rtline.py; not part of `all`. The sources live in dreamdial-core/src (the C engine uses them too).
 rtline: build/librtline.so
-build/librtline.so: dreamdial-core/src/modem/rtline.c dreamdial-core/src/modem/applemodem.c build/libsoftv90.so
+build/librtline.so: dreamdial-core/src/modem/rtline.c dreamdial-core/src/modem/applemodem.c dreamdial-core/src/modem/softv90.h build/libsoftv90.so
 	$(CC) -O2 -g -Wall -Wextra -std=c11 -fPIC -shared -Wno-unused-function -Wno-unused-variable $(shell pkg-config --cflags libusb-1.0) -o $@ $< \
 	  $(shell pkg-config --libs libusb-1.0) -Lbuild -lsoftv90 -Wl,-rpath,'$$ORIGIN' -lpthread -lm
 

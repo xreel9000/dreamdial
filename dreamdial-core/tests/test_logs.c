@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #include "../src/platform/plat.h"
 #include "../src/util/logs.h"
@@ -130,6 +133,38 @@ int main(void)
     CHECK(logs_session_path(root, now, b, sizeof b) == 0);
     CHECK(strcmp(a, b) != 0 && strstr(b, "-2.log") != NULL);
     remove(a);
+
+#ifndef _WIN32
+    /* links are never followed: an old day folder that's a link is removed
+     * itself, a call folder link is skipped, and what they point to stays */
+    {
+        char out[300], wav[400], lnk[600];
+        snprintf(out, sizeof out, "%s-outside", root);
+        plat_mkdir(out);
+        snprintf(wav, sizeof wav, "%s/call-both.wav", out);
+        {
+            FILE *f = fopen(wav, "wb");
+            int n = 5000;                   /* over the cap: would go if followed */
+            if (f) {
+                while (n--)
+                    fputc('x', f);
+                fclose(f);
+            }
+        }
+        path(lnk, sizeof lnk, d100);
+        CHECK(symlink(out, lnk) == 0);
+        snprintf(rel, sizeof rel, "%s%ccall-09-00-00", d0, PLAT_DIRSEP);
+        path(b, sizeof b, rel);
+        CHECK(symlink(out, b) == 0);
+        r = logs_prune(root, now);
+        CHECK(r.days == 1 && r.recordings == 0);
+        CHECK(!plat_is_link(lnk));                              /* the old day link is gone */
+        CHECK(plat_file_mtime(wav) >= 0);                       /* what it pointed to isn't */
+        remove(b);
+        remove(wav);
+        plat_rmdir(out);
+    }
+#endif
 
     /* clean up the scratch folder */
     snprintf(rel, sizeof rel, "%s%ccall-11-05-00%ccall.log", d45, PLAT_DIRSEP, PLAT_DIRSEP); path(a, sizeof a, rel); remove(a);

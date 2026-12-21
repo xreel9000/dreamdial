@@ -847,6 +847,12 @@ int64_t plat_file_mtime(const char *path)
     return stat(path, &st) == 0 ? (int64_t)st.st_mtime : -1;
 }
 
+int plat_is_link(const char *path)
+{
+    struct stat st;
+    return lstat(path, &st) == 0 && S_ISLNK(st.st_mode);
+}
+
 /* ---- for the HTTPS client ---- */
 
 size_t plat_system_dns(uint32_t *out, size_t max)

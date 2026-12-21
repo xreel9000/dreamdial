@@ -196,6 +196,7 @@ int plat_rmdir(const char *path);             /* an empty folder; 0 = gone */
 int plat_list_dir(const char *dir, void (*fn)(void *ctx, const char *name), void *ctx);
 int plat_replace_file(const char *from, const char *to);   /* rename, over an existing file */
 int64_t plat_file_mtime(const char *path);    /* seconds since 1970; -1 = missing */
+int plat_is_link(const char *path);           /* 1 = a symbolic link or junction, not followed */
 
 /* ---- for the HTTPS client ---- */
 /* The OS's DNS servers (IPv4, host order), up to max. Returns how many. */
