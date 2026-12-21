@@ -512,9 +512,9 @@ int modem_listen_for_dial(modem_t *m, char *digits, size_t cap)
             }
         }
         now = plat_now_ms();
-        if (now - last_status > 30000) {
+        if (now - last_status > 30000) {   /* the display says "Waiting for call": verbose log only */
             last_status = now;
-            dpc_log(LOG_INFO, "Still waiting (no digits heard yet)");
+            dpc_log(LOG_DEBUG, "still waiting for the Dreamcast to dial (no digits heard yet)");
         }
         if (nd && now - last_digit > m->digit_timeout) {
             if (!strcmp(digits, "*70") || !strcmp(digits, "*69")) {

@@ -547,7 +547,7 @@ body[data-theme=colors] input[type=text],body[data-theme=colors] input[type=emai
 /* welcome lines at the top of the log: short log lines, colour on the key bit,
    a long one wraps under the text (not under the time) */
 #welcome{display:inline}
-#welcome .wl{display:block;padding-left:17ch;text-indent:-17ch}
+#welcome .wl{display:block;padding-left:9ch;text-indent:-9ch}
 #welcome b{font-weight:700}
 
 /* theme picker */
@@ -718,9 +718,14 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
 
 <section class="view" id="v-settings">
   <div class="stabs"><div class="seg" id="stabs">
-    <button class="on" data-p="general">General</button><button data-p="ata">Phone adapter</button><button data-p="online">Online profiles</button><button data-p="advanced">Advanced</button><button data-p="about">About</button>
+    <button class="on" data-p="general">General</button><button data-p="online">Online profiles</button><button data-p="ata">Phone adapter</button><button data-p="advanced">Advanced</button><button data-p="about">About</button>
   </div></div>
   <div class="spage sgrid on" id="sp-general">
+    <div class="panel wide"><h2>Look</h2><div class="themes" id="themes"></div>
+      <div id="legacyrow" style="display:none;margin-top:10px;align-items:center;gap:10px">
+        <button class="btn" id="golegacy">Switch to the legacy app</button>
+        <span class="msg">A plain desktop window instead of this one, like old PC programs. A call in progress keeps going.</span>
+      </div></div>
     <div class="panel">
       <h2>Sound</h2>
       <div id="tg-sound"></div>
@@ -743,11 +748,6 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       </select></div>
       <div class="hint">Modem changes apply the next time you press Start. Pick the dial tone of the Dreamcast's region if it won't dial.</div>
     </div>
-    <div class="panel wide"><h2>Look</h2><div class="themes" id="themes"></div>
-      <div id="legacyrow" style="display:none;margin-top:10px;align-items:center;gap:10px">
-        <button class="btn" id="golegacy">Switch to the legacy app</button>
-        <span class="msg">A plain desktop window instead of this one, like old PC programs. A call in progress keeps going.</span>
-      </div></div>
   </div>
   <div class="spage sgrid" id="sp-ata">
     <!-- not set up yet: find the adapter -->
@@ -843,11 +843,8 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <h2>Dreamcast Now</h2>
       <div id="tg-dcnow"></div>
       <div class="idgrid">
-        <label class="f span" for="idfrom">Use the ID from your DreamPi or another PC <span style="font-weight:500">(same player on both)</span></label>
-        <input type="text" id="idfrom" placeholder="DreamPi's address, or an ID copied from another PC"><button class="btn" id="idimport">Use this ID</button>
-        <div class="msg gmsg span" id="idmsg" style="min-height:0"></div>
         <label class="f span" for="user">Username</label>
-        <input type="text" id="user" maxlength="500" placeholder="Shown on Dreamcast Now"><button class="btn" id="idreset" style="visibility:hidden" title="Go back to this PC's own ID">Use this PC's ID</button>
+        <input type="text" id="user" class="span" maxlength="500" placeholder="Shown on Dreamcast Now">
       </div>
       <label class="f" for="email">Gravatar email <span style="font-weight:500">(optional picture; only a hash is sent)</span></label>
       <input type="email" id="email" placeholder="you@example.com">
@@ -858,7 +855,14 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <div class="panel">
         <h2>Your ID</h2>
         <div class="idrow"><code id="dcid"></code><button class="btn" id="idshow" style="width:72px">Show</button><button class="btn" id="copy">Copy</button></div>
-        <div class="hint"><span id="idwho"></span> · name: <b id="idname">…</b><br>Moving to another PC? Copy it here, then paste it under Use the ID from your DreamPi or another PC on that PC. Keep it private: anyone with it can rename you.</div>
+        <div class="row" style="margin-top:8px"><button class="btn" id="idchange">Change…</button><button class="btn" id="idreset" style="display:none" title="Go back to this PC's own ID">Restore this PC's ID</button></div>
+        <div id="idedit" style="display:none;margin-top:8px">
+          <div class="row" style="margin-top:0"><button class="btn pri" id="idfind">Find my DreamPi</button><span class="msg">Looks for dreampi.local on your network and uses its ID (same player on both).</span></div>
+          <label class="f" for="idfrom">Or type the DreamPi's address, or paste an ID copied from another PC</label>
+          <div class="idrow"><input type="text" id="idfrom" placeholder="e.g. 192.168.1.50 or a copied ID"><button class="btn" id="idimport">Use this</button><button class="btn" id="idcancel">Cancel</button></div>
+        </div>
+        <div class="msg gmsg" id="idmsg" style="min-height:0"></div>
+        <div class="hint"><span id="idwho"></span> · name: <b id="idname">…</b><br>Have a DreamPi? Press Change…, then Find my DreamPi to play as the same player. Moving to another PC? Copy it here, then press Change… on that PC and paste it. Keep it private: anyone with it can rename you.</div>
       </div>
       <div class="panel">
         <h2>Discord</h2>
@@ -874,7 +878,14 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
   <div class="spage sgrid" id="sp-advanced">
     <div class="panel wide"><div class="hint" style="margin:0">The defaults suit almost everyone. Change these only to troubleshoot a game or a modem.</div></div>
     <div class="panel"><h2>Connection</h2><div id="tg-conn"></div></div>
-    <div class="panel"><h2>Diagnosis</h2><div id="tg-diag"></div></div>
+    <div class="panel"><h2>Diagnosis</h2><div id="tg-diag"></div>
+      <label class="f" for="loglayout">Log layout</label>
+      <select id="loglayout" aria-label="Log layout">
+        <option value="list">List</option>
+        <option value="under">Tech underneath</option>
+        <option value="grouped">Grouped by call</option>
+      </select>
+      <div class="hint">List: one line each, technical lines dimmed. Tech underneath: technical lines indented under the line they belong to. Grouped by call: start-up and each call in their own section, with a summary at the end of each call.</div></div>
     <div class="panel"><h2>Modem port</h2>
       <input type="text" id="device" aria-label="Modem port" placeholder="Found by itself (e.g. /dev/ttyACM0)">
       <div class="hint">Leave empty: DreamDial finds the modem. Type a port (like COM5 or /dev/ttyS0) only if a hardware modem is never found, e.g. one on the PC's own serial port; DreamDial then uses that port instead of searching.</div>
@@ -974,7 +985,8 @@ const STATES={
 const TOGGLES={
   sound:[
     ["handshake_sound","Hear the handshake (softmodem only)","Play the dial tone and modem handshake through your PC speakers, like an old modem. Also the speaker button next to Start."],
-    ["listen_always","Keep listening during the call (softmodem only)","Leave the modem sound on for the whole call, so you hear retrains and renegotiations.","handshake_sound"]],
+    ["listen_always","Keep listening during the call (softmodem only)","Leave the modem sound on for the whole call, so you hear retrains and renegotiations.","handshake_sound"],
+    ["hear_retrains","Hear retrains (softmodem only)","When the Dreamcast trains the line again mid-call (about 15 s), play it, then go quiet again at the new CONNECT.","handshake_sound"]],
   dcnow:[
     ["dcnow","Report to Dreamcast Now","Show up on dreamcast.online/now while you play."]],
   discord:[
@@ -1021,7 +1033,11 @@ function withStandard(v){const m=/^(.*\S)\s+\(([^()]+)\)$/.exec(v); return m?m[2
 function setInfo(k,v){const el=$("i-"+k); if(k==="speed"&&v) v=withStandard(v); if(el){el.textContent=v||"-"; el.title=v||""}
   if(k==="discord") $("discordmsg").textContent=v||"";}
 function showGame(){ const g=(S.info||{}).game;
-  if(S.state==="connected"){ $("detail").textContent=g?("Playing "+g):"Have fun!"; $("state").textContent="Connected"; } }
+  if(S.state!=="connected") return;
+  const rt=(S.info||{}).line==="retraining";       // ~15 s without a connection; the call stays up
+  $("lcd").dataset.tone=rt?"busy":"on"; $("ic-net").classList.toggle("on",!rt);
+  if(rt){ $("state").textContent="Retraining"; $("detail").textContent="The line is training again. Back in about 15 s; the call stays up."; }
+  else{ $("detail").textContent=g?("Playing "+g):"Have fun!"; $("state").textContent="Connected"; } }
 // Red: error-level lines, tracebacks (the whole block) and anything that says it failed.
 // A word followed by a number is a counter ("shell errors 0", "lost 3"), not an error.
 const ERR_WORDS=/(?<![-\w])(error|errors|failed|failure|fail|could ?n[o']t|can ?n[o']t|unable|not found|no modem|denied|refused|timed? ?out|dropped|lost|exited|exception|abort(ed)?|no carrier|sorry, try again|wrong password)\b(?![\s=:]*\d)(?! control| OK)/i;
@@ -1047,30 +1063,79 @@ function logSetup(el){
 // Engine lines are "12:00:00 LEVEL   message". Shown as the time, then ✖ for errors and ⚠ for
 // warnings instead of the level; "-> " lines (what to try) in blue as →, "details: " dimmed,
 // both under the line they belong to without a time (docs/error-messages-mockup.html).
-const LOGLINE=/^(\d\d:\d\d:\d\d) (DEBUG|INFO|WARNING|ERROR|CRITICAL) +([^]*)$/;
-function addLog(line){
-  const el=$("log"), sp=document.createElement("span");
-  if(!logInit) logSetup(el);
-  const m=LOGLINE.exec(line);
+// TECH lines are the technical side of the line before them: dimmed, and laid out by the
+// "Log layout" setting (docs/log-styles-mockup.html): list, under (indented, no time) or
+// grouped (sections for start-up and each call, and a summary the app writes at the call's end).
+const LOGLINE=/^(\d\d:\d\d:\d\d) (DEBUG|TECH|INFO|WARNING|ERROR|CRITICAL) +([^]*)$/;
+let LOGRAW=[], LS={};
+const logLayout=()=>{const v=S&&S.settings&&S.settings.log_layout; return ["list","under","grouped"].includes(v)?v:"list"};
+function logReset(){ LS={layout:logLayout(),section:"",calls:0,call:null} }
+function relayoutLog(){
+  const el=$("log"), w=$("welcome");
+  el.textContent=""; if(w) el.appendChild(w);
+  logReset(); LOGRAW.forEach(logLine); if(logFollow) logToEnd(el);
+}
+function logSpan(t,cls,text){
+  const sp=document.createElement("span"), ts=document.createElement("span"), tx=document.createElement("span");
+  ts.className="t"; ts.textContent=t?t+" ":"         "; tx.textContent=text.endsWith("\n")?text:text+"\n"; if(cls) tx.className=cls;
+  sp.append(ts,tx); $("log").appendChild(sp);
+}
+function logHeader(title,t){ const n=Math.max(4,44-title.length); logSpan("","c","\u2500\u2500 "+title+" "+"\u2500".repeat(n)+" "+(t||"")) }
+// grouped: what the call summary needs, from the lines themselves
+function callNote(msg){
+  const c=LS.call; if(!c) return;
+  let m;
+  if((m=/^CONNECT ([\d,]+) \/ ([\d,]+) bit\/s \(([^,)]+)/.exec(msg))){ if(!c.first) c.first=m[1]; c.down=m[1]; c.up=m[2]; c.std=m[3]; }
+  else if((m=/^Renegotiation: (?:[\d,]+ -> |still )([\d,]+)/.exec(msg))){ c.reneg++; c.down=m[1]; }
+  else if(/^Retrain: /.test(msg)) c.retrain++;
+  else if((m=/^Disconnected after ([\d:]*\d)/.exec(msg))) c.len=m[1];
+  else if(/^(Call dropped|Couldn't connect)/.test(msg)) c.bad=msg.split(":")[0];
+}
+function callEnd(t){
+  const c=LS.call; if(!c) return; LS.call=null;
+  const p=[], pl=(n,w)=>n+" "+w+(n===1?"":"s");
+  if(c.len) p.push(c.len);
+  if(c.down) p.push((c.first&&c.first!==c.down?c.first+" -> ":"")+c.down+" down", c.up+" up ("+c.std+")");
+  else p.push("no connection");
+  if(c.reneg) p.push(pl(c.reneg,"renegotiation"));
+  if(c.retrain) p.push(pl(c.retrain,"retrain"));
+  if(c.bad) p.push(c.bad.toLowerCase());
+  logHeader("Call "+c.n+" summary",t); logSpan("",c.bad?"w":"g","  "+p.join(" \u00b7 "));
+}
+function logLine(line){
+  const m=LOGLINE.exec(line), lay=LS.layout;
+  if(lay==="grouped"){
+    const msg=m?m[3]:line, t=m?m[1]:"";
+    if(/^\$ /.test(line)||/^(Ready\.|Apple modem off-hook|Stopping|Dreamcast still off-hook)/.test(msg)) callEnd(t);
+    if(m&&!LS.call&&/^(Dreamcast off-hook|Dreamcast dialled)/.test(msg)){
+      LS.call={n:++LS.calls,reneg:0,retrain:0}; LS.section="call"; logHeader("Call "+LS.call.n,t);
+    } else if(m&&!LS.section){ LS.section="start"; logHeader("Start-up",t); }
+    if(/^\$ /.test(line)) LS.section="";
+    if(m) callNote(msg);
+  }
   if(m){
-    const [,t,lv,msg]=m, ts=document.createElement("span"), tx=document.createElement("span");
-    ts.className="t";
-    if(msg.startsWith("-> ")){ ts.textContent="         "; tx.textContent="\u2192 "+msg.slice(3); tx.className="fix"; }
-    else if(msg.startsWith("details: ")){ ts.textContent="         "; tx.textContent="  "+msg; tx.className="d"; }
-    else{
-      ts.textContent=t+" ";
-      if(lv==="ERROR"||lv==="CRITICAL"){ tx.textContent="\u2716 "+msg; tx.className="e"; }
-      else if(lv==="WARNING"){ tx.textContent="\u26A0 "+msg; tx.className="w"; }
-      else{ tx.textContent=msg; if(lv==="DEBUG") tx.className="d"; else if(isErr(line)) tx.className="e";
-            else if(/connected|Hearing digits|dialled/i.test(msg)) tx.className="g"; }
-    }
-    sp.append(ts,tx);
+    const [,t,lv,msg]=m;
+    if(msg.startsWith("-> ")) logSpan("","fix","\u2192 "+msg.slice(3));
+    else if(msg.startsWith("details: ")) logSpan("","d","  "+msg);
+    else if(lv==="TECH") lay==="under"?logSpan("","d","  "+msg):logSpan(t,"d",msg);
+    else if(lv==="ERROR"||lv==="CRITICAL") logSpan(t,"e","\u2716 "+msg);
+    else if(lv==="WARNING") logSpan(t,"w","\u26A0 "+msg);
+    else logSpan(t,lv==="DEBUG"?"d":isErr(line)?"e":/^CONNECT |^Ready\.\s*$|connected - have fun|Hearing digits|dialled/i.test(msg)?"g":"",msg);
   } else {
+    const sp=document.createElement("span");
     sp.textContent=line;
     if(isErr(line)) sp.className="e"; else if(/WARNING/.test(line)) sp.className="w";
     else if(line.startsWith("$")) sp.className="c"; else if(/connected|Hearing digits|dialled/i.test(line)) sp.className="g";
+    $("log").appendChild(sp);
   }
-  el.appendChild(sp); while(el.childNodes.length>2000) el.removeChild(el.firstChild);
+}
+function addLog(line){
+  const el=$("log");
+  if(!logInit) logSetup(el);
+  if(LS.layout===undefined) logReset();
+  LOGRAW.push(line); if(LOGRAW.length>2000) LOGRAW.shift();
+  logLine(line);
+  while(el.childNodes.length>2400) el.removeChild(el.firstChild===$("welcome")?el.childNodes[1]:el.firstChild);
   if(logFollow) logToEnd(el);
 }
 const THEMES=[
@@ -1110,6 +1175,7 @@ function renderSettings(){
   const snd=$("snd"), on=!!s.handshake_sound; snd.classList.toggle("mute",!on); snd.setAttribute("aria-pressed",on);
   snd.title=(on?"Handshake sound on (click to mute)":"Handshake sound off (click to hear it)")+" (softmodem only)";
   if(document.activeElement!==$("tonesel")) $("tonesel").value=s.dial_tone||"north-america";
+  $("loglayout").value=logLayout(); if(LS.layout!==logLayout()) relayoutLog();
   for(const [id,k] of [["device","device"],["user","username"],["email","email"],["discordid","discord_app_id"]])
     if(document.activeElement!==$(id)) $(id).value=s[k]||"";
   me=new Set([(s.username||"").toLowerCase(),("unnamed_"+(S.id||"").slice(0,6)),siteName.toLowerCase()]);
@@ -1150,6 +1216,7 @@ $("modemsel").onchange=()=>{
 };
 $("modemscan").onclick=()=>loadModems(true);
 $("tonesel").onchange=()=>setSetting({dial_tone:$("tonesel").value});
+$("loglayout").onchange=()=>{ S.settings.log_layout=$("loglayout").value; relayoutLog(); setSetting({log_layout:$("loglayout").value}); };
 $("discordid").onchange=()=>api("/api/settings",{discord_app_id:$("discordid").value.trim()}).then(r=>S.settings=r.settings);
 
 // ----- Settings › Phone adapter -----
@@ -1355,12 +1422,12 @@ function connect(){
     if(m.type==="snapshot"){
       $("legacyrow").style.display=m.legacy_available?"flex":"none";
       S=m; showId(); renderSettings(); renderPlayers();
-      $("log").textContent=""; showWelcome(); m.log.forEach(addLog);
+      LOGRAW=[]; $("log").textContent=""; showWelcome(); logReset(); m.log.forEach(addLog);
       ["game","modem","speed","lookup","dcnow","fixes","discord","logfile"].forEach(k=>setInfo(k,m.info[k])); vmuHint();
       setState(m.state,m.detail,m.connected_for,m.running);
     } else if(m.type==="state"){ setState(m.state,m.detail,m.connected_for,m.running); if(m.state==="connected") setTimeout(loadPlayers,20000) }
     else if(m.type==="log") addLog(m.line);
-    else if(m.type==="info"){ if(m.key==="dead_sites"&&S.settings){S.settings.vmu_dead_sites=false; vdeadView();} setInfo(m.key,m.value); if(m.key==="vmu"){S.info=Object.assign(S.info||{},{vmu:m.value}); vmuHint();} if(m.key==="game"||m.key==="discord") S.info=Object.assign(S.info||{},{[m.key]:m.value}); showGame(); }
+    else if(m.type==="info"){ if(m.key==="dead_sites"&&S.settings){S.settings.vmu_dead_sites=false; vdeadView();} setInfo(m.key,m.value); if(m.key==="vmu"){S.info=Object.assign(S.info||{},{vmu:m.value}); vmuHint();} if(m.key==="game"||m.key==="discord"||m.key==="line") S.info=Object.assign(S.info||{},{[m.key]:m.value}); showGame(); }
     else if(m.type==="info_reset") ["game","modem","speed","lookup","dcnow","fixes"].forEach(k=>setInfo(k,""));
     else if(m.type==="need_password") askPassword(m.reason);
     else if(m.type==="vmu") loadVmu();
@@ -1397,7 +1464,7 @@ function idText(){ return idShown?S.id:(S.id||"").slice(0,6)+"••••••
 function showId(){
   $("dcid").textContent=idText();
   $("idwho").textContent=S.own_id?"This PC's own ID":"Imported ID";
-  $("idreset").style.visibility=S.own_id?"hidden":"visible";
+  $("idreset").style.display=S.own_id?"none":"";
   loadSiteName();
 }
 
@@ -1414,22 +1481,29 @@ function showSiteName(r){
   siteName=unnamed?"":n; if(siteName) me.add(siteName.toLowerCase());
 }
 async function setId(body){
-  const m=$("idmsg"); m.className="msg gmsg span"; m.textContent=body.reset?"":"Looking…";
-  $("idimport").disabled=$("idreset").disabled=true;
+  const m=$("idmsg"); m.className="msg gmsg"; m.textContent=body.reset?"":"Looking…";
+  $("idimport").disabled=$("idreset").disabled=$("idfind").disabled=true;
   const r=await api("/api/dcnow/id",body).catch(e=>({error:String(e)}));
-  $("idimport").disabled=$("idreset").disabled=false;
-  if(r.error){m.className="msg gmsg span err"; m.textContent=r.error; return}
+  $("idimport").disabled=$("idreset").disabled=$("idfind").disabled=false;
+  if(r.error){m.className="msg gmsg err"; m.textContent=r.error; return}
   S.id=r.id; S.own_id=r.own_id; if(r.settings) S.settings=r.settings;
   siteNameFor=S.id; $("dcid").textContent=idText(); showSiteName(r.profile);
   $("idwho").textContent=S.own_id?"This PC's own ID":"Imported ID";
-  $("idreset").style.visibility=S.own_id?"hidden":"visible";
+  $("idreset").style.display=S.own_id?"none":"";
   renderSettings(); renderPlayers();
-  m.className="msg gmsg span ok"; m.textContent=(body.reset?"Back to this PC's ID.":"Done, using the ID from "+(r.source&&r.source.startsWith("DreamPi")?"your DreamPi":"the other PC")+".")+(r.running?" Applies at next Start.":""); m.title=r.source||"";
-  if(!body.reset) $("idfrom").value="";
+  m.className="msg gmsg ok"; m.textContent=(body.reset?"Back to this PC's ID.":"Done, using the ID from "+(r.source&&r.source.startsWith("DreamPi")?"your DreamPi":"the other PC")+".")+(r.running?" Applies at next Start.":""); m.title=r.source||"";
+  $("idfrom").value=""; idEdit(false);
 }
-$("idimport").onclick=()=>setId({from:$("idfrom").value});
-$("idfrom").onkeydown=e=>{if(e.key==="Enter")$("idimport").click()};
-$("idreset").onclick=()=>setId({reset:true});
+function idEdit(on){$("idedit").style.display=on?"":"none"; $("idchange").style.display=on?"none":""; if(on){$("idmsg").textContent=""; $("idfrom").focus()}}
+$("idchange").onclick=()=>idEdit(true);
+$("idcancel").onclick=()=>{$("idfrom").value=""; idEdit(false)};
+$("idimport").onclick=()=>{const v=$("idfrom").value.trim(); if(!v){$("idmsg").className="msg gmsg err"; $("idmsg").textContent="Type an address or paste an ID first, or press Find my DreamPi."; return} setId({from:v})};
+$("idfind").onclick=()=>setId({from:""});
+$("idfrom").onkeydown=e=>{if(e.key==="Enter")$("idimport").click(); if(e.key==="Escape")$("idcancel").click()};
+$("idreset").onclick=async()=>{
+  const go=await vask("Restore this PC's ID?","Dreamcast Now goes back to this PC's own ID and name. Copy the ID you use now first if you want it back later.",[["Restore","yes","pri"],["Cancel",null]]);
+  if(go) setId({reset:true});
+};
 $("idshow").onclick=()=>{idShown=!idShown; $("idshow").textContent=idShown?"Hide":"Show"; $("dcid").textContent=idText()};
 $("copy").onclick=()=>navigator.clipboard.writeText(S.id).then(()=>{$("copy").textContent="Copied";setTimeout(()=>$("copy").textContent="Copy",1500)});
 $("gchange").onclick=()=>window.open("https://gravatar.com/profile/avatars","_blank","noopener");
@@ -2218,7 +2292,7 @@ function showWelcome(){
   const log=$("log"); let w=$("welcome");
   if(!w){w=document.createElement("span"); w.id="welcome"}
   if(log.firstChild!==w) log.insertBefore(w,log.firstChild);
-  const pre=`${WEL_AT} INFO    `, name=((S&&S.settings&&S.settings.username)||"").trim(), a=WEL.about;
+  const pre=`<span class="t">${WEL_AT} </span>`, name=((S&&S.settings&&S.settings.username)||"").trim(), a=WEL.about;
   const seg=([t,c])=>c?`<span class="${c}">${esc(t)}</span>`:esc(t);
   const ver=[[a?`DreamDial version ${a.version}`:"DreamDial",""]];
   const hello=name?[["Welcome, ",""],[name,"c"],["!",""]]:[["Welcome!",""]];

@@ -25,7 +25,7 @@ typedef struct {
     unsigned max_calls;         /* tests: return after this many calls; 0 = forever */
     int gui;                    /* run by the GUI: no "press Ctrl+C" hint */
     /* call recordings (call.ring_secs of line audio + this call's log) go to
-     * captures_dir/<date>/<time>-dreamdial-core/: after a dropped call, or
+     * captures_dir/<date>/call-<HH-MM-SS>/: after a dropped call, or
      * after every answered call with record_all. NULL = none */
     const char *captures_dir;
     int record_all;

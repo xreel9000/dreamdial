@@ -83,8 +83,8 @@ static long log_size(void)
     return n;
 }
 
-/* the call's audio + log lines in a new captures_dir/<date>/<time>-dreamdial-core/
- * (src/hw/captures.py's layout, so the analysis tools read it) */
+/* the call's audio + log lines in a new captures_dir/<date>/call-<HH-MM-SS>/, next to
+ * that day's dreamdial.log (the time is the call's end) */
 static void save_call(softcall *sc, long log_from, int dropped)
 {
     char dir[900], prefix[1000], date[16], hms[16];
@@ -102,16 +102,16 @@ static void save_call(softcall *sc, long log_from, int dropped)
         return;
 #endif
     strftime(date, sizeof date, "%Y-%m-%d", &tmv);
-    strftime(hms, sizeof hms, "%H%M%S", &tmv);
+    strftime(hms, sizeof hms, "%H-%M-%S", &tmv);
     plat_mkdir(C->captures_dir);
     snprintf(dir, sizeof dir, "%s/%s", C->captures_dir, date);
     plat_mkdir(dir);
     for (k = 1; k < 100; k++) {
         FILE *probe;
         if (k == 1)
-            snprintf(dir, sizeof dir, "%s/%s/%s-dreamdial-core", C->captures_dir, date, hms);
+            snprintf(dir, sizeof dir, "%s/%s/call-%s", C->captures_dir, date, hms);
         else
-            snprintf(dir, sizeof dir, "%s/%s/%s-dreamdial-core-%d", C->captures_dir, date, hms, k);
+            snprintf(dir, sizeof dir, "%s/%s/call-%s-%d", C->captures_dir, date, hms, k);
         snprintf(prefix, sizeof prefix, "%s/call.log", dir);
         if (!(probe = fopen(prefix, "rb")))
             break;
@@ -137,12 +137,17 @@ static void save_call(softcall *sc, long log_from, int dropped)
             fclose(in);
     }
     if (secs > 0)
-        dpc_log(LOG_INFO, "%s: saved its last %.0f s of line audio in %s", dropped ? "Call dropped" : "Call recording",
-                secs, dir);
+    {
+        char sp[1100];
+        dpc_log(LOG_TECH, "%s: saved its last %.0f s of line audio in %s", dropped ? "Call dropped" : "Call recording",
+                secs, dpc_short_path(dir, sp, sizeof sp));
+    }
 }
 
 static void on_up(void *ctx)
 {
+    if (C->apple)
+        apple_connected();
     dpc_log(LOG_INFO, "Dreamcast connected - have fun!");
     status("state", "connected");
     if (C->link.on_up)
@@ -257,7 +262,7 @@ int softdaemon_run(const softdaemon_config_t *cfg)
             return 1;
         }
         status("modem", "Apple USB Modem (softmodem)");
-        dpc_log(LOG_INFO, "SoftV90 on the Apple USB Modem (our V.90 software modem, up to 56k)");
+        dpc_log(LOG_INFO, "SoftV90 softmodem running on the Apple USB Modem (V.90, up to 56k)");
     } else {
         if (sip_open(&sip, sport, rport, 0) != 0) {
             dpc_log(LOG_ERROR, "Can't listen for the phone adapter: another program is using its network ports.");
@@ -270,7 +275,8 @@ int softdaemon_run(const softdaemon_config_t *cfg)
         dpc_log(LOG_INFO, "SoftV90 on a phone adapter%s%s: waiting for its call on SIP port %u",
                 cfg->ata_host ? " at " : "", cfg->ata_host ? cfg->ata_host : "", sport);
     }
-    dpc_log(LOG_INFO, cfg->gui ? "Ready." : "Ready. Press Ctrl+C to stop.");
+    if (!cfg->gui)
+        dpc_log(LOG_INFO, "Press Ctrl+C to stop.");
 
     while (!plat_stop_requested()) {
         plat_sock sp[2];
@@ -287,6 +293,7 @@ int softdaemon_run(const softdaemon_config_t *cfg)
                 break;
             }
         } else {
+            dpc_log(LOG_INFO, "Ready.");            /* the Apple modem says it after going off-hook */
             status("state", "listening");
             if (wait_for_call(&sip) != 0)
                 break;
@@ -337,12 +344,12 @@ int softdaemon_run(const softdaemon_config_t *cfg)
                 if (lc.shape_bps)
                     dpc_log(LOG_INFO, "Download shaper: %u bit/s (%.2f x line %u)", lc.shape_bps, cfg->shape,
                             g_rate ? g_rate : SHAPER_FALLBACK_RATE);
-                dpc_log(LOG_INFO, "Starting PPP");
+                dpc_log(LOG_DEBUG, "Starting PPP");
                 ran_ppp = 1;
                 g_in_link = 1;
                 why = link_run(ser, &lc);
                 g_in_link = 0;
-                dpc_log(LOG_INFO, "PPP ended: %s", link_end_text(why));
+                dpc_log(LOG_DEBUG, "PPP ended: %s", link_end_text(why));
                 softcall_stop(g_sc, why == LINK_END_STOP ? "stopped" : "PPP ended");
                 plat_serial_close(ser);    /* closes sp[1]: the DSP thread sees the end too */
                 sp[1] = PLAT_BADSOCK;
@@ -379,9 +386,7 @@ int softdaemon_run(const softdaemon_config_t *cfg)
         if (why == LINK_END_STOP || plat_stop_requested())
             break;
         if (normal) {
-            if (ran_ppp)
-                dpc_log(LOG_INFO, disc ? "Call ended: the Dreamcast hung up. Ready for the next one"
-                                                           : "Call ended, ready for the next one");
+            /* the link said "Disconnected after ..."; "Ready." comes when we listen again */
             status("state", "ended");
         } else {
             /* "PPP ended": we hung up because PPP did - the link knows why */
@@ -389,7 +394,7 @@ int softdaemon_run(const softdaemon_config_t *cfg)
                                            why == LINK_END_ERROR) ? link_end_text(why) : drop_hint(end);
             char msg[240];
             snprintf(msg, sizeof msg, "%s: %s.", ran_ppp ? "Call dropped" : "Couldn't connect", hint);
-            dpc_log(LOG_WARN, "%s (%s) Ready for the next one.", msg, end);
+            dpc_log(LOG_WARN, "%s (%s)", msg, end);
             status("dropped", msg);
         }
         if (cfg->max_calls && calls >= cfg->max_calls)

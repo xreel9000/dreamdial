@@ -72,7 +72,9 @@ static const sdef DEFAULTS[] = {
     {"ata_gain", S_INT, NULL, -6},
     {"ata_impedance", S_STR, "600", 0},
     {"ata_down_max", S_INT, NULL, 0},
-    {"ata_step_retrain", S_BOOL, NULL, 0},   /* speed step-down -> full retrain (test; off: 14 s gaps, no gain) */
+    {"ata_step_retrain", S_BOOL, NULL, 0},
+    {"hear_retrains", S_BOOL, NULL, 0},      /* the speaker plays a retrain's training, like an old modem */
+    {"log_layout", S_STR, "list", 0},        /* list, under (tech lines under their event), grouped (per call) */   /* speed step-down -> full retrain (test; off: 14 s gaps, no gain) */
     {"vmu_dead_sites", S_BOOL, NULL, 0},   /* one call: in-game browser links (web pages) open VMU Cloud */
 };
 #define NDEFAULTS (sizeof DEFAULTS / sizeof DEFAULTS[0])
@@ -427,9 +429,25 @@ static int test_timing(void)
     return t && t[0];
 }
 
+
+/* logs/<today>/dreamdial.log (made if missing), "" if too long. The engine gets this
+ * path, so a session that runs past midnight stays in the day it started. */
 static void log_file_path(const gui_ctl *c, char *out, size_t cap)
 {
-    join_path(out, cap, c->paths.state_dir, "dreamdial-core.log");     /* "" if too long */
+    char day[GUI_PATH], date[16] = "";
+    time_t t = time(NULL);
+    struct tm tmv;
+#ifdef _WIN32
+    if (localtime_s(&tmv, &t) == 0)
+#else
+    if (localtime_r(&t, &tmv))
+#endif
+        strftime(date, sizeof date, "%Y-%m-%d", &tmv);
+    if (join_path(day, sizeof day, c->paths.logs_dir, date) != 0 || join_path(out, cap, day, "dreamdial.log") != 0) {
+        out[0] = 0;
+        return;
+    }
+    make_dirs(day);
 }
 
 gui_ctl *ctl_new(const gui_paths *paths, void (*emit)(void *ctx, const char *ev), void *ctx)
@@ -658,6 +676,8 @@ static void set_state(gui_ctl *c, const char *state, const char *detail)
     }
     else if (!strcmp(state, "listening") && !det[0] && c->last_drop[0])
         snprintf(det, sizeof det, "%s Connect again from the Dreamcast.", c->last_drop);
+    if (strcmp(state, "connected") && json_get_str(c->info, "line", "")[0])
+        set_info(c, "line", "");    /* a retrain ends with the call */
     snprintf(c->state, sizeof c->state, "%s", state);
     set_str(&c->detail, det);
     if (!strcmp(state, "connected")) {
@@ -778,7 +798,19 @@ static void on_status(gui_ctl *c, const char *text)
         set_state(c, "error", value);
     else if (!strcmp(key, "dropped"))
         set_state(c, "dropped", value);
+    else if (!strcmp(key, "retrain")) {
+        /* ~15 s without a connection: the display says so until the next speed */
+        if (!strcmp(c->state, "connected")) {
+            set_info(c, "line", "retraining");
+            if (B(c, "hear_retrains")) {
+                speaker_retrain(c->spk);
+                c->spk_data = 0;            /* the next speed mutes it again */
+            }
+        }
+    }
     else if (!strcmp(key, "modem") || !strcmp(key, "speed") || !strcmp(key, "dcnow")) {
+        if (!strcmp(key, "speed") && json_get_str(c->info, "line", "")[0])
+            set_info(c, "line", "");
         if (!strcmp(key, "speed") && !c->spk_data && strcmp(c->state, "listening")) {
             speaker_data_mode(c->spk);   /* the engine's CONNECT: the speaker stops 0.5 s later */
             c->spk_data = 1;
@@ -841,7 +873,7 @@ void ctl_engine_exit(gui_ctl *c, unsigned gen, int code)
     if (code != 0 && strcmp(c->state, "stopped") && strcmp(c->state, "error")) {
         /* It stopped without telling the display why. Only a crash is surely our bug;
          * anything else we don't know, and we say so instead of guessing a fix. */
-        char lf[GUI_PATH], also[GUI_PATH + 40];
+        char lf[GUI_PATH], also[GUI_PATH + 80];
 #ifdef _WIN32
         int crashed = code < 0;              /* 0xC0000005 and friends */
 #else
@@ -872,8 +904,8 @@ void ctl_engine_exit(gui_ctl *c, unsigned gen, int code)
             }
         }
     }
-    else if (strcmp(c->state, "error"))
-        set_state(c, "stopped", "");
+    else if (strcmp(c->state, "error") || c->stop_asked)
+        set_state(c, "stopped", "");    /* Disconnect pressed after an error: it's done, say Offline */
     else
         emit_state(c, 0);
 }
@@ -1020,6 +1052,14 @@ char **ctl_core_args(gui_ctl *c)
     const char *extra;
     arg(&a, c->paths.core);
     arg(&a, "--gui");
+    {
+        char lf[GUI_PATH];
+        log_file_path(c, lf, sizeof lf);
+        if (lf[0]) {
+            arg(&a, "--log-file");
+            arg(&a, lf);
+        }
+    }
     if (!B(c, "dcnow")) {
         arg(&a, "--no-dcnow");
     } else if (!ctl_own_id(c)) {
@@ -1059,10 +1099,8 @@ char **ctl_core_args(gui_ctl *c)
         }
         if (B(c, "record_calls"))
             arg(&a, "--record-calls");
-        if (c->paths.captures_dir[0]) {
-            arg(&a, "--captures-dir");
-            arg(&a, c->paths.captures_dir);
-        }
+        arg(&a, "--captures-dir");
+        arg(&a, c->paths.logs_dir);
         /* test switch: extra engine options, e.g. DREAMDIAL_CORE_EXTRA="--retrain-at 600" */
         if ((extra = getenv("DREAMDIAL_CORE_EXTRA")) != NULL)
             split_extra(&a, extra);
@@ -1080,10 +1118,8 @@ char **ctl_core_args(gui_ctl *c)
         }
         if (B(c, "record_calls"))
             arg(&a, "--record-calls");
-        if (c->paths.captures_dir[0]) {
-            arg(&a, "--captures-dir");
-            arg(&a, c->paths.captures_dir);
-        }
+        arg(&a, "--captures-dir");
+        arg(&a, c->paths.logs_dir);
         if ((extra = getenv("DREAMDIAL_CORE_EXTRA")) != NULL)
             split_extra(&a, extra);
     } else {
@@ -1143,7 +1179,7 @@ void ctl_start(gui_ctl *c)
     reset_for_start(c);
     if (!c->paths.core[0]) {
         ctl_logf(c, "ERROR", "DreamDial's engine (dreamdial-core) is missing.");
-        if (c->paths.captures_dir[0]) {     /* a source checkout: it isn't built yet */
+        if (c->paths.checkout) {            /* a source checkout: it isn't built yet */
             ctl_logf(c, "INFO", "-> Build it: make -C dreamdial-core (in the DreamDial folder), then press Start.");
             set_state(c, "error", "Engine missing: Build it (make -C dreamdial-core), then press Start.");
         } else {
@@ -1787,7 +1823,7 @@ json *ctl_about(gui_ctl *c)
     date_of(plat_file_mtime(path), date, sizeof date);
     snprintf(text, sizeof text, "%lu server addresses, updated %s", (unsigned long)lines, date);
     json_set_str(a, "servers", text);
-    json_set_str(a, "logs", c->paths.state_dir);
+    json_set_str(a, "logs", c->paths.logs_dir);
     json_set_str(a, "config", c->paths.config_dir);
     json_set_str(a, "vmu", c->paths.vmu_dir);
     return a;

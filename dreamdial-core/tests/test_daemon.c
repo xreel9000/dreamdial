@@ -924,7 +924,7 @@ int main(int argc, char **argv)
         CHECK(has_log("Dreamcast dialled 5551234"));
         CHECK(F.need_pap && F.pap_ok);
         CHECK(F.dns_reply);
-        CHECK(has_log("Call ended: the Dreamcast hung up"));
+        CHECK(has_log("Disconnected after 0:0") && has_log(": the Dreamcast hung up"));
         CHECK(has_log("Receive level: -26 dBm"));
         CHECK(has_log("Final TX rate: 28800 bps"));
         CHECK(has_log("Termination cause: 0x4"));

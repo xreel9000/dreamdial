@@ -9,6 +9,7 @@
  *   fail   start, listen, log an ERROR line, then exit with code 2 (a problem
  *          the engine didn't explain to the display)
  *   error  report an error, then "stopped", exit 0 (like "No modem found")
+ *   linger the same, but it only exits once told to stop (an engine slow to end)
  *   speaker  like call, and writes call audio to --listen: 1 s of 1000s
  *          before the speed line, 2 s of 2000s after it (in real time)
  * Its command line goes to FAKE_ENGINE_ARGS (one argument per line), and
@@ -104,11 +105,16 @@ int main(int argc, char **argv)
     mode[strcspn(mode, "\r\n ")] = 0;
 
     say("@@state starting");
-    if (!strcmp(mode, "error")) {
+    if (!strcmp(mode, "error") || !strcmp(mode, "linger")) {
         say("21:00:00 ERROR   No modem found.");          /* like advice_no_modem() */
         say("21:00:00 INFO    -> Plug in the modem, then press Start.");
         say("@@error No modem: Plug in the modem, then press Start.");
         say("@@state stopped");
+        if (!strcmp(mode, "linger")) {
+            char l[64];
+            while (fgets(l, sizeof l, stdin) && strncmp(l, "stop", 4)) {
+            }
+        }
         return 0;
     }
     say("@@modem Fake Modem 56k");
@@ -138,10 +144,25 @@ int main(int argc, char **argv)
             sound(h, 2000, 16000);
             spk_close(h);
         }
+    } else if (!strcmp(mode, "retrain") && listen) {   /* connected, a retrain, connected again */
+        spk_t h = spk_open(listen);
+        if (spk_ok(h)) {
+            sound(h, 1000, 8000);       /* handshake */
+            say("@@speed 48000 / 31200 bit/s (V.90)");
+            say("@@state connected");
+            sound(h, 2000, 16000);      /* data mode */
+            say("21:00:05 WARNING Retrain: the Dreamcast asked to train again. The connection pauses for about 15 s");
+            say("@@retrain 1");
+            sound(h, 3000, 8000);       /* the retrain's training */
+            say("@@speed 46667 / 31200 bit/s (V.90)");
+            sound(h, 4000, 16000);      /* data mode again */
+            spk_close(h);
+        }
     } else {
         say("@@speed 46667");
     }
-    say("@@state connected");
+    if (strcmp(mode, "retrain"))
+        say("@@state connected");
     say(!strcmp(mode, "quake") ? "@@dns master.q3.example.net" : "@@dns ship.sylverant.net");
     say("last line without a newline at the end");
     printf("partial");          /* half a line: the GUI must wait for the rest */

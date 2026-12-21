@@ -65,9 +65,50 @@ static int rule_lists(const char *path, unsigned vid, unsigned pid)
     snprintf(v, sizeof v, "idVendor}==\"%04x\"", vid);
     snprintf(p, sizeof p, "idProduct}==\"%04x\"", pid);
     while (!found && fgets(line, sizeof line, f))
-        found = line[0] != '#' && strstr(line, v) && strstr(line, p);
+        found = line[0] != '#' && strstr(line, v) && strstr(line, p) && strstr(line, "uaccess");
     fclose(f);
     return found;
+}
+
+/* 1 if this ttyS port sits on a PCI modem or PCI serial card (what the rule covers;
+ * the motherboard's own COM ports aren't) */
+static int pci_serial_port(const char *base)
+{
+    char p[300], cls[32] = "";
+    FILE *f;
+    snprintf(p, sizeof p, "/sys/class/tty/%s/device/class", base);
+    if (!(f = fopen(p, "r")))
+        return 0;
+    if (!fgets(cls, sizeof cls, f))
+        cls[0] = 0;
+    fclose(f);
+    return !strncmp(cls, "0x0703", 6) || !strncmp(cls, "0x0700", 6);
+}
+
+/* 1 if the rule file gives this port to the user: by its kind (any ttyACM / ttyUSB, so
+ * every USB modem; a ttyS on a PCI card), or by the modem's USB ID (the Apple modem,
+ * which has no port). An older rule that only listed a few models doesn't cover the kind. */
+static int rule_covers(const char *path, const char *port, unsigned vid, unsigned pid)
+{
+    static const char *const kinds[] = { "ttyACM", "ttyUSB", "ttyS" };
+    const char *base = port ? strrchr(port, '/') : NULL;
+    char line[512], want[40];
+    size_t i;
+    base = base ? base + 1 : port;
+    for (i = 0; base && i < sizeof kinds / sizeof kinds[0]; i++)
+        if (!strncmp(base, kinds[i], strlen(kinds[i]))) {
+            if (!strcmp(kinds[i], "ttyS") && !pci_serial_port(base))
+                return 0;
+            FILE *f = fopen(path, "r");
+            int found = 0;
+            snprintf(want, sizeof want, "KERNEL==\"%s", kinds[i]);
+            while (f && !found && fgets(line, sizeof line, f))
+                found = line[0] != '#' && strstr(line, want) && strstr(line, "uaccess");
+            if (f)
+                fclose(f);
+            return found;
+        }
+    return vid && rule_lists(path, vid, pid);
 }
 
 /* the commands that install the rule; the path in single quotes (it may have spaces) */
@@ -146,11 +187,12 @@ const char *advice_no_permission(const char *port, unsigned vid, unsigned pid)
     const char *grp = g && strcmp(g->gr_name, "root") ? g->gr_name : NULL;
     int have_shipped = shipped_rule(shipped, sizeof shipped) == 0;
     int have_installed = installed_rule(installed, sizeof installed) == 0;
-    /* does the rule know this modem? (no USB ID, e.g. a built-in serial port: it can't) */
-    int listed = vid && rule_lists(have_installed ? installed : shipped, vid, pid);
+    /* does the rule cover this modem? (a built-in serial port, ttyS*: it can't) */
+    int inst_covers = have_installed && rule_covers(installed, port, vid, pid);
+    int ship_covers = have_shipped && rule_covers(shipped, port, vid, pid);
 
     dpc_log(LOG_ERROR, "This PC doesn't let DreamDial use the modem yet.");
-    if (listed && have_installed) {
+    if (inst_covers) {
         /* the rule is there and names it: it only applies when the modem is plugged in */
         dpc_fix("Unplug the modem and plug it back in (DreamDial's modem rule applies when it's plugged in).");
         dpc_fix("Then press Start.");
@@ -160,20 +202,18 @@ const char *advice_no_permission(const char *port, unsigned vid, unsigned pid)
         dpc_details("open %s: permission denied; rule %s is installed", port, installed);
         return "No permission: Unplug the modem, plug it back in, then press Start.";
     }
-    if (listed && have_shipped) {
+    if (ship_covers) {
+        /* not installed, or an older copy that doesn't cover this modem: install this one */
         fix_install_rule(shipped, "Then unplug the modem, plug it back in, and press Start.");
-        dpc_details("open %s: permission denied; group %s; rule not installed", port, g ? g->gr_name : "?");
+        dpc_details("open %s: permission denied; group %s; rule %s", port, g ? g->gr_name : "?",
+                    have_installed ? "installed is out of date" : "not installed");
         return "No permission: Install DreamDial's modem rule: the commands are in the log below.";
     }
     if (grp) {
         dpc_fix("Add yourself to the modem group (one time). In a terminal:");
         dpc_fix("  sudo usermod -aG %s $USER", grp);
         dpc_fix("Then log out and back in, and press Start.");
-        if (vid)
-            dpc_details("open %s: permission denied; group %s; DreamDial's modem rule doesn't list USB %04X:%04X",
-                        port, grp, vid, pid);
-        else
-            dpc_details("open %s: permission denied; group %s", port, grp);
+        dpc_details("open %s: permission denied; group %s; DreamDial's modem rule doesn't cover this port", port, grp);
         snprintf(g_text, sizeof g_text, "No permission: Add yourself to the '%s' group: the command is in the log below.", grp);
         return g_text;
     }

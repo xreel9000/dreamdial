@@ -113,6 +113,7 @@ struct softcall {
     int16_t *ring_rx, *ring_tx;
     size_t ring_cap, ring_w, ring_len;
     int forced;                     /* the --retrain-at / --reneg-at test has fired */
+    int reneg_asked;                /* we asked for the renegotiation under way (not the Dreamcast) */
     /* cfg.step_down_retrain */
     int sd_pending, sd_count;
     long sd_from, sd_to, sd_last;
@@ -133,17 +134,20 @@ static void sstatus(softcall *sc, const char *key, const char *fmt, ...);
 static void slog(softcall *sc, int level, const char *fmt, ...);
 
 /* "45333 / 28800 bit/s (V.90)": the Python engine's form plus the standard the
- * call is in; "?" until the upstream is up */
+ * call is in; "?" until the upstream is up. after: NULL = the status only (a
+ * renegotiation says the new speed in its own line), else what follows the
+ * standard on the CONNECT line ("", ", after retrain"). */
 static void speed(softcall *sc, const char *std, const char *after)
 {
-    char up[24] = "?";
+    char up[24] = "?", d[24], u[24];
     if (sc->up_rate > 0) {
         snprintf(up, sizeof up, "%ld", sc->up_rate);
         sc->up_shown = 1;
     }
     sstatus(sc, "speed", "%ld / %s bit/s (%s)", sc->down_rate, up, std);
-    if (sc->up_rate > 0)            /* a modem-style result line, easy to spot in the log */
-        slog(sc, LOG_INFO, "CONNECT %ld / %s%s", sc->down_rate, up, after);
+    if (sc->up_rate > 0 && after)   /* a modem-style result line, easy to spot in the log */
+        slog(sc, LOG_INFO, "CONNECT %s / %s bit/s (%s%s)", dpc_num(sc->down_rate, d, sizeof d),
+             dpc_num(sc->up_rate, u, sizeof u), std, after);
 }
 
 static void slog(softcall *sc, int level, const char *fmt, ...)
@@ -197,7 +201,7 @@ static void sess_end(softcall *sc, const char *why)
     sc->ended = 1;
     if (!sc->ending)                /* we are ending it: our reason stays (line.py) */
         snprintf(sc->why, sizeof sc->why, "%s", why);
-    slog(sc, LOG_INFO, "SoftV90: call over: %s", why);
+    slog(sc, LOG_TECH, "SoftV90: call over: %s", why);
 }
 
 /* ------------------------------------------------------------------ session checks */
@@ -253,14 +257,14 @@ static void v42_log(softcall *sc)
         return;
     sc->v42_seen = v[0];
     if (v[0] == 1)
-        slog(sc, LOG_INFO, "V.42: estab (ODP seen / flags: LAPM starting)");
+        slog(sc, LOG_DEBUG, "V.42: estab (ODP seen / flags: LAPM starting)");
     else if (v[0] == 2 && (v[24] || v[25]))
-        slog(sc, LOG_INFO, "V.42: data - LAPM connected, N401 %ld/%ld, k %ld/%ld, V.42bis %s%s%s N2 %ld N7 %ld",
+        slog(sc, LOG_TECH, "V.42: LAPM connected, N401 %ld/%ld, k %ld/%ld, V.42bis %s%s%s N2 %ld N7 %ld",
              v[1], v[2], v[3], v[4], v[24] ? "down" : "", v[24] && v[25] ? "+" : "", v[25] ? "up" : "", v[26], v[27]);
     else if (v[0] == 2)
-        slog(sc, LOG_INFO, "V.42: data - LAPM connected, N401 %ld/%ld, k %ld/%ld, no compression", v[1], v[2], v[3], v[4]);
+        slog(sc, LOG_TECH, "V.42: LAPM connected, N401 %ld/%ld, k %ld/%ld, no compression", v[1], v[2], v[3], v[4]);
     else if (v[0] == 3)
-        slog(sc, LOG_INFO, "V.42: async - no V.42 from the client, plain async");
+        slog(sc, LOG_TECH, "V.42: none from the Dreamcast, plain async");
     else if (v[0] == 4)
     {
         ST(sc->peer_disc, v[19] == 1);
@@ -331,7 +335,7 @@ static void check_v90(softcall *sc, long rt)
     /* rate renegotiation progress */
     if (pi[SV_P4_RENEGS] != sc->reneg_seen) {
         if (pi[SV_P4_RENEGS] > sc->reneg_seen) {   /* (a retrain may start the count again) */
-            slog(sc, LOG_INFO, "SoftV90: rate renegotiation #%ld started (sending Rd)", pi[SV_P4_RENEGS]);
+            slog(sc, LOG_DEBUG, "SoftV90: rate renegotiation #%ld started (sending Rd)", pi[SV_P4_RENEGS]);
             sstatus(sc, "renegotiation", "%ld", pi[SV_P4_RENEGS]);
         }
         sc->reneg_seen = pi[SV_P4_RENEGS];
@@ -353,16 +357,27 @@ static void check_v90(softcall *sc, long rt)
     if (pi[SV_P4_STATE] == SV_P4_DATA && sc->p4_seen_state != SV_P4_DATA && sc->data && pi[SV_P4_RENEGS] &&
         sc->data_rt == rt) {
         long was = sc->down_rate;
+        char a[24], b[24];
         sc->down_rate = cp_rate(p4);
-        slog(sc, LOG_INFO, "SoftV90: renegotiation #%ld DONE: back in data mode, downstream %ld bit/s",
-             pi[SV_P4_RENEGS], sc->down_rate);
+        if (sc->ending) {               /* our cleardown goes through a renegotiation: not news */
+            slog(sc, LOG_DEBUG, "SoftV90: renegotiation #%ld DONE (cleardown)", pi[SV_P4_RENEGS]);
+        } else {
+            const char *who = sc->reneg_asked ? "we asked" : "the Dreamcast asked";
+            if (was > 0 && was != sc->down_rate)
+                slog(sc, LOG_WARN, "Renegotiation: %s -> %s bit/s (%s)", dpc_num(was, a, sizeof a),
+                     dpc_num(sc->down_rate, b, sizeof b), who);
+            else
+                slog(sc, LOG_WARN, "Renegotiation: still %s bit/s (%s)", dpc_num(sc->down_rate, b, sizeof b), who);
+            slog(sc, LOG_TECH, "SoftV90: rate renegotiation #%ld DONE, back in data mode", pi[SV_P4_RENEGS]);
+        }
+        sc->reneg_asked = 0;
         if (sc->cfg.step_down_retrain && !sc->ending && was > 0 && sc->down_rate < was) {
             sc->sd_pending = 1;
             sc->sd_from = was;
             sc->sd_to = sc->down_rate;
         }
-        if (!sc->ending)                /* our cleardown goes through a renegotiation: not a new speed */
-            speed(sc, "V.90", " (after speed change)");
+        if (!sc->ending)
+            speed(sc, "V.90", NULL);
     }
     sc->p4_seen_state = (int)pi[SV_P4_STATE];
     if (pi[SV_P4_STATE] != SV_P4_DATA)
@@ -374,9 +389,9 @@ static void check_v90(softcall *sc, long rt)
         if (up[SV_UP_ON] > 0)
             sc->up_rate = (long)up[SV_UP_RATE];
         /* the upstream decoder may not be on yet: show the rate the CONNECT line shows */
-        slog(sc, LOG_INFO, "SoftV90: back in DATA MODE after retrain #%ld, downstream %ld bit/s, upstream %ld bit/s",
-             rt, sc->down_rate, sc->up_rate);
-        speed(sc, "V.90", " (after retrain)");
+        slog(sc, LOG_TECH, "SoftV90: back in DATA MODE after retrain #%ld, receive SNR at MP %.1f dB -> up to %.0f bit/s",
+             rt, up[SV_UP_MP_SNR], up[SV_UP_SNR_CAP] * 2400);
+        speed(sc, "V.90", ", after retrain");
     }
     if (!sc->data) {
         sc->data = 1;
@@ -390,13 +405,9 @@ static void check_v90(softcall *sc, long rt)
             if (sv_p4d_cp(p4, 1, cp, masks) > 0)
                 slog(sc, LOG_DEBUG, "SoftV90: client CP: drn %d (%s)", cp[SV_CP_DRN], cp[SV_CP_IS_CP] ? "CP" : "CPt");
         }
-        if (up[SV_UP_ON] > 0)
-            slog(sc, LOG_INFO, "SoftV90: DATA MODE, downstream %ld bit/s, upstream %.0f bit/s "
-                 "(receive SNR at MP %.1f dB -> up to %.0f bit/s)",
-                 sc->down_rate, up[SV_UP_RATE], up[SV_UP_MP_SNR], up[SV_UP_SNR_CAP] * 2400);
-        else                        /* the upstream receiver starts a moment later (line.py) */
-            slog(sc, LOG_INFO, "SoftV90: DATA MODE, downstream %ld bit/s (receive SNR at MP %.1f dB -> up to %.0f bit/s)",
-                 sc->down_rate, up[SV_UP_MP_SNR], up[SV_UP_SNR_CAP] * 2400);
+        /* the speeds are on the CONNECT line (the upstream receiver may start a moment later) */
+        slog(sc, LOG_TECH, "SoftV90: DATA MODE, receive SNR at MP %.1f dB -> up to %.0f bit/s",
+             up[SV_UP_MP_SNR], up[SV_UP_SNR_CAP] * 2400);
         speed(sc, "V.90", "");
         ST(sc->carrier, 1);
     } else if (!sc->up_shown && up[SV_UP_ON] > 0 && up[SV_UP_RATE] > 0) {
@@ -436,11 +447,15 @@ static void check_v34(softcall *sc, long rt)
     }
     if (v[SV_V34_RENEGS] != sc->v34_renegs) {
         sc->v34_renegs = v[SV_V34_RENEGS];
-        slog(sc, LOG_INFO, "SoftV90: back in DATA MODE after V.34 renegotiation #%ld: downstream %ld bit/s, "
-             "upstream %ld bit/s", v[SV_V34_RENEGS], v[SV_V34_RATE_TX], v[SV_V34_RATE_RX]);
+        char a[24], b[24], c[24], d[24];
+        slog(sc, LOG_WARN, "Renegotiation: %s / %s -> %s / %s bit/s (%s)", dpc_num(sc->down_rate, a, sizeof a),
+             dpc_num(sc->up_rate, b, sizeof b), dpc_num(v[SV_V34_RATE_TX], c, sizeof c),
+             dpc_num(v[SV_V34_RATE_RX], d, sizeof d), sc->reneg_asked ? "we asked" : "the Dreamcast asked");
+        slog(sc, LOG_TECH, "SoftV90: V.34 renegotiation #%ld DONE, back in data mode", v[SV_V34_RENEGS]);
+        sc->reneg_asked = 0;
         sc->down_rate = v[SV_V34_RATE_TX];
         sc->up_rate = v[SV_V34_RATE_RX];
-        speed(sc, "V.34", " (after speed change)");
+        speed(sc, "V.34", NULL);
     }
     if (v[SV_V34_TSTATE] != SV_V34_DATA || !v[SV_V34_UP_ON])
         return;
@@ -448,15 +463,14 @@ static void check_v34(softcall *sc, long rt)
     sc->up_rate = v[SV_V34_RATE_RX];
     if (sc->data && sc->data_rt != rt) {
         sc->data_rt = rt;
-        slog(sc, LOG_INFO, "SoftV90: back in V.34 DATA MODE after retrain #%ld: downstream %ld bit/s, upstream %ld bit/s",
-             rt, v[SV_V34_RATE_TX], v[SV_V34_RATE_RX]);
-        speed(sc, "V.34", " (after retrain)");
+        slog(sc, LOG_TECH, "SoftV90: back in V.34 DATA MODE after retrain #%ld, receive SNR %.1f dB", rt,
+             v[SV_V34_SNR_NOW] / 100.0);
+        speed(sc, "V.34", ", after retrain");
     } else if (!sc->data) {
         sc->data = 1;
         sc->data_rt = rt;
         sc->data_n = sc->n;
-        slog(sc, LOG_INFO, "SoftV90: DATA MODE, downstream %ld bit/s, upstream %ld bit/s (V.34, receive SNR %.1f dB)",
-             v[SV_V34_RATE_TX], v[SV_V34_RATE_RX], v[SV_V34_SNR_NOW] / 100.0);
+        slog(sc, LOG_TECH, "SoftV90: DATA MODE (V.34), receive SNR %.1f dB", v[SV_V34_SNR_NOW] / 100.0);
         speed(sc, "V.34", "");
         ST(sc->carrier, 1);
     }
@@ -501,11 +515,14 @@ static void check(softcall *sc)
         char buf[96];
         long e = i[SV_I_RETRAIN_ERR];
         sc->retrains = rt;
+        if (!sc->ending)
+            slog(sc, LOG_WARN, "Retrain: %s to train again. %s", i[SV_I_RETRAIN_CAUSE] == 1 ? "the Dreamcast asked"
+                 : "we asked", sc->data ? "The connection pauses for about 15 s" : "Still connecting");
         if (i[SV_I_RETRAIN_CAUSE] == 1)
-            slog(sc, LOG_INFO, "SoftV90: RETRAIN #%ld (the client asked): back to phase 2 on the same call%s",
+            slog(sc, LOG_TECH, "SoftV90: RETRAIN #%ld (the client asked): back to phase 2 on the same call%s",
                  rt, sc->data ? ", V.42 link kept" : "");
         else
-            slog(sc, LOG_INFO, "SoftV90: RETRAIN #%ld (%s%s): back to phase 2 on the same call%s", rt,
+            slog(sc, LOG_TECH, "SoftV90: RETRAIN #%ld (%s%s): back to phase 2 on the same call%s", rt,
                  e == 0 ? "requested from our side" : "ours, after ", e == 0 ? "" : retrain_err(e, buf, sizeof buf),
                  sc->data ? ", V.42 link kept" : "");
         sstatus(sc, "retrain", "%ld", rt);
@@ -576,6 +593,8 @@ static void auto_reneg(softcall *sc)
             sc->ar_last = sc->n;
             sc->ar_low = 0;
             ok = sv_sess_reneg(sc->sess);
+            if (ok)
+                sc->reneg_asked = 1;
             slog(sc, LOG_INFO, "upstream collapsed (SNR %.1f dB, usually %.1f): asking for a rate renegotiation "
                  "to recover (%s)", snr, sc->ar_base, ok ? "requested" : "not possible now");
         }
@@ -665,6 +684,8 @@ static void forced_test(softcall *sc)
              sc->cfg.force_at, sc->down_rate, ok ? "started" : "not possible now");
     } else {
         ok = sv_sess_reneg(sc->sess);
+        if (ok)
+            sc->reneg_asked = 1;
         slog(sc, LOG_INFO, "TEST: forcing a rate renegotiation %u s into the call, downstream was %ld bit/s (%s)",
              sc->cfg.force_at, sc->down_rate, ok ? "started" : "not possible now");
     }
@@ -684,6 +705,8 @@ static void live_test(softcall *sc)
         return;
     }
     ok = kind == 2 ? sv_sess_retrain(sc->sess) : sv_sess_reneg(sc->sess);
+    if (ok && kind != 2)
+        sc->reneg_asked = 1;
     slog(sc, LOG_INFO, "line test: asking for %s, downstream was %ld bit/s (%s)", what, sc->down_rate,
          ok ? "started" : "not possible now");
 }
@@ -829,7 +852,7 @@ static void new_session(softcall *sc)
     sv_sess_set_v34_auto(sc->sess, 1);
     if (sc->cfg.v42)
         sv_sess_set_v42(sc->sess, sc->cfg.v42bis ? 2 : 1);
-    slog(sc, LOG_INFO, "SoftV90 answering: %s, INFO0d max power %.1f dBm0, gain %g%s%s",
+    slog(sc, LOG_TECH, "SoftV90 answering: %s, INFO0d max power %.1f dBm0, gain %g%s%s",
          sc->cfg.v34_only ? "V.34 only (V.90 not offered)" : "V.90 server", -0.5 - 0.5 * (double)mp, sc->cfg.gain,
          sc->cfg.down_max ? ", downstream cap set" : "",
          sc->cfg.v42 ? (sc->cfg.v42bis ? ", V.42 + V.42bis" : ", V.42 on") : "");
@@ -852,7 +875,7 @@ static int ending(softcall *sc, const char *why)
     if (!sc->clear_started) {
         sc->clear_started = sv_sess_cleardown(sc->sess);
         if (sc->clear_started)
-            slog(sc, LOG_INFO, "ending the call (%s): cleardown to the client", sc->why);
+            slog(sc, LOG_TECH, "SoftV90: ending the call (%s): cleardown to the client", sc->why);
     }
     if (sc->n - sc->end_n > CLEAR_TMO) {
         slog(sc, LOG_INFO, "cleardown not acknowledged in time: hanging up anyway");
@@ -1139,8 +1162,9 @@ static void dsp_main(void *a)
         if (sc->line.report && sc->n - sc->report_n >= FS) {
             char news[240];
             sc->report_n = sc->n;
-            while (sc->line.report(sc->line.ctx, news, sizeof news))
-                slog(sc, LOG_INFO, "%s", news);
+            int lv;
+            while ((lv = sc->line.report(sc->line.ctx, news, sizeof news)) > 0)
+                slog(sc, lv, "%s", news);
         }
         if (!sc->sess) {
             if (LD(sc->stop)) {             /* before the answer: nothing to clear down */
@@ -1160,7 +1184,7 @@ static void dsp_main(void *a)
             sc->end_at = sc->n;
         if (sc->end_at && sc->n - sc->end_at > FS / 2) {
             if (sc->clearing)
-                slog(sc, LOG_INFO, "cleardown complete after %.2f s", (sc->n - sc->end_n) / (double)FS);
+                slog(sc, LOG_TECH, "SoftV90: cleardown complete after %.2f s", (sc->n - sc->end_n) / (double)FS);
             break;                              /* sc->why: ours if we were ending, else the session's */
         }
         if (sc->cfg.max_secs && !sc->ending && sc->n - sc->answer_n > (long)sc->cfg.max_secs * FS) {
@@ -1195,7 +1219,7 @@ static void dsp_main(void *a)
         sv_sess_free(sc->sess);
         sc->sess = NULL;
     }
-    slog(sc, LOG_INFO, "call ended: %s", sc->why);
+    slog(sc, LOG_DEBUG, "SoftV90: call ended: %s", sc->why);   /* the call loop says "Disconnected ..." */
     ST(sc->done, 1);
 }
 

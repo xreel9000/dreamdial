@@ -55,11 +55,11 @@ static void status(void *ctx, const char *key, const char *value)
 
 static void log_sink(void *ctx, int level, const char *msg)
 {
-    static const char *const names[] = { "DEBUG", "INFO", "WARNING", "ERROR" };
+    static const char *const names[] = { "DEBUG", "TECH", "INFO", "WARNING", "ERROR" };
     char ts[16] = "";
     time_t t = time(NULL);
     struct tm tmv;
-    const char *name = names[level < 0 ? 0 : level > 3 ? 3 : level];
+    const char *name = names[level < 0 ? 0 : level > 4 ? 4 : level];
     (void)ctx;
 #ifdef _WIN32
     if (localtime_s(&tmv, &t) == 0)
@@ -86,11 +86,12 @@ static void make_dir(const char *path)
 #endif
 }
 
-/* Default log file: Linux ~/.local/state/dreamdial/dreamdial-core.log
- * ($XDG_STATE_HOME), Windows %LOCALAPPDATA%\DreamDial\dreamdial-core.log
- * (XP has no LOCALAPPDATA: %APPDATA%, then %TEMP%). Never a shared /tmp
+/* The logs folder: Linux ~/.local/state/dreamdial/logs ($XDG_STATE_HOME),
+ * Windows %LOCALAPPDATA%\DreamDial\logs (XP has no LOCALAPPDATA: %APPDATA%,
+ * then %TEMP%), made if missing. A folder per day in it: that day's log
+ * (dreamdial.log), applemodem.log and the recorded calls. Never a shared /tmp
  * name: the program runs as an ordinary user. */
-static int default_log_path(char *out, size_t cap)
+static int default_logs_dir(char *out, size_t cap)
 {
     char dir[400];
     const char *base;
@@ -99,7 +100,7 @@ static int default_log_path(char *out, size_t cap)
         return -1;
     snprintf(dir, sizeof dir, "%s\\DreamDial", base);
     make_dir(dir);
-    snprintf(out, cap, "%s\\dreamdial-core.log", dir);
+    snprintf(out, cap, "%s\\logs", dir);
 #else
     if ((base = getenv("XDG_STATE_HOME")) && base[0] == '/') {
         snprintf(dir, sizeof dir, "%s", base);
@@ -113,21 +114,40 @@ static int default_log_path(char *out, size_t cap)
     make_dir(dir);
     snprintf(dir + strlen(dir), sizeof dir - strlen(dir), "/dreamdial");
     make_dir(dir);
-    snprintf(out, cap, "%s/dreamdial-core.log", dir);
+    snprintf(out, cap, "%s/logs", dir);
 #endif
+    make_dir(out);
     return 0;
 }
 
-/* The previous run's log is kept as NAME.1 (a crash report often comes
- * after the program was started again). */
+/* Default log file: logs/<today>/dreamdial.log */
+static int default_log_path(char *out, size_t cap)
+{
+    char dir[440], date[16] = "";
+    time_t t = time(NULL);
+    struct tm tmv;
+    if (default_logs_dir(dir, sizeof dir) != 0)
+        return -1;
+#ifdef _WIN32
+    if (localtime_s(&tmv, &t) == 0)
+#else
+    if (localtime_r(&t, &tmv))
+#endif
+        strftime(date, sizeof date, "%Y-%m-%d", &tmv);
+    snprintf(dir + strlen(dir), sizeof dir - strlen(dir), "%c%s", PLAT_DIRSEP, date);
+    make_dir(dir);
+    snprintf(out, cap, "%s%cdreamdial.log", dir, PLAT_DIRSEP);
+    return 0;
+}
+
+/* Each run adds to the day's log (a blank line between runs), so the runs
+ * before a crash report are still there. */
 static void open_log_file(const char *path)
 {
-    char old[530];
-    snprintf(old, sizeof old, "%s.1", path);
-    remove(old);
-    rename(path, old);
-    if (!(g_logf = fopen(path, "w")))
+    if (!(g_logf = fopen(path, "a")))
         fprintf(stderr, "Note: can't write the log file %s\n", path);
+    else if (fseek(g_logf, 0, SEEK_END) == 0 && ftell(g_logf) > 0)
+        fputs("\n", g_logf);
 }
 
 static void on_vmu_change(void *ctx, const char *what)
@@ -557,7 +577,7 @@ static void usage(void)
            "  --listen-always      keep that on for the whole call\n"
            "  --record-calls       phone adapter: save every call's line audio (last 30 min)\n"
            "                       and log; without it only dropped calls (last 30 s)\n"
-           "  --captures-dir DIR   where those go (default: a captures folder next to the log)\n"
+           "  --captures-dir DIR   where those go, in a folder per day (default: the logs folder)\n"
            "  --sip-port / --rtp-port PORT   ports the adapter calls (default 5060 / 40000)\n"
            "  --dial-tone REGION   north-america (default; also \"standard\"), uk, europe,\n"
            "                       france or japan\n"
@@ -919,7 +939,7 @@ int main(int argc, char **argv)
         const modem_tone_region *r = dc.tone_region ? dc.tone_region : &MODEM_TONE_REGIONS[0];
         if (r->f2 <= 0 && !level_set)
             dc.tone_dbm0 += 3.0;          /* one tone: same total power as two */
-        dpc_log(LOG_INFO, "Dial tone: %s at %.1f dBm0%s", r->label, dc.tone_dbm0, r->f2 > 0 ? " per tone" : "");
+        dpc_log(LOG_TECH, "Dial tone: %s at %.1f dBm0%s", r->label, dc.tone_dbm0, r->f2 > 0 ? " per tone" : "");
     }
 
     nc->fixes = fixes;
@@ -990,7 +1010,11 @@ int main(int argc, char **argv)
             nc->nservices = 1;
             nc->local_names = vmu_names;
             nc->nlocal_names = sizeof vmu_names / sizeof vmu_names[0];
-            dpc_log(LOG_INFO, "VMU saves page: http://vmu.local/ in the Dreamcast's browser (saves in %s)", vmu_dir);
+            {
+                char sp[1100];
+                dpc_log(LOG_INFO, "VMU saves page: http://vmu.local/ in the Dreamcast's browser (saves in %s)",
+                        dpc_short_path(vmu_dir, sp, sizeof sp));
+            }
             status(NULL, "vmu_url", "http://vmu.local/");
             nc->dead_names_local = plat_dead_sites;
             if (dead_to_vmu) {
@@ -1005,7 +1029,7 @@ int main(int argc, char **argv)
     nc->dns_query = on_dns;
     {
         unsigned l = nc->local_ip, d = nc->dc_ip;
-        dpc_log(LOG_INFO, "PPP link: PC %u.%u.%u.%u <-> Dreamcast %u.%u.%u.%u",
+        dpc_log(LOG_TECH, "PPP link: PC %u.%u.%u.%u <-> Dreamcast %u.%u.%u.%u",
                 l >> 24, l >> 16 & 255, l >> 8 & 255, l & 255, d >> 24, d >> 16 & 255, d >> 8 & 255, d & 255);
     }
 
@@ -1036,15 +1060,8 @@ int main(int argc, char **argv)
         sd.gui = g_gui;
         sd.log_path = g_logf ? log_file : NULL;
         sd.call.ring_secs = sd.record_all ? 1800 : 30;
-        if (!sd.captures_dir && default_log_path(capbuf, sizeof capbuf) == 0) {
-            char *sl = strrchr(capbuf, '/'), *bs = strrchr(capbuf, '\\');
-            if (bs > sl)
-                sl = bs;
-            if (sl) {
-                snprintf(sl + 1, sizeof capbuf - (size_t)(sl + 1 - capbuf), "captures");
-                sd.captures_dir = capbuf;
-            }
-        }
+        if (!sd.captures_dir && default_logs_dir(capbuf, sizeof capbuf) == 0)
+            sd.captures_dir = capbuf;       /* recorded calls go in the day's folder */
         ret = softdaemon_run(&sd);
     } else {
         dc.status = status;

@@ -133,12 +133,13 @@ static int find_paths(gui_paths *p, const char *home, const char *core)
         user_dir(p->state_dir, sizeof p->state_dir, "XDG_STATE_HOME", ".local/state", "") != 0 ||
         user_dir(p->vmu_dir, sizeof p->vmu_dir, "XDG_DATA_HOME", ".local/share", "vmu") != 0)
         return -1;
-    /* a source checkout: calls are recorded in captures/ like the Python path */
-    {
+    if (join(p->logs_dir, sizeof p->logs_dir, p->state_dir, "logs") != 0)
+        return -1;
+    {                                           /* a source checkout: "build it" hints */
         char up[GUI_PATH], src[GUI_PATH];
         if (join(up, sizeof up, p->here, "..") == 0 && join(src, sizeof src, up, "src") == 0 &&
             join(probe, sizeof probe, src, "hw") == 0 && plat_file_mtime(probe) >= 0)
-            join(p->captures_dir, sizeof p->captures_dir, up, "captures");
+            p->checkout = 1;
     }
     if (join(native, sizeof native, p->here, "native") != 0 ||
         join(p->web_app, sizeof p->web_app, native, "dreamdial-web" EXE) != 0 ||

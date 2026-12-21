@@ -29,9 +29,10 @@ typedef struct {
     char here[GUI_PATH];        /* the dreamdial/ folder: web/, logo, games.json, dcnat.txt, native/ */
     char core[GUI_PATH];        /* dreamdial-core program ("" = not built) */
     char config_dir[GUI_PATH];  /* settings.json, ... (shared with dreamdial_gui.py) */
-    char state_dir[GUI_PATH];   /* logs */
+    char state_dir[GUI_PATH];   /* the window's place, logs/ */
+    char logs_dir[GUI_PATH];    /* state_dir/logs: a folder per day (its log, recorded calls) */
     char vmu_dir[GUI_PATH];
-    char captures_dir[GUI_PATH];   /* source checkout only ("" = none) */
+    int checkout;               /* run from a source checkout (src/hw next door) */
     char web_app[GUI_PATH];     /* native/dreamdial-web: the page in a plain window */
     char legacy_app[GUI_PATH];  /* native/dreamdial-legacy */
 } gui_paths;

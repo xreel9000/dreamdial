@@ -134,7 +134,7 @@ void dcnow_offline(dcnow *d)
         return;
     d->online = 0;
     stop_request(d);
-    dpc_log(LOG_INFO, "Dreamcast Now: offline");
+    dpc_log(LOG_TECH, "Dreamcast Now: offline");
     set_status(d, "offline");
 }
 

@@ -1,13 +1,30 @@
 # DreamDial: let the logged-in user drive the modems without sudo.
 # Install:  sudo install -m644 60-dreampi-modems.rules /etc/udev/rules.d/
 #           sudo udevadm control --reload && sudo udevadm trigger
-# (or unplug/replug both modems)
+# (or unplug/replug the modems)
+#
+# uaccess gives the port to the person sitting at this PC (the active local session) only,
+# not to other accounts or remote logins, and takes it back when they log out.
 
-# Apple USB Modem (Si3054 DAA behind USB) - raw libusb access for SoftV90
+# Any USB modem, whatever the make: USB modems show up as ttyACM* (cdc_acm, most of them)
+# or ttyUSB* (a USB-serial adapter with an external serial modem behind it).
+SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*", TAG+="uaccess"
+SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*", TAG+="uaccess"
+
+# PCI hardware modems (a real modem chip on the card: it shows up as a ttyS port) and PCI serial
+# cards with an external modem on them, matched by the card's PCI class (0703 modem, 0700 serial).
+# The motherboard's own COM ports aren't included.
+SUBSYSTEM=="tty", KERNEL=="ttyS[0-9]*", ATTRS{class}=="0x0703??", TAG+="uaccess"
+SUBSYSTEM=="tty", KERNEL=="ttyS[0-9]*", ATTRS{class}=="0x0700??", TAG+="uaccess"
+
+# Apple USB Modem (Si3054 DAA behind USB) - no serial port at all: SoftV90 drives it over raw
+# libusb, so this one has to be matched by its USB ID.
 SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="05ac", ATTR{idProduct}=="1401", MODE="0660", GROUP="plugdev", TAG+="uaccess"
 
-# Lenovo USB Modem (Conexant, cdc_acm) - AT serial port and raw USB.
-# ID_MM_DEVICE_IGNORE keeps ModemManager off the port: it probes new modems with AT commands
-# and would fight DreamDial for it (the C engine runs as you, so it can't stop ModemManager).
-SUBSYSTEM=="tty", ATTRS{idVendor}=="17ef", ATTRS{idProduct}=="7000", MODE="0660", GROUP="plugdev", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
+# ModemManager probes new serial ports with AT commands and can fight DreamDial for the modem
+# (the engine runs as you, so it can't stop ModemManager). Keeping it off *every* ttyACM would
+# break 4G/LTE sticks, which need it, so this only names known dial-up modems. On a PC without
+# ModemManager (or with an unlisted modem once its probe is over) this part doesn't matter.
+# Lenovo USB Modem (Conexant)
+SUBSYSTEM=="tty", ATTRS{idVendor}=="17ef", ATTRS{idProduct}=="7000", ENV{ID_MM_DEVICE_IGNORE}="1"
 SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="17ef", ATTR{idProduct}=="7000", MODE="0660", GROUP="plugdev", TAG+="uaccess"

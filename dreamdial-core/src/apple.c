@@ -155,7 +155,8 @@ static struct {
     int call_off, hung, dead;
     /* the call's USB news (softline report, as rtline.py report()): counters at the last report */
     long st_last[ST_N], st_now[ST_N], st_base[ST_N];   /* base: at the answer */
-    int st_step, st_call;
+    long st_conn[ST_N];             /* at the connection (apple_connected): what the Dreamcast heard in data mode */
+    int st_step, st_call, st_conn_set;
     /* the modem speaker (cfg.listen): the dial tone and the digits, then softcall's handshake */
     int spk_fd;
     long spk_retry;
@@ -246,6 +247,14 @@ int apple_speaker_on(void)
     return A.spk_fd >= 0;
 }
 
+void apple_connected(void)
+{
+    if (!A.open || !A.st_call)
+        return;
+    rt_stats(A.st_conn);
+    A.st_conn_set = 1;
+}
+
 void apple_close(void)
 {
     if (!A.open)
@@ -254,11 +263,18 @@ void apple_close(void)
         long s[ST_N];
         rt_stats(s);
         const long *b = A.st_base;
-        dpc_log(LOG_INFO, "rtline: this call's playback: level %ld..%ld, underrun %ld samples (%ld late dropped), "
-                          "trimmed %ld, held %ld; capture overflow %ld; glitches absorbed %ld",
-                s[ST_LEVEL_MIN], s[ST_LEVEL_MAX], s[ST_UNDERRUN] - b[ST_UNDERRUN], s[ST_DROPPED] - b[ST_DROPPED],
-                s[ST_TRIMMED] - b[ST_TRIMMED], s[ST_HELD] - b[ST_HELD], s[ST_RX_OVER] - b[ST_RX_OVER],
-                s[ST_CLAMP_EVENTS] - b[ST_CLAMP_EVENTS]);
+        long late = s[ST_DROPPED] - b[ST_DROPPED], over = s[ST_RX_OVER] - b[ST_RX_OVER],
+             glitch = s[ST_CLAMP_EVENTS] - b[ST_CLAMP_EVENTS],
+             /* gaps the Dreamcast heard while connected; the ones before (the buffer filling
+              * during the handshake) are normal */
+             under_conn = A.st_conn_set ? s[ST_UNDERRUN] - A.st_conn[ST_UNDERRUN] : 0;
+        /* a technical line when all is well, a warning when something was lost or patched */
+        int bad = late > 0 || over > 0 || glitch > 0 || under_conn > 0;
+        dpc_log(bad ? LOG_WARN : LOG_TECH,
+                "rtline: this call's playback: level %ld..%ld, underrun %ld samples (%ld while connected, %ld late "
+                "dropped), trimmed %ld, held %ld; capture overflow %ld; glitches absorbed %ld",
+                s[ST_LEVEL_MIN], s[ST_LEVEL_MAX], s[ST_UNDERRUN] - b[ST_UNDERRUN], under_conn, late,
+                s[ST_TRIMMED] - b[ST_TRIMMED], s[ST_HELD] - b[ST_HELD], over, glitch);
         A.st_call = 0;
     }
     spk_close(0);                           /* softcall faded it out already */
@@ -294,15 +310,16 @@ static void poll_lc(void)
         if (A.off_count >= 3) {
             A.st = W_WAIT;
             A.on_count = 0;
-            dpc_log(LOG_INFO, "Dreamcast hung up; ready. Start a dial-up on the Dreamcast now");
+            dpc_log(LOG_INFO, "Dreamcast hung up");
+            dpc_log(LOG_INFO, "Ready.");
             status("state", "listening");
         }
     } else if (A.st == W_WAIT && A.on_count >= 2) {
         A.offhook_n = A.n;
         A.st = W_DIALTONE;
         A.tpos = 0;
-        dpc_log(LOG_INFO, "Dreamcast off-hook (loop current %d); %s", lc,
-                A.cfg.dial_tone ? "playing dial tone" : "sending silence (no dial tone)");
+        dpc_log(LOG_INFO, "Dreamcast off-hook (loop current %d): %s", lc,
+                A.cfg.dial_tone ? "playing the dial tone" : "sending silence (no dial tone)");
     } else if ((A.st == W_DIALTONE || A.st == W_DIGITS) && A.off_count == 1) {
         A.pulse_breaks++;           /* short breaks could be pulse dialing */
     }
@@ -340,7 +357,8 @@ int apple_wait_call(char *number, size_t cap)
     A.digits[0] = 0;
     A.break_n = 0;
     apple_dtmf_init(&A.dtmf);
-    dpc_log(LOG_INFO, "Apple modem off-hook. Start a dial-up on the Dreamcast now");
+    dpc_log(LOG_INFO, "Apple modem off-hook (waiting for call)");
+    dpc_log(LOG_INFO, "Ready.");
     status("state", "listening");
     while (!plat_stop_requested()) {
         char d;
@@ -402,7 +420,7 @@ int apple_wait_call(char *number, size_t cap)
                 A.digits[0] = 0;
                 A.last_digit_n = A.n;
             } else {
-                dpc_log(LOG_INFO, "Dialed number: %s", A.digits);
+                dpc_log(LOG_DEBUG, "Dialed number: %s", A.digits);   /* the call loop logs it */
                 snprintf(number, cap, "%s", A.digits);
                 return 0;
             }
@@ -474,7 +492,8 @@ static size_t ap_drop_backlog(void *ctx)
 }
 
 /* softline report: what changed in the USB counters since the last one, one line per kind
- * (rtline.py report(), same wording). The DSP thread calls it about once a second. */
+ * (rtline.py report(), same wording), as a technical line or a warning when audio was lost
+ * or patched. The DSP thread calls it about once a second. */
 static int ap_report(void *ctx, char *buf, size_t cap)
 {
     const long *s = A.st_now, *l = A.st_last;
@@ -487,27 +506,27 @@ static int ap_report(void *ctx, char *buf, size_t cap)
             if (s[ST_UNDERRUN] != l[ST_UNDERRUN]) {
                 snprintf(buf, cap, "rtline: playback underrun %ld samples (total %ld), %ld late samples dropped "
                                    "to keep the timeline", s[ST_UNDERRUN] - l[ST_UNDERRUN], s[ST_UNDERRUN], s[ST_DROPPED]);
-                return 1;
+                return A.st_conn_set || s[ST_DROPPED] != l[ST_DROPPED] ? LOG_WARN : LOG_TECH;
             }
             break;
         case 1:
             if (s[ST_TRIMMED] != l[ST_TRIMMED] || s[ST_HELD] != l[ST_HELD]) {
                 snprintf(buf, cap, "rtline: playback trimmed %ld samples, held %ld (totals %ld, %ld)",
                          s[ST_TRIMMED] - l[ST_TRIMMED], s[ST_HELD] - l[ST_HELD], s[ST_TRIMMED], s[ST_HELD]);
-                return 1;
+                return LOG_TECH;            /* deliberate: the playback keeping its latency */
             }
             break;
         case 2:
             if (s[ST_RX_OVER] != l[ST_RX_OVER]) {
                 snprintf(buf, cap, "rtline: capture overflow %ld", s[ST_RX_OVER]);
-                return 1;
+                return LOG_WARN;
             }
             break;
         case 3:
             if (s[ST_CLAMP_EVENTS] != l[ST_CLAMP_EVENTS]) {
                 snprintf(buf, cap, "rtline: modem glitch absorbed: ignored %ld extra zero samples so the downstream "
                                    "keeps its timing (#%ld)", s[ST_CLAMPED] - l[ST_CLAMPED], s[ST_CLAMP_EVENTS]);
-                return 1;
+                return LOG_WARN;
             }
             break;
         case 4:
@@ -516,20 +535,20 @@ static int ap_report(void *ctx, char *buf, size_t cap)
                                    "(#%ld; packets so far: %ld empty, %ld odd size, %ld bad, %ld USB errors; details "
                                    "in applemodem.log)", s[ST_ZERO_LEN], s[ST_ZERO_AT] / 8000.0, s[ST_ZERO_RUNS],
                          s[ST_REC_EMPTY], s[ST_REC_ODD], s[ST_REC_BAD], s[ST_USB_ERR]);
-                return 1;
+                return LOG_WARN;
             }
             if (s[ST_REC_EMPTY] != l[ST_REC_EMPTY] || s[ST_REC_ODD] != l[ST_REC_ODD] ||
                 s[ST_REC_BAD] != l[ST_REC_BAD] || s[ST_USB_ERR] != l[ST_USB_ERR]) {
                 snprintf(buf, cap, "rtline: USB capture packets: %ld empty, %ld odd size, %ld bad, %ld USB errors "
                                    "(of %ld)", s[ST_REC_EMPTY], s[ST_REC_ODD], s[ST_REC_BAD], s[ST_USB_ERR],
                          s[ST_REC_PKTS]);
-                return 1;
+                return LOG_WARN;
             }
             break;
         case 5:
             if (!s[ST_ALIVE] && l[ST_ALIVE]) {
                 snprintf(buf, cap, "rtline: USB streaming stopped");
-                return 1;
+                return LOG_WARN;
             }
             break;
         default:
@@ -562,6 +581,7 @@ void softline_apple(softline *out)
     memcpy(A.st_base, A.st_last, sizeof A.st_base);
     A.st_step = 0;
     A.st_call = 1;
+    A.st_conn_set = 0;
     rt_lc(&lc, &A.call_seq);
     rt_answer();
 }
@@ -587,6 +607,8 @@ int apple_wait_call(char *number, size_t cap)
 void softline_apple(softline *out) { memset(out, 0, sizeof *out); }
 
 int apple_speaker_on(void) { return 0; }
+
+void apple_connected(void) {}
 
 void apple_close(void) {}
 

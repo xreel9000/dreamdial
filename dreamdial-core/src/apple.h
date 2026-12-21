@@ -41,6 +41,10 @@ void softline_apple(softline *out);
  * the same stream (softcall_cfg.listen_continues). */
 int apple_speaker_on(void);
 
+/* PPP is up: playback gaps from here on are heard by the Dreamcast in data mode
+ * (apple_close's summary turns into a warning if there were any). */
+void apple_connected(void);
+
 /* On-hook, release the modem. */
 void apple_close(void);
 

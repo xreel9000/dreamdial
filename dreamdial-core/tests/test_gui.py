@@ -222,6 +222,7 @@ def test_settings(g):
     check(s["vmu_dead_sites"] is False, "in-game browser redirect never carried over from the last session")
     check(len(snap["id"]) == 64 and snap["own_id"] is True, "Dreamcast Now ID")
     check(isinstance(snap["log"], list) and snap["connected_for"] is None, "snapshot fields")
+    check(s["hear_retrains"] is False and s["log_layout"] == "list", "new settings' defaults")
 
     st, r = g.request("POST", "/api/settings", {
         "verbose": True, "friends": ["  Alice ", 3, "", "x" * 80], "ata_port": "2", "ata_ports": 2,
@@ -252,14 +253,18 @@ def test_call(g):
     check(st == 200 and r == {"need_password": False}, "start answers")
     ev.wait(lambda e: e["type"] == "info_reset", what="info_reset")
     lf = ev.wait(lambda e: e["type"] == "info" and e["key"] == "logfile", what="logfile")
-    check(lf and lf["value"].endswith("DreamDial\\dreamdial-core.log" if g.wine else
-                                      os.path.join("state", "dreamdial", "dreamdial-core.log")), "log file path")
+    today = time.strftime("%Y-%m-%d")
+    check(lf and lf["value"].endswith("DreamDial\\logs\\%s\\dreamdial.log" % today if g.wine else
+                                      os.path.join("state", "dreamdial", "logs", today, "dreamdial.log")),
+          "log file path: logs/<today>/dreamdial.log, %s" % (lf or {}).get("value"))
     log = ev.wait(lambda e: e["type"] == "log", what="start log line")
     check(log and log["line"].startswith("$ starting the engine"), "start written to the log")
     st0 = ev.state("starting")
     check(st0 and st0["running"] is True, "starting, running")
     m = ev.wait(lambda e: e["type"] == "info" and e["key"] == "modem", what="modem info")
     check(m and m["value"] == "Fake Modem 56k", "modem name passed on")
+    args = g.engine_args()
+    check(lf and args[args.index("--log-file") + 1] == lf["value"], "the engine writes where the app says")
     ev.state("listening")
     ev.state("answering")
     sp = ev.wait(lambda e: e["type"] == "info" and e["key"] == "speed", what="speed")
@@ -318,8 +323,9 @@ def test_call(g):
     ev.close()
 
 
-def speaker_call(g, settings):
-    """One fake call with handshake audio; the samples the speaker would have played."""
+def speaker_call(g, settings, mode="speaker", seen=None):
+    """One fake call with handshake audio; the samples the speaker would have played.
+    seen: a list that gets the call's events."""
     raw = g.unix(g.env["DREAMDIAL_SPEAKER_FILE"])
     if os.path.exists(raw):
         os.remove(raw)
@@ -327,9 +333,15 @@ def speaker_call(g, settings):
     check(st == 200, "speaker settings saved")
     ev = g.events()
     ev.wait(lambda e: e["type"] == "snapshot")
-    g.mode("speaker")
+    g.mode(mode)
     g.request("POST", "/api/start", {})
-    ev.state("connected", 15)           # the fake says it after the last of its audio
+    if mode == "retrain":               # the second speed: after the retrain
+        ev.wait(lambda e: (seen.append(e) if seen is not None else 0,
+                           e["type"] == "info" and e["key"] == "speed" and e["value"].startswith("46667"))[1],
+                15, "speed after the retrain")
+        time.sleep(2.5)                 # the rest of its audio
+    else:
+        ev.state("connected", 15)       # the fake says it after the last of its audio
     time.sleep(0.8)                     # the speaker reads the end and closes its output
     g.request("POST", "/api/stop", {})
     ev.state("stopped", 10)
@@ -365,8 +377,21 @@ def test_speaker(g):
 
     v = speaker_call(g, {"handshake_sound": False, "listen_always": True})
     check(not any(v), "sound off: nothing played (%d samples)" % sum(1 for x in v if x))
+
+    # a retrain mid-call: the display says so until the next speed; heard with "Hear retrains"
+    seen = []
+    v = speaker_call(g, {"handshake_sound": True, "listen_always": False, "hear_retrains": True}, "retrain", seen)
+    lines = [(e["key"], e["value"]) for e in seen if e["type"] == "info" and e["key"] == "line"]
+    check(lines == [("line", "retraining"), ("line", "")], "display: retraining, then connected again: %s" % lines)
+    n = {k: sum(1 for x in v if x == k) for k in (1000, 2000, 3000, 4000)}
+    check(n[1000] >= 7500 and 3000 <= n[2000] <= 5600, "hear retrains: handshake + 0.5 s of data mode: %s" % n)
+    check(n[3000] >= 6000, "hear retrains: the retrain heard: %s" % n)
+    check(2500 <= n[4000] <= 5600, "hear retrains: quiet again 0.5 s after its CONNECT: %s" % n)
+    v = speaker_call(g, {"handshake_sound": True, "listen_always": False, "hear_retrains": False}, "retrain")
+    n = {k: sum(1 for x in v if x == k) for k in (1000, 3000, 4000)}
+    check(n[1000] >= 7500 and n[3000] == 0 and n[4000] == 0, "retrains not heard by default: %s" % n)
     g.request("POST", "/api/settings", {"modem": "at", "handshake_sound": True, "listen_always": False,
-                                        "dcnow": dcnow})
+                                        "hear_retrains": False, "dcnow": dcnow})
 
 
 def test_failures(g):
@@ -407,6 +432,16 @@ def test_failures(g):
     check(not any(x["type"] == "log" and "No modem: Plug in" in x["line"] for x in seen),
           "the display text isn't copied into the log")
 
+    # an engine that reports an error but is slow to end: Disconnect, then the display says Offline
+    g.mode("linger")
+    g.request("POST", "/api/start", {})
+    e = ev.wait(lambda e: e["type"] == "state" and e["state"] == "error", what="linger error")
+    check(e and e["running"] is True, "linger: still running after its error")
+    g.request("POST", "/api/stop", {})
+    e = ev.wait(lambda e: e["type"] == "state" and e["running"] is False, what="linger end")
+    check(e and e["state"] == "stopped" and "Stopping" not in (e.get("detail") or ""),
+          "Disconnect after an error ends in Offline, not 'Stopping and cleaning up'")
+
     g.request("POST", "/api/settings", {"modem": "softv90", "dial_tone": "uk", "record_calls": True})
     g.mode("crash")
     g.request("POST", "/api/start", {})
@@ -415,6 +450,8 @@ def test_failures(g):
     check(args[args.index("--modem") + 1] == "apple", "Apple USB Modem: the C engine's softmodem")
     check(args[args.index("--dial-tone") + 1] == "uk", "Apple USB Modem: our dial tone, the chosen region")
     check("--record-calls" in args and "--captures-dir" in args, "Apple USB Modem: call recordings")
+    check(args[args.index("--captures-dir") + 1] ==
+          os.path.dirname(os.path.dirname(args[args.index("--log-file") + 1])), "recorded calls in the logs folder")
     check("--ata-host" not in args and "--device" not in args, "Apple USB Modem: no adapter or port options")
     g.request("POST", "/api/settings", {"dial_tone": "north-america", "record_calls": False})
 

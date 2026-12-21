@@ -23,6 +23,7 @@ typedef struct {
     size_t head, len;           /* ring: bytes waiting for the serial port */
     unsigned long tx_dropped;
     int up, ended, err;
+    uint64_t up_at;                 /* when PPP came up (plat_now_ms), for the call's length */
     const link_config_t *cfg;
 } link_t;
 
@@ -140,6 +141,7 @@ static void status_cb(ppp_pcb *pcb, int err, void *ctx)
     if (err == PPPERR_NONE) {
         if (!L.up) {
             L.up = 1;
+            L.up_at = plat_now_ms();
             dpc_log(LOG_INFO, "PPP is up");
             if (L.cfg->on_up)
                 L.cfg->on_up(L.cfg->ctx);
@@ -288,8 +290,16 @@ link_end_t link_run(plat_serial *ser, const link_config_t *cfg)
     tx_flush();
     if (ppp_free(pcb) != ERR_OK)
         dpc_log(LOG_WARN, "PPP did not shut down cleanly");
-    dpc_log(LOG_INFO, "Call ended: %s (%lu TCP connections, %lu UDP packets out, %lu in)",
-            link_end_text(why), st.tcp_total, st.udp_tx, st.udp_rx);
+    if (L.up) {
+        unsigned long s = (unsigned long)((plat_now_ms() - L.up_at) / 1000);
+        if (s >= 3600)
+            dpc_log(LOG_INFO, "Disconnected after %lu:%02lu:%02lu: %s", s / 3600, s / 60 % 60, s % 60, link_end_text(why));
+        else
+            dpc_log(LOG_INFO, "Disconnected after %lu:%02lu: %s", s / 60, s % 60, link_end_text(why));
+    } else {
+        dpc_log(LOG_INFO, "Disconnected: %s", link_end_text(why));
+    }
+    dpc_log(LOG_TECH, "Call: %lu TCP connections, %lu UDP packets out, %lu in", st.tcp_total, st.udp_tx, st.udp_rx);
     if (L.tx_dropped)
         dpc_log(LOG_DEBUG, "Dropped %lu bytes the modem could not take", L.tx_dropped);
     if (cfg->shape_bps)

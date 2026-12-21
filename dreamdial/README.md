@@ -22,7 +22,9 @@ dreamdial-core/build/dreamdial-gui
 Run it as your normal user: it needs no admin rights, pppd or iptables.
 Your user needs access to the modem: if it says "No permission to use the modem", the log
 names the group to join (`uucp` on Arch, `dialout` on Debian/Ubuntu), or install
-`60-dreampi-modems.rules` (it also tells ModemManager to leave the modem alone).
+`60-dreampi-modems.rules`: it gives every USB modem (any `ttyACM*` / `ttyUSB*` port) and the
+Apple USB Modem to the person logged in at the PC, and keeps ModemManager off the known
+dial-up modems.
 
 Modems: a USB voice modem (the ones DreamPi supports), the Apple USB Modem (the PC's
 softmodem, SoftV90, answers; needs libusb-1.0 at build time), or a SIP phone adapter (ATA)

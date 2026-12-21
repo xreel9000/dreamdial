@@ -40,7 +40,7 @@ struct speaker {
     /* under mu */
     int enabled, always, stopping;
     unsigned call_gen;
-    int data_pending;
+    int data_pending, retrain_pending;
 #ifdef _WIN32
     HANDLE pipe;
 #else
@@ -272,6 +272,10 @@ static void stream_feed(stream *st, speaker *s, const uint8_t *b, size_t len)
         st->gen = s->call_gen;
         st->n = 0;
         st->cut_at = -1;
+    }
+    if (s->retrain_pending) {
+        s->retrain_pending = 0;
+        st->cut_at = -1;                    /* fades back in */
     }
     if (s->data_pending) {
         s->data_pending = 0;
@@ -516,6 +520,16 @@ void speaker_new_call(speaker *s)
         return;
     plat_mutex_lock(s->mu);
     s->call_gen++;
+    s->data_pending = s->retrain_pending = 0;
+    plat_mutex_unlock(s->mu);
+}
+
+void speaker_retrain(speaker *s)
+{
+    if (!s)
+        return;
+    plat_mutex_lock(s->mu);
+    s->retrain_pending = 1;
     s->data_pending = 0;
     plat_mutex_unlock(s->mu);
 }

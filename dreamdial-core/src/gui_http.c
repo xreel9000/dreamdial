@@ -1082,7 +1082,7 @@ static void post_route(gui_server *s, conn *c, const request *r)
         const char *which = json_get_str(body, "which", "");
         const gui_paths *p = ctl_paths(ctl);
         if (!strcmp(which, "logs"))
-            open_folder_reply(c, p->state_dir);
+            open_folder_reply(c, p->logs_dir);
         else if (!strcmp(which, "config"))
             open_folder_reply(c, p->config_dir);
         else

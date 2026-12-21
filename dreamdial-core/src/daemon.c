@@ -78,11 +78,13 @@ int daemon_run(const daemon_config_t *cfg)
             data_only = 1;
         }
     }
-    dpc_log(LOG_INFO, cfg->gui ? "Ready." : "Ready. Press Ctrl+C to stop.");
+    if (!cfg->gui)
+        dpc_log(LOG_INFO, "Press Ctrl+C to stop.");
 
     while (!plat_stop_requested()) {
         link_end_t why;
         unsigned rate;
+        dpc_log(LOG_INFO, "Ready.");
         status("state", "listening");
         if (data_only) {
             r = modem_answer_blind(&m, line, sizeof line);
@@ -139,7 +141,7 @@ int daemon_run(const daemon_config_t *cfg)
         }
         if (modem_wait(post_connect) != MODEM_OK)
             break;
-        dpc_log(LOG_INFO, "Starting PPP");
+        dpc_log(LOG_DEBUG, "Starting PPP");
         why = link_run(m.ser, &lc);
         calls++;
         if (why == LINK_END_STOP)
