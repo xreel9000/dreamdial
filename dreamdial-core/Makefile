@@ -144,7 +144,8 @@ $(BUILD)/libdpcore.a: $(OBJS) $(APPLE_OBJS)
 	ar rcs $@ $^
 
 # dreamdial-gui: the app's backend (serves dreamdial/web/index.html, runs dreamdial-core)
-GUI_SRCS := src/util/json.c src/util/file.c src/util/logs.c src/modem/ata.c src/services/feeds.c src/services/playlog.c src/services/dcnow_site.c src/util/md5.c src/gui/speaker.c src/gui/gui_ctl.c src/gui/gui_http.c src/gui/gui_main.c
+FEEDS_SRCS := src/services/feeds.c src/services/feeds_util.c src/services/feeds_sites.c src/services/feeds_games.c src/services/feeds_events.c src/services/feeds_play.c
+GUI_SRCS := src/util/json.c src/util/file.c src/util/logs.c src/modem/ata.c $(FEEDS_SRCS) src/services/playlog.c src/services/dcnow_site.c src/util/md5.c src/gui/speaker.c src/gui/gui_ctl.c src/gui/gui_http.c src/gui/gui_main.c
 GUI_INFO := $(shell git log -1 --format='%h %cd' --date=short 2>/dev/null)
 GUI_DEFS := -DGUI_BUILD_INFO='"$(GUI_INFO)"'
 
@@ -152,9 +153,9 @@ $(BUILD)/dreamdial-gui: $(GUI_SRCS) $(HDRS) $(HTTPS_LIBS) $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(MBEDTLS_INC) $(GUI_DEFS) $(LDFLAGS) -o $@ $(GUI_SRCS) $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(LIBS)
 
 # runs the feed parsers for tests/feeds_crosscheck.py (checked against dreamdial_games.py)
-$(BUILD)/feeds_tool: tests/feeds_tool.c src/services/feeds.c src/services/dcnow_site.c src/util/md5.c src/util/json.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(HDRS)
+$(BUILD)/feeds_tool: tests/feeds_tool.c $(FEEDS_SRCS) src/services/dcnow_site.c src/util/md5.c src/util/json.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/feeds_tool.c src/services/feeds.c src/services/dcnow_site.c src/util/md5.c src/util/json.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/feeds_tool.c $(FEEDS_SRCS) src/services/dcnow_site.c src/util/md5.c src/util/json.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
 
 $(BUILD)/dreamdial-gui-san: $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/services/vmu.c src/platform/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
 	@mkdir -p $(BUILD)
@@ -339,9 +340,9 @@ $(BUILD)/fuzz_vmu_import: fuzz/fuzz_vmu_import.c src/services/vmu.c src/util/jso
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_vmu_import.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_posix.c -lm
 
-$(BUILD)/fuzz_feeds: fuzz/fuzz_feeds.c src/services/feeds.c src/util/json.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
+$(BUILD)/fuzz_feeds: fuzz/fuzz_feeds.c $(FEEDS_SRCS) src/util/json.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
 	@mkdir -p $(BUILD)
-	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined $(MBEDTLS_INC) -o $@ fuzz/fuzz_feeds.c src/services/feeds.c src/util/json.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a -lm -lpthread
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined $(MBEDTLS_INC) -o $@ fuzz/fuzz_feeds.c $(FEEDS_SRCS) src/util/json.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a -lm -lpthread
 
 $(BUILD)/fuzz_upnp: fuzz/fuzz_upnp.c src/net/upnp.c fuzz/plat_fake.c src/net/upnp.h
 	@mkdir -p $(BUILD)

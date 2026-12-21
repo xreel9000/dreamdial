@@ -1,6 +1,6 @@
 /* civil.h - calendar date <-> day number (days since 1970-01-01), proleptic
  * Gregorian, after H. Hinnant's days_from_civil / civil_from_days. Header
- * only: feeds.c and logs.c each need it and neither wants another .c file. */
+ * only: the feeds (feeds_util.c, feeds_events.c, feeds_play.c) and logs.c use it. */
 #ifndef DPC_CIVIL_H
 #define DPC_CIVIL_H
 
