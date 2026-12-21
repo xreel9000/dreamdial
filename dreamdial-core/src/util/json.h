@@ -1,5 +1,5 @@
 /* json.h - a small JSON reader and writer for the GUI backend (settings file,
- * the page's request bodies, later the web feeds).
+ * the page's request bodies, the web feeds).
  *
  * The reader builds a tree. Input is untrusted: nesting depth, string length
  * and total size are capped, every read goes through rd_t (buf.h), numbers

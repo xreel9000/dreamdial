@@ -1,5 +1,5 @@
 /* https.h - a small HTTP(S) client for the core: Dreamcast Now updates, the
- * server redirect list, later GUI data and app updates.
+ * server redirect list and the app's web feeds.
  *
  * TLS is mbedTLS 4.1 (third_party/mbedtls): TLS 1.2 + 1.3, certificates
  * always checked against the OS's root store (or a file given with

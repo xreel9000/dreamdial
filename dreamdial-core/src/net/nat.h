@@ -5,7 +5,7 @@
  *        the real destination and relay bytes both ways.
  *  UDP:  one PC socket per Dreamcast source port (bound to the same port when
  *        possible, so peer-to-peer games see the port they expect).
- *  ICMP: echo through a Linux ping socket (Windows: later).
+ *  ICMP: echo through a Linux ping socket (Windows: IcmpSendEcho).
  *  DNS:  the Dreamcast is told the PC's link address is its DNS server;
  *        queries go to the upstream servers, names are reported for
  *        Dreamcast Now.

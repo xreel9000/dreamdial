@@ -1,5 +1,5 @@
 /* ata.h - phone adapter (ATA) helpers for dreamdial-gui: the C port of
- * dreamdial/dreamdial_ata.py.
+ * dreamdial_ata.py (archive/python-app).
  *
  * Calls through an adapter are plain SIP + RTP (sip.c), so any SIP adapter
  * works once it sends its calls to this PC. Only the automatic setup is per

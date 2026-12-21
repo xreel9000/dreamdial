@@ -1,4 +1,4 @@
-/* http.h - the HTTP/1.1 text side of the HTTPS client (src/https.c):
+/* http.h - the HTTP/1.1 text side of the HTTPS client (https.c):
  * URL parsing, request building, and an incremental response reader.
  * No sockets and no TLS here, so tests and the fuzzer can drive it
  * directly.

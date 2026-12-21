@@ -8,7 +8,7 @@ fetched at build time, in their own packages).
 
 | Part | Licence | Where |
 |---|---|---|
-| **DreamPi** by Kazade (Luke Benstead), the project DreamDial grew from: game fixes, server redirects, Dreamcast Now support | MIT | ported into `dreamdial/dreamdial_engine.py` and the C core; notice kept in the source |
+| **DreamPi** by Kazade (Luke Benstead), the project DreamDial grew from: game fixes, server redirects, Dreamcast Now support | MIT | re-implemented in the C core (`dreamdial-core/`); its licence text is below |
 | **lwIP** (PPP server and TCP/IP for the C core) | BSD 3-clause | `dreamdial-core/third_party/lwip/COPYING` (patched: `dreamdial-core/third_party/patches/`) |
 | **Mbed TLS** 4.1 (HTTPS client) | Apache 2.0 or GPL 2.0-or-later, used under Apache 2.0 | `dreamdial-core/third_party/mbedtls/LICENSE` |
 | **cJSON** (legacy app) | MIT | `dreamdial/native/third_party/cjson/LICENSE` |
@@ -24,6 +24,11 @@ fetched at build time, in their own packages).
 
 ## Following the design of
 
+- **The packet-fix helpers by Jonas Karlsson** (dcgamespy, dc2k2, dcvoip; MIT,
+  © 2016-2018 Jonas Karlsson), shipped with DreamPi: DreamDial's game fixes
+  (`dreamdial-core/src/net/nat.c`) do the same job. No code copied (DreamPi ships them
+  only as binary packages).
+
 - **dreamcast-cloud-vmu** by Robert Dale Smith and **dreamuploader** by ticky
   (both MIT): the VMU save layout and upload format. No code copied.
 
@@ -32,3 +37,29 @@ fetched at build time, in their own packages).
 Dreamcast Now (dreamcast.online), Dreamcast Live (dreamcastlive.net),
 Sylverant and the DreamPi DNS/redirect lists are used over the network;
 their data stays theirs.
+
+## DreamPi licence
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2015 Luke Benstead
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

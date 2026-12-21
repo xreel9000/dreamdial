@@ -1,11 +1,11 @@
-/* gui.h - dreamdial-gui, the C version of dreamdial_gui.py's backend.
+/* gui.h - dreamdial-gui, the app's backend (it replaced dreamdial_gui.py).
  *
- * It serves DreamDial's page (dreamdial/web/index.html, the same file the
- * Python GUI serves) on 127.0.0.1 behind a secret token, runs dreamdial-core
- * as a child program (reading its "@@key value" status lines), keeps the
- * settings file, and opens the window. One thread runs the event loop
- * (gui_http.c); helper threads (the engine's output, closing windows) only
- * post messages into it, so all state below is touched by that thread alone.
+ * It serves DreamDial's page (dreamdial/web/index.html) on 127.0.0.1 behind
+ * a secret token, runs dreamdial-core as a child program (reading its
+ * "@@key value" status lines), keeps the settings file, and opens the window.
+ * One thread runs the event loop (gui_http.c); helper threads (the engine's
+ * output, closing windows) only post messages into it, so all state below is
+ * touched by that thread alone.
  *
  *   gui_ctl.c   settings, state, the engine, what the page is told
  *   gui_http.c  the local web server, /events, the routes, the event loop
@@ -28,7 +28,7 @@
 typedef struct {
     char here[GUI_PATH];        /* the dreamdial/ folder: web/, logo, games.json, dcnat.txt, native/ */
     char core[GUI_PATH];        /* dreamdial-core program ("" = not built) */
-    char config_dir[GUI_PATH];  /* settings.json, ... (shared with dreamdial_gui.py) */
+    char config_dir[GUI_PATH];  /* settings.json, ... (same files as the old Python app) */
     char state_dir[GUI_PATH];   /* the window's place, logs/ */
     char logs_dir[GUI_PATH];    /* state_dir/logs: a folder per day (its log, recorded calls) */
     char vmu_dir[GUI_PATH];

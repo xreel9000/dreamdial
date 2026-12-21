@@ -1,6 +1,6 @@
 /* ata.c - phone adapter (ATA) helpers for dreamdial-gui. See ata.h.
  *
- * Port of dreamdial/dreamdial_ata.py + the parts of src/hw/ataprov.py it uses.
+ * Port of dreamdial_ata.py (archive/python-app) + the parts of src/hw/ataprov.py it uses.
  * Keep the two in step while the Python GUI still exists. */
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L

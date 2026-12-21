@@ -1,9 +1,9 @@
 /* softcall.h - one softmodem call inside the core: the line (a backend:
- * the phone adapter's RTP stream now, the Apple USB modem later), SoftV90
+ * the phone adapter's RTP stream or the Apple USB Modem), SoftV90
  * answering on its own DSP thread, and the data bytes handed to link.c
  * through a plat_sockpair. A port of src/hw/line.py (LineEngine +
- * SoftV90Link) and sipline.py's answer timing; the Python path stays the
- * reference, and the log lines keep its wording.
+ * SoftV90Link) and sipline.py's answer timing (the research tools in
+ * ../src/hw).
  *
  * Threads: softcall_start() runs the DSP thread. It owns the line and the
  * session, and never waits on anything but the line's audio: its log lines

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks src/services/vmu*.c against dreamdial/dreamdial_vmu.py byte for byte: icon GIFs,
+"""Checks src/services/vmu*.c against archive/python-app/dreamdial_vmu.py byte for byte: icon GIFs,
 the Dreamcast page, downloads and the VMI files it writes.
 
 Usage: python3 -I tests/vmu_crosscheck.py build/test_vmu

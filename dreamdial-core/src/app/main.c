@@ -1,4 +1,5 @@
-/* main.c - dreamdial-core: DreamDial's engine for a PC with a hardware (AT) modem.
+/* main.c - dreamdial-core: DreamDial's engine, for a hardware (AT) modem, the Apple
+ * USB Modem or a phone adapter (the last two answered by SoftV90).
  * Lets a Dreamcast get online through this PC: plays dial tone, answers,
  * runs PPP and shares the PC's internet connection, all in user space.
  *
@@ -148,7 +149,7 @@ static void on_vmu_change(void *ctx, const char *what)
     status(NULL, "vmu", what);
 }
 
-/* Same folder as dreamdial_engine.py / the GUI on Linux
+/* Same folder as the app's VMU tab (and the earlier Python app) on Linux
  * ($XDG_DATA_HOME or ~/.local/share/dreamdial/vmu), so saves are shared.
  * Windows: %LOCALAPPDATA%\DreamDial\vmu (XP: %APPDATA%). */
 static int default_vmu_dir(char *out, size_t cap)
