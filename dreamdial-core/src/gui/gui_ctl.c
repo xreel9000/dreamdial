@@ -20,6 +20,7 @@
 #include "../services/dcnow_site.h"
 #include "../services/feeds.h"
 #include "../services/playlog.h"
+#include "../util/logs.h"
 #include "speaker.h"
 
 #ifdef _WIN32
@@ -292,6 +293,7 @@ struct gui_ctl {
     char *detail;
     char *last_drop;
     char last_error[300];       /* the engine's last ERROR line this run ("" = none) */
+    char session_log[GUI_PATH]; /* this session's log file ("" = none yet) */
     int stop_asked;
     json *info;
     time_t connected_since;     /* 0 = not connected */
@@ -430,24 +432,24 @@ static int test_timing(void)
 }
 
 
-/* logs/<today>/dreamdial.log (made if missing), "" if too long. The engine gets this
- * path, so a session that runs past midnight stays in the day it started. */
-static void log_file_path(const gui_ctl *c, char *out, size_t cap)
+/* A new log for this session: logs/<today>/session-HH-MM-SS.log ("" if it can't
+ * be made). The engine gets this path, so a session that runs past midnight stays
+ * in the day it started. */
+static void new_session_log(gui_ctl *c)
 {
-    char day[GUI_PATH], date[16] = "";
-    time_t t = time(NULL);
-    struct tm tmv;
-#ifdef _WIN32
-    if (localtime_s(&tmv, &t) == 0)
-#else
-    if (localtime_r(&t, &tmv))
-#endif
-        strftime(date, sizeof date, "%Y-%m-%d", &tmv);
-    if (join_path(day, sizeof day, c->paths.logs_dir, date) != 0 || join_path(out, cap, day, "dreamdial.log") != 0) {
-        out[0] = 0;
-        return;
-    }
-    make_dirs(day);
+    if (logs_session_path(c->paths.logs_dir, time(NULL), c->session_log, sizeof c->session_log) != 0)
+        c->session_log[0] = 0;
+}
+
+static void ctl_logf(gui_ctl *c, const char *level, const char *fmt, ...);
+
+/* old days and recordings out (logs.h); said in the app's log if anything went */
+static void prune_logs(gui_ctl *c)
+{
+    logs_pruned p = logs_prune(c->paths.logs_dir, time(NULL));
+    if (p.days || p.recordings)
+        ctl_logf(c, "INFO", "Cleaned up old logs: %u day%s, %u recording%s (%.0f MB)", p.days, p.days == 1 ? "" : "s",
+                 p.recordings, p.recordings == 1 ? "" : "s", (double)p.bytes / (1024.0 * 1024.0));
 }
 
 gui_ctl *ctl_new(const gui_paths *paths, void (*emit)(void *ctx, const char *ev), void *ctx)
@@ -468,9 +470,9 @@ gui_ctl *ctl_new(const gui_paths *paths, void (*emit)(void *ctx, const char *ev)
     set_str(&c->detail, "");
     set_str(&c->last_drop, "");
     c->info = json_new(JSON_OBJ);
-    log_file_path(c, lf, sizeof lf);
-    json_set_str(c->info, "logfile", lf);
+    json_set_str(c->info, "logfile", c->paths.logs_dir);      /* till a session has its own */
     load_learned(c);
+    prune_logs(c);
     if (join_path(lf, sizeof lf, c->paths.config_dir, "playtime.json") == 0)
         c->play = playlog_open(lf);
     c->next_watch = (int64_t)time(NULL) + (test_timing() ? 1 : WATCH_EVERY);
@@ -873,14 +875,14 @@ void ctl_engine_exit(gui_ctl *c, unsigned gen, int code)
     if (code != 0 && strcmp(c->state, "stopped") && strcmp(c->state, "error")) {
         /* It stopped without telling the display why. Only a crash is surely our bug;
          * anything else we don't know, and we say so instead of guessing a fix. */
-        char lf[GUI_PATH], also[GUI_PATH + 80];
+        char also[GUI_PATH + 80];
 #ifdef _WIN32
         int crashed = code < 0;              /* 0xC0000005 and friends */
 #else
         int crashed = code > 128 && code < 160;   /* 128 + signal */
 #endif
-        log_file_path(c, lf, sizeof lf);
-        snprintf(also, sizeof also, "If it happens again, please send us the log file%s%s.", lf[0] ? ": " : "", lf);
+        snprintf(also, sizeof also, "If it happens again, please send us the log file%s%s.", c->session_log[0] ? ": " : "",
+                 c->session_log);
         if (crashed) {
             ctl_logf(c, "ERROR", "DreamDial's engine crashed. This is a bug in DreamDial, not something you did.");
             ctl_logf(c, "INFO", "-> Press Start to go on. %s", also);
@@ -1052,13 +1054,9 @@ char **ctl_core_args(gui_ctl *c)
     const char *extra;
     arg(&a, c->paths.core);
     arg(&a, "--gui");
-    {
-        char lf[GUI_PATH];
-        log_file_path(c, lf, sizeof lf);
-        if (lf[0]) {
-            arg(&a, "--log-file");
-            arg(&a, lf);
-        }
+    if (c->session_log[0]) {
+        arg(&a, "--log-file");
+        arg(&a, c->session_log);
     }
     if (!B(c, "dcnow")) {
         arg(&a, "--no-dcnow");
@@ -1154,14 +1152,13 @@ void ctl_free_args(char **args)
 
 static void reset_for_start(gui_ctl *c)
 {
-    char lf[GUI_PATH];
     json_free(c->info);
     c->info = json_new(JSON_OBJ);
     c->stop_asked = 0;
     c->last_error[0] = 0;
     emit_json(c, event("info_reset"));
-    log_file_path(c, lf, sizeof lf);
-    set_info(c, "logfile", lf);
+    new_session_log(c);
+    set_info(c, "logfile", c->session_log);
 }
 
 void ctl_start(gui_ctl *c)

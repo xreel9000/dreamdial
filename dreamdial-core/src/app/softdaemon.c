@@ -84,7 +84,7 @@ static long log_size(void)
 }
 
 /* the call's audio + log lines in a new captures_dir/<date>/call-<HH-MM-SS>/, next to
- * that day's dreamdial.log (the time is the call's end) */
+ * that day's session logs (the time is the call's end) */
 static void save_call(softcall *sc, long log_from, int dropped)
 {
     char dir[900], prefix[1000], date[16], hms[16];

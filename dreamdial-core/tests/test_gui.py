@@ -14,6 +14,7 @@ import http.client
 import json
 import struct
 import os
+import re
 import signal
 import socket
 import stat
@@ -254,9 +255,10 @@ def test_call(g):
     ev.wait(lambda e: e["type"] == "info_reset", what="info_reset")
     lf = ev.wait(lambda e: e["type"] == "info" and e["key"] == "logfile", what="logfile")
     today = time.strftime("%Y-%m-%d")
-    check(lf and lf["value"].endswith("DreamDial\\logs\\%s\\dreamdial.log" % today if g.wine else
-                                      os.path.join("state", "dreamdial", "logs", today, "dreamdial.log")),
-          "log file path: logs/<today>/dreamdial.log, %s" % (lf or {}).get("value"))
+    day = ("DreamDial\\logs\\%s\\" % today) if g.wine else os.path.join("state", "dreamdial", "logs", today) + os.sep
+    v = (lf or {}).get("value") or ""
+    check(day in v and re.search(r"session-\d\d-\d\d-\d\d(-\d+)?\.log$", v),
+          "log file path: logs/<today>/session-HH-MM-SS.log, %s" % v)
     log = ev.wait(lambda e: e["type"] == "log", what="start log line")
     check(log and log["line"].startswith("$ starting the engine"), "start written to the log")
     st0 = ev.state("starting")

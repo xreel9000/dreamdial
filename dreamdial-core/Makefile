@@ -7,7 +7,7 @@
 
 CC      ?= cc
 BUILD   := build
-SRCS    := src/net/hdlc.c src/net/nat.c src/platform/plat_posix.c src/app/log.c src/modem/modem.c src/net/link.c src/app/daemon.c src/net/dnsq.c src/services/vmu.c src/util/json.c src/net/upnp.c src/net/shaper.c src/net/dcnat.c src/modem/sip.c src/modem/softcall.c src/app/softdaemon.c src/modem/apple.c src/app/advice.c
+SRCS    := src/net/hdlc.c src/net/nat.c src/platform/plat_posix.c src/app/log.c src/modem/modem.c src/net/link.c src/app/daemon.c src/net/dnsq.c src/services/vmu.c src/util/json.c src/net/upnp.c src/net/shaper.c src/net/dcnat.c src/modem/sip.c src/modem/softcall.c src/app/softdaemon.c src/modem/apple.c src/app/advice.c src/util/logs.c
 LIBS    := -lpthread -lm
 OBJS    := $(SRCS:src/%.c=$(BUILD)/%.o)
 # without the softmodem (tests that build the core from source and don't need SoftV90)
@@ -144,7 +144,7 @@ $(BUILD)/libdpcore.a: $(OBJS) $(APPLE_OBJS)
 	ar rcs $@ $^
 
 # dreamdial-gui: the app's backend (serves dreamdial/web/index.html, runs dreamdial-core)
-GUI_SRCS := src/util/json.c src/modem/ata.c src/services/feeds.c src/services/playlog.c src/services/dcnow_site.c src/util/md5.c src/gui/speaker.c src/gui/gui_ctl.c src/gui/gui_http.c src/gui/gui_main.c
+GUI_SRCS := src/util/json.c src/util/logs.c src/modem/ata.c src/services/feeds.c src/services/playlog.c src/services/dcnow_site.c src/util/md5.c src/gui/speaker.c src/gui/gui_ctl.c src/gui/gui_http.c src/gui/gui_main.c
 GUI_INFO := $(shell git log -1 --format='%h %cd' --date=short 2>/dev/null)
 GUI_DEFS := -DGUI_BUILD_INFO='"$(GUI_INFO)"'
 
@@ -262,10 +262,18 @@ $(BUILD)/test_sip_san: tests/test_sip.c src/modem/sip.c src/modem/sip.h src/app/
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_sip.c src/modem/sip.c src/app/log.c src/platform/plat_posix.c $(LIBS)
 
+$(BUILD)/test_logs: tests/test_logs.c src/util/logs.c src/util/logs.h src/platform/plat_posix.c src/platform/plat.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -DLOGS_MAX_REC_BYTES=3000 $(LDFLAGS) -o $@ tests/test_logs.c src/util/logs.c src/platform/plat_posix.c $(LIBS)
+
+$(BUILD)/test_logs_san: tests/test_logs.c src/util/logs.c src/util/logs.h src/platform/plat_posix.c src/platform/plat.h
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) -DLOGS_MAX_REC_BYTES=3000 -o $@ tests/test_logs.c src/util/logs.c src/platform/plat_posix.c $(LIBS)
+
 $(BUILD)/test_plat: tests/test_plat.c src/platform/plat_posix.c src/platform/plat.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_plat.c src/platform/plat_posix.c $(LIBS)
 
-test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUILD)/test_nat_san \
+test: $(BUILD)/test_logs $(BUILD)/test_logs_san $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUILD)/test_nat_san \
       $(BUILD)/test_daemon $(BUILD)/test_daemon_san $(BUILD)/test_plat $(BUILD)/dreamdial-core \
       $(BUILD)/test_vmu $(BUILD)/test_vmu_san $(BUILD)/test_upnp $(BUILD)/test_upnp_san \
       $(BUILD)/test_shaper $(BUILD)/test_shaper_san $(BUILD)/test_http $(BUILD)/test_http_san \
@@ -276,6 +284,8 @@ test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUIL
       $(BUILD)/test_json $(BUILD)/test_json_san $(BUILD)/dreamdial-gui $(BUILD)/dreamdial-gui-san $(BUILD)/fake_engine \
       $(BUILD)/test_ata $(BUILD)/test_ata_san $(BUILD)/feeds_tool
 	$(BUILD)/test_plat
+	$(BUILD)/test_logs
+	$(BUILD)/test_logs_san
 	$(BUILD)/test_json
 	$(BUILD)/test_json_san
 	$(BUILD)/test_ata

@@ -311,7 +311,7 @@ static void *dsp_main(void *a)
 int rt_open(const char *logpath, int reg26, int lc_ms, int npkt, int nxfer, int target)
 {
     if (g_open) return -1;
-    g_amlog = logpath && *logpath ? fopen(logpath, "a") : NULL;   /* the day's, like dreamdial.log */
+    g_amlog = logpath && *logpath ? fopen(logpath, "a") : NULL;   /* the day's, next to the session logs */
     if (g_amlog) setvbuf(g_amlog, NULL, _IOLBF, 0);
     g_npkt = npkt < 1 ? 1 : npkt > 32 ? 32 : npkt;
     g_nxfer = nxfer < 2 ? 2 : nxfer > NXFER_MAX ? NXFER_MAX : nxfer;

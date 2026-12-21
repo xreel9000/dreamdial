@@ -37,6 +37,7 @@
 #include "../net/shaper.h"
 #include "../net/upnp.h"
 #include "../services/vmu.h"
+#include "../util/logs.h"
 
 #define VERSION "0.1"
 #define MAX_REDIRECTS 512
@@ -88,8 +89,8 @@ static void make_dir(const char *path)
 
 /* The logs folder: Linux ~/.local/state/dreamdial/logs ($XDG_STATE_HOME),
  * Windows %LOCALAPPDATA%\DreamDial\logs (XP has no LOCALAPPDATA: %APPDATA%,
- * then %TEMP%), made if missing. A folder per day in it: that day's log
- * (dreamdial.log), applemodem.log and the recorded calls. Never a shared /tmp
+ * then %TEMP%), made if missing. A folder per day in it: a log per run
+ * (session-HH-MM-SS.log), applemodem.log and the recorded calls. Never a shared /tmp
  * name: the program runs as an ordinary user. */
 static int default_logs_dir(char *out, size_t cap)
 {
@@ -120,28 +121,19 @@ static int default_logs_dir(char *out, size_t cap)
     return 0;
 }
 
-/* Default log file: logs/<today>/dreamdial.log */
+/* Default log file: a new logs/<today>/session-HH-MM-SS.log, after the
+ * clean-up of old days (logs.h) */
 static int default_log_path(char *out, size_t cap)
 {
-    char dir[440], date[16] = "";
-    time_t t = time(NULL);
-    struct tm tmv;
+    char dir[440];
+    time_t now = time(NULL);
     if (default_logs_dir(dir, sizeof dir) != 0)
         return -1;
-#ifdef _WIN32
-    if (localtime_s(&tmv, &t) == 0)
-#else
-    if (localtime_r(&t, &tmv))
-#endif
-        strftime(date, sizeof date, "%Y-%m-%d", &tmv);
-    snprintf(dir + strlen(dir), sizeof dir - strlen(dir), "%c%s", PLAT_DIRSEP, date);
-    make_dir(dir);
-    snprintf(out, cap, "%s%cdreamdial.log", dir, PLAT_DIRSEP);
-    return 0;
+    logs_prune(dir, now);
+    return logs_session_path(dir, now, out, cap);
 }
 
-/* Each run adds to the day's log (a blank line between runs), so the runs
- * before a crash report are still there. */
+/* Appends: a --log-file given twice keeps both runs (a blank line between). */
 static void open_log_file(const char *path)
 {
     if (!(g_logf = fopen(path, "a")))
@@ -603,8 +595,8 @@ static void usage(void)
            "  --vmu-dir DIR        folder for VMU saves (default: shared with the DreamDial app)\n"
            "  --no-vmu             no VMU saves page (http://vmu.local) for the Dreamcast\n"
            "  --dead-sites-to-vmu  in-game browser redirect: web pages (and dead sites) open the VMU page\n"
-           "  --log-file PATH      full debug log of this run (default: per-user folder;\n"
-           "                       the run before is kept as PATH.1)\n"
+           "  --log-file PATH      full debug log of this run (default: a new file per run\n"
+           "                       in the per-user logs folder, one folder per day)\n"
            "  --no-log-file        don't write one\n"
            "  -v, --verbose        debug log on the console too\n", VERSION);
 }
