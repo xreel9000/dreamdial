@@ -27,6 +27,13 @@ header .sub{color:var(--muted);font-size:11.5px}
 .nav{margin-left:auto;display:flex;background:var(--plastic);border:1px solid var(--edge);border-radius:999px;padding:3px;box-shadow:var(--shadow)}
 .nav button{border:0;background:none;font:inherit;font-weight:650;color:var(--muted);padding:5px 14px;border-radius:999px;cursor:pointer}
 .nav button.on{background:var(--plastic2);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+/* tab bars: the "on" look is drawn by one .slider that glides between tabs (script: tab bars) */
+.nav,.seg{position:relative}
+.nav>button,.seg>button{position:relative;z-index:1;transition:color .2s}
+.slider{position:absolute;left:0;top:0;z-index:0;pointer-events:none;
+  transition:transform .3s cubic-bezier(.3,.8,.25,1),width .3s cubic-bezier(.3,.8,.25,1),height .3s cubic-bezier(.3,.8,.25,1)}
+.slid>button.on{background:transparent!important;box-shadow:none!important}
+@media (prefers-reduced-motion:reduce){.slider,.nav>button,.seg>button{transition:none}}
 .panel{background:var(--plastic2);border:1px solid var(--edge);border-radius:12px;box-shadow:var(--shadow);padding:10px 12px}
 .panel h2{margin:0 0 8px;font-size:12px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:750;display:flex;align-items:center;gap:8px}
 .panel h2::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--orange)}
@@ -2225,6 +2232,63 @@ document.querySelectorAll(".nav button").forEach(t=>t.onclick=()=>{
     if(gpage==="cal") renderCal();
   }
 });
+
+/* ---- tab bars (.nav and every .seg): the highlight slides to the new tab, and
+   the mouse wheel over a bar moves to the next or previous tab. The highlight
+   copies the "on" tab's own look, so each theme keeps its colours; Classic keeps
+   its plain sunken buttons. ---- */
+(function(){
+  if(!window.ResizeObserver||!window.MutationObserver) return;   // an old browser: plain tabs
+  const seen=new WeakSet(), ro=new ResizeObserver(es=>es.forEach(e=>place(e.target)));
+  function place(bar){
+    const on=bar.querySelector(":scope>button.on");
+    let sl=bar.querySelector(":scope>.slider");
+    if(!on||!bar.offsetWidth||document.body.dataset.theme==="classic"){
+      bar.classList.remove("slid"); if(sl) sl.remove(); bar._on=null; return;
+    }
+    const fresh=!sl, moved=!fresh&&bar._on&&bar._on!==on;
+    if(fresh){sl=document.createElement("span"); sl.className="slider"; bar.prepend(sl);}
+    bar.classList.remove("slid");                       // read the tab's own "on" look
+    const cs=getComputedStyle(on);
+    sl.style.backgroundColor=cs.backgroundColor; sl.style.backgroundImage=cs.backgroundImage;
+    sl.style.boxShadow=cs.boxShadow; sl.style.borderRadius=cs.borderRadius;
+    bar.classList.add("slid");
+    if(!moved) sl.style.transition="none";              // first show, resize, theme: no glide
+    sl.style.width=on.offsetWidth+"px"; sl.style.height=on.offsetHeight+"px";
+    sl.style.transform=`translate(${on.offsetLeft}px,${on.offsetTop}px)`;
+    if(!moved){sl.offsetWidth; sl.style.transition="";}
+    bar._on=on;
+  }
+  let queued=false;
+  function all(){
+    queued=false;
+    document.querySelectorAll(".nav,.seg").forEach(b=>{if(!seen.has(b)){seen.add(b); ro.observe(b);} place(b)});
+  }
+  const later=()=>{if(!queued){queued=true; requestAnimationFrame(all);}};
+  new MutationObserver(ms=>{
+    for(const m of ms){
+      if(m.type==="attributes"){
+        if(m.target===document.body||m.target.matches(".nav>button,.seg>button")) return later();
+      }else for(const n of m.addedNodes)
+        if(n.nodeType===1&&!n.classList.contains("slider")&&(n.matches(".nav,.seg,button")||n.querySelector(".nav,.seg"))) return later();
+    }
+  }).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:["class","data-theme"]});
+  all();
+
+  let last=0, acc=0;
+  addEventListener("wheel",e=>{
+    const bar=e.target.closest&&e.target.closest(".nav,.seg");
+    if(!bar) return;
+    e.preventDefault();
+    acc+=Math.abs(e.deltaY)>=Math.abs(e.deltaX)?e.deltaY:e.deltaX;
+    const now=performance.now();
+    if(Math.abs(acc)<(e.deltaMode?1:40)||now-last<140) return;   // a touchpad sends many small steps
+    const dir=Math.sign(acc); acc=0; last=now;
+    const tabs=[...bar.querySelectorAll(":scope>button")].filter(b=>!b.disabled&&b.offsetParent);
+    const i=tabs.findIndex(b=>b.classList.contains("on")), next=tabs[i+dir];
+    if(i>=0&&next) next.click();
+  },{passive:false});
+})();
 
 /* ---- Settings > Modem: one list = Auto + the modems found on this PC + the other kinds ----
    modem setting: auto | softv90 (Apple USB Modem) | at (+ device = its port) | ata */
