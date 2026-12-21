@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include "modem/info.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define PI 3.14159265358979323846
@@ -89,6 +90,14 @@ int dil_parse(const uint8_t *bits, int avail, dil_t *d)
 /* ================= digital-modem receiver ================= */
 #define LONG_W 32
 #define SHORT_W 8
+
+void p3rx_free_logs(p3rx *r)
+{
+    free(r->ylog); r->ylog = NULL; r->ylog_n = r->ylog_cap = 0;
+    free(r->dt); r->dt = NULL;
+    free(r->dtx); r->dtx = NULL; r->dt_n = r->dt_cap = 0;
+    free(r->xlog); r->xlog = NULL; r->xlog_n = r->xlog_cap = 0;
+}
 
 void p3rx_init(p3rx *r, double S, double fc, double min_pow)
 {

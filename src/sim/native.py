@@ -241,6 +241,7 @@ def _load():
     lib.sv_v34p_new.restype = C.c_void_p
     lib.sv_v34p_new.argtypes = [C.c_int, C.c_int, C.c_double, C.c_int, C.c_double, C.c_double, C.c_long]
     lib.sv_v34p_free.argtypes = [C.c_void_p]
+    lib.sv_p34_free.argtypes = [C.c_void_p]
     lib.sv_v34p_core.restype = C.c_void_p
     lib.sv_v34p_core.argtypes = [C.c_void_p]
     lib.sv_v34p_set_ec.argtypes = [C.c_void_p, C.c_int]
@@ -1394,7 +1395,7 @@ class P34D:
         return lib.sv_p34_write(self.h, b, len(data))
 
     def __del__(self):
-        lib.sv_free(self.h)
+        lib.sv_p34_free(self.h)
 
 
 V42_PHASES = ("detect", "estab", "data", "async", "down")

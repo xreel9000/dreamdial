@@ -186,6 +186,8 @@ typedef struct {
 
 /* S / fc per direction from INFO1a / INFO1c (the owner works them out). rtd in samples. */
 void v34p_init(v34p *p, int role, int sidx_tx, double fc_tx, int sidx_rx, double fc_rx, double amp, long rtd);
+/* frees the optional logs (slog and its receiver's p3rx logs); call before re-initialising or freeing */
+void v34p_free_logs(v34p *p);
 /* rx: line sample after the echo canceller; tx: our sample */
 void v34p_run(v34p *p, const double *rx, double *tx, int n);
 void v34p_enable_v42(v34p *p, int comp);

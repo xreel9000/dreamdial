@@ -162,6 +162,7 @@ double qam_eq_train_ls(qam_eq *e, const cplx *const *X, const cplx *d, int K)
 {
     int n = e->n;
     cplx *R = calloc((size_t)n * n, sizeof *R), p[QAM_EQ_MAX] = { 0 };
+    if (!R) return -100.0;                    /* no memory: the worst fit, the taps untouched */
     for (int k = 0; k < K; k++)
         for (int i = 0; i < n; i++) {
             cplx ci = conj(X[k][i]);

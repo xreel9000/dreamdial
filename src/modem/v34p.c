@@ -1,6 +1,7 @@
 #include "modem/v34p.h"
 #include "modem/info.h"
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define PI 3.14159265358979323846
@@ -535,6 +536,13 @@ static int mp_hook(void *ctx, const uint8_t *bits, int avail, long at)
 }
 
 /* ================= public ================= */
+void v34p_free_logs(v34p *p)
+{
+    free(p->slog); p->slog = NULL;
+    free(p->slog_st); p->slog_st = NULL; p->slog_n = p->slog_cap = 0;
+    p3rx_free_logs(&p->rx);
+}
+
 void v34p_init(v34p *p, int role, int sidx_tx, double fc_tx, int sidx_rx, double fc_rx, double amp, long rtd)
 {
     memset(p, 0, sizeof *p);

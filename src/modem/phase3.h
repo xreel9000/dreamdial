@@ -170,6 +170,8 @@ typedef struct {
 #define P3_TG_HOLD_S   0.3     /* s of good MSE before the loop resumes */
 #define P3_TG_JUMP_S   1.0     /* s between whole-tap jumps at least (30 ppm drifts a T/2 in ~5 s) */
 void p3rx_init(p3rx *r, double S, double fc, double min_pow);
+/* frees the optional diagnostic logs (ylog, dt, dtx, xlog); call before re-initialising or freeing */
+void p3rx_free_logs(p3rx *r);
 void p3rx_push(p3rx *r, double x);
 /* the peer scrambles with GPC (a V.34 call modem): Ja / J / MP descrambler and TRN reference */
 void p3rx_set_gpc(p3rx *r);

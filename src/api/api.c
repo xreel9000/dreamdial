@@ -5,10 +5,10 @@
 #include <string.h>
 #include "modem/v8.h"
 
-void *sv_ansam_tx_new(double amp) { v8_ansam_tx *t = malloc(sizeof *t); v8_ansam_tx_init(t, amp); return t; }
+void *sv_ansam_tx_new(double amp) { v8_ansam_tx *t = malloc(sizeof *t); if (!t) return NULL; v8_ansam_tx_init(t, amp); return t; }
 void  sv_ansam_tx_run(void *h, double *out, int n) { v8_ansam_tx_run(h, out, n); }
 
-void *sv_ans_rx_new(void) { v8_ans_rx *r = malloc(sizeof *r); v8_ans_rx_init(r); return r; }
+void *sv_ans_rx_new(void) { v8_ans_rx *r = malloc(sizeof *r); if (!r) return NULL; v8_ans_rx_init(r); return r; }
 void  sv_ans_rx_run(void *h, const double *in, int n) { v8_ans_rx_run(h, in, n); }
 int   sv_ans_rx_detected(void *h) { return ((v8_ans_rx *)h)->detected; }
 
@@ -21,7 +21,7 @@ typedef struct { v21_tx tx; const uint8_t *bits; int n, pos; } sv_v21_tx;
 static int v21_src(void *c) { sv_v21_tx *t = c; return t->pos < t->n ? t->bits[t->pos++] : 1; }
 void *sv_v21_tx_new(int high, double amp, const uint8_t *bits, int n)
 {
-    sv_v21_tx *t = calloc(1, sizeof *t);
+    sv_v21_tx *t = calloc(1, sizeof *t); if (!t) return NULL;
     t->bits = bits; t->n = n;
     v21_tx_init(&t->tx, high, amp, v21_src, t);
     v21_tx_start(&t->tx);
@@ -39,7 +39,7 @@ static void v21_sink(void *c, int b) { sv_v21_rx *r = c; if (r->n < (int)sizeof 
 static void v21_ccb(void *c, int on) { sv_v21_rx *r = c; if (on) r->carrier_events++; }
 void *sv_v21_rx_new(int high, double min_amp)
 {
-    sv_v21_rx *r = calloc(1, sizeof *r);
+    sv_v21_rx *r = calloc(1, sizeof *r); if (!r) return NULL;
     v21_rx_init(&r->rx, high, min_amp, v21_sink, v21_ccb, r);
     return r;
 }
@@ -84,7 +84,7 @@ int sv_v8_bits(const uint8_t *oct, int n, uint8_t *bits) { return v8_bits_from_o
 
 void *sv_v8a_new(const int *caps, double ansam_amp, double fsk_amp)
 {
-    v8_answer *a = malloc(sizeof *a); v8_menu m; menu_from_params(&m, caps);
+    v8_answer *a = malloc(sizeof *a); if (!a) return NULL; v8_menu m; menu_from_params(&m, caps);
     v8_answer_init(a, &m, ansam_amp, fsk_amp);
     return a;
 }
@@ -96,7 +96,7 @@ void sv_v8a_sent(void *h, int *p) { menu_to_params(&((v8_answer *)h)->sent, p); 
 
 void *sv_v8c_new(const int *menu, long te, double fsk_amp)
 {
-    v8_call *c = malloc(sizeof *c); v8_menu m; menu_from_params(&m, menu);
+    v8_call *c = malloc(sizeof *c); if (!c) return NULL; v8_menu m; menu_from_params(&m, menu);
     v8_call_init(c, &m, te, fsk_amp);
     return c;
 }
@@ -170,7 +170,7 @@ static int info_src(void *c)
 }
 void *sv_info_tx_new(double fc, double amp, double guard, const uint8_t *bits, int n, int repeat)
 {
-    sv_info_tx *t = calloc(1, sizeof *t);
+    sv_info_tx *t = calloc(1, sizeof *t); if (!t) return NULL;
     t->bits = bits; t->n = n; t->repeat = repeat;
     info_tx_init(&t->tx, fc, amp, guard, info_src, t);
     return t;
@@ -182,14 +182,14 @@ void sv_info_tx_run(void *h, double *out, int n)
 }
 int sv_info_tx_done(void *h) { return info_tx_done(&((sv_info_tx *)h)->tx); }
 
-void *sv_info_rx_new(double fc, double min_amp) { info_rx *r = malloc(sizeof *r); info_rx_init(r, fc, min_amp); return r; }
+void *sv_info_rx_new(double fc, double min_amp) { info_rx *r = malloc(sizeof *r); if (!r) return NULL; info_rx_init(r, fc, min_amp); return r; }
 void sv_info_rx_run(void *h, const double *in, int n) { for (int i = 0; i < n; i++) info_rx_push(h, in[i]); }
 int  sv_info_rx_frames(void *h) { return ((info_rx *)h)->frames; }
 int  sv_info_rx_frame(void *h, uint8_t *bits) { info_rx *r = h; memcpy(bits, r->frame, (size_t)r->frame_n); return r->frame_n; }
 
 void *sv_tone_tx_new(double f, double amp, double gf, double gamp)
 {
-    tone_tx *t = malloc(sizeof *t); tone_tx_init(t, f, amp, gf, gamp); tone_tx_set(t, 1); return t;
+    tone_tx *t = malloc(sizeof *t); if (!t) return NULL; tone_tx_init(t, f, amp, gf, gamp); tone_tx_set(t, 1); return t;
 }
 /* reversals: sample indices (ascending) at which to flip the phase */
 void sv_tone_tx_run(void *h, double *out, int n, const long *rev, int nrev, long base)
@@ -202,12 +202,12 @@ void sv_tone_tx_run(void *h, double *out, int n, const long *rev, int nrev, long
         out[i] = tone_tx_sample(t);
     }
 }
-void *sv_tone_rx_new(double f, double min_amp) { tone_rx *r = malloc(sizeof *r); tone_rx_init(r, f, min_amp); return r; }
+void *sv_tone_rx_new(double f, double min_amp) { tone_rx *r = malloc(sizeof *r); if (!r) return NULL; tone_rx_init(r, f, min_amp); return r; }
 void sv_tone_rx_run(void *h, const double *in, int n) { for (int i = 0; i < n; i++) tone_rx_push(h, in[i]); }
 int  sv_tone_rx_present(void *h) { return ((tone_rx *)h)->present; }
 /* Tone A retrain detector (tests / analysis): runs n samples, stores the sample offsets where it became
  * present (up to max), returns how many; frac/amp of the last block in last[2] */
-void *sv_tonea_new(double min_amp) { tonea_det *d = malloc(sizeof *d); tonea_init(d, min_amp); return d; }
+void *sv_tonea_new(double min_amp) { tonea_det *d = malloc(sizeof *d); if (!d) return NULL; tonea_init(d, min_amp); return d; }
 int sv_tonea_run(void *h, const double *in, int n, long *on_at, int max, double *last)
 {
     tonea_det *d = h; int k = 0;
@@ -261,7 +261,7 @@ static void d0_from_params(info0d_t *d, const int *p)
 }
 void *sv_p2_new(int role, int v90, const int *info0p, const int *d0p, double amp)
 {
-    phase2 *p = malloc(sizeof *p); info0_t i0; info0d_t d0;
+    phase2 *p = malloc(sizeof *p); if (!p) return NULL; info0_t i0; info0d_t d0;
     info0_from_params(&i0, info0p); d0_from_params(&d0, d0p);
     phase2_init(p, role, v90, &i0, &d0, amp);
     return p;
@@ -389,6 +389,7 @@ static int start_phase3(sv_sess *s)
     s->p3_fc = probe_carrier[sr][d.r[sr].hi_carrier ? PROBE_HI : PROBE_LO];
     s->p3_uinfo = a.uinfo;
     s->up_meas = d.r[sr].max_rate;     /* our L1/L2 measurement for the chosen symbol rate (x 2400) */
+    p3rx_free_logs(&s->p3.rx);          /* a retrain re-initialises: don't lose the old logs */
     p3d_init(&s->p3, s->p3_S, s->p3_fc, a.uinfo, p->rtd, s->amp);
     /* the peer's symbol clock as measured on L1/L2 (Lenovo +30 ppm, both calls): resample at its rate
      * from phase 3 on. Untracked, 30 ppm drifts ~2 T/2 between TRN and MP and the receive SNR that
@@ -422,6 +423,7 @@ static int start_v34(sv_sess *s)
      * the Lenovo asked for 5 dB on our line, 2026-11-30 call 135109) */
     int red = ans ? c.min_pwr_red : a.min_pwr_red;
     double amp = s->amp * pow(10.0, -(red < 0 ? 0 : red > 7 ? 7 : red) / 20.0);
+    v34p_free_logs(&s->v34);
     if (ans) v34p_init(&s->v34, V34P_ANSWER, sa, fa, sc, fc, amp, p->rtd);
     else v34p_init(&s->v34, V34P_CALL, sc, fc, sa, fa, amp, p->rtd);
     /* projected rates of phase 2 (each side's L1/L2 measurement of what it receives) */
@@ -438,7 +440,7 @@ static int start_v34(sv_sess *s)
 
 void *sv_sess_new(int server, const int *menu, const int *info0p, const int *d0p, double amp, long te)
 {
-    sv_sess *s = calloc(1, sizeof *s); v8_menu m; menu_from_params(&m, menu);
+    sv_sess *s = calloc(1, sizeof *s); if (!s) return NULL; v8_menu m; menu_from_params(&m, menu);
     s->server = server; s->amp = amp;
     info0_from_params(&s->i0, info0p); d0_from_params(&s->d0, d0p);
     if (server) v8_answer_init(&s->a, &m, 6000.0, 4000.0);
@@ -583,7 +585,15 @@ void sv_sess_info(void *h, long *out)
 void sv_sess_set_max_retrains(void *h, int n) { ((sv_sess *)h)->max_retrains = n < 0 ? 0 : n; }
 /* initiate a retrain from our side (safe while another thread runs the session); 0 = not possible now */
 int sv_sess_retrain(void *h) { sv_sess *s = h; if (s->stage < 3 || s->stage > 5 || !can_retrain(s)) return 0; s->retrain_request = 1; return 1; }
-void sv_sess_free(void *h) { sv_sess *s = h; if (s) free(s->lapm_kept); free(s); }
+void sv_sess_free(void *h)
+{
+    sv_sess *s = h;
+    if (!s) return;
+    p3rx_free_logs(&s->p3.rx);
+    v34p_free_logs(&s->v34);
+    free(s->lapm_kept);
+    free(s);
+}
 
 void *sv_sess_p2(void *h) { return &((sv_sess *)h)->p2; }
 void *sv_sess_p3(void *h) { return &((sv_sess *)h)->p3; }
@@ -608,13 +618,13 @@ int sv_sess_v8dbg(void *h, long *out, uint8_t *oct)
 
 /* ---- Line probing L1/L2 ---- */
 #include "modem/probe.h"
-void *sv_probe_tx_new(double amp) { probe_tx *t = malloc(sizeof *t); probe_tx_init(t, amp); return t; }
+void *sv_probe_tx_new(double amp) { probe_tx *t = malloc(sizeof *t); if (!t) return NULL; probe_tx_init(t, amp); return t; }
 /* l1: per-sample flag (NULL = all L2) */
 void sv_probe_tx_run(void *h, double *out, int n, const uint8_t *l1)
 {
     for (int i = 0; i < n; i++) out[i] = probe_tx_sample(h, l1 ? l1[i] : 0);
 }
-void *sv_probe_rx_new(double min_pow) { probe_rx *r = malloc(sizeof *r); probe_rx_init(r, min_pow); return r; }
+void *sv_probe_rx_new(double min_pow) { probe_rx *r = malloc(sizeof *r); if (!r) return NULL; probe_rx_init(r, min_pow); return r; }
 void sv_probe_rx_run(void *h, const double *in, int n) { for (int i = 0; i < n; i++) probe_rx_push(h, in[i]); }
 /* out: [state, l1_at, l2_at, end_at, n1, n2] */
 void sv_probe_rx_state(void *h, long *out)
@@ -675,7 +685,7 @@ int sv_dil_parse(const uint8_t *bits, int avail, int *p, uint8_t *sp, uint8_t *t
     if (r > 0) dil_to_ints(&d, p, sp, tp);
     return r;
 }
-void *sv_p3rx_new(double S, double fc, double min_pow) { p3rx *r = malloc(sizeof *r); p3rx_init(r, S, fc, min_pow); return r; }
+void *sv_p3rx_new(double S, double fc, double min_pow) { p3rx *r = malloc(sizeof *r); if (!r) return NULL; p3rx_init(r, S, fc, min_pow); return r; }
 void sv_p3rx_run(void *h, const double *in, int n) { for (int i = 0; i < n; i++) p3rx_push(h, in[i]); }
 /* out: [state, s_at, rev_at, st, trn0, m, ja_at, dil_count, nh] ; d: [pp_snr, snr] */
 void sv_p3rx_info(void *h, long *out, double *d)
@@ -689,7 +699,7 @@ void sv_p3rx_dil(void *h, int *p, uint8_t *sp, uint8_t *tp) { dil_to_ints(&((p3r
 void *sv_p3a_new(double S, double fc, double amp, int ntrn, const int *p, const uint8_t *sp, const uint8_t *tp)
 {
     dil_t d; dil_from_ints(&d, p, sp, tp);
-    p3a_tx *t = malloc(sizeof *t); p3a_tx_init(t, S, fc, amp, ntrn, &d); return t;
+    p3a_tx *t = malloc(sizeof *t); if (!t) return NULL; p3a_tx_init(t, S, fc, amp, ntrn, &d); return t;
 }
 void sv_p3a_run(void *h, double *out, int n) { for (int i = 0; i < n; i++) out[i] = p3a_tx_sample(h); }
 int sv_ucode_linear(int u) { return ucode_linear(u); }
@@ -701,7 +711,7 @@ int sv_jd_parse(const uint8_t *bits, int avail, int *p)
     if (r > 0) { p[0] = (int)v.rates; p[1] = v.cp16; p[2] = v.reneg16; p[3] = v.lookahead; }
     return r;
 }
-void *sv_p3d_new(double S, double fc, int uinfo, long rtd, double amp) { p3d *d = malloc(sizeof *d); p3d_init(d, S, fc, uinfo, rtd, amp); return d; }
+void *sv_p3d_new(double S, double fc, int uinfo, long rtd, double amp) { p3d *d = malloc(sizeof *d); if (!d) return NULL; p3d_init(d, S, fc, uinfo, rtd, amp); return d; }
 void sv_p3d_run(void *h, const double *rx, double *tx, int n) { p3d_run(h, rx, tx, n); }
 /* out: [state, n_s, n_rev, jd_sent, dil_reps, dil_syms, rx state, dil_count, trn1d_at] ; d: scale */
 void sv_p3d_info(void *h, long *out, double *d)
@@ -788,7 +798,7 @@ void *sv_pe_new(int K, int Sr, int ld, const uint8_t *masks, int a1, int a2, int
 {
     const uint8_t *m[6];
     for (int i = 0; i < 6; i++) m[i] = masks + 128 * i;
-    pcm_enc *e = malloc(sizeof *e);
+    pcm_enc *e = malloc(sizeof *e); if (!e) return NULL;
     if (!pcm_enc_init(e, K, Sr, ld, m, a1, a2, b1, b2)) { free(e); return NULL; }
     return e;
 }
@@ -809,12 +819,13 @@ int sv_pe_run(void *h, const uint8_t *bits, int nframes, int *ucode, int *sign, 
 typedef struct { p3d p3; p4d p4; int stage, up_max; long p4_start, n; echo_c ec; int use_ec, v42; } sv_p34;
 void *sv_p34_new(double S, double fc, int uinfo, long rtd, double amp, int up_max)
 {
-    sv_p34 *x = calloc(1, sizeof *x);
+    sv_p34 *x = calloc(1, sizeof *x); if (!x) return NULL;
     p3d_init(&x->p3, S, fc, uinfo, rtd, amp);
     x->up_max = up_max; x->p4_start = -1;
     ec_init(&x->ec); x->use_ec = 1;
     return x;
 }
+void sv_p34_free(void *h) { sv_p34 *x = h; if (x) p3rx_free_logs(&x->p3.rx); free(h); }
 void sv_p34_run(void *h, const double *rx, double *tx, int n)
 {
     sv_p34 *x = h;
@@ -1070,7 +1081,7 @@ static long up_syms(v34rx *v, double *reim, long max, long *base)
     return n;
 }
 /* standalone receiver for tests: feed 2D points in grid units divided by g */
-void *sv_v34rx_new(int rate, int sidx) { v34rx *v = calloc(1, sizeof *v); if (!v34rx_init(v, rate, sidx)) { free(v); return NULL; } return v; }
+void *sv_v34rx_new(int rate, int sidx) { v34rx *v = calloc(1, sizeof *v); if (!v) return NULL; if (!v34rx_init(v, rate, sidx)) { free(v); return NULL; } return v; }
 void sv_v34rx_run(void *h, const double *reim, int n, double *ref)
 {
     for (int i = 0; i < n; i++) {
@@ -1094,7 +1105,7 @@ void sv_v34rx_params(void *h, long *o)
 /* ---- V.34 data transmitter ---- */
 void *sv_v34tx_new(int rate, int sidx, int trellis, int expanded, const int *h, int nonlin, int answer)
 {
-    v34tx *t = calloc(1, sizeof *t);
+    v34tx *t = calloc(1, sizeof *t); if (!t) return NULL;
     if (!v34tx_init(t, rate, sidx, trellis, expanded, h, nonlin, answer)) { free(t); return NULL; }
     return t;
 }
@@ -1193,7 +1204,7 @@ void *sv_v34p_new(int role, int sidx_tx, double fc_tx, int sidx_rx, double fc_rx
     ec_init(&x->ec); x->use_ec = 1;
     return x;
 }
-void sv_v34p_free(void *h) { sv_v34p *x = h; if (x) { free(x->v.slog); free(x->v.slog_st); } free(h); }
+void sv_v34p_free(void *h) { sv_v34p *x = h; if (x) v34p_free_logs(&x->v); free(h); }
 void sv_v34p_want16(void *h, int on) { ((sv_v34p *)h)->v.want16 = on; }
 void sv_v34p_slog_enable(void *h, long cap)
 {
