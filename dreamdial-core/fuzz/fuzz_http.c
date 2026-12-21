@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/http.h"
+#include "../src/net/http.h"
 
 static int run(const uint8_t *p, size_t n, size_t max, size_t step, int eof, http_resp *r)
 {

@@ -24,13 +24,13 @@
 
 #include "lwip/init.h"
 
-#include "../src/buf.h"
-#include "../src/daemon.h"
-#include "../src/dnsq.h"
-#include "../src/hdlc.h"
-#include "../src/log.h"
-#include "../src/modem.h"
-#include "../src/plat.h"
+#include "../src/util/buf.h"
+#include "../src/app/daemon.h"
+#include "../src/net/dnsq.h"
+#include "../src/net/hdlc.h"
+#include "../src/app/log.h"
+#include "../src/modem/modem.h"
+#include "../src/platform/plat.h"
 
 void test_dns_cb(void *ctx, const char *name);
 

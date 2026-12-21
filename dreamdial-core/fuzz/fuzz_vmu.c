@@ -6,8 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/log.h"
-#include "../src/vmu.h"
+#include "../src/app/log.h"
+#include "../src/services/vmu.h"
 
 static void quiet(void *ctx, int level, const char *msg) { (void)ctx; (void)level; (void)msg; }
 

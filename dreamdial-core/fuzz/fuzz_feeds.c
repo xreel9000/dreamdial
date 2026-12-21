@@ -1,4 +1,4 @@
-/* fuzz_feeds.c - the web feed parsers (src/feeds.c): the Dreamcast Live
+/* fuzz_feeds.c - the web feed parsers (src/services/feeds.c): the Dreamcast Live
  * calendar, event descriptions, the Dreamcast Now page and the Sylverant
  * status page. Byte 0 picks the parser; the rest is the text, as raw bytes
  * from the network (decoded the way the app does). Nothing is fetched. */
@@ -6,8 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/feeds.h"
-#include "../src/json.h"
+#include "../src/services/feeds.h"
+#include "../src/util/json.h"
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {

@@ -16,7 +16,7 @@ import line as L  # noqa: E402
 
 
 def core_regions():
-    src = open(os.path.join(ROOT, "dreamdial-core", "src", "modem.c")).read()
+    src = open(os.path.join(ROOT, "dreamdial-core", "src", "modem", "modem.c")).read()
     out = {}
     for name, f1, f2 in re.findall(r'\{\s*"([a-z-]+)",\s*"[^"]*",\s*([\d.]+),\s*([\d.]+)\s*\}', src):
         out[name] = tuple(float(f) for f in (f1, f2) if float(f) > 0)

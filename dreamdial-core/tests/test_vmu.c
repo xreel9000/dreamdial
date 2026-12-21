@@ -1,4 +1,4 @@
-/* test_vmu.c - the VMU page (src/vmu.c).
+/* test_vmu.c - the VMU page (src/services/vmu.c).
  *
  *   test_vmu                 unit checks in a scratch folder (build/vmu-test)
  *   test_vmu gif DIR STEM SCALE BG   icon GIF to stdout   } used by
@@ -14,9 +14,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "../src/log.h"
-#include "../src/plat.h"
-#include "../src/vmu.h"
+#include "../src/app/log.h"
+#include "../src/platform/plat.h"
+#include "../src/services/vmu.h"
 
 static int checks, failures;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)

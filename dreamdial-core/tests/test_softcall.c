@@ -10,10 +10,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "log.h"
-#include "plat.h"
-#include "softcall.h"
-#include "softv90.h"
+#include "../src/app/log.h"
+#include "../src/platform/plat.h"
+#include "../src/modem/softcall.h"
+#include "../src/modem/softv90.h"
 
 static int checks, failures;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)

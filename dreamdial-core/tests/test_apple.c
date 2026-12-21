@@ -6,7 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "apple.h"
+#include "../src/modem/apple.h"
 
 static int checks, failures;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)

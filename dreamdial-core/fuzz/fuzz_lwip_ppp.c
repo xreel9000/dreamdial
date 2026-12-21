@@ -18,8 +18,8 @@
 #include "lwip/priv/tcp_priv.h"
 #include "netif/ppp/pppos.h"
 
-#include "../src/hdlc.h"
-#include "../src/nat.h"
+#include "../src/net/hdlc.h"
+#include "../src/net/nat.h"
 
 static u32_t g_now;
 

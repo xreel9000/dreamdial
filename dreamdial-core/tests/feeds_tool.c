@@ -1,4 +1,4 @@
-/* feeds_tool.c - runs src/feeds.c's parsers on files and prints JSON, for
+/* feeds_tool.c - runs src/services/feeds.c's parsers on files and prints JSON, for
  * tests/feeds_crosscheck.py (which runs dreamdial_games.py on the same input).
  *
  *   feeds_tool unescape|sylverant|names|players|about|norm|flag|rank|minutes FILE
@@ -16,9 +16,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/dcnow_site.h"
-#include "../src/feeds.h"
-#include "../src/json.h"
+#include "../src/services/dcnow_site.h"
+#include "../src/services/feeds.h"
+#include "../src/util/json.h"
 
 static char *slurp(const char *path)
 {

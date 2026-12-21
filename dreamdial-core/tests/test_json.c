@@ -1,9 +1,9 @@
-/* test_json.c - the JSON reader/writer (src/json.c). */
+/* test_json.c - the JSON reader/writer (src/util/json.c). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/json.h"
+#include "../src/util/json.h"
 
 static int fails, checks;
 

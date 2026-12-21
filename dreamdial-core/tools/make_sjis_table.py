@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Writes src/sjis_table.h: Shift-JIS two-byte codes -> Unicode, taken from
+"""Writes src/services/sjis_table.h: Shift-JIS two-byte codes -> Unicode, taken from
 Python's own "shift_jis" codec (what dreamdial_vmu.py uses), so the C GUI
 shows save names exactly as the Python one does.
 
-    python3 -I tools/make_sjis_table.py > src/sjis_table.h"""
+    python3 -I tools/make_sjis_table.py > src/services/sjis_table.h"""
 LEADS = list(range(0x81, 0xA0)) + list(range(0xE0, 0xEB))
 print("/* sjis_table.h - made by tools/make_sjis_table.py from Python's shift_jis codec.")
 print(" * SJIS_PAIR[lead row][trail - 0x40]; rows: leads 0x81-0x9F, then 0xE0-0xEA.")

@@ -9,8 +9,8 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#include "../src/json.h"
-#include "../src/vmu.h"
+#include "../src/util/json.h"
+#include "../src/services/vmu.h"
 
 static vmu_store st;
 

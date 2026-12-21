@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Writes src/html_entities.h: what Python's html.unescape() knows (the HTML5
+"""Writes src/services/html_entities.h: what Python's html.unescape() knows (the HTML5
 named references, the replacements for bad numeric ones, the code points it
 drops), so the C GUI decodes web pages exactly as dreamdial_gui.py does.
 
-    python3 -I tools/make_html_entities.py > src/html_entities.h"""
+    python3 -I tools/make_html_entities.py > src/services/html_entities.h"""
 import html
 import html.entities
 

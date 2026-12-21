@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/shaper.h"
+#include "../src/net/shaper.h"
 
 #define MAXP 4096
 static uint8_t state[MAXP];     /* 0 free, 1 queued, 2 returned */

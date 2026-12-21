@@ -7,12 +7,12 @@
 
 CC      ?= cc
 BUILD   := build
-SRCS    := src/hdlc.c src/nat.c src/plat_posix.c src/log.c src/modem.c src/link.c src/daemon.c src/dnsq.c src/vmu.c src/json.c src/upnp.c src/shaper.c src/dcnat.c src/sip.c src/softcall.c src/softdaemon.c src/apple.c src/advice.c
+SRCS    := src/net/hdlc.c src/net/nat.c src/platform/plat_posix.c src/app/log.c src/modem/modem.c src/net/link.c src/app/daemon.c src/net/dnsq.c src/services/vmu.c src/util/json.c src/net/upnp.c src/net/shaper.c src/net/dcnat.c src/modem/sip.c src/modem/softcall.c src/app/softdaemon.c src/modem/apple.c src/app/advice.c
 LIBS    := -lpthread -lm
 OBJS    := $(SRCS:src/%.c=$(BUILD)/%.o)
 # without the softmodem (tests that build the core from source and don't need SoftV90)
-NOSV_SRCS := $(filter-out src/softcall.c src/softdaemon.c src/apple.c,$(SRCS))
-HDRS    := $(wildcard src/*.h)
+NOSV_SRCS := $(filter-out src/modem/softcall.c src/app/softdaemon.c src/modem/apple.c,$(SRCS))
+HDRS    := $(wildcard src/*/*.h)
 
 WARN    := -Wall -Wextra -Wshadow -Wformat=2 -Wvla -Wpointer-arith -Wstrict-prototypes \
            -Wmissing-prototypes -Wno-unused-parameter
@@ -58,7 +58,7 @@ $(BUILD)/libmbedtls.a: $(MBEDTLS_OBJS) $(BUILD)/mbedtls/dpc_entropy.o
 	ar rcs $@ $^
 
 # the HTTPS client (needs mbedTLS; kept out of SRCS so the rest builds without it)
-HTTPS_SRCS := src/http.c src/https.c src/dcnow.c
+HTTPS_SRCS := src/net/http.c src/net/https.c src/services/dcnow.c
 HTTPS_OBJS := $(HTTPS_SRCS:src/%.c=$(BUILD)/https/%.o)
 HTTPS_LIBS := $(BUILD)/libdphttps.a $(BUILD)/libmbedtls.a
 
@@ -70,21 +70,21 @@ $(BUILD)/libdphttps.a: $(HTTPS_OBJS)
 	rm -f $@
 	ar rcs $@ $^
 
-$(BUILD)/test_http: tests/test_http.c src/http.c src/http.h
+$(BUILD)/test_http: tests/test_http.c src/net/http.c src/net/http.h
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_http.c src/http.c
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_http.c src/net/http.c
 
-$(BUILD)/test_http_san: tests/test_http.c src/http.c src/http.h
+$(BUILD)/test_http_san: tests/test_http.c src/net/http.c src/net/http.h
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_http.c src/http.c
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_http.c src/net/http.c
 
 $(BUILD)/test_https: tests/test_https.c $(HTTPS_LIBS) $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(MBEDTLS_INC) $(LDFLAGS) -o $@ $< $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(LIBS)
 
 # our code under ASan/UBSan, mbedTLS itself plain
-$(BUILD)/test_https_san: tests/test_https.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
+$(BUILD)/test_https_san: tests/test_https.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/test_https.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/test_https.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
 
 $(BUILD)/test_lwip_ppp: tests/test_lwip_ppp.c $(BUILD)/liblwip.a $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ $< $(BUILD)/liblwip.a $(BUILD)/libdpcore.a $(LIBS)
@@ -95,18 +95,18 @@ $(BUILD)/test_lwip_ppp_san: tests/test_lwip_ppp.c $(LWIP_SRCS) $(NOSV_SRCS)
 
 all: $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/libsoftv90.a $(BUILD)/dreamdial-core $(BUILD)/dreamdial-gui
 
-# SoftV90, the softmodem (../src: dsp, modem, api), plus our menus (src/softv90.c).
+# SoftV90, the softmodem (../src: dsp, modem, api), plus our menus (src/modem/softv90.c).
 # Its own warning set: api.c is the ctypes export list, so no prototypes there.
 SV_SRCS := $(wildcard ../src/dsp/*.c ../src/modem/*.c) ../src/api/api.c
 SV_OBJS := $(SV_SRCS:../src/%.c=$(BUILD)/sv/%.o) $(BUILD)/sv/softv90.o
-SV_HDRS := $(wildcard ../src/*/*.h) src/softv90.h
+SV_HDRS := $(wildcard ../src/*/*.h) src/modem/softv90.h
 SV_CFLAGS := -std=c99 -O2 -g $(HARDEN) -I../src -Wall -Wextra -Wno-unused-parameter -Wno-missing-prototypes
 
 $(BUILD)/sv/%.o: ../src/%.c $(SV_HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(SV_CFLAGS) -c -o $@ $<
 
-$(BUILD)/sv/softv90.o: src/softv90.c src/softv90.h
+$(BUILD)/sv/softv90.o: src/modem/softv90.c src/modem/softv90.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
@@ -115,26 +115,26 @@ $(BUILD)/libsoftv90.a: $(SV_OBJS)
 	ar rcs $@ $^
 
 # the program: main + lwIP glue (real clock)
-$(BUILD)/dreamdial-core: src/main.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/libsoftv90.a $(HTTPS_LIBS)
-	$(CC) $(CFLAGS) $(LWIP_INC) $(MBEDTLS_INC) $(LDFLAGS) -o $@ src/main.c src/glue.c $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/libsoftv90.a $(APPLE_LIBS) $(LIBS)
+$(BUILD)/dreamdial-core: src/app/main.c src/net/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/libsoftv90.a $(HTTPS_LIBS)
+	$(CC) $(CFLAGS) $(LWIP_INC) $(MBEDTLS_INC) $(LDFLAGS) -o $@ src/app/main.c src/net/glue.c $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/libsoftv90.a $(APPLE_LIBS) $(LIBS)
 
 $(BUILD)/%.o: src/%.c $(HDRS)
-	@mkdir -p $(BUILD)
+	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(LWIP_INC) -c -o $@ $<
 
-# The Apple USB Modem (src/apple.c + src/rtline.c, which has src/applemodem.c inside) needs
+# The Apple USB Modem (src/modem/apple.c + src/modem/rtline.c, which has src/modem/applemodem.c inside) needs
 # libusb-1.0. Found by pkg-config: built in; not found (or Windows): apple.c says so at run time.
 USB_CFLAGS := $(shell pkg-config --cflags libusb-1.0 2>/dev/null)
 USB_LIBS   := $(shell pkg-config --libs libusb-1.0 2>/dev/null)
 ifneq ($(USB_LIBS),)
-APPLE_OBJS := $(BUILD)/rtline.o
+APPLE_OBJS := $(BUILD)/modem/rtline.o
 APPLE_LIBS := $(USB_LIBS)
-$(BUILD)/apple.o: src/apple.c $(HDRS)
-	@mkdir -p $(BUILD)
+$(BUILD)/modem/apple.o: src/modem/apple.c $(HDRS)
+	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDPC_APPLE -c -o $@ $<
 # rtline.c / applemodem.c are C11 + GNU (pthreads, libusb), shared with src/hw/rtline.py's librtline.so
-$(BUILD)/rtline.o: src/rtline.c src/applemodem.c
-	@mkdir -p $(BUILD)
+$(BUILD)/modem/rtline.o: src/modem/rtline.c src/modem/applemodem.c
+	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -std=c11 $(HARDEN) $(USB_CFLAGS) -Wall -Wextra -Wno-unused-function -Wno-unused-variable \
 	  -Wno-unused-parameter -c -o $@ $<
 endif
@@ -144,7 +144,7 @@ $(BUILD)/libdpcore.a: $(OBJS) $(APPLE_OBJS)
 	ar rcs $@ $^
 
 # dreamdial-gui: the app's backend (serves dreamdial/web/index.html, runs dreamdial-core)
-GUI_SRCS := src/json.c src/ata.c src/feeds.c src/playlog.c src/dcnow_site.c src/md5.c src/speaker.c src/gui_ctl.c src/gui_http.c src/gui_main.c
+GUI_SRCS := src/util/json.c src/modem/ata.c src/services/feeds.c src/services/playlog.c src/services/dcnow_site.c src/util/md5.c src/gui/speaker.c src/gui/gui_ctl.c src/gui/gui_http.c src/gui/gui_main.c
 GUI_INFO := $(shell git log -1 --format='%h %cd' --date=short 2>/dev/null)
 GUI_DEFS := -DGUI_BUILD_INFO='"$(GUI_INFO)"'
 
@@ -152,19 +152,19 @@ $(BUILD)/dreamdial-gui: $(GUI_SRCS) $(HDRS) $(HTTPS_LIBS) $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(MBEDTLS_INC) $(GUI_DEFS) $(LDFLAGS) -o $@ $(GUI_SRCS) $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(LIBS)
 
 # runs the feed parsers for tests/feeds_crosscheck.py (checked against dreamdial_games.py)
-$(BUILD)/feeds_tool: tests/feeds_tool.c src/feeds.c src/dcnow_site.c src/md5.c src/json.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a $(HDRS)
+$(BUILD)/feeds_tool: tests/feeds_tool.c src/services/feeds.c src/services/dcnow_site.c src/util/md5.c src/util/json.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/feeds_tool.c src/feeds.c src/dcnow_site.c src/md5.c src/json.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/feeds_tool.c src/services/feeds.c src/services/dcnow_site.c src/util/md5.c src/util/json.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
 
-$(BUILD)/dreamdial-gui-san: $(GUI_SRCS) $(HTTPS_SRCS) src/dnsq.c src/log.c src/vmu.c src/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
+$(BUILD)/dreamdial-gui-san: $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/services/vmu.c src/platform/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ $(GUI_SRCS) $(HTTPS_SRCS) src/dnsq.c src/log.c src/vmu.c src/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/services/vmu.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
 
 $(BUILD)/fake_engine: tests/fake_engine.c
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/fake_engine.c
 
-ATA_TEST_SRCS := src/ata.c src/json.c src/http.c src/plat_posix.c
+ATA_TEST_SRCS := src/modem/ata.c src/util/json.c src/net/http.c src/platform/plat_posix.c
 
 $(BUILD)/test_ata: tests/test_ata.c $(ATA_TEST_SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
@@ -174,13 +174,13 @@ $(BUILD)/test_ata_san: tests/test_ata.c $(ATA_TEST_SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_ata.c $(ATA_TEST_SRCS) $(LIBS)
 
-$(BUILD)/test_json: tests/test_json.c src/json.c src/json.h src/buf.h
+$(BUILD)/test_json: tests/test_json.c src/util/json.c src/util/json.h src/util/buf.h
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_json.c src/json.c -lm
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_json.c src/util/json.c -lm
 
-$(BUILD)/test_json_san: tests/test_json.c src/json.c src/json.h src/buf.h
+$(BUILD)/test_json_san: tests/test_json.c src/util/json.c src/util/json.h src/util/buf.h
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_json.c src/json.c -lm
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_json.c src/util/json.c -lm
 
 $(BUILD)/test_nat: tests/test_nat.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a
 	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ $< $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(LIBS)
@@ -189,81 +189,81 @@ $(BUILD)/test_nat_san: tests/test_nat.c $(LWIP_SRCS) $(NOSV_SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_nat.c $(LWIP_SRCS) $(NOSV_SRCS) $(LIBS)
 
-$(BUILD)/test_daemon: tests/test_daemon.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a
-	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ tests/test_daemon.c src/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(LIBS)
+$(BUILD)/test_daemon: tests/test_daemon.c src/net/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a
+	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ tests/test_daemon.c src/net/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(LIBS)
 
-$(BUILD)/test_daemon_san: tests/test_daemon.c src/glue.c $(LWIP_SRCS) $(NOSV_SRCS) $(HDRS)
+$(BUILD)/test_daemon_san: tests/test_daemon.c src/net/glue.c $(LWIP_SRCS) $(NOSV_SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_daemon.c src/glue.c $(LWIP_SRCS) $(NOSV_SRCS) $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_daemon.c src/net/glue.c $(LWIP_SRCS) $(NOSV_SRCS) $(LIBS)
 
 $(BUILD)/test_vmu: tests/test_vmu.c $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(BUILD)/libdpcore.a $(LIBS)
 
-$(BUILD)/test_vmu_san: tests/test_vmu.c src/vmu.c src/json.c src/log.c src/plat_posix.c $(HDRS)
+$(BUILD)/test_vmu_san: tests/test_vmu.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_posix.c $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_vmu.c src/vmu.c src/json.c src/log.c src/plat_posix.c $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_vmu.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_posix.c $(LIBS)
 
-$(BUILD)/test_upnp: tests/test_upnp.c src/upnp.c src/plat_posix.c src/upnp.h src/plat.h
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_upnp.c src/upnp.c src/plat_posix.c $(LIBS)
+$(BUILD)/test_upnp: tests/test_upnp.c src/net/upnp.c src/platform/plat_posix.c src/net/upnp.h src/platform/plat.h
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_upnp.c src/net/upnp.c src/platform/plat_posix.c $(LIBS)
 
-$(BUILD)/test_upnp_san: tests/test_upnp.c src/upnp.c src/plat_posix.c src/upnp.h src/plat.h
+$(BUILD)/test_upnp_san: tests/test_upnp.c src/net/upnp.c src/platform/plat_posix.c src/net/upnp.h src/platform/plat.h
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_upnp.c src/upnp.c src/plat_posix.c $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_upnp.c src/net/upnp.c src/platform/plat_posix.c $(LIBS)
 
-$(BUILD)/test_shaper: tests/test_shaper.c src/shaper.c src/shaper.h
+$(BUILD)/test_shaper: tests/test_shaper.c src/net/shaper.c src/net/shaper.h
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_shaper.c src/shaper.c
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_shaper.c src/net/shaper.c
 
-$(BUILD)/test_shaper_san: tests/test_shaper.c src/shaper.c src/shaper.h
+$(BUILD)/test_shaper_san: tests/test_shaper.c src/net/shaper.c src/net/shaper.h
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_shaper.c src/shaper.c
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_shaper.c src/net/shaper.c
 
-$(BUILD)/test_dcnat: tests/test_dcnat.c src/dcnat.c src/dcnat.h
+$(BUILD)/test_dcnat: tests/test_dcnat.c src/net/dcnat.c src/net/dcnat.h
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ tests/test_dcnat.c src/dcnat.c
+	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ tests/test_dcnat.c src/net/dcnat.c
 
-$(BUILD)/test_dcnat_san: tests/test_dcnat.c src/dcnat.c src/dcnat.h
+$(BUILD)/test_dcnat_san: tests/test_dcnat.c src/net/dcnat.c src/net/dcnat.h
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -o $@ tests/test_dcnat.c src/dcnat.c
+	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -o $@ tests/test_dcnat.c src/net/dcnat.c
 
 $(BUILD)/test_dcnow: tests/test_dcnow.c $(HTTPS_LIBS) $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(MBEDTLS_INC) $(LDFLAGS) -o $@ $< $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(LIBS)
 
-$(BUILD)/test_dcnow_san: tests/test_dcnow.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
+$(BUILD)/test_dcnow_san: tests/test_dcnow.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/test_dcnow.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/test_dcnow.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
 
 $(BUILD)/test_softv90_loop: tests/test_softv90_loop.c $(BUILD)/libsoftv90.a
-	$(CC) $(CFLAGS) -Isrc $(LDFLAGS) -o $@ $< $(BUILD)/libsoftv90.a $(LIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(BUILD)/libsoftv90.a $(LIBS)
 
-$(BUILD)/test_apple: tests/test_apple.c src/apple.c src/apple.h src/softcall.h
+$(BUILD)/test_apple: tests/test_apple.c src/modem/apple.c src/modem/apple.h src/modem/softcall.h
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -Isrc $(LDFLAGS) -o $@ tests/test_apple.c src/apple.c -lm
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_apple.c src/modem/apple.c -lm
 
-$(BUILD)/test_apple_san: tests/test_apple.c src/apple.c src/apple.h src/softcall.h
+$(BUILD)/test_apple_san: tests/test_apple.c src/modem/apple.c src/modem/apple.h src/modem/softcall.h
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) -Isrc -o $@ tests/test_apple.c src/apple.c -lm
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_apple.c src/modem/apple.c -lm
 
-$(BUILD)/test_softcall: tests/test_softcall.c src/softcall.c src/softcall.h src/softv90.h src/sip.c src/log.c src/plat_posix.c $(BUILD)/libsoftv90.a
-	$(CC) $(CFLAGS) -Isrc $(LDFLAGS) -o $@ tests/test_softcall.c src/softcall.c src/sip.c src/log.c src/plat_posix.c $(BUILD)/libsoftv90.a $(LIBS)
+$(BUILD)/test_softcall: tests/test_softcall.c src/modem/softcall.c src/modem/softcall.h src/modem/softv90.h src/modem/sip.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libsoftv90.a
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_softcall.c src/modem/softcall.c src/modem/sip.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libsoftv90.a $(LIBS)
 
-$(BUILD)/test_softcall_san: tests/test_softcall.c src/softcall.c src/softcall.h src/softv90.h src/sip.c src/log.c src/plat_posix.c $(BUILD)/libsoftv90.a
-	$(CC) -std=c99 -O1 -g $(SAN) -Isrc -o $@ tests/test_softcall.c src/softcall.c src/sip.c src/log.c src/plat_posix.c $(BUILD)/libsoftv90.a $(LIBS)
+$(BUILD)/test_softcall_san: tests/test_softcall.c src/modem/softcall.c src/modem/softcall.h src/modem/softv90.h src/modem/sip.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libsoftv90.a
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_softcall.c src/modem/softcall.c src/modem/sip.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libsoftv90.a $(LIBS)
 
 # the DSP thread and its owner share queues and flags: ThreadSanitizer
-$(BUILD)/test_softcall_tsan: tests/test_softcall.c src/softcall.c src/softcall.h src/softv90.h src/sip.c src/log.c src/plat_posix.c $(BUILD)/libsoftv90.a
-	$(CC) -std=c99 -O1 -g -fsanitize=thread -Isrc -o $@ tests/test_softcall.c src/softcall.c src/sip.c src/log.c src/plat_posix.c $(BUILD)/libsoftv90.a $(LIBS)
+$(BUILD)/test_softcall_tsan: tests/test_softcall.c src/modem/softcall.c src/modem/softcall.h src/modem/softv90.h src/modem/sip.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libsoftv90.a
+	$(CC) -std=c99 -O1 -g -fsanitize=thread -o $@ tests/test_softcall.c src/modem/softcall.c src/modem/sip.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libsoftv90.a $(LIBS)
 
-$(BUILD)/test_sip: tests/test_sip.c src/sip.c src/sip.h src/log.c src/plat_posix.c
+$(BUILD)/test_sip: tests/test_sip.c src/modem/sip.c src/modem/sip.h src/app/log.c src/platform/plat_posix.c
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_sip.c src/sip.c src/log.c src/plat_posix.c $(LIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_sip.c src/modem/sip.c src/app/log.c src/platform/plat_posix.c $(LIBS)
 
-$(BUILD)/test_sip_san: tests/test_sip.c src/sip.c src/sip.h src/log.c src/plat_posix.c
+$(BUILD)/test_sip_san: tests/test_sip.c src/modem/sip.c src/modem/sip.h src/app/log.c src/platform/plat_posix.c
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_sip.c src/sip.c src/log.c src/plat_posix.c $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_sip.c src/modem/sip.c src/app/log.c src/platform/plat_posix.c $(LIBS)
 
-$(BUILD)/test_plat: tests/test_plat.c src/plat_posix.c src/plat.h
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_plat.c src/plat_posix.c $(LIBS)
+$(BUILD)/test_plat: tests/test_plat.c src/platform/plat_posix.c src/platform/plat.h
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_plat.c src/platform/plat_posix.c $(LIBS)
 
 test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUILD)/test_nat_san \
       $(BUILD)/test_daemon $(BUILD)/test_daemon_san $(BUILD)/test_plat $(BUILD)/dreamdial-core \
@@ -316,46 +316,46 @@ test: $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUIL
 
 FUZZCC ?= clang
 # fuzz build: fake sockets (fuzz/plat_fake.c), never the real network
-FUZZ_SRCS := src/hdlc.c src/nat.c fuzz/plat_fake.c
+FUZZ_SRCS := src/net/hdlc.c src/net/nat.c fuzz/plat_fake.c
 $(BUILD)/fuzz_lwip_ppp: fuzz/fuzz_lwip_ppp.c $(FUZZ_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -DLWIP_TESTMODE=1 $(LWIP_INC) -Wno-address -o $@ fuzz/fuzz_lwip_ppp.c $(FUZZ_SRCS) $(LWIP_SRCS)
 
-$(BUILD)/fuzz_vmu: fuzz/fuzz_vmu.c src/vmu.c src/json.c src/log.c src/plat_posix.c $(HDRS)
+$(BUILD)/fuzz_vmu: fuzz/fuzz_vmu.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_posix.c $(HDRS)
 	@mkdir -p $(BUILD)
-	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_vmu.c src/vmu.c src/json.c src/log.c src/plat_posix.c -lm
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_vmu.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_posix.c -lm
 
-$(BUILD)/fuzz_vmu_import: fuzz/fuzz_vmu_import.c src/vmu.c src/json.c src/log.c src/plat_posix.c $(HDRS)
+$(BUILD)/fuzz_vmu_import: fuzz/fuzz_vmu_import.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_posix.c $(HDRS)
 	@mkdir -p $(BUILD)
-	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_vmu_import.c src/vmu.c src/json.c src/log.c src/plat_posix.c -lm
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_vmu_import.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_posix.c -lm
 
-$(BUILD)/fuzz_feeds: fuzz/fuzz_feeds.c src/feeds.c src/json.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
+$(BUILD)/fuzz_feeds: fuzz/fuzz_feeds.c src/services/feeds.c src/util/json.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
 	@mkdir -p $(BUILD)
-	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined $(MBEDTLS_INC) -o $@ fuzz/fuzz_feeds.c src/feeds.c src/json.c $(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_posix.c $(BUILD)/libmbedtls.a -lm -lpthread
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined $(MBEDTLS_INC) -o $@ fuzz/fuzz_feeds.c src/services/feeds.c src/util/json.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a -lm -lpthread
 
-$(BUILD)/fuzz_upnp: fuzz/fuzz_upnp.c src/upnp.c fuzz/plat_fake.c src/upnp.h
+$(BUILD)/fuzz_upnp: fuzz/fuzz_upnp.c src/net/upnp.c fuzz/plat_fake.c src/net/upnp.h
 	@mkdir -p $(BUILD)
-	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_upnp.c src/upnp.c fuzz/plat_fake.c
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_upnp.c src/net/upnp.c fuzz/plat_fake.c
 
-$(BUILD)/fuzz_shaper: fuzz/fuzz_shaper.c src/shaper.c src/shaper.h
+$(BUILD)/fuzz_shaper: fuzz/fuzz_shaper.c src/net/shaper.c src/net/shaper.h
 	@mkdir -p $(BUILD)
-	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_shaper.c src/shaper.c
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_shaper.c src/net/shaper.c
 
-$(BUILD)/fuzz_http: fuzz/fuzz_http.c src/http.c src/http.h
+$(BUILD)/fuzz_http: fuzz/fuzz_http.c src/net/http.c src/net/http.h
 	@mkdir -p $(BUILD)
-	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_http.c src/http.c
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_http.c src/net/http.c
 
-$(BUILD)/fuzz_dcnat: fuzz/fuzz_dcnat.c src/dcnat.c src/dcnat.h
+$(BUILD)/fuzz_dcnat: fuzz/fuzz_dcnat.c src/net/dcnat.c src/net/dcnat.h
 	@mkdir -p $(BUILD)
-	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined $(LWIP_INC) -o $@ fuzz/fuzz_dcnat.c src/dcnat.c
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined $(LWIP_INC) -o $@ fuzz/fuzz_dcnat.c src/net/dcnat.c
 
 $(BUILD)/fuzz_ata: fuzz/fuzz_ata.c $(ATA_TEST_SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_ata.c $(ATA_TEST_SRCS) $(LIBS)
 
-$(BUILD)/fuzz_json: fuzz/fuzz_json.c src/json.c src/json.h src/buf.h
+$(BUILD)/fuzz_json: fuzz/fuzz_json.c src/util/json.c src/util/json.h src/util/buf.h
 	@mkdir -p $(BUILD)
-	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_json.c src/json.c -lm
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_json.c src/util/json.c -lm
 
 fuzz: $(BUILD)/fuzz_json $(BUILD)/fuzz_ata $(BUILD)/fuzz_dcnat $(BUILD)/fuzz_lwip_ppp $(BUILD)/fuzz_vmu $(BUILD)/fuzz_vmu_import $(BUILD)/fuzz_feeds $(BUILD)/fuzz_upnp $(BUILD)/fuzz_shaper $(BUILD)/fuzz_http
 
@@ -375,7 +375,7 @@ fuzz-vmu-run: $(BUILD)/fuzz_vmu
 # newer than XP sneaks in; Windows 7+ is the first target.
 WIN64CC ?= x86_64-w64-mingw32-gcc
 WIN32CC ?= i686-w64-mingw32-gcc
-WIN_SRCS := $(filter-out src/plat_posix.c,$(SRCS)) src/plat_win32.c src/main.c src/glue.c $(HTTPS_SRCS) $(SV_SRCS) src/softv90.c
+WIN_SRCS := $(filter-out src/platform/plat_posix.c,$(SRCS)) src/platform/plat_win32.c src/app/main.c src/net/glue.c $(HTTPS_SRCS) $(SV_SRCS) src/modem/softv90.c
 WIN_CFLAGS := -std=c99 -O2 -mcrtdll=msvcrt-os -fstack-protector-strong -D_FORTIFY_SOURCE=2 -D_WIN32_WINNT=0x0501 \
               -D__USE_MINGW_ANSI_STDIO=1 $(LWIP_INC) -I../src -Wall -Wno-address
 WIN_LDFLAGS := -static -mcrtdll=msvcrt-os -Wl,--dynamicbase,--nxcompat
@@ -389,7 +389,7 @@ build/win32/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_SRCS) $(LWIP_SRCS) build/win32/libmbedtls.a $(WIN_LIBS)
 
-WIN_GUI_SRCS := $(GUI_SRCS) $(HTTPS_SRCS) src/dnsq.c src/log.c src/vmu.c src/plat_win32.c
+WIN_GUI_SRCS := $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/services/vmu.c src/platform/plat_win32.c
 
 build/win64/fake_engine.exe: tests/fake_engine.c
 	@mkdir -p build/win64
@@ -402,10 +402,10 @@ build/win32/window_res.o: port/win/window.rc port/win/dreamdial.ico
 build/win64/window_res.o: port/win/window.rc port/win/dreamdial.ico
 	@mkdir -p build/win64
 	x86_64-w64-mingw32-windres -I port/win -o $@ port/win/window.rc
-build/win32/dreamdial-window.exe: src/win_window.c build/win32/window_res.o
-	$(WIN32CC) -std=c99 -O2 -Wall -mcrtdll=msvcrt-os -D_WIN32_WINNT=0x0501 -mwindows -static -o $@ src/win_window.c build/win32/window_res.o
-build/win64/dreamdial-window.exe: src/win_window.c build/win64/window_res.o
-	$(WIN64CC) -std=c99 -O2 -Wall -mcrtdll=msvcrt-os -D_WIN32_WINNT=0x0501 -mwindows -static -o $@ src/win_window.c build/win64/window_res.o
+build/win32/dreamdial-window.exe: src/gui/win_window.c build/win32/window_res.o
+	$(WIN32CC) -std=c99 -O2 -Wall -mcrtdll=msvcrt-os -D_WIN32_WINNT=0x0501 -mwindows -static -o $@ src/gui/win_window.c build/win32/window_res.o
+build/win64/dreamdial-window.exe: src/gui/win_window.c build/win64/window_res.o
+	$(WIN64CC) -std=c99 -O2 -Wall -mcrtdll=msvcrt-os -D_WIN32_WINNT=0x0501 -mwindows -static -o $@ src/gui/win_window.c build/win64/window_res.o
 
 build/win32/fake_engine.exe: tests/fake_engine.c
 	@mkdir -p build/win32
@@ -419,21 +419,21 @@ build/win32/dreamdial-gui.exe: $(WIN_GUI_SRCS) $(HDRS) build/win32/libmbedtls.a
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(GUI_DEFS) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_GUI_SRCS) build/win32/libmbedtls.a $(WIN_LIBS)
 
-build/win64/test_plat.exe: tests/test_plat.c src/plat_win32.c src/plat.h
+build/win64/test_plat.exe: tests/test_plat.c src/platform/plat_win32.c src/platform/plat.h
 	@mkdir -p build/win64
-	$(WIN64CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_plat.c src/plat_win32.c $(WIN_LIBS)
+	$(WIN64CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_plat.c src/platform/plat_win32.c $(WIN_LIBS)
 
-build/win32/test_plat.exe: tests/test_plat.c src/plat_win32.c src/plat.h
+build/win32/test_plat.exe: tests/test_plat.c src/platform/plat_win32.c src/platform/plat.h
 	@mkdir -p build/win32
-	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_plat.c src/plat_win32.c $(WIN_LIBS)
+	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_plat.c src/platform/plat_win32.c $(WIN_LIBS)
 
-build/win64/test_vmu.exe: tests/test_vmu.c src/vmu.c src/json.c src/log.c src/plat_win32.c $(HDRS)
+build/win64/test_vmu.exe: tests/test_vmu.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_win32.c $(HDRS)
 	@mkdir -p build/win64
-	$(WIN64CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_vmu.c src/vmu.c src/json.c src/log.c src/plat_win32.c $(WIN_LIBS)
+	$(WIN64CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_vmu.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_win32.c $(WIN_LIBS)
 
-build/win32/test_vmu.exe: tests/test_vmu.c src/vmu.c src/json.c src/log.c src/plat_win32.c $(HDRS)
+build/win32/test_vmu.exe: tests/test_vmu.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_win32.c $(HDRS)
 	@mkdir -p build/win32
-	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_vmu.c src/vmu.c src/json.c src/log.c src/plat_win32.c $(WIN_LIBS)
+	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_vmu.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_win32.c $(WIN_LIBS)
 
 # mbedTLS + the HTTPS client, per Windows target
 define WIN_TLS
@@ -449,8 +449,8 @@ build/$(1)/libmbedtls.a: $$(MBEDTLS_SRCS:third_party/mbedtls/%.c=build/$(1)/mbed
 	rm -f $$@
 	ar rcs $$@ $$^
 
-build/$(1)/test_https.exe: tests/test_https.c $$(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_win32.c $$(HDRS) build/$(1)/libmbedtls.a
-	$$($(2)) $$(WIN_CFLAGS) $$(MBEDTLS_INC) $$(WIN_LDFLAGS) -o $$@ tests/test_https.c $$(HTTPS_SRCS) src/dnsq.c src/log.c src/plat_win32.c build/$(1)/libmbedtls.a $$(WIN_LIBS)
+build/$(1)/test_https.exe: tests/test_https.c $$(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_win32.c $$(HDRS) build/$(1)/libmbedtls.a
+	$$($(2)) $$(WIN_CFLAGS) $$(MBEDTLS_INC) $$(WIN_LDFLAGS) -o $$@ tests/test_https.c $$(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_win32.c build/$(1)/libmbedtls.a $$(WIN_LIBS)
 endef
 $(eval $(call WIN_TLS,win64,WIN64CC))
 $(eval $(call WIN_TLS,win32,WIN32CC))

@@ -1,7 +1,7 @@
 /* plat_fake.c - plat.h with no real I/O, for fuzzing: sockets are numbers,
  * sends succeed, connects complete, nothing ever arrives. The fuzzer must
  * never put packets on the real network. */
-#include "../src/plat.h"
+#include "../src/platform/plat.h"
 
 static long next_sock = 100;
 static uint64_t fake_now;

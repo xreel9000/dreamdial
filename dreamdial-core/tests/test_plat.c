@@ -19,7 +19,7 @@ typedef int native_sock;
 #include <stdio.h>
 #include <string.h>
 
-#include "../src/plat.h"
+#include "../src/platform/plat.h"
 
 static int checks, failures, skipped;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)

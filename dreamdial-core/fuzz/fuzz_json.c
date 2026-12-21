@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/json.h"
+#include "../src/util/json.h"
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 

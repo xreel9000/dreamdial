@@ -1,4 +1,4 @@
-/* test_dcnow.c - Dreamcast Now updates (src/dcnow.c) against the local test
+/* test_dcnow.c - Dreamcast Now updates (src/services/dcnow.c) against the local test
  * server (tests/https_server.py echoes a POST's Content-Type, User-Agent,
  * Host and body): IDs, the update bodies, shared names, the interval, a dead
  * server, going offline. */
@@ -9,8 +9,8 @@
 #include <string.h>
 #include <sys/types.h>
 
-#include "../src/dcnow.h"
-#include "../src/https.h"
+#include "../src/services/dcnow.h"
+#include "../src/net/https.h"
 
 static int checks, failures;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); } } while (0)

@@ -6,9 +6,23 @@ Linux and Windows (7/10/11 first, XP later).
 
 C99. The only outside code is lwIP (BSD licence) and mbedTLS (Apache-2.0), both
 vendored in `third_party/` (credit them in the About tab). Our own parsers read
-packets through `src/buf.h`.
+packets through `src/util/buf.h`.
 
 ## Layout
+
+Our sources in `src/`, by subject:
+
+| Folder | What |
+|---|---|
+| `src/app/` | the `dreamdial-core` program: options, call loops, advice, logger |
+| `src/modem/` | modems: AT control, SoftV90, Apple USB Modem, phone adapter (SIP/ATA) |
+| `src/net/` | PPP, NAT, shaper, DNS, UPnP, HTTP(S), lwIP glue |
+| `src/services/` | Dreamcast Now, game feeds, VMU saves page, play log |
+| `src/gui/` | `dreamdial-gui` (the app's backend), speaker, Windows window |
+| `src/platform/` | the OS layer (`plat.h`, POSIX and Win32) |
+| `src/util/` | JSON, MD5, `buf.h` |
+
+Headers are included by relative path (`"../util/json.h"`), so no `-I` is needed.
 
 | Path | What |
 |---|---|
@@ -17,35 +31,35 @@ packets through `src/buf.h`.
 | `port/` | lwIP settings (`lwipopts.h`), compiler glue, hooks into our code |
 | `third_party/mbedtls/` | mbedTLS 4.1.2 LTS (Apache-2.0), unmodified, trimmed to the library sources |
 | `port/mbedtls/` | our mbedTLS settings (TLS 1.2/1.3 client only), the OS random source, `mbedtls.mk` |
-| `src/http.c` | HTTP/1.1 text side: URL parsing, requests (no header injection), an incremental reply reader (lengths, chunked, till-close; size caps) |
-| `src/https.c` | the HTTP(S) client: non-blocking (DNS over UDP -> connect -> TLS -> request -> reply) in the event loop, or `https_fetch()` blocking at start-up; certificates checked against the OS's roots and the host name; GET redirects (never https -> http) |
+| `src/net/http.c` | HTTP/1.1 text side: URL parsing, requests (no header injection), an incremental reply reader (lengths, chunked, till-close; size caps) |
+| `src/net/https.c` | the HTTP(S) client: non-blocking (DNS over UDP -> connect -> TLS -> request -> reply) in the event loop, or `https_fetch()` blocking at start-up; certificates checked against the OS's roots and the host name; GET redirects (never https -> http) |
 | `tests/test_http.c`, `fuzz/fuzz_http.c` | the reply reader whole / byte by byte / hostile; URL and request checks |
 | `tests/test_https.c`, `tests/https_server.py`, `tests/tls/` | real TLS against local Python servers with test certificates (EC, RSA, TLS 1.2 only, expired, wrong name, self-signed), fake DNS, redirects, limits, POST, two requests in one loop, the system roots. `build/test_https URL...` fetches real sites by hand |
-| `src/dcnow.c` | Dreamcast Now: while a call is up, a POST every 15 s (after the last one ends) with the hashed name of the game's last lookup, from the call's event loop; ID = sha256 of the MAC, same as dreamdial_engine.py, or `--dcnow-id` |
+| `src/services/dcnow.c` | Dreamcast Now: while a call is up, a POST every 15 s (after the last one ends) with the hashed name of the game's last lookup, from the call's event loop; ID = sha256 of the MAC, same as dreamdial_engine.py, or `--dcnow-id` |
 | `tests/test_dcnow.c` | IDs (incl. same default as Python), update bodies, shared names, the interval, a dead server, offline, against `tests/https_server.py` |
-| `src/dcnat.c` | parser for DreamPi's server redirect list (downloaded, so untrusted): strict IPv4, private targets skipped |
+| `src/net/dcnat.c` | parser for DreamPi's server redirect list (downloaded, so untrusted): strict IPv4, private targets skipped |
 | `tests/test_dcnat.c`, `fuzz/fuzz_dcnat.c` | redirect list formats, broken lines, the shipped list; parser against anything |
-| `src/buf.h` | bounds-checked byte reader/writer used by every parser of ours |
-| `src/hdlc.c` | async HDLC framing (test harnesses; packet tools) |
-| `src/nat.c` | user-space NAT: TCP relay via lwIP, UDP flows, ping, DNS, redirects, packet fixes, inbound game ports (UDP and TCP) |
-| `src/upnp.c` | asks the home router (UPnP IGD) to forward the game ports to this PC; removes them on exit |
+| `src/util/buf.h` | bounds-checked byte reader/writer used by every parser of ours |
+| `src/net/hdlc.c` | async HDLC framing (test harnesses; packet tools) |
+| `src/net/nat.c` | user-space NAT: TCP relay via lwIP, UDP flows, ping, DNS, redirects, packet fixes, inbound game ports (UDP and TCP) |
+| `src/net/upnp.c` | asks the home router (UPnP IGD) to forward the game ports to this PC; removes them on exit |
 | `tests/test_upnp.c`, `fuzz/fuzz_upnp.c` | UPnP against a fake router on loopback; router answers into the parsers |
-| `src/plat.h`, `src/plat_posix.c` | clock, non-blocking sockets, serial port, poll, stop requests (Linux) |
-| `src/plat_win32.c` | the same for Windows: Winsock + select(), COM port, ping via IcmpSendEcho worker threads, console Ctrl handler |
+| `src/platform/plat.h`, `src/platform/plat_posix.c` | clock, non-blocking sockets, serial port, poll, stop requests (Linux) |
+| `src/platform/plat_win32.c` | the same for Windows: Winsock + select(), COM port, ping via IcmpSendEcho worker threads, console Ctrl handler |
 | `tests/test_plat.c` | platform layer checks, one file for both (Windows ones run under Wine) |
-| `src/modem.c` | AT modem control: reset, voice check, dial tone, DTMF digits, answer, blind answer, call report |
-| `src/link.c` | one call: lwIP PPP server over the serial port + the NAT, ends on hang-up / carrier loss / silence |
-| `src/shaper.c` | download shaper (`--shape`, default 0.85 x the CONNECT speed): paces packets to the serial port just under the line rate so the modem's buffer stays empty, with per-flow fair queueing so a game packet goes ahead of a download (fq_codel's scheduler, no CoDel). Sits on lwIP's PPP netif output; lwIP skips retransmitting segments still queued here |
+| `src/modem/modem.c` | AT modem control: reset, voice check, dial tone, DTMF digits, answer, blind answer, call report |
+| `src/net/link.c` | one call: lwIP PPP server over the serial port + the NAT, ends on hang-up / carrier loss / silence |
+| `src/net/shaper.c` | download shaper (`--shape`, default 0.85 x the CONNECT speed): paces packets to the serial port just under the line rate so the modem's buffer stays empty, with per-flow fair queueing so a game packet goes ahead of a download (fq_codel's scheduler, no CoDel). Sits on lwIP's PPP netif output; lwIP skips retransmitting segments still queued here |
 | `tests/test_shaper.c`, `fuzz/fuzz_shaper.c` | pacing / game-packet / full-queue checks on a simulated line; random push/pump sequences (every packet back exactly once) |
-| `src/daemon.c` | the call loop: listen, wait 8 s, answer, wait 5 s, PPP, hang up, repeat |
-| `src/main.c`, `src/glue.c` | the `dreamdial-core` program: options, `@@status` lines, lwIP glue |
-| `src/dnsq.c` | one DNS lookup (public IP for the Planet Ring voice fix) |
-| `src/log.c` | the shared logger |
-| `src/gui_main.c`, `src/gui_http.c`, `src/gui_ctl.c` | `dreamdial-gui`: the app's backend in C (serves `dreamdial/web/index.html` on 127.0.0.1 behind a token, runs `dreamdial-core`, settings, window); plan in `docs/gui-c-backend-plan.md` |
-| `src/json.c` | JSON reader/writer for the GUI backend (through buf.h; depth/size caps) |
+| `src/app/daemon.c` | the call loop: listen, wait 8 s, answer, wait 5 s, PPP, hang up, repeat |
+| `src/app/main.c`, `src/net/glue.c` | the `dreamdial-core` program: options, `@@status` lines, lwIP glue |
+| `src/net/dnsq.c` | one DNS lookup (public IP for the Planet Ring voice fix) |
+| `src/app/log.c` | the shared logger |
+| `src/gui/gui_main.c`, `src/gui/gui_http.c`, `src/gui/gui_ctl.c` | `dreamdial-gui`: the app's backend in C (serves `dreamdial/web/index.html` on 127.0.0.1 behind a token, runs `dreamdial-core`, settings, window); plan in `docs/gui-c-backend-plan.md` |
+| `src/util/json.c` | JSON reader/writer for the GUI backend (through buf.h; depth/size caps) |
 | `tests/test_json.c`, `fuzz/fuzz_json.c` | JSON edge cases; anything in, what's accepted must write back out stably |
 | `tests/test_gui.py`, `tests/fake_engine.c` | `dreamdial-gui` end to end against a scripted engine: token/Host checks, settings file, start/stop, crashes, quitting (also under Wine) |
-| `src/vmu.c` | the VMU saves page for the Dreamcast's browser (http://vmu.local), a port of dreamdial_vmu.py's Dreamcast side; same save folder |
+| `src/services/vmu.c` | the VMU saves page for the Dreamcast's browser (http://vmu.local), a port of dreamdial_vmu.py's Dreamcast side; same save folder |
 | `tests/test_vmu.c`, `tests/vmu_crosscheck.py` | page checks, and a byte-for-byte comparison with dreamdial_vmu.py (icons, page, downloads, VMI files) |
 | `fuzz/fuzz_vmu.c` | libFuzzer: requests into the page, VMS bytes into the icon maker (`make fuzz-vmu-run`) |
 | `tests/test_daemon.c` | the whole program against a fake modem on a pseudo-terminal (voice + data-only modems, stop while listening / in a call) |

@@ -14,8 +14,8 @@
 #include "lwip/timeouts.h"
 #include "netif/ppp/pppos.h"
 
-#include "../src/buf.h"
-#include "../src/hdlc.h"
+#include "../src/util/buf.h"
+#include "../src/net/hdlc.h"
 
 static int failures, checks, verbose;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; \

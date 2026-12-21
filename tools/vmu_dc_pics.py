@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The small VMU pictures for the Dreamcast's page (vmu.local): 40x58 GIFs on the
 page colour, from the app's art in dreamdial/web/vmu/. Writes them to
-dreamdial/web/vmu/dc/ (the Python page) and dreamdial-core/src/vmu_pics.h (the
+dreamdial/web/vmu/dc/ (the Python page) and dreamdial-core/src/services/vmu_pics.h (the
 C page), so both send the same bytes. Re-run after the art changes."""
 import io
 import os
@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ART = os.path.join(ROOT, "dreamdial", "web", "vmu")
 OUT = os.path.join(ART, "dc")
-HDR = os.path.join(ROOT, "dreamdial-core", "src", "vmu_pics.h")
+HDR = os.path.join(ROOT, "dreamdial-core", "src", "services", "vmu_pics.h")
 COLOURS = ("white", "black", "crystal", "smoke", "blue", "aqua", "green", "yellow", "red", "rose")
 W, H = 40, 58
 PAGE = (0xF0, 0xFF, 0xFF)

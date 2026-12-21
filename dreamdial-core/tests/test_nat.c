@@ -18,11 +18,11 @@
 #include "lwip/timeouts.h"
 #include "netif/ppp/pppos.h"
 
-#include "../src/buf.h"
-#include "../src/hdlc.h"
-#include "../src/link.h"
-#include "../src/nat.h"
-#include "../src/plat.h"
+#include "../src/util/buf.h"
+#include "../src/net/hdlc.h"
+#include "../src/net/link.h"
+#include "../src/net/nat.h"
+#include "../src/platform/plat.h"
 
 static int failures, checks, verbose;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; \

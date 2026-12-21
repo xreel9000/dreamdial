@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks src/feeds.c against dreamdial_games.py / dreamdial_gui.py: every
+"""Checks src/services/feeds.c against dreamdial_games.py / dreamdial_gui.py: every
 parser gets the same input in both languages and the JSON must match.
 
 Usage: python3 -I tests/feeds_crosscheck.py build/feeds_tool [LIVE_DIR]

@@ -1,4 +1,4 @@
-/* test_ata.c - the phone adapter helpers' pure parts (src/ata.c). Expected
+/* test_ata.c - the phone adapter helpers' pure parts (src/modem/ata.c). Expected
  * values come from dreamdial/dreamdial_ata.py (the Python version), so the
  * two stay in step. The network parts are tested end to end in test_gui.py
  * against tests/fake_spa.py. */
@@ -6,8 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/ata.h"
-#include "../src/gui.h"
+#include "../src/modem/ata.h"
+#include "../src/gui/gui.h"
 
 static int fails, checks;
 
