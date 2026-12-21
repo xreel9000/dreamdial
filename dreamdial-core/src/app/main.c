@@ -2,8 +2,8 @@
  * Lets a Dreamcast get online through this PC: plays dial tone, answers,
  * runs PPP and shares the PC's internet connection, all in user space.
  *
- * With --gui it prints "@@key value" status lines for dreamdial_gui.py and
- * stops on a "stop" line or end of stdin, like dreamdial_engine.py. */
+ * With --gui it prints "@@key value" status lines for dreamdial-gui and
+ * stops on a "stop" line or end of stdin. */
 #define _POSIX_C_SOURCE 200809L
 
 #include <stdarg.h>
@@ -609,281 +609,242 @@ static void usage(void)
            "  -v, --verbose        debug log on the console too\n", VERSION);
 }
 
-/* Options dreamdial_gui.py may pass that this version doesn't do yet. */
-static int ignored_option(const char *a, int *takes_value)
-{
-    static const char *const flags[] = { "--no-dns-proxy" };
-    static const char *const valued[] = { "--no-such-option" };
-    size_t i;
-    for (i = 0; i < sizeof flags / sizeof flags[0]; i++)
-        if (!strcmp(a, flags[i])) {
-            *takes_value = 0;
-            return 1;
-        }
-    for (i = 0; i < sizeof valued / sizeof valued[0]; i++)
-        if (!strcmp(a, valued[i])) {
-            *takes_value = 1;
-            return 1;
-        }
-    return 0;
-}
+#define COUNT(a) (sizeof (a) / sizeof (a)[0])
 
-int main(int argc, char **argv)
-{
-    static nat_redirect_t redirects[MAX_REDIRECTS];
-    daemon_config_t dc;
-    static softdaemon_config_t sd;
-    static char capbuf[512];
-    int use_ata = 0, use_apple = 0;
-    nat_config_t *nc = &dc.link.nat;
-    char devbuf[64];
-    static vmu_store vmu;
-    static nat_service_t vmu_svc;
-    static nat_portrange_t game_udp[NGAME_PORTS], game_tcp[NGAME_PORTS];
-    static upnp_t upnp;
-    static const char *const vmu_names[] = { "vmu.local", "vmu", "vmu.dreampi", "dreampi.vmu" };
-    const char *redirect_file = NULL, *log_file = NULL, *vmu_dir = NULL, *dcnow_id_opt = NULL;
-    char dcnow_id[DCNOW_ID_LEN + 1] = "", tlserr[200];
-    int use_dcnow = 1, have_https = 0;
-    char logbuf[520], vmubuf[480];
-    int i, no_log_file = 0, no_vmu = 0, dead_to_vmu = 0, level_set = 0, ndns = 0, fixes = 1, use_redirects = 1, port_fwd = 0, use_upnp = 1, have_upnp = 0, ret;
+/* Everything the command line sets. */
+typedef struct {
+    daemon_config_t dc;                 /* the hardware-modem call loop */
+    softdaemon_config_t sd;             /* the softmodem one (phone adapter, Apple modem) */
+    int use_ata, use_apple;
+    const char *redirect_file, *log_file, *vmu_dir, *dcnow_id_opt;
+    int use_dcnow, use_redirects, fixes, port_fwd, use_upnp;
+    int no_log_file, no_vmu, dead_to_vmu, level_set, ndns;
+} options;
 
-    memset(&dc, 0, sizeof dc);
+static void set_defaults(options *o)
+{
+    nat_config_t *nc = &o->dc.link.nat;
+    memset(o, 0, sizeof *o);
     /* phone adapter softmodem: the Dreamcast settings of src/hw/pppbridge.py */
-    sd.call.max_pwr = -4.5;
+    o->sd.call.max_pwr = -4.5;
     /* the adapter's digital mu-law path: the session puts out ucode_linear(u) x
      * 4000 / 8031, so gain 8031 / 4000 makes every PCM sample an exact mu-law
      * level and the adapter sends the very Ucode the Dreamcast trained on
      * (pppbridge.py, 2026-12-06). 1.4 is the Apple modem's analog value: on the
      * adapter it re-quantizes TRN1d / Jd and the downstream (phase 3 stalls). */
-    sd.call.gain = 8031.0 / 4000.0;
-    sd.call.v42 = sd.call.v42bis = 1;
-    dc.dial_tone = 1;
-    dc.tone_dbm0 = MODEM_DIAL_TONE_DBM0;
-    dc.shape = 0;                               /* shaper off unless asked (experimental) */
+    o->sd.call.gain = 8031.0 / 4000.0;
+    o->sd.call.v42 = o->sd.call.v42bis = 1;
+    o->dc.dial_tone = 1;
+    o->dc.tone_dbm0 = MODEM_DIAL_TONE_DBM0;
+    o->dc.shape = 0;                            /* shaper off unless asked (experimental) */
     nc->local_ip = 0x0AFAFA01;   /* 10.250.250.1 */
     nc->dc_ip = 0x0AFAFA02;      /* 10.250.250.2 */
+    o->use_dcnow = o->use_redirects = o->fixes = o->use_upnp = 1;
+}
+
+/* v as a whole number from lo to hi: 0, or -1 if it isn't one */
+static int whole_number(const char *v, long lo, long hi, long *out)
+{
+    char *end;
+    long n = strtol(v, &end, 10);
+    if (end == v || *end || n < lo || n > hi)
+        return -1;
+    *out = n;
+    return 0;
+}
+
+/* --dns IP or IP:PORT (one port for both servers), up to twice */
+static int parse_dns(options *o, const char *v)
+{
+    nat_config_t *nc = &o->dc.link.nat;
+    char ipbuf[32];
+    const char *colon = strchr(v, ':');
+    snprintf(ipbuf, sizeof ipbuf, "%.*s", colon ? (int)(colon - v) : (int)strlen(v), v);
+    if (o->ndns >= 2 || parse_ip(ipbuf, &nc->dns[o->ndns]) < 0) {
+        fprintf(stderr, "--dns: up to two IPv4 addresses\n");
+        return -1;
+    }
+    if (colon) {
+        unsigned long p = strtoul(colon + 1, NULL, 10);
+        if (p == 0 || p > 65535) {
+            fprintf(stderr, "--dns: bad port\n");
+            return -1;
+        }
+        nc->dns_port = (uint16_t)p;
+    }
+    o->ndns++;
+    return 0;
+}
+
+/* Reads the command line into o. Returns -1 to go on, else the exit code
+ * (0 after --help, 2 for a bad option). */
+static int parse_options(int argc, char **argv, options *o)
+{
+    nat_config_t *nc = &o->dc.link.nat;
+    softcall_cfg *call = &o->sd.call;
+    /* switches: the option sets *flag to value */
+    const struct { const char *name; int *flag; int value; } switches[] = {
+        { "--no-dial-tone", &o->dc.dial_tone, 0 },
+        { "--data-only", &o->dc.data_only, 1 },
+        { "--no-vmu", &o->no_vmu, 1 },
+        { "--dead-sites-to-vmu", &o->dead_to_vmu, 1 },
+        { "--no-log-file", &o->no_log_file, 1 },
+        { "--pap", &o->dc.link.require_pap, 1 },
+        { "--port-forwarding", &o->port_fwd, 1 },
+        { "--no-upnp", &o->use_upnp, 0 },
+        { "--no-fixes", &o->fixes, 0 },
+        { "--no-redirects", &o->use_redirects, 0 },
+        { "--no-dcnow", &o->use_dcnow, 0 },
+        { "--step-down-retrain", &call->step_down_retrain, 1 },
+        { "--listen-always", &call->listen_always, 1 },
+        { "--record-calls", &o->sd.record_all, 1 },
+        { "-v", &g_verbose, 1 },
+        { "--verbose", &g_verbose, 1 },
+        { "--gui", &g_gui, 1 },
+    };
+    /* options taking a text value, kept as given */
+    const struct { const char *name; const char **value; } texts[] = {
+        { "--device", &o->dc.device },
+        { "--log-file", &o->log_file },
+        { "--vmu-dir", &o->vmu_dir },
+        { "--redirects", &o->redirect_file },
+        { "--ata-host", &o->sd.ata_host },
+        { "--listen", &call->listen },
+        { "--captures-dir", &o->sd.captures_dir },
+    };
+    int i;
 
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
-        int takes;
+        size_t k;
+        long n;
 #define NEED_VALUE() do { if (!v) { fprintf(stderr, "%s needs a value\n", a); return 2; } i++; } while (0)
-        if (!strcmp(a, "--device")) {
+#define BAD(...) do { fprintf(stderr, __VA_ARGS__); return 2; } while (0)
+        for (k = 0; k < COUNT(switches) && strcmp(a, switches[k].name); k++)
+            ;
+        if (k < COUNT(switches)) {
+            *switches[k].flag = switches[k].value;
+            continue;
+        }
+        for (k = 0; k < COUNT(texts) && strcmp(a, texts[k].name); k++)
+            ;
+        if (k < COUNT(texts)) {
             NEED_VALUE();
-            dc.device = v;
-        } else if (!strcmp(a, "--no-dial-tone")) {
-            dc.dial_tone = 0;
-        } else if (!strcmp(a, "--data-only")) {
-            dc.data_only = 1;
-        } else if (!strcmp(a, "--dial-tone")) {
-            NEED_VALUE();
-            if (!strcmp(v, "recording")) {
-                /* the Python app's DreamPi-recording option: this program only makes its own */
-                fprintf(stderr, "Note: --dial-tone recording is not in dreamdial-core; using the standard tone\n");
-                dc.tone_region = NULL;
-            } else if (!(dc.tone_region = modem_find_tone_region(v))) {
-                fprintf(stderr, "--dial-tone: north-america, uk, europe, france or japan\n");
-                return 2;
-            }
-        } else if (!strcmp(a, "--log-file")) {
-            NEED_VALUE();
-            log_file = v;
-        } else if (!strcmp(a, "--vmu-dir")) {
-            NEED_VALUE();
-            vmu_dir = v;
-        } else if (!strcmp(a, "--no-vmu")) {
-            no_vmu = 1;
-        } else if (!strcmp(a, "--dead-sites-to-vmu")) {
-            dead_to_vmu = 1;
-        } else if (!strcmp(a, "--no-log-file")) {
-            no_log_file = 1;
-        } else if (!strcmp(a, "--tone-level")) {
-            NEED_VALUE();
-            dc.tone_dbm0 = atof(v);
-            level_set = 1;
-            if (dc.tone_dbm0 < -40 || dc.tone_dbm0 > -3) {
-                fprintf(stderr, "--tone-level: use -40 to -3\n");
-                return 2;
-            }
-        } else if (!strcmp(a, "--dns")) {
-            char ipbuf[32];
-            const char *colon;
-            NEED_VALUE();
-            /* IP or IP:PORT (one port for both servers) */
-            colon = strchr(v, ':');
-            snprintf(ipbuf, sizeof ipbuf, "%.*s", colon ? (int)(colon - v) : (int)strlen(v), v);
-            if (ndns >= 2 || parse_ip(ipbuf, &nc->dns[ndns]) < 0) {
-                fprintf(stderr, "--dns: up to two IPv4 addresses\n");
-                return 2;
-            }
-            if (colon) {
-                unsigned long p = strtoul(colon + 1, NULL, 10);
-                if (p == 0 || p > 65535) {
-                    fprintf(stderr, "--dns: bad port\n");
-                    return 2;
-                }
-                nc->dns_port = (uint16_t)p;
-            }
-            ndns++;
-        } else if (!strcmp(a, "--local-ip") || !strcmp(a, "--dc-ip")) {
-            NEED_VALUE();
-            if (parse_ip(v, a[2] == 'l' ? &nc->local_ip : &nc->dc_ip) < 0) {
-                fprintf(stderr, "%s: not an IPv4 address\n", a);
-                return 2;
-            }
-        } else if (!strcmp(a, "--shape")) {
-            char *end;
-            NEED_VALUE();
-            dc.shape = strtod(v, &end);
-            if (end == v || *end || dc.shape < 0 || dc.shape > 1) {
-                fprintf(stderr, "--shape: a fraction from 0 (off) to 1\n");
-                return 2;
-            }
-        } else if (!strcmp(a, "--pap")) {
-            dc.link.require_pap = 1;
-        } else if (!strcmp(a, "--port-forwarding")) {
-            port_fwd = 1;
-        } else if (!strcmp(a, "--no-upnp")) {
-            use_upnp = 0;
-        } else if (!strcmp(a, "--no-fixes")) {
-            fixes = 0;
-        } else if (!strcmp(a, "--redirects")) {
-            NEED_VALUE();
-            redirect_file = v;
-        } else if (!strcmp(a, "--no-redirects")) {
-            use_redirects = 0;
-        } else if (!strcmp(a, "--no-dcnow")) {
-            use_dcnow = 0;
-        } else if (!strcmp(a, "--dcnow-id")) {
-            NEED_VALUE();
-            if (!dcnow_valid_id(v)) {
-                fprintf(stderr, "--dcnow-id: a Dreamcast Now ID is 64 hex digits\n");
-                return 2;
-            }
-            dcnow_id_opt = v;
-        } else if (!strcmp(a, "--modem")) {
-            NEED_VALUE();
-            if (!strcmp(v, "ata")) {
-                use_ata = 1;
-            } else if (!strcmp(v, "apple") || !strcmp(v, "softv90")) {
-                use_apple = 1;
-            } else if (strcmp(v, "at") && strcmp(v, "auto")) {
-                fprintf(stderr, "--modem %s: use at (hardware modem), apple (Apple USB Modem) or ata (phone adapter)\n", v);
-                return 2;
-            }
-        } else if (!strcmp(a, "--ata-host")) {
-            NEED_VALUE();
-            sd.ata_host = v;
-        } else if (!strcmp(a, "--down-max")) {
-            char *end;
-            long bps;
-            NEED_VALUE();
-            bps = strtol(v, &end, 10);
-            if (end == v || *end || bps < 0 || bps > 56000) {
-                fprintf(stderr, "--down-max: bit/s, 0 = no cap\n");
-                return 2;
-            }
-            if (bps && bps <= 33600)
-                sd.call.v34_only = 1;       /* V.90's lowest rates are above this: V.34 only */
-            else
-                sd.call.down_max = (int)bps;
-        } else if (!strcmp(a, "--up-max")) {
-            char *end;
-            long bps;
-            NEED_VALUE();
-            bps = strtol(v, &end, 10);
-            if (*end || bps < 4800 || bps > 33600 || bps % 2400) {
-                fprintf(stderr, "--up-max: 4800 to 33600, in steps of 2400 (bit/s)\n");
-                return 2;
-            }
-            sd.call.up_max = (int)(bps / 2400);
-        } else if (!strcmp(a, "--reneg-trn2d")) {
-            char *end;
-            long ms;
-            NEED_VALUE();
-            ms = strtol(v, &end, 10);
-            if (*end || ms < 1 || ms > 2000) {
-                fprintf(stderr, "--reneg-trn2d: 1 to 2000 (ms)\n");
-                return 2;
-            }
-            sd.call.reneg_trn2d_ms = (unsigned)ms;
-        } else if (!strcmp(a, "--step-down-retrain")) {
-            sd.call.step_down_retrain = 1;
-        } else if (!strcmp(a, "--retrain-at") || !strcmp(a, "--reneg-at")) {
-            char *end;
-            long secs;
-            NEED_VALUE();
-            secs = strtol(v, &end, 10);
-            if (end == v || *end || secs < 1 || secs > 86400) {
-                fprintf(stderr, "%s: seconds, 1-86400\n", a);
-                return 2;
-            }
-            sd.call.force_at = (unsigned)secs;
-            sd.call.force_kind = strcmp(a, "--retrain-at") ? 2 : 1;
-        } else if (!strcmp(a, "--info1-add-pwr-red")) {
-            char *end;
-            long db;
-            NEED_VALUE();
-            db = strtol(v, &end, 10);
-            if (end == v || *end || db < 0 || db > 7) {
-                fprintf(stderr, "--info1-add-pwr-red: 0-7 dB\n");
-                return 2;
-            }
-            sd.call.info1_add_pwr_red = (int)db;
-        } else if (!strcmp(a, "--listen")) {
-            NEED_VALUE();
-            sd.call.listen = v;
-        } else if (!strcmp(a, "--listen-always")) {
-            sd.call.listen_always = 1;
-        } else if (!strcmp(a, "--record-calls")) {
-            sd.record_all = 1;
-        } else if (!strcmp(a, "--captures-dir")) {
-            NEED_VALUE();
-            sd.captures_dir = v;
-        } else if (!strcmp(a, "--sip-port") || !strcmp(a, "--rtp-port")) {
-            unsigned long p;
-            NEED_VALUE();
-            p = strtoul(v, NULL, 10);
-            if (p == 0 || p > 65535) {
-                fprintf(stderr, "%s: a port number\n", a);
-                return 2;
-            }
-            if (a[2] == 's')
-                sd.sip_port = (uint16_t)p;
-            else
-                sd.rtp_port = (uint16_t)p;
-        } else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) {
-            g_verbose = 1;
-        } else if (!strcmp(a, "--gui")) {
-            g_gui = 1;
-        } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
+            *texts[k].value = v;
+            continue;
+        }
+        if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
             usage();
             return 0;
-        } else if (ignored_option(a, &takes)) {
-            if (takes)
-                NEED_VALUE();
-            fprintf(stderr, "Note: %s is not supported by dreamdial-core yet, ignored\n", a);
-        } else {
-            fprintf(stderr, "Unknown option %s (see --help)\n", a);
-            return 2;
         }
+        if (!strcmp(a, "--dial-tone")) {
+            NEED_VALUE();
+            if (!strcmp(v, "recording")) {
+            NEED_VALUE();
+                /* the Python app's DreamPi-recording option: this program only makes its own */
+                fprintf(stderr, "Note: --dial-tone recording is not in dreamdial-core; using the standard tone\n");
+                o->dc.tone_region = NULL;
+            } else if (!(o->dc.tone_region = modem_find_tone_region(v))) {
+            NEED_VALUE();
+                BAD("--dial-tone: north-america, uk, europe, france or japan\n");
+            }
+        } else if (!strcmp(a, "--tone-level")) {
+            NEED_VALUE();
+            o->dc.tone_dbm0 = atof(v);
+            o->level_set = 1;
+            if (o->dc.tone_dbm0 < -40 || o->dc.tone_dbm0 > -3)
+                BAD("--tone-level: use -40 to -3\n");
+        } else if (!strcmp(a, "--dns")) {
+            NEED_VALUE();
+            if (parse_dns(o, v) < 0)
+                return 2;
+        } else if (!strcmp(a, "--local-ip") || !strcmp(a, "--dc-ip")) {
+            NEED_VALUE();
+            if (parse_ip(v, a[2] == 'l' ? &nc->local_ip : &nc->dc_ip) < 0)
+                BAD("%s: not an IPv4 address\n", a);
+        } else if (!strcmp(a, "--shape")) {
+            NEED_VALUE();
+            char *end;
+            o->dc.shape = strtod(v, &end);
+            if (end == v || *end || o->dc.shape < 0 || o->dc.shape > 1)
+                BAD("--shape: a fraction from 0 (off) to 1\n");
+        } else if (!strcmp(a, "--dcnow-id")) {
+            NEED_VALUE();
+            if (!dcnow_valid_id(v))
+                BAD("--dcnow-id: a Dreamcast Now ID is 64 hex digits\n");
+            o->dcnow_id_opt = v;
+        } else if (!strcmp(a, "--modem")) {
+            NEED_VALUE();
+            if (!strcmp(v, "ata"))
+                o->use_ata = 1;
+            else if (!strcmp(v, "apple") || !strcmp(v, "softv90"))
+                o->use_apple = 1;
+            else if (strcmp(v, "at") && strcmp(v, "auto"))
+                BAD("--modem %s: use at (hardware modem), apple (Apple USB Modem) or ata (phone adapter)\n", v);
+        } else if (!strcmp(a, "--down-max")) {
+            NEED_VALUE();
+            if (whole_number(v, 0, 56000, &n) < 0)
+                BAD("--down-max: bit/s, 0 = no cap\n");
+            if (n && n <= 33600)
+                call->v34_only = 1;     /* V.90's lowest rates are above this: V.34 only */
+            else
+                call->down_max = (int)n;
+        } else if (!strcmp(a, "--up-max")) {
+            NEED_VALUE();
+            if (whole_number(v, 4800, 33600, &n) < 0 || n % 2400)
+                BAD("--up-max: 4800 to 33600, in steps of 2400 (bit/s)\n");
+            call->up_max = (int)(n / 2400);
+        } else if (!strcmp(a, "--reneg-trn2d")) {
+            NEED_VALUE();
+            if (whole_number(v, 1, 2000, &n) < 0)
+                BAD("--reneg-trn2d: 1 to 2000 (ms)\n");
+            call->reneg_trn2d_ms = (unsigned)n;
+        } else if (!strcmp(a, "--retrain-at") || !strcmp(a, "--reneg-at")) {
+            NEED_VALUE();
+            if (whole_number(v, 1, 86400, &n) < 0)
+                BAD("%s: seconds, 1-86400\n", a);
+            call->force_at = (unsigned)n;
+            call->force_kind = strcmp(a, "--retrain-at") ? 2 : 1;
+        } else if (!strcmp(a, "--info1-add-pwr-red")) {
+            NEED_VALUE();
+            if (whole_number(v, 0, 7, &n) < 0)
+                BAD("--info1-add-pwr-red: 0-7 dB\n");
+            call->info1_add_pwr_red = (int)n;
+        } else if (!strcmp(a, "--sip-port") || !strcmp(a, "--rtp-port")) {
+            NEED_VALUE();
+            if (whole_number(v, 1, 65535, &n) < 0)
+                BAD("%s: a port number\n", a);
+            if (a[2] == 's')
+                o->sd.sip_port = (uint16_t)n;
+            else
+                o->sd.rtp_port = (uint16_t)n;
+        } else {
+            BAD("Unknown option %s (see --help)\n", a);
+        }
+#undef BAD
 #undef NEED_VALUE
     }
     if (nc->local_ip == nc->dc_ip) {
         fprintf(stderr, "--local-ip and --dc-ip must differ\n");
         return 2;
     }
-    if (!ndns) {
+    if (!o->ndns) {
         parse_ip("46.101.91.123", &nc->dns[0]);    /* DreamPi's defaults */
         parse_ip("209.50.50.129", &nc->dns[1]);
     }
+    return -1;
+}
 
-    if (!no_log_file) {
-        if (!log_file && default_log_path(logbuf, sizeof logbuf) == 0)
-            log_file = logbuf;
-        if (log_file)
-            open_log_file(log_file);
+/* The log file, the log sink and the network. Returns -1 to go on, else the exit code. */
+static int start_up(options *o)
+{
+    static char logbuf[520];
+    if (!o->no_log_file) {
+        if (!o->log_file && default_log_path(logbuf, sizeof logbuf) == 0)
+            o->log_file = logbuf;
+        if (o->log_file)
+            open_log_file(o->log_file);
     }
     dpc_log_set_sink(log_sink, NULL);
     if (plat_init() != 0) {
@@ -893,35 +854,53 @@ int main(int argc, char **argv)
     plat_stop_watch(g_gui);
     status(NULL, "state", "starting");
     dpc_log(LOG_INFO, "dreamdial-core %s", VERSION);
+    return -1;
+}
 
-    /* Dreamcast Now ID: shown in the GUI even with Dreamcast Now off */
-    if (dcnow_id_opt) {
+/* Dreamcast Now ID: --dcnow-id in lower case, else made from this PC; shown in
+ * the GUI even with Dreamcast Now off */
+static void make_dcnow_id(const options *o, char id[DCNOW_ID_LEN + 1])
+{
+    if (o->dcnow_id_opt) {
         size_t k;
-        for (k = 0; k <= DCNOW_ID_LEN; k++)
-            dcnow_id[k] = (char)((dcnow_id_opt[k] >= 'A' && dcnow_id_opt[k] <= 'F') ? dcnow_id_opt[k] - 'A' + 'a'
-                                                                                   : dcnow_id_opt[k]);
-    } else if (dcnow_default_id(dcnow_id) != 0) {
-        dcnow_id[0] = 0;
-    }
-    if (dcnow_id[0])
-        status(NULL, "dcnow_id", dcnow_id);
-
-    /* HTTPS for Dreamcast Now and the redirect list; without it both are off,
-     * calls work the same */
-    if (use_dcnow || (use_redirects && !redirect_file)) {
-        int roots = https_init(NULL, tlserr, sizeof tlserr);
-        if (roots > 0) {
-            have_https = 1;
-            /* the OS's DNS servers first, --dns ones if it has none */
-            https_set_dns(nc->dns, (size_t)(ndns ? ndns : 2), nc->dns_port, 1);
-        } else {
-            dpc_log(LOG_WARN, "No HTTPS (%s): Dreamcast Now and the redirect list download are off", tlserr);
+        for (k = 0; k <= DCNOW_ID_LEN; k++) {
+            char c = o->dcnow_id_opt[k];
+            id[k] = (char)(c >= 'A' && c <= 'F' ? c - 'A' + 'a' : c);
         }
+    } else if (dcnow_default_id(id) != 0) {
+        id[0] = 0;
     }
+    if (id[0])
+        status(NULL, "dcnow_id", id);
+}
 
-    if (!use_ata && !use_apple && !dc.device) {
-        dc.device = find_modem(devbuf, sizeof devbuf);
-        if (!dc.device) {
+/* HTTPS for Dreamcast Now and the redirect list; without it both are off,
+ * calls work the same. Returns 1 if it's there. */
+static int start_https(const options *o)
+{
+    const nat_config_t *nc = &o->dc.link.nat;
+    char err[200];
+    if (!o->use_dcnow && !(o->use_redirects && !o->redirect_file))
+        return 0;
+    if (https_init(NULL, err, sizeof err) <= 0) {
+        dpc_log(LOG_WARN, "No HTTPS (%s): Dreamcast Now and the redirect list download are off", err);
+        return 0;
+    }
+    /* the OS's DNS servers first, --dns ones if it has none */
+    https_set_dns(nc->dns, (size_t)(o->ndns ? o->ndns : 2), nc->dns_port, 1);
+    return 1;
+}
+
+/* Hardware modem: find it (no --device), check we may open it, name it for
+ * Home. Returns -1 to go on, else the exit code. */
+static int pick_modem(options *o)
+{
+    static char devbuf[64], label[160];
+    if (o->use_ata || o->use_apple)
+        return -1;
+    if (!o->dc.device) {
+        o->dc.device = find_modem(devbuf, sizeof devbuf);
+        if (!o->dc.device) {
 #ifndef _WIN32
             if (g_denied[0]) {
                 no_permission(g_denied);
@@ -934,152 +913,212 @@ int main(int argc, char **argv)
         }
     }
 #ifndef _WIN32
-    if (!use_ata && !use_apple && access(dc.device, R_OK | W_OK) != 0 && errno == EACCES) {
-        no_permission(dc.device);
+    if (access(o->dc.device, R_OK | W_OK) != 0 && errno == EACCES) {
+        no_permission(o->dc.device);
         return 1;
     }
 #endif
-    if (!use_ata && !use_apple) {
-        static char label[160];
-        describe_modems(dc.device, label, sizeof label);
-        if (label[0])
-            dc.device_name = label;
-    }
-    if (g_logf)
-        dpc_log(LOG_DEBUG, "Log file: %s", log_file);
-    if (dc.dial_tone && !use_ata) {
-        const modem_tone_region *r = dc.tone_region ? dc.tone_region : &MODEM_TONE_REGIONS[0];
-        if (r->f2 <= 0 && !level_set)
-            dc.tone_dbm0 += 3.0;          /* one tone: same total power as two */
-        dpc_log(LOG_TECH, "Dial tone: %s at %.1f dBm0%s", r->label, dc.tone_dbm0, r->f2 > 0 ? " per tone" : "");
-    }
+    describe_modems(o->dc.device, label, sizeof label);
+    if (label[0])
+        o->dc.device_name = label;
+    return -1;
+}
 
-    nc->fixes = fixes;
-    if (fixes) {
-        uint32_t opendns;
-        parse_ip("208.67.222.222", &opendns);
-        if (dnsq_a(opendns, 53, "myip.opendns.com", 3000, &nc->public_ip) == 0)
-            /* not the address itself: people share screenshots of the log */
-            dpc_log(LOG_INFO, "Found your public IP (for Planet Ring voice chat)");
-        else
-            dpc_log(LOG_INFO, "Could not find public IP; Planet Ring voice chat runs one-way");
-        dpc_log(LOG_INFO, "Game packet fixes active (NBA 2K2, Planet Ring voice; GameSpy needs none)");
-        status(NULL, "fixes", "on");
-    } else {
+static void log_dial_tone(options *o)
+{
+    const modem_tone_region *r = o->dc.tone_region ? o->dc.tone_region : &MODEM_TONE_REGIONS[0];
+    if (!o->dc.dial_tone || o->use_ata)
+        return;
+    if (r->f2 <= 0 && !o->level_set)
+        o->dc.tone_dbm0 += 3.0;           /* one tone: same total power as two */
+    dpc_log(LOG_TECH, "Dial tone: %s at %.1f dBm0%s", r->label, o->dc.tone_dbm0, r->f2 > 0 ? " per tone" : "");
+}
+
+/* game packet fixes; Planet Ring's voice chat needs our public IP */
+static void setup_fixes(options *o)
+{
+    nat_config_t *nc = &o->dc.link.nat;
+    uint32_t opendns;
+    nc->fixes = o->fixes;
+    if (!o->fixes) {
         status(NULL, "fixes", "off");
+        return;
     }
-    if (use_redirects) {
-        nc->redirects = redirects;
-        nc->nredirects = load_redirects(redirect_file, have_https, redirects, MAX_REDIRECTS);
-    }
-    if (use_dcnow && have_https) {
-        dcnow_config dn;
-        memset(&dn, 0, sizeof dn);
-        dn.id = dcnow_id;
-        dn.status = status;
-        if (!dcnow_id[0])
-            dpc_log(LOG_WARN, "Dreamcast Now off: this PC has no network adapter to make an ID from (pass --dcnow-id)");
-        else if (!(g_dcnow = dcnow_new(&dn)))
-            dpc_log(LOG_WARN, "Dreamcast Now off (out of memory)");
-    }
+    parse_ip("208.67.222.222", &opendns);
+    if (dnsq_a(opendns, 53, "myip.opendns.com", 3000, &nc->public_ip) == 0)
+        /* not the address itself: people share screenshots of the log */
+        dpc_log(LOG_INFO, "Found your public IP (for Planet Ring voice chat)");
+    else
+        dpc_log(LOG_INFO, "Could not find public IP; Planet Ring voice chat runs one-way");
+    dpc_log(LOG_INFO, "Game packet fixes active (NBA 2K2, Planet Ring voice; GameSpy needs none)");
+    status(NULL, "fixes", "on");
+}
+
+static void setup_redirects(options *o, int have_https)
+{
+    static nat_redirect_t redirects[MAX_REDIRECTS];
+    nat_config_t *nc = &o->dc.link.nat;
+    if (!o->use_redirects)
+        return;
+    nc->redirects = redirects;
+    nc->nredirects = load_redirects(o->redirect_file, have_https, redirects, MAX_REDIRECTS);
+}
+
+static void setup_dcnow(options *o, char *id, int have_https)
+{
+    dcnow_config dn;
+    if (!o->use_dcnow || !have_https)
+        return;
+    memset(&dn, 0, sizeof dn);
+    dn.id = id;
+    dn.status = status;
+    if (!id[0])
+        dpc_log(LOG_WARN, "Dreamcast Now off: this PC has no network adapter to make an ID from (pass --dcnow-id)");
+    else if (!(g_dcnow = dcnow_new(&dn)))
+        dpc_log(LOG_WARN, "Dreamcast Now off (out of memory)");
     if (g_dcnow) {
-        dc.link.on_up = call_up;
-        dc.link.on_down = call_down;
-        dc.link.task_fill = call_task_fill;
-        dc.link.task_done = call_task_done;
+        o->dc.link.on_up = call_up;
+        o->dc.link.on_down = call_down;
+        o->dc.link.task_fill = call_task_fill;
+        o->dc.link.task_done = call_task_done;
     }
-    if (port_fwd) {
-        size_t nu = 0, nt = 0;
-        for (i = 0; i < (int)NGAME_PORTS; i++) {
-            nat_portrange_t r;
-            r.lo = GAME_PORTS[i].lo;
-            r.hi = GAME_PORTS[i].hi;
-            if (GAME_PORTS[i].proto == 6)
-                game_tcp[nt++] = r;
-            else
-                game_udp[nu++] = r;
+}
+
+/* inbound game ports to the Dreamcast, and asking the router for them.
+ * Returns 1 if a UPnP router answered (u holds what to remove on exit). */
+static int setup_port_forwarding(options *o, upnp_t *u)
+{
+    static nat_portrange_t game_udp[NGAME_PORTS], game_tcp[NGAME_PORTS];
+    nat_config_t *nc = &o->dc.link.nat;
+    size_t i, nu = 0, nt = 0;
+    if (!o->port_fwd)
+        return 0;
+    for (i = 0; i < NGAME_PORTS; i++) {
+        nat_portrange_t r;
+        r.lo = GAME_PORTS[i].lo;
+        r.hi = GAME_PORTS[i].hi;
+        if (GAME_PORTS[i].proto == 6)
+            game_tcp[nt++] = r;
+        else
+            game_udp[nu++] = r;
+    }
+    nc->udp_fwd = game_udp;
+    nc->nudp_fwd = nu;
+    nc->tcp_fwd = game_tcp;
+    nc->ntcp_fwd = nt;
+    dpc_log(LOG_INFO, "Port forwarding: game ports (UDP and TCP) on this PC go to the Dreamcast during a call");
+    return o->use_upnp ? upnp_setup(u) : 0;
+}
+
+/* the VMU saves page, served in this process on the PC's end of the link: no port to open */
+static void setup_vmu(options *o)
+{
+    static vmu_store vmu;
+    static nat_service_t vmu_svc;
+    static char vmubuf[480];
+    static const char *const vmu_names[] = { "vmu.local", "vmu", "vmu.dreampi", "dreampi.vmu" };
+    nat_config_t *nc = &o->dc.link.nat;
+    char sp[1100];
+    if (o->no_vmu)
+        return;
+    if (!o->vmu_dir && default_vmu_dir(vmubuf, sizeof vmubuf) == 0)
+        o->vmu_dir = vmubuf;
+    if (!o->vmu_dir) {
+        dpc_log(LOG_WARN, "VMU saves page off: no folder for the saves (pass --vmu-dir)");
+        return;
+    }
+    vmu_init(&vmu, o->vmu_dir);
+    vmu.on_change = on_vmu_change;
+    vmu_svc.port = 80;
+    vmu_svc.max_request = VMU_MAX_REQUEST;
+    vmu_svc.ctx = &vmu;
+    vmu_svc.handle = vmu_http;
+    nc->services = &vmu_svc;
+    nc->nservices = 1;
+    nc->local_names = vmu_names;
+    nc->nlocal_names = COUNT(vmu_names);
+    dpc_log(LOG_INFO, "VMU saves page: http://vmu.local/ in the Dreamcast's browser (saves in %s)",
+            dpc_short_path(o->vmu_dir, sp, sizeof sp));
+    status(NULL, "vmu_url", "http://vmu.local/");
+    nc->dead_names_local = plat_dead_sites;
+    if (o->dead_to_vmu) {
+        plat_set_dead_sites(1);
+        dpc_log(LOG_INFO, "In-game browser redirect on: web pages open the VMU page");
+    }
+}
+
+/* the softmodem's call loop (phone adapter or Apple modem) */
+static int run_softmodem(options *o)
+{
+    static char capbuf[512], amlog[540];
+    softdaemon_config_t *sd = &o->sd;
+    if (o->use_apple) {
+        const modem_tone_region *r = o->dc.tone_region ? o->dc.tone_region : &MODEM_TONE_REGIONS[0];
+        sd->apple = 1;
+        /* the Apple modem's analog line: src/hw/pppbridge.py's Dreamcast values (gain 1.4,
+         * INFO0d -4.5 dBm0), and line.py's 0.5 s between the last digit and the answer */
+        sd->call.gain = 1.4;
+        sd->call.answer_delay_ms = 500;
+        sd->apple_line.dial_tone = o->dc.dial_tone;
+        sd->apple_line.f1 = r->f1;
+        sd->apple_line.f2 = r->f2;
+        sd->apple_line.tone_dbm0 = o->dc.tone_dbm0;
+        /* applemodem's own messages (USB packets, DAA, dropouts) next to the log file */
+        if (g_logf && o->log_file) {
+            const char *sl = strrchr(o->log_file, '/');
+            snprintf(amlog, sizeof amlog, "%.*sapplemodem.log", sl ? (int)(sl + 1 - o->log_file) : 0, o->log_file);
+            sd->apple_line.log_path = amlog;
         }
-        nc->udp_fwd = game_udp;
-        nc->nudp_fwd = nu;
-        nc->tcp_fwd = game_tcp;
-        nc->ntcp_fwd = nt;
-        dpc_log(LOG_INFO, "Port forwarding: game ports (UDP and TCP) on this PC go to the Dreamcast during a call");
-        if (use_upnp)
-            have_upnp = upnp_setup(&upnp);
     }
-    if (!no_vmu) {
-        if (!vmu_dir && default_vmu_dir(vmubuf, sizeof vmubuf) == 0)
-            vmu_dir = vmubuf;
-        if (vmu_dir) {
-            /* served in this process on the PC's end of the link: no port to open */
-            vmu_init(&vmu, vmu_dir);
-            vmu.on_change = on_vmu_change;
-            vmu_svc.port = 80;
-            vmu_svc.max_request = VMU_MAX_REQUEST;
-            vmu_svc.ctx = &vmu;
-            vmu_svc.handle = vmu_http;
-            nc->services = &vmu_svc;
-            nc->nservices = 1;
-            nc->local_names = vmu_names;
-            nc->nlocal_names = sizeof vmu_names / sizeof vmu_names[0];
-            {
-                char sp[1100];
-                dpc_log(LOG_INFO, "VMU saves page: http://vmu.local/ in the Dreamcast's browser (saves in %s)",
-                        dpc_short_path(vmu_dir, sp, sizeof sp));
-            }
-            status(NULL, "vmu_url", "http://vmu.local/");
-            nc->dead_names_local = plat_dead_sites;
-            if (dead_to_vmu) {
-                plat_set_dead_sites(1);
-                dpc_log(LOG_INFO, "In-game browser redirect on: web pages open the VMU page");
-            }
-        } else {
-            dpc_log(LOG_WARN, "VMU saves page off: no folder for the saves (pass --vmu-dir)");
-        }
-    }
+    sd->link = o->dc.link;
+    sd->shape = o->dc.shape;
+    sd->status = status;
+    sd->gui = g_gui;
+    sd->log_path = g_logf ? o->log_file : NULL;
+    sd->call.ring_secs = sd->record_all ? 1800 : 30;
+    if (!sd->captures_dir && default_logs_dir(capbuf, sizeof capbuf) == 0)
+        sd->captures_dir = capbuf;          /* recorded calls go in the day's folder */
+    return softdaemon_run(sd);
+}
+
+int main(int argc, char **argv)
+{
+    static options o;
+    static upnp_t upnp;
+    nat_config_t *nc = &o.dc.link.nat;
+    char dcnow_id[DCNOW_ID_LEN + 1];
+    int have_https, have_upnp, ret;
+
+    set_defaults(&o);
+    if ((ret = parse_options(argc, argv, &o)) >= 0 || (ret = start_up(&o)) >= 0)
+        return ret;
+    make_dcnow_id(&o, dcnow_id);
+    have_https = start_https(&o);
+    if ((ret = pick_modem(&o)) >= 0)
+        return ret;
+    if (g_logf)
+        dpc_log(LOG_DEBUG, "Log file: %s", o.log_file);
+    log_dial_tone(&o);
+    setup_fixes(&o);
+    setup_redirects(&o, have_https);
+    setup_dcnow(&o, dcnow_id, have_https);
+    have_upnp = setup_port_forwarding(&o, &upnp);
+    setup_vmu(&o);
     nc->log = nat_log;
     nc->dns_query = on_dns;
-    {
-        unsigned l = nc->local_ip, d = nc->dc_ip;
-        dpc_log(LOG_TECH, "PPP link: PC %u.%u.%u.%u <-> Dreamcast %u.%u.%u.%u",
-                l >> 24, l >> 16 & 255, l >> 8 & 255, l & 255, d >> 24, d >> 16 & 255, d >> 8 & 255, d & 255);
-    }
+    dpc_log(LOG_TECH, "PPP link: PC %u.%u.%u.%u <-> Dreamcast %u.%u.%u.%u",
+            nc->local_ip >> 24, nc->local_ip >> 16 & 255, nc->local_ip >> 8 & 255, nc->local_ip & 255,
+            nc->dc_ip >> 24, nc->dc_ip >> 16 & 255, nc->dc_ip >> 8 & 255, nc->dc_ip & 255);
 
     lwip_init();
-    if (use_ata || use_apple) {
-        if (use_apple) {
-            const modem_tone_region *r = dc.tone_region ? dc.tone_region : &MODEM_TONE_REGIONS[0];
-            static char amlog[540];
-            sd.apple = 1;
-            /* the Apple modem's analog line: src/hw/pppbridge.py's Dreamcast values (gain 1.4,
-             * INFO0d -4.5 dBm0), and line.py's 0.5 s between the last digit and the answer */
-            sd.call.gain = 1.4;
-            sd.call.answer_delay_ms = 500;
-            sd.apple_line.dial_tone = dc.dial_tone;
-            sd.apple_line.f1 = r->f1;
-            sd.apple_line.f2 = r->f2;
-            sd.apple_line.tone_dbm0 = dc.tone_dbm0;
-            /* applemodem's own messages (USB packets, DAA, dropouts) next to the log file */
-            if (g_logf && log_file) {
-                const char *sl = strrchr(log_file, '/');
-                snprintf(amlog, sizeof amlog, "%.*sapplemodem.log", sl ? (int)(sl + 1 - log_file) : 0, log_file);
-                sd.apple_line.log_path = amlog;
-            }
-        }
-        sd.link = dc.link;
-        sd.shape = dc.shape;
-        sd.status = status;
-        sd.gui = g_gui;
-        sd.log_path = g_logf ? log_file : NULL;
-        sd.call.ring_secs = sd.record_all ? 1800 : 30;
-        if (!sd.captures_dir && default_logs_dir(capbuf, sizeof capbuf) == 0)
-            sd.captures_dir = capbuf;       /* recorded calls go in the day's folder */
-        ret = softdaemon_run(&sd);
+    if (o.use_ata || o.use_apple) {
+        ret = run_softmodem(&o);
     } else {
-        dc.status = status;
-        dc.gui = g_gui;
-        ret = daemon_run(&dc);
+        o.dc.status = status;
+        o.dc.gui = g_gui;
+        ret = daemon_run(&o.dc);
     }
+
     if (have_upnp && upnp.nadded) {
         size_t n = upnp_remove_all(&upnp);
         dpc_log(LOG_INFO, "Removed %u UPnP port mappings from the router", (unsigned)n);
