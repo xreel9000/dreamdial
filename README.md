@@ -1,26 +1,58 @@
-# SoftV90 — a software V.90 server modem for DreamPi-style dial-up
+# DreamDial
 
-Goal: replace the USB modem in DreamPi with a software modem running on a Raspberry Pi,
-so a V.90 client (primarily the NA/PAL Dreamcast, also period PCs) can connect at up to
-56k downstream. Upstream remains V.34 (up to 33.6k) as in real V.90.
+**Dreamcast dial-up from your PC.** DreamDial answers the Dreamcast's modem call and
+shares the PC's internet connection with it, like DreamPi does on a Raspberry Pi, but
+on a normal Linux or Windows PC, as your own user, with no pppd, iptables or admin rights.
 
-The Pi acts as the *digital* end of the call (what an ISP's modem bank did). A simple
-analog line interface turns its PCM samples into a phone-line signal.
+It works with three kinds of line:
+
+- a **USB voice modem** (the ones DreamPi supports);
+- the **Apple USB Modem**, driven by **SoftV90**, our own V.90 software modem: the PC
+  is the digital end of the call, like an ISP's modem bank, so the Dreamcast can
+  connect at 56k-class speeds downstream;
+- a **SIP phone adapter (ATA)** in place of the line voltage inducer.
+
+While connected, the Dreamcast also gets a VMU save page (`http://vmu.local`),
+Dreamcast Now, DreamPi's server redirects and game fixes, and game port forwarding.
+
+## Run it
+
+```sh
+make -C dreamdial-core
+dreamdial-core/build/dreamdial-gui
+```
+
+Modem permissions, the phone adapter's firewall ports and the VMU page are covered in
+[`dreamdial/README.md`](dreamdial/README.md).
 
 ## Layout
 
-- `docs/PLAN.md`       roadmap, milestones, risks
-- `docs/ARCHITECTURE.md` system design (software + hardware)
-- `docs/HARDWARE.md`   line-interface options and open questions
-- `src/core/`          modem state machine, PPP/pty glue, call control
-- `src/dsp/`           V.8, V.34, V.90 signal processing (C)
-- `src/sim/`           simulated channel (mu-law, filters, noise, echo) and software client modem
-- `src/hw/`            audio device / codec / line-interface drivers
-- `tools/`             Python analysis tools (spectrograms, handshake capture decoding)
-- `tests/`             deterministic loopback tests
+| Folder | What |
+|---|---|
+| `dreamdial-core/` | the app, in C: `dreamdial-core` (the engine that answers calls) and `dreamdial-gui` (the window's backend). See its [README](dreamdial-core/README.md) |
+| `dreamdial/` | files the app uses: the interface (`web/`), the game list, the udev rule for USB modems, the native windows, dial tone samples |
+| `src/` | SoftV90 (C: `dsp/`, `modem/`, `api/`), built into `dreamdial-core`; plus the Python research code it grew from (`sim/` channel simulator, `hw/` line and capture tools) |
+| `tests/` | pytest suite: SoftV90's signal processing, and a run of the C engine's own tests |
+| `tools/` | `xp-browser/` (the Windows XP window), VMU art helpers |
+| `docs/` | plans, design notes and mockups (`PLAN.md`, `ARCHITECTURE.md` and `HANDOFF.md` date from the start of the project) |
+| `recordings/` | call recordings from real hardware, for comparing |
+| `reference/` | ITU-T specs; how to fetch the DreamPi source we compare against |
+| `archive/python-app/` | the first, Python version of the app; still runs, no longer maintained |
 
-## Status
+## Build and test
 
-Simulation only (no hardware yet). Working in sim: channel simulator, V.21, full V.8 negotiation,
-V.34/V.90 phase 2 INFO0 exchange and round-trip-delay ranging (with recovery), V.8 -> phase 2 hand-off.
-Next: line probing (L1/L2). See `docs/HANDOFF.md`. Build/test: `make test`.
+| Command | What |
+|---|---|
+| `make -C dreamdial-core` | build the app (Linux) |
+| `make -C dreamdial-core test` | the C tests, including the GUI end to end |
+| `make -C dreamdial-core win` | cross-build both Windows versions (64- and 32-bit; needs `mingw-w64-gcc`) |
+| `make -C dreamdial-core wintest` | the Windows tests, under Wine |
+| `make -C dreamdial-core fuzz` | the fuzzers (clang + libFuzzer) |
+| `make test` | the pytest suite (needs numpy, scipy, matplotlib) |
+| `make rtline`, `make applemodem` | Apple USB Modem tools for the Python research code (need libusb-1.0) |
+
+## Licence
+
+DreamDial builds on DreamPi (MIT, © Luke
+Benstead), lwIP, mbedTLS and others; their licences are listed in
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
