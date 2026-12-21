@@ -9,6 +9,7 @@
 #endif
 
 #include "gui.h"
+#include "../util/file.h"
 #include "../modem/ata.h"
 #include "../services/vmu.h"
 #include "../services/feeds.h"
@@ -271,7 +272,7 @@ static void serve_logo(gui_server *s, conn *c)
         int k = snprintf(path, sizeof path, "%s%c%s", ctl_paths(s->cfg.ctl)->here, PLAT_DIRSEP, names[i][0]);
         if (k < 0 || (size_t)k >= sizeof path)
             continue;
-        if ((data = gui_read_file(path, 8 << 20, &n)) != NULL) {
+        if ((data = file_read(path, 8 << 20, &n)) != NULL) {
             respond(c, 200, names[i][1], data, n, NULL);
             free(data);
             return;
@@ -288,7 +289,7 @@ static void serve_emoji_font(gui_server *s, conn *c)
     char *data;
     int k = snprintf(path, sizeof path, "%s%cbrowser%cNotoEmoji.ttf", ctl_paths(s->cfg.ctl)->here, PLAT_DIRSEP,
                      PLAT_DIRSEP);
-    if (k > 0 && (size_t)k < sizeof path && (data = gui_read_file(path, 16 << 20, &n)) != NULL) {
+    if (k > 0 && (size_t)k < sizeof path && (data = file_read(path, 16 << 20, &n)) != NULL) {
         respond(c, 200, "font/ttf", data, n, NULL);
         free(data);
         return;
@@ -350,7 +351,7 @@ static void vmu_get(gui_server *s, conn *c, const char *path)
                 char *pic;
                 int n = snprintf(file, sizeof file, "%s%cweb%cvmu%cvmu-%s.png", ctl_paths(s->cfg.ctl)->here,
                                  PLAT_DIRSEP, PLAT_DIRSEP, PLAT_DIRSEP, id);
-                if (n > 0 && (size_t)n < sizeof file && (pic = gui_read_file(file, 8 << 20, &len)) != NULL) {
+                if (n > 0 && (size_t)n < sizeof file && (pic = file_read(file, 8 << 20, &len)) != NULL) {
                     respond_full(c, 200, "image/png", pic, len, NULL, 1);
                     free(pic);
                     return;

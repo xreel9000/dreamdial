@@ -11,7 +11,7 @@
 #include <string.h>
 
 #include "feeds.h"
-#include "../gui/gui.h"
+#include "../util/file.h"
 
 struct playlog {
     char *path;
@@ -31,7 +31,7 @@ static void save(playlog *p)
     t = json_dump(root, 0);
     json_free(root);
     if (t)
-        gui_write_file(p->path, t, strlen(t), 0);   /* best effort, like Python's */
+        file_write(p->path, t, strlen(t), 0);   /* best effort, like Python's */
     free(t);
 }
 
@@ -47,7 +47,7 @@ playlog *playlog_open(const char *path)
     }
     strcpy(p->path, path);
     p->cur = -1;
-    t = gui_read_file(path, 64u << 20, &n);
+    t = file_read(path, 64u << 20, &n);
     root = t ? json_parse(t, n, NULL, 0) : NULL;
     free(t);
     s = root && root->type == JSON_OBJ ? json_get(root, "sessions") : NULL;

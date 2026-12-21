@@ -13,9 +13,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../gui/gui.h"
 #include "../net/http.h"
 #include "../platform/plat.h"
+#include "../util/file.h"
 #include "../util/md5.h"
 
 const int ata_gains[ATA_NUM_GAINS] = {0, -3, -6, -9, -12};
@@ -1110,8 +1110,8 @@ static json *spa_setup(const spa_t *s, int port, const char *me, int gain, const
         return NULL;
     }
     /* the state before DreamDial ever touched it = the Undo target */
-    if ((plat_file_mtime(first) < 0 && gui_write_file(first, before, strlen(before), 1) != 0) ||
-        gui_write_file(last, before, strlen(before), 1) != 0) {
+    if ((plat_file_mtime(first) < 0 && file_write(first, before, strlen(before), 1) != 0) ||
+        file_write(last, before, strlen(before), 1) != 0) {
         free(before);
         fail(e, E_MSG, "Couldn't save a copy of the adapter's settings in %s, so nothing was changed.", dir);
         return NULL;
@@ -1137,7 +1137,7 @@ static json *spa_undo(const spa_t *s, const char *me, const char *dir, err_t *e)
     size_t k;
     if (spa_mac(s, mac, sizeof mac, e) < 0)
         return NULL;
-    if (backup_path(first, sizeof first, dir, mac, "original") < 0 || !(text = gui_read_file(first, MAX_REPLY, &n))) {
+    if (backup_path(first, sizeof first, dir, mac, "original") < 0 || !(text = file_read(first, MAX_REPLY, &n))) {
         fail(e, E_MSG, "There's no saved copy of this adapter's old settings.", NULL);
         return NULL;
     }

@@ -10,6 +10,7 @@
 #endif
 
 #include "gui.h"
+#include "../util/file.h"
 #include "../services/feeds.h"
 
 #include <stdio.h>
@@ -171,7 +172,7 @@ static char *load_page(const char *here, const char *token, size_t *len)
     jbuf b;
     join(web, sizeof web, here, "web");
     join(path, sizeof path, web, "index.html");
-    src = gui_read_file(path, 8 << 20, &n);
+    src = file_read(path, 8 << 20, &n);
     if (!src)
         return NULL;
     jb_init(&b);
@@ -334,7 +335,7 @@ static void bundled_browser_flags(const char *prof)
     FILE *f;
     if (join(path, sizeof path, prof, "Local State") != 0)
         return;
-    if ((text = gui_read_file(path, 4 << 20, &n)) != NULL) {
+    if ((text = file_read(path, 4 << 20, &n)) != NULL) {
         st = json_parse(text, n, NULL, 0);
         free(text);
     }

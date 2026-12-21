@@ -7,12 +7,8 @@
 #include <string.h>
 
 #include "../src/modem/ata.h"
-#include "../src/gui/gui.h"
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
-
-char *gui_read_file(const char *path, size_t cap, size_t *len) { (void)path, (void)cap, (void)len; return NULL; }
-int gui_write_file(const char *path, const char *d, size_t len, int p) { (void)path, (void)d, (void)len, (void)p; return -1; }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {

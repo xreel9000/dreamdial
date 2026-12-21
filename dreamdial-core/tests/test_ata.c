@@ -7,7 +7,6 @@
 #include <string.h>
 
 #include "../src/modem/ata.h"
-#include "../src/gui/gui.h"
 
 static int fails, checks;
 
@@ -19,18 +18,6 @@ static int fails, checks;
             fprintf(stderr, "%s:%d: FAILED: %s\n", __FILE__, __LINE__, #cond); \
         }                                                                 \
     } while (0)
-
-/* ata.c's file helpers live in gui_ctl.c; not needed here */
-char *gui_read_file(const char *path, size_t cap, size_t *len)
-{
-    (void)path, (void)cap, (void)len;
-    return NULL;
-}
-int gui_write_file(const char *path, const char *data, size_t len, int private_file)
-{
-    (void)path, (void)data, (void)len, (void)private_file;
-    return -1;
-}
 
 static void test_hash(void)
 {

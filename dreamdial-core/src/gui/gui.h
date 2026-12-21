@@ -87,11 +87,6 @@ int ctl_legacy_available(const gui_ctl *c);
 char **ctl_core_args(gui_ctl *c);
 void ctl_free_args(char **args);
 
-/* Read a whole file (cap bytes at most); malloc'd, NUL-terminated. */
-char *gui_read_file(const char *path, size_t cap, size_t *len);
-/* Write via a temporary file; private = owner-only (holds the adapter password). */
-int gui_write_file(const char *path, const char *data, size_t len, int private_file);
-
 /* ---- the web server ---- */
 typedef struct gui_server gui_server;
 typedef struct {

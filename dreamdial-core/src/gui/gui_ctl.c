@@ -20,6 +20,7 @@
 #include "../services/dcnow_site.h"
 #include "../services/feeds.h"
 #include "../services/playlog.h"
+#include "../util/file.h"
 #include "../util/logs.h"
 #include "speaker.h"
 
@@ -165,84 +166,6 @@ static json *clean_value(const sdef *d, const json *v)
     return json_copy(v);
 }
 
-/* ------------------------------------------------------------------ */
-/* files                                                               */
-/* ------------------------------------------------------------------ */
-
-char *gui_read_file(const char *path, size_t cap, size_t *len)
-{
-    FILE *f = fopen(path, "rb");
-    char *buf;
-    size_t n = 0, have = 4096;
-    if (len)
-        *len = 0;
-    if (!f)
-        return NULL;
-    buf = malloc(have + 1);
-    while (buf) {
-        size_t r;
-        if (n == have) {
-            char *nb;
-            if (have >= cap)
-                break;
-            have = have * 2 > cap ? cap : have * 2;
-            nb = realloc(buf, have + 1);
-            if (!nb) {
-                free(buf);
-                buf = NULL;
-                break;
-            }
-            buf = nb;
-        }
-        r = fread(buf + n, 1, have - n, f);
-        n += r;
-        if (r == 0)
-            break;
-    }
-    fclose(f);
-    if (!buf)
-        return NULL;
-    buf[n] = 0;
-    if (len)
-        *len = n;
-    return buf;
-}
-
-int gui_write_file(const char *path, const char *data, size_t len, int private_file)
-{
-    char tmp[GUI_PATH + 8];
-    FILE *f;
-    int ok;
-    if ((size_t)snprintf(tmp, sizeof tmp, "%s.tmp", path) >= sizeof tmp)
-        return -1;
-#ifdef _WIN32
-    (void)private_file;     /* %LOCALAPPDATA% is already the user's own */
-    f = fopen(tmp, "wb");
-#else
-    {
-        int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, private_file ? 0600 : 0644);
-        if (fd < 0)
-            return -1;
-        if (private_file)
-            fchmod(fd, 0600);
-        f = fdopen(fd, "wb");
-        if (!f) {
-            close(fd);
-            return -1;
-        }
-    }
-#endif
-    if (!f)
-        return -1;
-    ok = fwrite(data, 1, len, f) == len;
-    ok = (fclose(f) == 0) && ok;
-    if (!ok || plat_replace_file(tmp, path) != 0) {
-        remove(tmp);
-        return -1;
-    }
-    return 0;
-}
-
 /* dir + name; -1 (and "") if it doesn't fit, so a cut-off path is never used. */
 static int join_path(char *out, size_t cap, const char *dir, const char *name)
 {
@@ -358,7 +281,7 @@ static void save_settings(gui_ctl *c)
         return;
     text = json_dump(c->settings, 2);
     if (text)
-        gui_write_file(path, text, strlen(text), 1);
+        file_write(path, text, strlen(text), 1);
     free(text);
 }
 
@@ -370,7 +293,7 @@ static void load_settings(gui_ctl *c)
     json *file = NULL;
     c->settings = json_new(JSON_OBJ);
     if (join_path(path, sizeof path, c->paths.config_dir, "settings.json") == 0 &&
-        (text = gui_read_file(path, 1 << 20, &n)) != NULL) {
+        (text = file_read(path, 1 << 20, &n)) != NULL) {
         file = json_parse(text, n, NULL, 0);
         free(text);
     }
@@ -412,7 +335,7 @@ static void load_learned(gui_ctl *c)
     size_t n;
     char *text;
     text = join_path(path, sizeof path, c->paths.config_dir, "learned_games.json") == 0
-               ? gui_read_file(path, 1 << 20, &n) : NULL;
+               ? file_read(path, 1 << 20, &n) : NULL;
     c->learned = text ? json_parse(text, n, NULL, 0) : NULL;
     free(text);
     if (!c->learned || c->learned->type != JSON_OBJ) {
@@ -963,9 +886,9 @@ static int apple_modem_present(void)
         if (e->d_name[0] == '.')
             continue;
         snprintf(p, sizeof p, "/sys/bus/usb/devices/%s/idVendor", e->d_name);
-        v = gui_read_file(p, 64, NULL);
+        v = file_read(p, 64, NULL);
         snprintf(p, sizeof p, "/sys/bus/usb/devices/%s/idProduct", e->d_name);
-        pr = gui_read_file(p, 64, NULL);
+        pr = file_read(p, 64, NULL);
         found = v && pr && !strncmp(v, "05ac", 4) && !strncmp(pr, "1401", 4);
         free(v);
         free(pr);
@@ -1285,7 +1208,7 @@ static void save_learned(gui_ctl *c)
     make_dirs(c->paths.config_dir);
     t = json_dump(c->learned, 2);
     if (t)
-        gui_write_file(path, t, strlen(t), 0);
+        file_write(path, t, strlen(t), 0);
     free(t);
 }
 
@@ -1469,7 +1392,7 @@ static int first_modem_port(char *out, size_t cap)
 
 static void sysfs_line(const char *path, char *out, size_t cap)
 {
-    char *t = gui_read_file(path, 512, NULL);
+    char *t = file_read(path, 512, NULL);
     size_t n;
     out[0] = 0;
     if (!t)
@@ -1705,7 +1628,7 @@ static void os_name(char *out, size_t cap)
         snprintf(out, cap, "Windows");
     }
 #else
-    char *rel = gui_read_file("/etc/os-release", 1 << 16, NULL);
+    char *rel = file_read("/etc/os-release", 1 << 16, NULL);
     char pretty[200] = "";
     struct utsname u;
     if (rel) {
@@ -1768,7 +1691,7 @@ json *ctl_about(gui_ctl *c)
     for (i = 0; i < 2 && !games; i++) {
         if (join_path(path, sizeof path, i ? c->paths.here : c->paths.config_dir, "games.json") != 0)
             continue;
-        if ((t = gui_read_file(path, 8 << 20, &n)) != NULL) {
+        if ((t = file_read(path, 8 << 20, &n)) != NULL) {
             games = json_parse(t, n, NULL, 0);
             free(t);
             if (games && !(json_get(games, "games") && json_get(games, "games")->type == JSON_ARR)) {
@@ -1787,7 +1710,7 @@ json *ctl_about(gui_ctl *c)
     json_set_str(a, "games", text);
 
     if (join_path(path, sizeof path, c->paths.here, "dcnat.txt") == 0 &&
-        (t = gui_read_file(path, 4 << 20, &n)) != NULL) {
+        (t = file_read(path, 4 << 20, &n)) != NULL) {
         char *line = t;
         while (line && *line) {
             char *nl = strchr(line, '\n');
