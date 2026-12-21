@@ -67,6 +67,7 @@ void sv_p4d_info(void *h, long *out);                    /* SV_P4_INFO_N longs *
 /* the client's CP: which 0 = CPt in use, 1 = latest CP; p = 21 ints (SV_CP_*), masks = 12 x 128 */
 enum { SV_CP_IS_CP, SV_CP_DRN, SV_CP_N = 21 };
 int sv_p4d_cp(void *h, int which, int *p, uint8_t *masks);
+int sv_p4d_read(void *h, uint8_t *buf, int max);         /* data-mode bytes (rtline) */
 enum {
     SV_UP_ON, SV_UP_RATE, SV_UP_SNR, SV_UP_SYMBOLS, SV_UP_BITS, SV_UP_CHARS, SV_UP_FRAMING,
     SV_UP_BAD_FRAMES, SV_UP_B, SV_UP_K, SV_UP_M, SV_UP_L, SV_UP_STARTS, SV_UP_GAIN, SV_UP_T_SHIFTS,

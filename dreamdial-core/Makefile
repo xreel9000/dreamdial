@@ -164,7 +164,7 @@ $(BUILD)/fake_engine: tests/fake_engine.c
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/fake_engine.c
 
-ATA_TEST_SRCS := src/modem/ata.c src/util/json.c src/net/http.c src/platform/plat_posix.c
+ATA_TEST_SRCS := src/modem/ata.c src/util/md5.c src/util/json.c src/net/http.c src/platform/plat_posix.c
 
 $(BUILD)/test_ata: tests/test_ata.c $(ATA_TEST_SRCS) $(HDRS)
 	@mkdir -p $(BUILD)

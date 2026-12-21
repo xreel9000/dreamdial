@@ -421,8 +421,6 @@ static int upnp_setup(upnp_t *u)
 #ifndef _WIN32
 static char g_denied[64];   /* first modem port we weren't allowed to open */
 
-static int same_port(const char *a, const char *b);
-
 /* The program runs as the desktop user, so a modem port it may not open is the
  * usual first-run problem on Linux. advice.c picks the fix: DreamDial's modem rule
  * if it lists this modem, else the port's group. */
@@ -432,27 +430,13 @@ static void no_permission(const char *path)
     int n = plat_usb_modems(m, 16), i;
     unsigned vid = 0, pid = 0;
     for (i = 0; i < n; i++)
-        if (m[i].port[0] && same_port(path, m[i].port) && !strcmp(m[i].bus, "USB")) {
+        if (m[i].port[0] && plat_same_port(path, m[i].port) && !strcmp(m[i].bus, "USB")) {
             vid = m[i].vid;
             pid = m[i].pid;
         }
     status(NULL, "error", advice_no_permission(path, vid, pid));
 }
 #endif
-
-/* "COM3" and "\\.\COM3" are the same port */
-static int same_port(const char *a, const char *b)
-{
-    if (!strncmp(a, "\\\\.\\", 4))
-        a += 4;
-    if (!strncmp(b, "\\\\.\\", 4))
-        b += 4;
-#ifdef _WIN32
-    return !_stricmp(a, b);
-#else
-    return !strcmp(a, b);
-#endif
-}
 
 /* The modem's name and USB ID in the log (and its name on Home), or - when
  * none was found - the USB modems that have no driver yet, with their IDs. */
@@ -463,7 +447,7 @@ static void describe_modems(const char *device, char *label, size_t cap)
     if (label)
         label[0] = 0;
     for (i = 0; i < n; i++) {
-        if (device && m[i].port[0] && same_port(device, m[i].port)) {
+        if (device && m[i].port[0] && plat_same_port(device, m[i].port)) {
             if (m[i].vid)
                 dpc_log(LOG_INFO, "Using modem %s (%s, %s ID %04X:%04X)", device, m[i].name, m[i].bus, m[i].vid, m[i].pid);
             else

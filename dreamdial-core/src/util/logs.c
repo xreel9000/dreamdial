@@ -7,6 +7,7 @@
 
 #include "logs.h"
 #include "../platform/plat.h"
+#include "civil.h"
 
 static int local_tm(time_t t, struct tm *out)
 {
@@ -56,19 +57,6 @@ int logs_session_path(const char *logs_dir, time_t t, char *out, size_t cap)
     return -1;
 }
 
-/* days since 1970-01-01 of a civil date (H. Hinnant's days_from_civil) */
-static long days_from_civil(long y, unsigned m, unsigned d)
-{
-    long era;
-    unsigned yoe, doy, doe;
-    y -= m <= 2;
-    era = (y >= 0 ? y : y - 399) / 400;
-    yoe = (unsigned)(y - era * 400);
-    doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + (long)doe - 719468;
-}
-
 /* "YYYY-MM-DD" -> day number; -1 if name isn't a date folder */
 static long day_of(const char *name)
 {
@@ -84,7 +72,7 @@ static long day_of(const char *name)
     d = (unsigned)atoi(name + 8);
     if (y < 2000 || m < 1 || m > 12 || d < 1 || d > 31)
         return -1;
-    return days_from_civil((long)y, m, d);
+    return (long)days_from_civil(y, (int)m, (int)d);
 }
 
 /* names of a folder's entries, sorted (dates and call-HH-MM-SS sort by time) */
@@ -185,7 +173,7 @@ logs_pruned logs_prune(const char *logs_dir, time_t t)
     long long total = 0;
     if (local_tm(t, &tmv) != 0 || list(logs_dir, &days) != 0)
         return out;
-    today = days_from_civil(tmv.tm_year + 1900L, (unsigned)tmv.tm_mon + 1, (unsigned)tmv.tm_mday);
+    today = (long)days_from_civil(tmv.tm_year + 1900L, tmv.tm_mon + 1, tmv.tm_mday);
     for (i = 0; i < days.n; i++) {
         long d = day_of(days.v[i]);
         char dp[700];

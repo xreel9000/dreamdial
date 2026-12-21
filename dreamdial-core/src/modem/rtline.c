@@ -34,22 +34,7 @@ static FILE *g_amlog;          /* applemodem's messages go to the call's -applem
 #define AM_NO_MAIN
 #include "applemodem.c"
 
-/* libsoftv90 (src/api/api.c) */
-void sv_sess_run(void *h, const double *rx, double *tx, int n);
-void sv_sess_info(void *h, long *out);
-void *sv_sess_p3(void *h);
-void sv_p3d_info(void *h, long *out, double *d);
-void *sv_sess_p4(void *h);
-void sv_p4d_info(void *h, long *out);
-int sv_p4d_cp(void *h, int which, int *p, uint8_t *masks);
-void sv_p4d_up_info(void *h, double *out);
-void sv_sess_v42_info(void *h, long *out);
-void sv_sess_txq(void *h, long *out);
-int sv_p4d_read(void *h, uint8_t *buf, int max);
-int sv_sess_write(void *h, const uint8_t *buf, int n);
-int sv_sess_read(void *h, uint8_t *buf, int max);
-void *sv_sess_v34(void *h);
-void sv_v34p_info(void *h, long *o);
+#include "softv90.h"     /* libsoftv90 (src/api/api.c) */
 
 #define LD(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
 #define ST(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELEASE)

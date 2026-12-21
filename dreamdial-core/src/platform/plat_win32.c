@@ -827,6 +827,15 @@ static int other_modems(plat_usb_modem *out, int max)
     return n;
 }
 
+int plat_same_port(const char *a, const char *b)
+{
+    if (!strncmp(a, "\\\\.\\", 4))
+        a += 4;
+    if (!strncmp(b, "\\\\.\\", 4))
+        b += 4;
+    return !_stricmp(a, b);
+}
+
 /* Present USB devices (SetupAPI, XP and up): COM ports, modems, and anything
  * with no driver yet - a modem before its .inf is installed. */
 int plat_usb_modems(plat_usb_modem *out, int max)

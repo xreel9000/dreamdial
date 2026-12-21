@@ -18,6 +18,7 @@
 #include "html_entities.h"
 #include "../net/https.h"
 #include "../platform/plat.h"
+#include "../util/civil.h"
 
 /* ================================================================ text */
 
@@ -886,33 +887,6 @@ json *feeds_page_players(const char *page)
 }
 
 /* ===================================================== civil time */
-
-static int64_t days_from_civil(int64_t y, int m, int d)
-{
-    int64_t era;
-    unsigned yoe, doy, doe;
-    y -= m <= 2;
-    era = (y >= 0 ? y : y - 399) / 400;
-    yoe = (unsigned)(y - era * 400);
-    doy = (unsigned)((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1);
-    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + (int64_t)doe - 719468;
-}
-
-static void civil_from_days(int64_t z, int *y, int *m, int *d)
-{
-    int64_t era;
-    unsigned doe, yoe, doy, mp;
-    z += 719468;
-    era = (z >= 0 ? z : z - 146096) / 146097;
-    doe = (unsigned)(z - era * 146097);
-    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    mp = (5 * doy + 2) / 153;
-    *d = (int)(doy - (153 * mp + 2) / 5 + 1);
-    *m = (int)(mp < 10 ? mp + 3 : mp - 9);
-    *y = (int)(era * 400 + yoe + (*m <= 2));
-}
 
 static int64_t floor_div(int64_t a, int64_t b)
 {
@@ -3050,31 +3024,6 @@ static double pt_num_of(const json *o, const char *key, double fallback, int *ok
 
 /* ============================================ "My play" (playtime_summary) */
 
-static int64_t pt_days_from_civil(int64_t y, int m, int d)
-{
-    int64_t era, yoe, doy, doe;
-    y -= m <= 2;
-    era = (y >= 0 ? y : y - 399) / 400;
-    yoe = y - era * 400;
-    doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + doe - 719468;
-}
-
-static void pt_civil_from_days(int64_t z, int *y, int *m, int *d)
-{
-    int64_t era, doe, yoe, doy, mp;
-    z += 719468;
-    era = (z >= 0 ? z : z - 146096) / 146097;
-    doe = z - era * 146097;
-    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    mp = (5 * doy + 2) / 153;
-    *d = (int)(doy - (153 * mp + 2) / 5 + 1);
-    *m = (int)(mp < 10 ? mp + 3 : mp - 9);
-    *y = (int)(yoe + era * 400 + (*m <= 2));
-}
-
 /* the local day (days since 1970-01-01) of an epoch time */
 static int64_t local_day(double ts)
 {
@@ -3087,14 +3036,7 @@ static int64_t local_day(double ts)
     if (!localtime_r(&t, &tmv))
         return (int64_t)floor(ts / 86400);
 #endif
-    return pt_days_from_civil((int64_t)tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday);
-}
-
-static void pt_iso_day(int64_t day, char out[16])
-{
-    int y, m, d;
-    pt_civil_from_days(day, &y, &m, &d);
-    snprintf(out, 16, "%04d-%02d-%02d", y, m, d);
+    return days_from_civil((int64_t)tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday);
 }
 
 static json *pt_num(double v)
@@ -3209,7 +3151,7 @@ json *feeds_playtime_summary(const json *sessions, double now, int heat_days, in
         total += d;
         week += age < 7 ? d : 0;
         month += age < 30 ? d : 0;
-        pt_iso_day(ss[i].day, iso);
+        iso_day(ss[i].day, iso);
         if (age < heat_days)
             json_set_int(days, iso, json_get_int(days, iso, 0) + d);
         if (!longest || d > json_get_int(longest, "secs", 0)) {

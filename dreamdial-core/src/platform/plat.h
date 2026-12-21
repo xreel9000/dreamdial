@@ -89,6 +89,9 @@ typedef struct {
     int has_driver;
 } plat_usb_modem;
 int plat_usb_modems(plat_usb_modem *out, int max);     /* count found */
+/* 1 if two port names are the same port: "COM3" and "\\.\COM3" are (and on
+ * Windows case doesn't matter) */
+int plat_same_port(const char *a, const char *b);
 
 const char *plat_serial_detail(plat_serial *s, char *buf, size_t n);   /* for a stuck-write warning */
 void plat_serial_flush_input(plat_serial *s);

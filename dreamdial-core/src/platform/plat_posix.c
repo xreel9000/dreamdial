@@ -499,6 +499,15 @@ static int pci_modems(plat_usb_modem *out, int max)
     return n;
 }
 
+int plat_same_port(const char *a, const char *b)
+{
+    if (!strncmp(a, "\\\\.\\", 4))
+        a += 4;
+    if (!strncmp(b, "\\\\.\\", 4))
+        b += 4;
+    return !strcmp(a, b);
+}
+
 /* /sys/bus/usb/devices: devices with a communications interface (CDC ACM
  * modems) or a tty, plus the Apple USB Modem (vendor-specific, a softmodem) */
 int plat_usb_modems(plat_usb_modem *out, int max)

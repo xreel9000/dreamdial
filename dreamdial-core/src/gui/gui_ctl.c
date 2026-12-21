@@ -1047,11 +1047,38 @@ static void split_extra(argv_t *a, const char *s)
     }
 }
 
+/* Our dial tone's region, when it's one the engine knows. */
+static void dial_tone_arg(gui_ctl *c, argv_t *a)
+{
+    if (is_one_of(S(c, "dial_tone"), DIAL_TONE_REGIONS, sizeof DIAL_TONE_REGIONS / sizeof DIAL_TONE_REGIONS[0])) {
+        arg(a, "--dial-tone");
+        arg(a, S(c, "dial_tone"));
+    }
+}
+
+/* The softmodem's speaker, recordings and test switch (phone adapter and Apple). */
+static void softmodem_args(gui_ctl *c, argv_t *a)
+{
+    const char *extra;
+    /* the whole call, always: the speaker decides live what is heard */
+    if (c->spk) {
+        arg(a, "--listen");
+        arg(a, speaker_where(c->spk));
+        arg(a, "--listen-always");
+    }
+    if (B(c, "record_calls"))
+        arg(a, "--record-calls");
+    arg(a, "--captures-dir");
+    arg(a, c->paths.logs_dir);
+    /* test switch: extra engine options, e.g. DREAMDIAL_CORE_EXTRA="--retrain-at 600" */
+    if ((extra = getenv("DREAMDIAL_CORE_EXTRA")) != NULL)
+        split_extra(a, extra);
+}
+
 char **ctl_core_args(gui_ctl *c)
 {
     argv_t a = {NULL, 0, 0};
     char num[32];
-    const char *extra;
     arg(&a, c->paths.core);
     arg(&a, "--gui");
     if (c->session_log[0]) {
@@ -1089,44 +1116,16 @@ char **ctl_core_args(gui_ctl *c)
         }
         if (B(c, "ata_step_retrain"))
             arg(&a, "--step-down-retrain");
-        /* the whole call, always: the speaker decides live what is heard */
-        if (c->spk) {
-            arg(&a, "--listen");
-            arg(&a, speaker_where(c->spk));
-            arg(&a, "--listen-always");
-        }
-        if (B(c, "record_calls"))
-            arg(&a, "--record-calls");
-        arg(&a, "--captures-dir");
-        arg(&a, c->paths.logs_dir);
-        /* test switch: extra engine options, e.g. DREAMDIAL_CORE_EXTRA="--retrain-at 600" */
-        if ((extra = getenv("DREAMDIAL_CORE_EXTRA")) != NULL)
-            split_extra(&a, extra);
+        softmodem_args(c, &a);
     } else if (uses_apple_softmodem(c)) {       /* SoftV90 on the Apple USB Modem: our dial tone */
         arg(&a, "--modem");
         arg(&a, "apple");
-        if (is_one_of(S(c, "dial_tone"), DIAL_TONE_REGIONS, sizeof DIAL_TONE_REGIONS / sizeof DIAL_TONE_REGIONS[0])) {
-            arg(&a, "--dial-tone");
-            arg(&a, S(c, "dial_tone"));
-        }
-        if (c->spk) {
-            arg(&a, "--listen");
-            arg(&a, speaker_where(c->spk));
-            arg(&a, "--listen-always");
-        }
-        if (B(c, "record_calls"))
-            arg(&a, "--record-calls");
-        arg(&a, "--captures-dir");
-        arg(&a, c->paths.logs_dir);
-        if ((extra = getenv("DREAMDIAL_CORE_EXTRA")) != NULL)
-            split_extra(&a, extra);
+        dial_tone_arg(c, &a);
+        softmodem_args(c, &a);
     } else {
         if (B(c, "data_only"))
             arg(&a, "--data-only");
-        if (is_one_of(S(c, "dial_tone"), DIAL_TONE_REGIONS, sizeof DIAL_TONE_REGIONS / sizeof DIAL_TONE_REGIONS[0])) {
-            arg(&a, "--dial-tone");
-            arg(&a, S(c, "dial_tone"));
-        }
+        dial_tone_arg(c, &a);
         if (S(c, "device")[0]) {
             arg(&a, "--device");
             arg(&a, S(c, "device"));
@@ -1621,20 +1620,6 @@ static int contains_nocase(const char *hay, const char *needle)
     return n == 0;
 }
 
-/* "COM3" and "\\\\.\\COM3" are the same port */
-static int same_port(const char *a, const char *b)
-{
-    if (!strncmp(a, "\\\\.\\", 4))
-        a += 4;
-    if (!strncmp(b, "\\\\.\\", 4))
-        b += 4;
-#ifdef _WIN32
-    return !_stricmp(a, b);
-#else
-    return !strcmp(a, b);
-#endif
-}
-
 /* The modem in plain words, with its chip when it told us (asked once, only while stopped). */
 static void modem_model(gui_ctl *c, char *out, size_t cap)
 {
@@ -1657,7 +1642,7 @@ static void modem_model(gui_ctl *c, char *out, size_t cap)
             if (um[i].port[0])
                 snprintf(port, sizeof port, "%s", um[i].port);
         for (i = 0; i < nu; i++)
-            if (um[i].port[0] && same_port(port, um[i].port)) {
+            if (um[i].port[0] && plat_same_port(port, um[i].port)) {
                 if (um[i].vid)
                     snprintf(name, sizeof name, "%s (%s ID %04X:%04X)", um[i].name, um[i].bus, um[i].vid, um[i].pid);
                 else
