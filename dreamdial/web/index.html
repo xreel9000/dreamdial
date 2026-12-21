@@ -194,18 +194,33 @@ body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-ra
 .tl{position:relative;height:12px;border-radius:6px;background:repeating-linear-gradient(90deg,color-mix(in srgb,var(--ink) 9%,transparent) 0 1px,transparent 1px 25%),color-mix(in srgb,var(--ink) 4%,transparent)}
 .tl i{position:absolute;top:2px;bottom:2px;border-radius:4px;background:var(--orange);min-width:3px}.tl i.x{background:var(--red)}.se .d{text-align:right;font-size:12.5px;font-weight:700}
 .axis{font-size:9.5px;color:var(--muted)}.axis div{display:flex;justify-content:space-between}
-.melist{display:grid;grid-template-columns:minmax(0,1fr) 196px;gap:14px;flex:1;min-height:0}.melist>div:first-child{overflow:auto;min-height:0}
+.melist{display:grid;grid-template-columns:minmax(0,1fr) clamp(200px,34%,320px);gap:16px;flex:1;min-height:0}.melist>div{overflow:auto;min-height:0}
+/* the day numbers grow with the column (older browsers keep 10.5px) */
+.meside{padding:3px 3px 0;container-type:inline-size}.meside .mmini i{font-size:clamp(10px,4.6cqi,14px)}.meside .mmini .hd{font-size:clamp(9.5px,3.8cqi,12px)}  /* room for the picked day's ring */
+/* list view: the month's total, its games as bars; the picked day or game under the small calendar */
+.mehd{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.mehd b{font-size:34px;letter-spacing:-1px;line-height:1.1}.mehd span{color:var(--muted)}
+.mesub{color:var(--muted);margin:2px 0 10px}
+.mg{display:flex;gap:10px;align-items:center;padding:6px;border-radius:8px;cursor:pointer;border-top:1px solid color-mix(in srgb,var(--edge) 60%,transparent)}
+.mg:hover{background:color-mix(in srgb,var(--ink) 4%,transparent)}.mg.on{background:color-mix(in srgb,var(--orange) 12%,transparent);border-top-color:transparent}.mg.on+.mg{border-top-color:transparent}
+.mg img{width:34px;height:34px;border-radius:6px;object-fit:cover;background:var(--plastic);flex:none}
+.mgb{flex:1;min-width:0}.mgt{display:flex;justify-content:space-between;gap:10px;font-weight:700}.mgt span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mgbar{height:7px;border-radius:4px;background:color-mix(in srgb,var(--ink) 8%,transparent);margin-top:5px;overflow:hidden}.mgbar i{display:block;height:100%;border-radius:4px;background:var(--orange)}
+.meside .psec span{text-transform:none;letter-spacing:0;color:var(--muted)}
+.mpd{display:flex;gap:8px;align-items:center;margin-bottom:8px;font-size:12px}.mpd[data-id],.mpg[data-id]{cursor:pointer}
+.mpd img{width:30px;height:30px;border-radius:6px;object-fit:cover;background:var(--plastic);flex:none}
+.mpd .n{flex:1;min-width:0;font-weight:650;line-height:1.25;overflow-wrap:anywhere}.mpd .n small{display:block;color:var(--muted);font-weight:400;font-size:11px}
+.mpg{display:flex;gap:10px;align-items:center;font-size:12px;line-height:1.4;color:var(--muted);margin-bottom:8px}.mpg b{color:var(--ink);font-size:14px}
+.mpg img{width:48px;height:48px;border-radius:8px;object-fit:cover;background:var(--plastic);flex:none}
 .mmini{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
 .mmini .hd{font-size:9.5px;color:var(--muted);font-weight:700}
 .mmini i{font-style:normal;aspect-ratio:1;border-radius:6px;font-size:10.5px;display:grid;place-items:center;background:color-mix(in srgb,var(--ink) 4%,transparent);cursor:pointer}
 .mmini i.o{opacity:.35}.mmini i.l1{background:#fbd9c4}.mmini i.l2{background:#f8b48a}.mmini i.l3{background:#f48a4c;color:#fff}.mmini i.l4{background:#e0560f;color:#fff;font-weight:700}
-.mmini i.td{box-shadow:inset 0 0 0 2px var(--ink)}
-.rk{display:flex;gap:8px;align-items:center;margin-bottom:6px;font-size:12px;cursor:pointer}.rk img{width:26px;height:26px;border-radius:5px;object-fit:cover;background:var(--plastic)}
-.rk .n{font-weight:650;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.rk .x{font-weight:800;color:var(--muted);width:12px}
+.mmini i.td{box-shadow:inset 0 0 0 2px var(--ink)}.mmini i.sel{outline:2px solid var(--blue);outline-offset:1px}
 .meempty{border:2px dashed var(--edge);border-radius:14px;padding:26px;text-align:center;color:var(--muted);margin-top:10px}
 .meempty b{display:block;color:var(--ink);font-size:15px;margin-bottom:4px}
 .myline{font-size:12.5px;margin-top:10px;padding:7px 10px;border-radius:10px;background:color-mix(in srgb,var(--orange) 10%,transparent)}
 @media (max-width:760px){#gp-me.on{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:560px){.melist{grid-template-columns:minmax(0,1fr)}.melist>div{overflow:visible}.meside .mmini{max-width:320px}}
 /* Games & Events */
 #v-games .stabs{margin-bottom:8px}
 .gpage{display:none;flex:1;min-height:0}.gpage.on{display:flex}#gp-cal.on{display:grid}
@@ -631,7 +646,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
 
 <section class="view" id="v-games">
   <div class="stabs"><div class="seg" id="gtabs">
-    <button data-p="me">My play</button><button class="on" data-p="games">Games</button><button data-p="cal">Calendar</button>
+    <button data-p="me">My play</button><button class="on" data-p="games">Games</button><button data-p="cal">Events</button>
   </div></div>
   <div class="gpage on" id="gp-games">
   <div class="panel gpanel">
@@ -1962,7 +1977,7 @@ async function loadMe(){
   const r=await api("/api/playtime").catch(e=>null); if(!r) return;
   MY=r; if(!(GL.games||[]).length) await loadGames(); renderMe();
 }
-let meMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1), meSel=null, meView=localStorage.getItem("meview")||"month";
+let meMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1), meSel=null, meGame=null, meView=localStorage.getItem("meview")||"month";
 const hm=secs=>{const m=Math.round((secs||0)/60); return Math.floor(m/60)+":"+String(m%60).padStart(2,"0")};
 function meSessions(){ // local day -> sessions (oldest first)
   const by={}; for(const x of (MY&&MY.recent)||[]){const k=isoDay(new Date(x.start*1000)); (by[k]=by[k]||[]).unshift(x)} return by}
@@ -1998,14 +2013,37 @@ function renderMe(){
     $("mebody").querySelectorAll(".mcal .d").forEach(c=>c.onclick=()=>{meSel=c.dataset.k; const d=new Date(meSel+"T00:00");
       if(d.getMonth()!==mo) meMonth=new Date(d.getFullYear(),d.getMonth(),1); renderMe()});
   } else {
-    const days=Object.keys(by).sort().reverse();
-    const mx=Math.max(1,...Object.values(r.days));
-    const mini=["S","M","T","W","T","F","S"].map(x=>`<span class="hd">${x}</span>`).join("")+cells.map(d=>{const k=isoDay(d), v=r.days[k]||0, l=v?Math.min(4,1+Math.floor(3.999*v/mx)):0;
-      return `<i class="${d.getMonth()!==mo?"o ":""}${l?"l"+l+" ":""}${k===today?"td":""}" data-k="${k}" title="${esc(fmtDay(d))}${v?": "+fmtDur(v):""}">${d.getDate()}</i>`}).join("");
-    const rank=r.games.slice(0,5).map((x,i)=>{const m=myGame(x); return `<div class="rk"${m.id?` data-id="${esc(m.id)}"`:""}><span class="x">${i+1}</span><img src="${esc(m.cover)}" alt="" onerror="this.style.visibility='hidden'"><span class="n">${esc(m.name)}</span><b>${fmtDur(x.secs)}</b></div>`}).join("");
-    $("mebody").innerHTML=`<div class="melist"><div>${AXIS}${days.map(k=>`<div data-day="${k}">${dayBlock(k,by[k])}</div>`).join("")}</div>
-      <div><div class="mmini">${mini}</div><div class="psec" style="margin-top:14px">Most played</div>${rank}</div></div>`;
-    $("mebody").querySelectorAll(".mmini i[data-k]").forEach(c=>c.onclick=()=>{const t=$("mebody").querySelector(`[data-day="${c.dataset.k}"]`); if(t) t.scrollIntoView({block:"start",behavior:"smooth"})});
+    // the picked month: its games ranked by time (left), the small calendar with the picked day or game (right)
+    const yr=meMonth.getFullYear(), inMo=k=>{const d=new Date(k+"T00:00"); return d.getMonth()===mo&&d.getFullYear()===yr};
+    const moDays=Object.keys(by).filter(inMo).sort(), G=new Map();
+    for(const k of moDays) for(const x of by[k]){const m=myGame(x), key=m.id||nrm(m.name), g0=m.id&&gameFor(m.id);
+      const g=G.get(key)||{key, name:(g0&&g0.name)||m.name, cover:m.cover, id:m.id, secs:0, n:0, days:new Set(), last:0};
+      g.secs+=x.secs; g.n++; g.days.add(k); g.last=Math.max(g.last,x.start); G.set(key,g)}
+    const games=[...G.values()].sort((a,b)=>b.secs-a.secs), tot=games.reduce((a,g)=>a+g.secs,0);
+    if(meGame&&!G.has(meGame)) meGame=null;
+    if(!meSel||!inMo(meSel)||!by[meSel]) meSel=by[today]&&inMo(today)?today:(moDays[moDays.length-1]||null);
+    const pick=meGame&&G.get(meGame), mx=Math.max(1,...moDays.map(k=>r.days[k]||0));
+    const img=(src,cls)=>`<img${cls?` class="${cls}"`:""} src="${esc(src)}" alt="" onerror="this.style.visibility='hidden'">`;
+    const mini=["S","M","T","W","T","F","S"].map(x=>`<span class="hd">${x}</span>`).join("")+cells.map(d=>{const k=isoDay(d), v=r.days[k]||0;
+      const l=pick?(pick.days.has(k)?4:0):v?Math.min(4,1+Math.floor(3.999*v/mx)):0;
+      return `<i class="${d.getMonth()!==mo?"o ":""}${l?"l"+l+" ":""}${k===today?"td ":""}${!pick&&k===meSel?"sel":""}" data-k="${k}" title="${esc(fmtDay(d))}${v?": "+fmtDur(v):""}">${d.getDate()}</i>`}).join("");
+    const left=!games.length?`<div class="meempty"><b>No play in ${esc(meMonth.toLocaleDateString([], {month:"long"}))}</b>Pick another month with ‹ ›.</div>`:
+      `<div class="mehd"><b>${fmtDur(tot)}</b><span>played in ${esc(meMonth.toLocaleDateString([], {month:"long"}))}</span></div>
+      <div class="mesub">${moDays.length} day${moDays.length===1?"":"s"} · ${games.reduce((a,g)=>a+g.n,0)} sessions · ${games.length} game${games.length===1?"":"s"}</div>`+
+      games.map(g=>`<div class="mg${g.key===meGame?" on":""}" data-g="${esc(g.key)}" title="${g.key===meGame?"Show the picked day again":"Show the days you played it"}">${img(g.cover)}<div class="mgb"><div class="mgt"><span>${esc(g.name)}</span><b>${fmtDur(g.secs)}</b></div>
+        <div class="mgbar"><i style="width:${(100*g.secs/games[0].secs).toFixed(1)}%"></i></div></div></div>`).join("");
+    let right="";
+    if(pick) right=`<div class="psec" style="margin-top:14px">${esc(pick.name)}</div><div class="mpg"${pick.id?` data-id="${esc(pick.id)}"`:""}>${img(pick.cover)}<div><b>${fmtDur(pick.secs)}</b>
+      <div>${pick.days.size} day${pick.days.size===1?"":"s"} · ${pick.n} session${pick.n===1?"":"s"}</div><div>Last played ${esc(fmtDay(new Date(pick.last*1000)))}</div></div></div>
+      <div class="msg" style="font-size:11px">Click the game again to go back to the days.</div>`;
+    else if(meSel){const ds=new Map(); for(const x of by[meSel]){const m=myGame(x), key=m.id||nrm(m.name), g0=m.id&&gameFor(m.id);
+        const e=ds.get(key)||{name:(g0&&g0.name)||m.name, cover:m.cover, id:m.id, secs:0, n:0, start:x.start}; e.secs+=x.secs; e.n++; ds.set(key,e)}
+      right=`<div class="psec" style="margin-top:14px">${meSel===today?"Today":esc(fmtDay(new Date(meSel+"T00:00")))}<span>${fmtDur(r.days[meSel]||0)}</span></div>`+
+        [...ds.values()].sort((a,b)=>a.start-b.start).map(e=>`<div class="mpd"${e.id?` data-id="${esc(e.id)}"`:""}>${img(e.cover)}<div class="n">${esc(e.name)}<small>${e.n>1?e.n+" sessions":esc(fmtTime(new Date(e.start*1000)))}</small></div><b>${fmtDur(e.secs)}</b></div>`).join("");}
+    $("mebody").innerHTML=`<div class="melist"><div>${left}</div><div class="meside"><div class="mmini">${mini}</div>${right}</div></div>`;
+    $("mebody").querySelectorAll(".mmini i[data-k]").forEach(c=>c.onclick=()=>{const k=c.dataset.k, d=new Date(k+"T00:00");
+      if(!by[k]) return; meSel=k; meGame=null; if(!inMo(k)) meMonth=new Date(d.getFullYear(),d.getMonth(),1); renderMe()});
+    $("mebody").querySelectorAll(".mg").forEach(c=>c.onclick=()=>{meGame=meGame===c.dataset.g?null:c.dataset.g; renderMe()});
   }
   $("mebody").querySelectorAll("[data-id]").forEach(c=>c.onclick=()=>openGame(c.dataset.id));
   // you
