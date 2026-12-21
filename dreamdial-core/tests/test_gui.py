@@ -12,6 +12,7 @@ import hashlib
 import html
 import http.client
 import json
+import ntpath
 import struct
 import os
 import re
@@ -121,6 +122,20 @@ class Gui:
         url = line.split()[-1]
         self.port = int(url.split(":")[2].split("/")[0])
         self.token = url.split("?t=")[1]
+        # the window: an /events stream open all along, or the GUI quits after 20 s
+        # without one (slow runs under Wine got there mid-test)
+        self.window = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        self.window.sendall(("GET /events?t=%s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n"
+                             % (self.token, self.port)).encode())
+        threading.Thread(target=self._read_window, daemon=True).start()
+
+    def _read_window(self):
+        self.window.settimeout(None)
+        try:
+            while self.window.recv(65536):
+                pass
+        except OSError:
+            pass
 
     def unix(self, path):
         return path[2:].replace("\\", "/") if self.wine and path.startswith("Z:") else path
@@ -452,8 +467,9 @@ def test_failures(g):
     check(args[args.index("--modem") + 1] == "apple", "Apple USB Modem: the C engine's softmodem")
     check(args[args.index("--dial-tone") + 1] == "uk", "Apple USB Modem: our dial tone, the chosen region")
     check("--record-calls" in args and "--captures-dir" in args, "Apple USB Modem: call recordings")
+    path = ntpath if g.wine else os.path         # the GUI passes Windows paths under Wine
     check(args[args.index("--captures-dir") + 1] ==
-          os.path.dirname(os.path.dirname(args[args.index("--log-file") + 1])), "recorded calls in the logs folder")
+          path.dirname(path.dirname(args[args.index("--log-file") + 1])), "recorded calls in the logs folder")
     check("--ata-host" not in args and "--device" not in args, "Apple USB Modem: no adapter or port options")
     g.request("POST", "/api/settings", {"dial_tone": "north-america", "record_calls": False})
 

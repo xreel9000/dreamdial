@@ -1,8 +1,8 @@
-/* gui_ctl.c - the GUI backend's controller: a port of dreamdial_gui.py's
- * Controller (settings, the engine's state, what the page is told). See gui.h.
+/* gui_ctl.c - the GUI backend's controller: settings, starting and stopping the
+ * engine, its state, and what the page is told. It also feeds the play log,
+ * Dreamcast Now and the handshake speaker. See gui.h.
  *
- * Not here yet (later steps of docs/gui-c-backend-plan.md): the play log,
- * the Dreamcast Now watch and profile push, Discord, the handshake speaker. */
+ * The Discord settings are kept, but nothing reads them yet (hidden for the beta). */
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L
 #define _DEFAULT_SOURCE 1
