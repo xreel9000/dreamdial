@@ -244,6 +244,32 @@ static int unit(void)
     free(rep);
     (void)stem;
 
+    /* a big folder (over 4000 files): every new save still gets a name of its
+     * own, none overwrites another (the file list once stopped at 4000) */
+    {
+        vmu_store big;
+        static char stems[2101][40];
+        int dup = 0, fails = 0, j;
+        wipe("build/vmu-test/big");
+        vmu_init(&big, "build/vmu-test/big");
+        memset(&sv, 0, sizeof sv);
+        sv.vms = vms;
+        sv.len = 512;
+        strcpy(sv.vmu_name, "SAME");
+        sv.when.year = 2026;
+        sv.when.month = 12;
+        sv.when.day = 21;
+        for (k = 0; k < 2101; k++)
+            if (vmu_add(&big, &sv, stems[k], sizeof stems[k]) != 0)
+                fails++;
+        for (k = 2000; k < 2101; k++)           /* the late ones against all */
+            for (j = 0; j < k; j++)
+                if (!strcmp(stems[k], stems[j]))
+                    dup++;
+        CHECK(fails == 0 && dup == 0);
+        wipe("build/vmu-test/big");
+    }
+
     printf("test_vmu: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

@@ -177,25 +177,6 @@ static int join_path(char *out, size_t cap, const char *dir, const char *name)
     return 0;
 }
 
-/* mkdir -p for our own folders (the parents normally exist). */
-static void make_dirs(const char *path)
-{
-    char p[GUI_PATH];
-    size_t i;
-    snprintf(p, sizeof p, "%s", path);
-    for (i = 1; p[i]; i++) {
-        if (p[i] == '/' || p[i] == '\\') {
-            char c = p[i];
-            if (i == 2 && p[1] == ':')
-                continue;       /* C:\ */
-            p[i] = 0;
-            plat_mkdir(p);
-            p[i] = c;
-        }
-    }
-    plat_mkdir(p);
-}
-
 /* ------------------------------------------------------------------ */
 /* the controller                                                      */
 /* ------------------------------------------------------------------ */
@@ -276,7 +257,7 @@ static void save_settings(gui_ctl *c)
 {
     char path[GUI_PATH];
     char *text;
-    make_dirs(c->paths.config_dir);
+    plat_mkdirs(c->paths.config_dir);
     if (join_path(path, sizeof path, c->paths.config_dir, "settings.json") != 0)
         return;
     text = json_dump(c->settings, 2);
@@ -1056,7 +1037,7 @@ char **ctl_core_args(gui_ctl *c)
     }
     if (B(c, "vmu_dead_sites"))
         arg(&a, "--dead-sites-to-vmu");
-    make_dirs(c->paths.vmu_dir);
+    plat_mkdirs(c->paths.vmu_dir);
     arg(&a, "--vmu-dir");
     arg(&a, c->paths.vmu_dir);
     return a.v;
@@ -1205,7 +1186,7 @@ static void save_learned(gui_ctl *c)
     char path[GUI_PATH], *t;
     if (join_path(path, sizeof path, c->paths.config_dir, "learned_games.json") != 0)
         return;
-    make_dirs(c->paths.config_dir);
+    plat_mkdirs(c->paths.config_dir);
     t = json_dump(c->learned, 2);
     if (t)
         file_write(path, t, strlen(t), 0);
@@ -1709,8 +1690,10 @@ json *ctl_about(gui_ctl *c)
     }
     json_set_str(a, "games", text);
 
-    if (join_path(path, sizeof path, c->paths.here, "dcnat.txt") == 0 &&
-        (t = file_read(path, 4 << 20, &n)) != NULL) {
+    /* the engine's last download, else the list shipped with the app */
+    if (join_path(path, sizeof path, c->paths.data_dir, "dcnat.txt") != 0 || plat_file_mtime(path) < 0)
+        join_path(path, sizeof path, c->paths.here, "dcnat.txt");
+    if ((t = file_read(path, 4 << 20, &n)) != NULL) {
         char *line = t;
         while (line && *line) {
             char *nl = strchr(line, '\n');

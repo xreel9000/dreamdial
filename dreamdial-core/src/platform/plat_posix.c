@@ -818,6 +818,24 @@ int plat_mkdir(const char *path)
     return (errno == EEXIST && stat(path, &st) == 0 && S_ISDIR(st.st_mode)) ? 0 : -1;
 }
 
+int plat_mkdirs(const char *path)
+{
+    char p[1024];
+    size_t i;
+    int n = snprintf(p, sizeof p, "%s", path);
+    if (n < 0 || (size_t)n >= sizeof p)
+        return -1;
+    for (i = 1; p[i]; i++) {
+        if ((p[i] == '/' || p[i] == '\\') && !(i == 2 && p[1] == ':')) {    /* not C:\ */
+            char c = p[i];
+            p[i] = 0;
+            plat_mkdir(p);
+            p[i] = c;
+        }
+    }
+    return plat_mkdir(p);
+}
+
 int plat_rmdir(const char *path)
 {
     return rmdir(path) == 0 ? 0 : -1;

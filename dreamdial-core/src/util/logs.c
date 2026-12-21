@@ -42,8 +42,7 @@ int logs_session_path(const char *logs_dir, time_t t, char *out, size_t cap)
         return -1;
     if (join(day, sizeof day, logs_dir, date) != 0)
         return -1;
-    plat_mkdir(logs_dir);
-    plat_mkdir(day);
+    plat_mkdirs(day);                   /* a fresh install has no parents yet */
     for (k = 1; k < 100; k++) {
         size_t n = strftime(name, sizeof name, "session-%H-%M-%S", &tmv);
         if (!n)
@@ -178,7 +177,8 @@ logs_pruned logs_prune(const char *logs_dir, time_t t)
     size_t nrec = 0, caprec = 0, i, j, k;
     long today;
     long long total = 0;
-    if (local_tm(t, &tmv) != 0 || list(logs_dir, &days) != 0)
+    /* a linked logs folder is left alone: its days live somewhere we didn't make */
+    if (plat_is_link(logs_dir) || local_tm(t, &tmv) != 0 || list(logs_dir, &days) != 0)
         return out;
     today = (long)days_from_civil(tmv.tm_year + 1900L, tmv.tm_mon + 1, tmv.tm_mday);
     for (i = 0; i < days.n; i++) {

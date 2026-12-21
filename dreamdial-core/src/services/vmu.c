@@ -22,7 +22,6 @@
 #include "../app/log.h"
 #include "../platform/plat.h"
 
-#define MAX_FILES 4000
 #define MAX_FILE_READ (2 * 1024 * 1024)
 /* the browser's base64 alphabet: index = 6-bit value */
 static const char DC_B64[] = "AZOLYNdnETmP6ci3Sze9IyXBhDgfQq7l5batM4rpKJj8CusxRF+k2V0wUGo1vWH/";
@@ -66,24 +65,43 @@ int vmu_iends(const char *s, const char *ext)
 
 typedef struct {
     char (*names)[64];
-    size_t n;
+    size_t n, cap;
+    int short_list;         /* out of memory part way: the list is incomplete */
 } name_list;
 
 static void collect(void *ctx, const char *name)
 {
     name_list *l = ctx;
-    if (l->n < MAX_FILES && strlen(name) < 64)
-        snprintf(l->names[l->n++], 64, "%s", name);
+    if (strlen(name) >= 64)
+        return;
+    if (l->n == l->cap) {
+        size_t cap = l->cap * 2;
+        char (*v)[64] = realloc(l->names, sizeof *v * cap);
+        if (!v) {
+            l->short_list = 1;
+            return;
+        }
+        l->names = v;
+        l->cap = cap;
+    }
+    snprintf(l->names[l->n++], 64, "%s", name);
 }
 
-/* a folder's file names (malloc'd list) */
+/* a folder's file names (malloc'd list, every entry: a name missing from it
+ * could be picked again and overwrite a save). names is NULL on failure. */
 static name_list list_files(const char *dir)
 {
     name_list l;
     l.n = 0;
-    l.names = malloc(sizeof *l.names * MAX_FILES);
+    l.cap = 256;
+    l.short_list = 0;
+    l.names = malloc(sizeof *l.names * l.cap);
     if (l.names && plat_list_dir(dir, collect, &l) < 0)
         l.n = 0;
+    if (l.names && l.short_list) {
+        free(l.names);
+        l.names = NULL;
+    }
     return l;
 }
 
@@ -334,23 +352,6 @@ void vmu_by_id_or_name(const vmu_store *st, char *v, size_t cap)
     free(all);
 }
 
-static int mkdirs(const char *path)
-{
-    char tmp[480];
-    size_t i;
-    snprintf(tmp, sizeof tmp, "%s", path);
-    for (i = 1; tmp[i]; i++)
-        if (tmp[i] == '/' || tmp[i] == '\\') {
-            char c = tmp[i];
-            if (i == 2 && tmp[1] == ':')   /* C:\ */
-                continue;
-            tmp[i] = 0;
-            plat_mkdir(tmp);
-            tmp[i] = c;
-        }
-    return plat_mkdir(tmp);
-}
-
 static int write_file(const char *dir, const char *name, const uint8_t *d, size_t n)
 {
     char path[PATH_CAP], tmp[PATH_CAP + 8];
@@ -432,7 +433,7 @@ int vmu_add_to(vmu_store *st, const char *vmu, const vmu_save *s, char *stem, si
         strcpy(name, "SAVE");
     vmu_vms_info(s->vms, s->len, s->game, name, &in);
     desc = in.longd[0] ? in.longd : in.shortd[0] ? in.shortd : name;
-    mkdirs(st->dir);
+    plat_mkdirs(st->dir);
     if (vmu_dir(st, vmu, dir, sizeof dir) < 0)
         return -1;
     l = list_files(dir);
@@ -514,7 +515,7 @@ int vmu_create_vmu(vmu_store *st, const char *name_in, const char *colour_in, ch
     base[n] = 0;
     if (!base[0])
         strcpy(base, "VMU");
-    mkdirs(st->dir);
+    plat_mkdirs(st->dir);
     l = list_files(st->dir);
     if (!l.names)
         return -1;

@@ -738,7 +738,10 @@ def vmu_norm(x):
         if k in ("sort", "mtime"):
             v = int(v)
         out[k] = vmu_norm(v)
-    if out.get("vmu_name") in ("NOVMI", "BIG", "LATE"):     # stamped "now"
+    # stamped "now" by each side on its own, so the minute (or day) can differ
+    # when a slow run crosses a boundary; the test saves' own dates are years old
+    stamped_now = isinstance(out.get("sort"), int) and abs(out["sort"] - time.time()) < 2 * 86400
+    if out.get("vmu_name") in ("NOVMI", "BIG", "LATE") or stamped_now:
         for k in ("date", "weekday", "sort"):
             out.pop(k, None)
     out.pop("mtime", None)

@@ -138,7 +138,7 @@ int main(void)
     /* links are never followed: an old day folder that's a link is removed
      * itself, a call folder link is skipped, and what they point to stays */
     {
-        char out[300], wav[400], lnk[600];
+        char out[320], wav[400], lnk[600];
         snprintf(out, sizeof out, "%s-outside", root);
         plat_mkdir(out);
         snprintf(wav, sizeof wav, "%s/call-both.wav", out);
@@ -162,7 +162,35 @@ int main(void)
         CHECK(plat_file_mtime(wav) >= 0);                       /* what it pointed to isn't */
         remove(b);
         remove(wav);
+
+        /* a logs folder that is itself a link: nothing in it is pruned */
+        {
+            char old[700], lnkdir[400];
+            snprintf(old, sizeof old, "%s/%s", out, d100);
+            plat_mkdir(old);
+            snprintf(lnkdir, sizeof lnkdir, "%s-link", root);
+            CHECK(symlink(out, lnkdir) == 0);
+            r = logs_prune(lnkdir, now);
+            CHECK(r.days == 0 && r.recordings == 0);
+            CHECK(plat_mkdir(old) == 0 && plat_rmdir(old) == 0);  /* still there */
+            remove(lnkdir);
+        }
         plat_rmdir(out);
+    }
+
+    /* a fresh install: the logs folder's parents don't exist yet */
+    {
+        char fresh[400], deep[500];
+        snprintf(fresh, sizeof fresh, "%s-fresh", root);
+        snprintf(deep, sizeof deep, "%s/state/dreamdial/logs", fresh);
+        CHECK(logs_session_path(deep, now, b, sizeof b) == 0);
+        CHECK(plat_file_mtime(deep) >= 0);
+        snprintf(a, sizeof a, "%s/%s", deep, d0);
+        plat_rmdir(a);
+        plat_rmdir(deep);
+        snprintf(a, sizeof a, "%s/state/dreamdial", fresh); plat_rmdir(a);
+        snprintf(a, sizeof a, "%s/state", fresh); plat_rmdir(a);
+        plat_rmdir(fresh);
     }
 #endif
 

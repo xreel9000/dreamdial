@@ -191,6 +191,7 @@ int plat_open_url(const char *url);
 #define PLAT_DIRSEP '/'
 #endif
 int plat_mkdir(const char *path);             /* 0 = made or already there */
+int plat_mkdirs(const char *path);            /* the same, parents too (mkdir -p) */
 int plat_rmdir(const char *path);             /* an empty folder; 0 = gone */
 /* fn gets each entry name in dir (not "." / ".."); -1 if dir can't be read. */
 int plat_list_dir(const char *dir, void (*fn)(void *ctx, const char *name), void *ctx);

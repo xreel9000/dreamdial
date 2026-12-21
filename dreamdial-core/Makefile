@@ -275,6 +275,15 @@ $(BUILD)/test_logs_san: tests/test_logs.c src/util/logs.c src/util/logs.h src/pl
 $(BUILD)/test_plat: tests/test_plat.c src/platform/plat_posix.c src/platform/plat.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_plat.c src/platform/plat_posix.c $(LIBS)
 
+# Every test program rebuilds when any header changes (several rules above
+# list only some headers, which let a stale test pass).
+TEST_BINS := $(addprefix $(BUILD)/,test_logs test_logs_san test_lwip_ppp test_lwip_ppp_san test_nat test_nat_san \
+      test_daemon test_daemon_san test_plat test_vmu test_vmu_san test_upnp test_upnp_san test_shaper test_shaper_san \
+      test_http test_http_san test_https test_https_san test_dcnat test_dcnat_san test_dcnow test_dcnow_san \
+      test_softv90_loop test_sip test_sip_san test_softcall test_softcall_san test_softcall_tsan test_apple \
+      test_apple_san test_json test_json_san fake_engine test_ata test_ata_san feeds_tool)
+$(TEST_BINS): $(HDRS) $(SV_HDRS)
+
 test: $(BUILD)/test_logs $(BUILD)/test_logs_san $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUILD)/test_nat_san \
       $(BUILD)/test_daemon $(BUILD)/test_daemon_san $(BUILD)/test_plat $(BUILD)/dreamdial-core \
       $(BUILD)/test_vmu $(BUILD)/test_vmu_san $(BUILD)/test_upnp $(BUILD)/test_upnp_san \

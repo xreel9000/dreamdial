@@ -282,23 +282,6 @@ static json *load_history(const feeds_paths *p)
     return h ? h : json_new(JSON_OBJ);
 }
 
-/* os.makedirs(dir, exist_ok=True) */
-static void make_dirs(const char *dir)
-{
-    char p[1024];
-    size_t i;
-    snprintf(p, sizeof p, "%s", dir);
-    for (i = 1; p[i]; i++) {
-        if ((p[i] == '/' || p[i] == '\\') && !(i == 2 && p[1] == ':')) {
-            char c = p[i];
-            p[i] = 0;
-            plat_mkdir(p);
-            p[i] = c;
-        }
-    }
-    plat_mkdir(p);
-}
-
 static void save_history(const feeds_paths *p, const json *hist)
 {
     char path[1024], tmp[1040];
@@ -306,7 +289,7 @@ static void save_history(const feeds_paths *p, const json *hist)
     FILE *f;
     if (!t)
         return;
-    make_dirs(p->config_dir);
+    plat_mkdirs(p->config_dir);
     join_path(path, sizeof path, p->config_dir, "popularity.json");
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     if ((f = fopen(tmp, "wb")) != NULL) {
@@ -341,7 +324,7 @@ static json *dcl_list(const feeds_paths *p)
     free(page);
     if (l && l->len >= 20) {        /* a real list, not a changed or broken page */
         if ((t = json_dump(l, 0)) != NULL) {
-            make_dirs(p->config_dir);
+            plat_mkdirs(p->config_dir);
             snprintf(tmp, sizeof tmp, "%s.tmp", path);
             if ((f = fopen(tmp, "wb")) != NULL) {
                 int ok = fwrite(t, 1, strlen(t), f) == strlen(t);

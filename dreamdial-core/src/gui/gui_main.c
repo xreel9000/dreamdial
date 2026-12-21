@@ -132,6 +132,7 @@ static int find_paths(gui_paths *p, const char *home, const char *core)
     }
     if (user_dir(p->config_dir, sizeof p->config_dir, "XDG_CONFIG_HOME", ".config", "") != 0 ||
         user_dir(p->state_dir, sizeof p->state_dir, "XDG_STATE_HOME", ".local/state", "") != 0 ||
+        user_dir(p->data_dir, sizeof p->data_dir, "XDG_DATA_HOME", ".local/share", "") != 0 ||
         user_dir(p->vmu_dir, sizeof p->vmu_dir, "XDG_DATA_HOME", ".local/share", "vmu") != 0)
         return -1;
     if (join(p->logs_dir, sizeof p->logs_dir, p->state_dir, "logs") != 0)
