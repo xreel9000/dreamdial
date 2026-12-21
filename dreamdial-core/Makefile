@@ -7,7 +7,8 @@
 
 CC      ?= cc
 BUILD   := build
-SRCS    := src/net/hdlc.c src/net/nat.c src/platform/plat_posix.c src/app/log.c src/modem/modem.c src/net/link.c src/app/daemon.c src/net/dnsq.c src/services/vmu.c src/util/json.c src/net/upnp.c src/net/shaper.c src/net/dcnat.c src/modem/sip.c src/modem/softcall.c src/app/softdaemon.c src/modem/apple.c src/app/advice.c src/util/logs.c
+VMU_SRCS := src/services/vmu.c src/services/vmu_util.c src/services/vmu_format.c src/services/vmu_page.c src/services/vmu_app.c
+SRCS    := src/net/hdlc.c src/net/nat.c src/platform/plat_posix.c src/app/log.c src/modem/modem.c src/net/link.c src/app/daemon.c src/net/dnsq.c $(VMU_SRCS) src/util/json.c src/net/upnp.c src/net/shaper.c src/net/dcnat.c src/modem/sip.c src/modem/softcall.c src/app/softdaemon.c src/modem/apple.c src/app/advice.c src/util/logs.c
 LIBS    := -lpthread -lm
 OBJS    := $(SRCS:src/%.c=$(BUILD)/%.o)
 # without the softmodem (tests that build the core from source and don't need SoftV90)
@@ -157,9 +158,9 @@ $(BUILD)/feeds_tool: tests/feeds_tool.c $(FEEDS_SRCS) src/services/dcnow_site.c 
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/feeds_tool.c $(FEEDS_SRCS) src/services/dcnow_site.c src/util/md5.c src/util/json.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
 
-$(BUILD)/dreamdial-gui-san: $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/services/vmu.c src/platform/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
+$(BUILD)/dreamdial-gui-san: $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c $(VMU_SRCS) src/platform/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/services/vmu.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c $(VMU_SRCS) src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
 
 $(BUILD)/fake_engine: tests/fake_engine.c
 	@mkdir -p $(BUILD)
@@ -200,9 +201,9 @@ $(BUILD)/test_daemon_san: tests/test_daemon.c src/net/glue.c $(LWIP_SRCS) $(NOSV
 $(BUILD)/test_vmu: tests/test_vmu.c $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(BUILD)/libdpcore.a $(LIBS)
 
-$(BUILD)/test_vmu_san: tests/test_vmu.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_posix.c $(HDRS)
+$(BUILD)/test_vmu_san: tests/test_vmu.c $(VMU_SRCS) src/util/json.c src/app/log.c src/platform/plat_posix.c $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_vmu.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_posix.c $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_vmu.c $(VMU_SRCS) src/util/json.c src/app/log.c src/platform/plat_posix.c $(LIBS)
 
 $(BUILD)/test_upnp: tests/test_upnp.c src/net/upnp.c src/platform/plat_posix.c src/net/upnp.h src/platform/plat.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_upnp.c src/net/upnp.c src/platform/plat_posix.c $(LIBS)
@@ -332,13 +333,13 @@ $(BUILD)/fuzz_lwip_ppp: fuzz/fuzz_lwip_ppp.c $(FUZZ_SRCS) $(HDRS) $(LWIP_SRCS) p
 	@mkdir -p $(BUILD)
 	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -DLWIP_TESTMODE=1 $(LWIP_INC) -Wno-address -o $@ fuzz/fuzz_lwip_ppp.c $(FUZZ_SRCS) $(LWIP_SRCS)
 
-$(BUILD)/fuzz_vmu: fuzz/fuzz_vmu.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_posix.c $(HDRS)
+$(BUILD)/fuzz_vmu: fuzz/fuzz_vmu.c $(VMU_SRCS) src/util/json.c src/app/log.c src/platform/plat_posix.c $(HDRS)
 	@mkdir -p $(BUILD)
-	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_vmu.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_posix.c -lm
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_vmu.c $(VMU_SRCS) src/util/json.c src/app/log.c src/platform/plat_posix.c -lm
 
-$(BUILD)/fuzz_vmu_import: fuzz/fuzz_vmu_import.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_posix.c $(HDRS)
+$(BUILD)/fuzz_vmu_import: fuzz/fuzz_vmu_import.c $(VMU_SRCS) src/util/json.c src/app/log.c src/platform/plat_posix.c $(HDRS)
 	@mkdir -p $(BUILD)
-	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_vmu_import.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_posix.c -lm
+	$(FUZZCC) -std=c99 -O1 -g -fsanitize=fuzzer,address,undefined -o $@ fuzz/fuzz_vmu_import.c $(VMU_SRCS) src/util/json.c src/app/log.c src/platform/plat_posix.c -lm
 
 $(BUILD)/fuzz_feeds: fuzz/fuzz_feeds.c $(FEEDS_SRCS) src/util/json.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
 	@mkdir -p $(BUILD)
@@ -400,7 +401,7 @@ build/win32/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(LWIP_SRCS) port/lwipopts.h
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_SRCS) $(LWIP_SRCS) build/win32/libmbedtls.a $(WIN_LIBS)
 
-WIN_GUI_SRCS := $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/services/vmu.c src/platform/plat_win32.c
+WIN_GUI_SRCS := $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c $(VMU_SRCS) src/platform/plat_win32.c
 
 build/win64/fake_engine.exe: tests/fake_engine.c
 	@mkdir -p build/win64
@@ -438,13 +439,13 @@ build/win32/test_plat.exe: tests/test_plat.c src/platform/plat_win32.c src/platf
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_plat.c src/platform/plat_win32.c $(WIN_LIBS)
 
-build/win64/test_vmu.exe: tests/test_vmu.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_win32.c $(HDRS)
+build/win64/test_vmu.exe: tests/test_vmu.c $(VMU_SRCS) src/util/json.c src/app/log.c src/platform/plat_win32.c $(HDRS)
 	@mkdir -p build/win64
-	$(WIN64CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_vmu.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_win32.c $(WIN_LIBS)
+	$(WIN64CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_vmu.c $(VMU_SRCS) src/util/json.c src/app/log.c src/platform/plat_win32.c $(WIN_LIBS)
 
-build/win32/test_vmu.exe: tests/test_vmu.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_win32.c $(HDRS)
+build/win32/test_vmu.exe: tests/test_vmu.c $(VMU_SRCS) src/util/json.c src/app/log.c src/platform/plat_win32.c $(HDRS)
 	@mkdir -p build/win32
-	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_vmu.c src/services/vmu.c src/util/json.c src/app/log.c src/platform/plat_win32.c $(WIN_LIBS)
+	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/test_vmu.c $(VMU_SRCS) src/util/json.c src/app/log.c src/platform/plat_win32.c $(WIN_LIBS)
 
 # mbedTLS + the HTTPS client, per Windows target
 define WIN_TLS

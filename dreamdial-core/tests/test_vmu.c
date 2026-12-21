@@ -1,4 +1,4 @@
-/* test_vmu.c - the VMU page (src/services/vmu.c).
+/* test_vmu.c - the VMU page (src/services/vmu*.c).
  *
  *   test_vmu                 unit checks in a scratch folder (build/vmu-test)
  *   test_vmu gif DIR STEM SCALE BG   icon GIF to stdout   } used by
