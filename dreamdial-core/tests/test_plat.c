@@ -259,9 +259,14 @@ static void test_sockpair_serial(void)
     long n, total;
     int got = 0;
     size_t i;
-    CHECK(plat_sockpair(sp) == 0);
+    if (plat_sockpair(sp) != 0) {
+        CHECK(!"plat_sockpair failed");   /* (sandbox?) nothing below can work */
+        return;
+    }
     ser = plat_serial_from_sock(sp[0], fake_carrier, &carrier_val);
     CHECK(ser != NULL);
+    if (!ser)
+        return;
     CHECK(plat_serial_read(ser, buf, sizeof buf) == PLAT_AGAIN);     /* non-blocking, nothing yet */
     carrier_val = 1;
     CHECK(plat_serial_carrier(ser) == 1);
@@ -278,7 +283,8 @@ static void test_sockpair_serial(void)
     {
         long recvd = 0;
         static uint8_t back[sizeof big];
-        while (recvd < (long)sizeof big) {
+        uint64_t deadline = plat_now_ms() + 10000;    /* stuck both ways: fail, don't hang */
+        while (recvd < (long)sizeof big && plat_now_ms() < deadline) {
             if (total < (long)sizeof big) {
                 n = plat_serial_write(ser, big + total, sizeof big - (size_t)total);
                 CHECK(n > 0 || n == PLAT_AGAIN);

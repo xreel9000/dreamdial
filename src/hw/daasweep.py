@@ -7,7 +7,7 @@ line-termination settings (registers 26, 16, 30), measuring the oscillation for 
 Dreamcast hangs up, dial again: the sweep resumes where it stopped. Original values are restored
 at the end. Run:  sudo python3 src/hw/daasweep.py
 """
-import argparse, os, re, signal, subprocess, sys, threading, time, wave
+import argparse, os, re, signal, subprocess, threading, time, wave
 
 import numpy as np
 

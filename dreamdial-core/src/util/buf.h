@@ -86,16 +86,6 @@ static inline const uint8_t *rd_bytes(rd_t *r, size_t n)
     return q;
 }
 
-/* A sub-reader over the next n bytes (and skip them in r). */
-static inline rd_t rd_sub(rd_t *r, size_t n)
-{
-    const uint8_t *q = rd_bytes(r, n);
-    rd_t s = rd_init(q, q ? n : 0);
-    if (!q)
-        s.err = 1;
-    return s;
-}
-
 static inline wr_t wr_init(uint8_t *p, size_t cap)
 {
     wr_t w;

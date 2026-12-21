@@ -262,8 +262,7 @@ static int msg_parse(msg_t *m, const uint8_t *raw, size_t n)
         return -1;
     memcpy(m->buf, raw, n);
     m->buf[n] = 0;
-    len = strlen(m->buf);                       /* a NUL ends the message */
-    /* split head / body */
+    /* split head / body (a NUL ends the message) */
     end = strstr(m->buf, "\r\n\r\n");
     if (end) {
         *end = 0;

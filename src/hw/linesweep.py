@@ -81,8 +81,6 @@ SETTINGS = {
                                                    "--down-max", "54667"]
        for g in ("2.0", "2.25") for r in ("a", "b")},
 }
-DEFAULT_RUN_OLD = ["g25-cap50b", "g25-cap52", "g25-cap53", "g25-cap54", "g225-cap52", "g275-cap52"]
-
 DEFAULT_RUN = ["gci-B5", "gci-20", "gci-00", "gci-04", "gci-B4", "gci-09", "gci-3D"]
 
 ap = argparse.ArgumentParser()

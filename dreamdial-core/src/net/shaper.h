@@ -33,7 +33,6 @@
 /* Line speed the modem reports is at most V.34's 33600 (analog modem on our
  * side); used when the modem gave none. */
 #define SHAPER_FALLBACK_RATE 28800
-#define SHAPER_DEFAULT_FRACTION 0.85
 
 typedef struct {
     void *pkt;

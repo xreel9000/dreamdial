@@ -15,7 +15,7 @@ Test without a modem (touch-tone phone on the ATA's Phone 1):
     python3 src/hw/sipline.py --test        # answer, play a tone, record what the phone sends
 """
 import argparse, os, random, re, select, socket, sys, threading, time
-from collections import Counter, deque
+from collections import Counter
 
 import numpy as np
 

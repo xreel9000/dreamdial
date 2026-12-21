@@ -167,7 +167,7 @@ void v8_select(const v8_menu *jm, int *pcm, int *item)
 
 /* ======================= sequence parser ======================= */
 enum { SQ_HUNT = 0, SQ_OCT = 1 };
-#define V8_SYNC_PATTERN 0xFFC0Fu /* ten ONEs then 0000001111, oldest bit in the MSB */
+/* sync: ten ONEs then 0000001111 */
 
 void v8_seq_rx_init(v8_seq_rx *s) { memset(s, 0, sizeof *s); }
 
