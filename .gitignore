@@ -10,6 +10,9 @@ captures/
 dreamdial/softv90-test-args.txt
 vmu-saves/
 
+# call recordings stay local (large WAVs); not in the repo
+recordings/
+
 # Personal ITU-T reference copies
 /reference/specs/*.pdf
 /reference/specs/*.txt
