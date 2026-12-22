@@ -27,6 +27,7 @@ static struct {
     int ready;
     mbedtls_x509_crt ca;
     mbedtls_ssl_config conf;
+    mbedtls_ssl_config lan_conf;    /* devices on the home network: certificate not checked */
     uint32_t fallback_dns[MAX_DNS];
     size_t nfallback;
     uint16_t dns_port;
@@ -63,6 +64,7 @@ int https_init(const char *ca_file, char *err, size_t errlen)
     }
     mbedtls_x509_crt_init(&G.ca);
     mbedtls_ssl_config_init(&G.conf);
+    mbedtls_ssl_config_init(&G.lan_conf);
     if (ca_file) {
         FILE *f = fopen(ca_file, "rb");
         uint8_t *buf = NULL;
@@ -87,6 +89,9 @@ int https_init(const char *ca_file, char *err, size_t errlen)
     }
     ret = mbedtls_ssl_config_defaults(&G.conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
                                       MBEDTLS_SSL_PRESET_DEFAULT);
+    if (!ret)
+        ret = mbedtls_ssl_config_defaults(&G.lan_conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                          MBEDTLS_SSL_PRESET_DEFAULT);
     if (ret) {
         mbedtls_strerror(ret, err, errlen);
         goto fail;
@@ -94,10 +99,13 @@ int https_init(const char *ca_file, char *err, size_t errlen)
     mbedtls_ssl_conf_authmode(&G.conf, MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_ca_chain(&G.conf, &G.ca, NULL);
     mbedtls_ssl_conf_min_tls_version(&G.conf, MBEDTLS_SSL_VERSION_TLS1_2);
+    mbedtls_ssl_conf_authmode(&G.lan_conf, MBEDTLS_SSL_VERIFY_NONE);
+    mbedtls_ssl_conf_min_tls_version(&G.lan_conf, MBEDTLS_SSL_VERSION_TLS1_2);
     G.ready = 1;
     return (int)n;
 fail:
     mbedtls_ssl_config_free(&G.conf);
+    mbedtls_ssl_config_free(&G.lan_conf);
     mbedtls_x509_crt_free(&G.ca);
     mbedtls_psa_crypto_free();
     return -1;
@@ -108,6 +116,7 @@ void https_cleanup(void)
     if (!G.ready)
         return;
     mbedtls_ssl_config_free(&G.conf);
+    mbedtls_ssl_config_free(&G.lan_conf);
     mbedtls_x509_crt_free(&G.ca);
     mbedtls_psa_crypto_free();
     G.ready = 0;
@@ -138,6 +147,7 @@ struct https_req {
     size_t body_len, max_body;
     uint64_t deadline;
     int redirects_left;
+    int lan_device;
 
     /* DNS */
     uint32_t dns[MAX_DNS + 2];
@@ -333,7 +343,7 @@ static int connected(https_req *r)
         return start_send(r);
     mbedtls_ssl_init(&r->ssl);
     r->ssl_on = 1;
-    if ((ret = mbedtls_ssl_setup(&r->ssl, &G.conf)) != 0 ||
+    if ((ret = mbedtls_ssl_setup(&r->ssl, r->lan_device ? &G.lan_conf : &G.conf)) != 0 ||
         (ret = mbedtls_ssl_set_hostname(&r->ssl, r->u.host)) != 0) {
         tls_error(r, "TLS setup", ret);
         return HTTPS_FAILED;
@@ -527,6 +537,16 @@ https_req *https_start(const https_opts *o)
     if (!o->url || http_parse_url(o->url, &r->u) != 0) {
         set_failed(r, "bad URL");
         return r;
+    }
+    if (o->lan_device) {
+        uint32_t ip;
+        if (!is_ipv4(r->u.host, &ip) || !(ip >> 24 == 10 || ip >> 24 == 127 || ip >> 20 == 0xAC1 ||
+                                          ip >> 16 == 0xC0A8 || ip >> 16 == 0xA9FE)) {
+            set_failed(r, "%s is not on the home network", r->u.host);
+            return r;
+        }
+        r->lan_device = 1;
+        r->redirects_left = 0;
     }
     if ((o->content_type && !(r->ctype = dupstr(o->content_type))) ||
         (o->user_agent && !(r->ua = dupstr(o->user_agent))) ||

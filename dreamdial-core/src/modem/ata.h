@@ -4,8 +4,8 @@
  *
  * Calls through an adapter are plain SIP + RTP (sip.c), so any SIP adapter
  * works once it sends its calls to this PC. Only the automatic setup is per
- * model: the Cisco/Linksys "Sipura" family (SPA112/SPA122) is the first
- * profile (parameter names from src/hw/ataprov.py).
+ * model: the Cisco/Linksys "Sipura" family (SPA112/SPA122; parameter names
+ * from src/hw/ataprov.py) and the Grandstream HT801 V2 / HT802 V2 (ata_gs.c).
  *
  *   find     ask every address of the home network "who are you" (SIP OPTIONS)
  *   report   log in, read the settings + status, compare with what we want
@@ -23,6 +23,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../net/https.h"
 #include "../util/json.h"
 
 #define ATA_MAX_PORTS 16
@@ -36,7 +37,8 @@ typedef struct {
     char host[64];          /* "" = none set up */
     char user[64];
     char pass[128];         /* "" = "admin" */
-    char profile[16];       /* "spa" = automatic setup */
+    char profile[16];       /* "spa" / "gs" = automatic setup */
+    char model[64];         /* as found (picks the written steps) */
     int port;               /* phone port 1.. */
     int gain;               /* dB to the Dreamcast */
     char impedance[32];
@@ -47,6 +49,11 @@ typedef struct {
 /* One command: "find", "steps", "report", "uptime", "setup", "undo".
  * Always returns an object; problems come back as {"error": text}. */
 json *ata_command(const char *cmd, const ata_args *a);
+
+/* One HTTPS request to a device on the home network (feeds_lan_request in the
+ * app): the HTTP status and *text, or -1 with err. NULL = no HTTPS, so no
+ * Grandstream setup (tests of the parsers don't link mbedTLS). */
+extern int (*ata_https)(const https_opts *o, char **text, char *err, size_t errcap);
 
 /* ---- the pieces (for tests and the fuzzer) ---- */
 
@@ -68,6 +75,20 @@ int ata_provider_use(const json *cfg, const char *server_ip, char *why, size_t c
 void ata_login_hash(const char *pw, char out[33]);
 /* SIP Server/User-Agent -> "spa" + "Cisco SPA112", or 0. */
 int ata_profile_of(const char *agent, char *model, size_t cap);
+/* Grandstream: SIP User-Agent -> "Grandstream HT802V2" and its number of ports
+ * if we can set it up, 0 = a Grandstream we can't, -1 = something else. */
+int ata_gs_model_of(const char *agent, char *model, size_t cap);
+/* The settings we want ({"P47": value, ...}). cfg (may be NULL) = what the
+ * adapter has: extras it doesn't know are left out. NULL if it lacks one we
+ * can't do without. */
+json *ata_gs_wanted(int port, const char *server_ip, int gain_db, const char *impedance, const json *cfg);
+/* "P47" -> "SIP server" (the P number itself if unknown). */
+const char *ata_gs_label(const char *key);
+int ata_gs_provider_use(const json *cfg, const char *server_ip, char *why, size_t cap);
+/* "21:06:47 up 22 days, 3:04" -> seconds, -1 if unknown. */
+long ata_gs_uptime(const char *text);
+/* Written steps with the names its web page uses. */
+json *ata_gs_steps(const char *me, int gain_db, const char *impedance);
 /* The profile XML we hand the adapter (malloc'd). */
 char *ata_profile_xml(const json *params);
 

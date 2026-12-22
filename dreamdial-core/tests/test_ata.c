@@ -184,6 +184,40 @@ static void test_provider(void)
     json_free(c);
 }
 
+static void test_gs(void)
+{
+    char m[64], why[300];
+    json *w, *c;
+    CHECK(ata_gs_model_of("Grandstream HT802V2 1.0.15.7", m, sizeof m) == 2 && !strcmp(m, "Grandstream HT802V2"));
+    CHECK(ata_gs_model_of("Grandstream HT801V2 1.0.9.3", m, sizeof m) == 1);
+    CHECK(ata_gs_model_of("Grandstream HT802 1.0.65.5", m, sizeof m) == 0 && !strcmp(m, "Grandstream HT802"));
+    CHECK(ata_gs_model_of("Grandstream HT812V2 1.0.15.7", m, sizeof m) == 0);
+    CHECK(ata_gs_model_of("Cisco/SPA112-1.4.1", m, sizeof m) == -1);
+    CHECK(ata_gs_uptime("21:06:47 up 22 days") == 22 * 86400L);
+    CHECK(ata_gs_uptime("21:06:47 up 22 days,  3:04") == 22 * 86400L + 3 * 3600 + 240);
+    CHECK(ata_gs_uptime("21:06:47 up 5 min") == 300);
+    CHECK(ata_gs_uptime("21:06:47 up 1:02") == 3720);
+    CHECK(ata_gs_uptime("21:06:47") == -1);
+    CHECK(ata_gs_uptime("up x") == -1 && ata_gs_uptime(NULL) == -1);
+    w = ata_gs_wanted(1, "10.0.0.5", -9, "370+620||310nF", NULL);
+    CHECK(w && !strcmp(json_get_str(w, "P47", ""), "10.0.0.5") && !strcmp(json_get_str(w, "P249", ""), "17") &&
+          !strcmp(json_get_str(w, "P854", ""), "8"));
+    json_free(w);
+    w = ata_gs_wanted(2, "10.0.0.5", 0, "600", NULL);
+    CHECK(w && !strcmp(json_get_str(w, "P747", ""), "10.0.0.5") && !json_get(w, "P47") && !json_get(w, "P763"));
+    /* set up for this PC, or never set up: not a phone company */
+    json_set_str(w, "P731", "1");
+    CHECK(!ata_gs_provider_use(w, "10.0.0.5", why, sizeof why));
+    json_set_str(w, "P747", "10.0.0.50");
+    CHECK(ata_gs_provider_use(w, "10.0.0.5", why, sizeof why) && strstr(why, "Phone 2"));
+    json_free(w);
+    c = json_new(JSON_OBJ);
+    json_set_str(c, "P47", "");
+    CHECK(!ata_gs_wanted(1, "10.0.0.5", 0, "600", c));      /* lacks what we need */
+    json_free(c);
+    CHECK(!strcmp(ata_gs_label("P283"), "Volume to the phone") && !strcmp(ata_gs_label("P1"), "P1"));
+}
+
 int main(void)
 {
     test_hash();
@@ -192,6 +226,7 @@ int main(void)
     test_wanted_check();
     test_parse();
     test_provider();
+    test_gs();
     printf("test_ata: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

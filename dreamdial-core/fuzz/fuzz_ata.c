@@ -24,6 +24,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     (void)ata_parse_uptime(z);
     (void)ata_profile_of(z, model, sizeof model);
     ata_login_hash(z, h);
+    (void)ata_gs_model_of(z, model, sizeof model);
+    (void)ata_gs_uptime(z);
+    (void)ata_gs_provider_use(s, "10.0.0.5", why, sizeof why);
+    json_free(ata_gs_wanted(2, "10.0.0.5", -6, "600", s));
     (void)ata_ports_in(f);
     (void)ata_provider_use(f, "10.0.0.5", why, sizeof why);
     w = ata_wanted(1, "10.0.0.5", -6, "600");

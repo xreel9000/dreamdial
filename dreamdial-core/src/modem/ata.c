@@ -7,7 +7,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
-#include "ata.h"
+#include "ata_int.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -24,11 +24,10 @@ const char *const ata_impedances[ATA_NUM_IMPEDANCES] = {
     "600", "900", "600+2.16uF", "900+2.16uF", "270+750||150nF", "220+820||120nF",
     "220+820||115nF", "370+620||310nF"};
 
-#define MAX_REPLY (1u << 20)        /* config.xml is ~60 KB */
 #define SIP_PORT 5060
 
 /* Tests point us at a fake adapter on 127.0.0.1 (no root for ports 80/5060). */
-static uint16_t test_port(const char *env, uint16_t dflt)
+uint16_t ata_test_port(const char *env, uint16_t dflt)
 {
     const char *v = getenv(env);
     long n;
@@ -38,23 +37,16 @@ static uint16_t test_port(const char *env, uint16_t dflt)
     n = strtol(v, &e, 10);
     return (*e || n <= 0 || n > 65535) ? dflt : (uint16_t)n;
 }
-static uint16_t http_port(void) { return test_port("DREAMDIAL_TEST_ATA_HTTP_PORT", 80); }
-static uint16_t sip_port(void) { return test_port("DREAMDIAL_TEST_ATA_SIP_PORT", SIP_PORT); }
+static uint16_t http_port(void) { return ata_test_port("DREAMDIAL_TEST_ATA_HTTP_PORT", 80); }
+static uint16_t sip_port(void) { return ata_test_port("DREAMDIAL_TEST_ATA_SIP_PORT", SIP_PORT); }
+
+int (*ata_https)(const https_opts *o, char **text, char *err, size_t errcap);
 
 /* ------------------------------------------------------------------ */
 /* errors                                                              */
 /* ------------------------------------------------------------------ */
 
-/* NET = couldn't talk to it (shown as "Can't reach the adapter at ..."),
- * MSG = something to show as is. */
-enum { E_OK, E_NET, E_MSG };
-typedef struct {
-    int kind;
-    char text[300];
-} err_t;
-
-/* msg may hold one "%s", replaced by arg (done by hand: msg is never a printf format). */
-static int fail(err_t *e, int kind, const char *msg, const char *arg)
+int ata_fail(err_t *e, int kind, const char *msg, const char *arg)
 {
     const char *at = strstr(msg, "%s");
     e->kind = kind;
@@ -71,7 +63,7 @@ static int fail(err_t *e, int kind, const char *msg, const char *arg)
 
 static int is_word(int ch) { return isalnum((unsigned char)ch) || ch == '_'; }
 
-static int parse_ip(const char *s, uint32_t *ip)
+int ata_parse_ip(const char *s, uint32_t *ip)
 {
     unsigned a[4];
     int k, n = 0;
@@ -624,8 +616,8 @@ static int http_req(const char *host, const char *method, const char *path, cons
     int hops;
     uint32_t ip;
     *body = NULL;
-    if (parse_ip(host, &ip) < 0)
-        return fail(e, E_MSG, "Type the adapter's address as numbers, like 192.168.1.50 (not \"%s\").", host);
+    if (ata_parse_ip(host, &ip) < 0)
+        return ata_fail(e, E_MSG, "Type the adapter's address as numbers, like 192.168.1.50 (not \"%s\").", host);
     snprintf(cur_path, sizeof cur_path, "%s", path);
     for (hops = 0; hops < 4; hops++) {
         http_url u;
@@ -641,23 +633,23 @@ static int http_req(const char *host, const char *method, const char *path, cons
         snprintf(u.path, sizeof u.path, "%s", cur_path);
         hl = http_build_request(head, sizeof head, meth, &u, "DreamDial", dl ? ctype : NULL, dl);
         if (!hl)
-            return fail(e, E_NET, "bad request", NULL);
+            return ata_fail(e, E_NET, "bad request", NULL);
         s = plat_tcp_connect(ip, u.port);
         if (s == PLAT_BADSOCK)
-            return fail(e, E_NET, "can't connect", NULL);
+            return ata_fail(e, E_NET, "can't connect", NULL);
         if (wait_for(s, PLAT_WRITE, deadline) < 0) {
             plat_close(s);
-            return fail(e, E_NET, "timed out", NULL);
+            return ata_fail(e, E_NET, "timed out", NULL);
         }
         if (plat_connect_error(s)) {
             plat_close(s);
-            return fail(e, E_NET, "connection refused", NULL);
+            return ata_fail(e, E_NET, "connection refused", NULL);
         }
         if (send_all(s, head, hl, deadline) < 0 || (dl && send_all(s, data, dl, deadline) < 0)) {
             plat_close(s);
-            return fail(e, E_NET, "connection lost", NULL);
+            return ata_fail(e, E_NET, "connection lost", NULL);
         }
-        http_resp_init(&r, MAX_REPLY, !strcmp(meth, "HEAD"));
+        http_resp_init(&r, ATA_MAX_REPLY, !strcmp(meth, "HEAD"));
         while (st == HTTP_MORE) {
             uint8_t tmp[8192];
             size_t used;
@@ -676,7 +668,7 @@ static int http_req(const char *host, const char *method, const char *path, cons
         plat_close(s);
         if (st != HTTP_DONE) {
             http_resp_free(&r);
-            return fail(e, E_NET, st == HTTP_MORE ? "timed out" : "bad reply", NULL);
+            return ata_fail(e, E_NET, st == HTTP_MORE ? "timed out" : "bad reply", NULL);
         }
         if ((r.status == 301 || r.status == 302 || r.status == 303 || r.status == 307) && r.location[0]) {
             const char *loc = r.location;
@@ -687,7 +679,7 @@ static int http_req(const char *host, const char *method, const char *path, cons
                 snprintf(cur_path, sizeof cur_path, "%s", lu.path);
             } else {
                 http_resp_free(&r);
-                return fail(e, E_NET, "redirected elsewhere", NULL);
+                return ata_fail(e, E_NET, "redirected elsewhere", NULL);
             }
             if (r.status != 307)
                 meth = "GET";
@@ -698,7 +690,7 @@ static int http_req(const char *host, const char *method, const char *path, cons
             char t[32];
             snprintf(t, sizeof t, "HTTP Error %d", r.status);
             http_resp_free(&r);
-            return fail(e, E_NET, "%s", t);
+            return ata_fail(e, E_NET, "%s", t);
         }
         *body = (char *)r.body;
         r.body = NULL;
@@ -706,10 +698,10 @@ static int http_req(const char *host, const char *method, const char *path, cons
             *body = calloc(1, 1);
         http_resp_free(&r);
         if (!*body)
-            return fail(e, E_NET, "out of memory", NULL);
+            return ata_fail(e, E_NET, "out of memory", NULL);
         return 0;
     }
-    return fail(e, E_NET, "too many redirects", NULL);
+    return ata_fail(e, E_NET, "too many redirects", NULL);
 }
 
 /* ------------------------------------------------------------------ */
@@ -720,7 +712,7 @@ typedef struct {
     const char *host, *user, *pass;
 } spa_t;
 
-static void form_add(jbuf *b, const char *key, const char *v)
+void ata_form_add(jbuf *b, const char *key, const char *v)
 {
     static const char hexd[] = "0123456789ABCDEF";
     if (b->len)
@@ -747,15 +739,15 @@ static int spa_login(const spa_t *s, err_t *e)
     int r;
     ata_login_hash(s->pass, enc);
     jb_init(&f);
-    form_add(&f, "submit_button", "login");
-    form_add(&f, "keep_name", "0");
-    form_add(&f, "enc", "1");
-    form_add(&f, "user", s->user);
-    form_add(&f, "pwd", enc);
+    ata_form_add(&f, "submit_button", "login");
+    ata_form_add(&f, "keep_name", "0");
+    ata_form_add(&f, "enc", "1");
+    ata_form_add(&f, "user", s->user);
+    ata_form_add(&f, "pwd", enc);
     jb_add(&f, "", 1);
     if (f.err) {
         jb_free(&f);
-        return fail(e, E_NET, "out of memory", NULL);
+        return ata_fail(e, E_NET, "out of memory", NULL);
     }
     r = http_req(s->host, "POST", "/login.cgi", "application/x-www-form-urlencoded", f.p, 10000, &page, e);
     jb_free(&f);
@@ -763,7 +755,7 @@ static int spa_login(const spa_t *s, err_t *e)
         return -1;
     if (strstr(page, "<title>Login Page")) {
         free(page);
-        return fail(e, E_MSG, "The adapter refused the user name or password.", NULL);
+        return ata_fail(e, E_MSG, "The adapter refused the user name or password.", NULL);
     }
     free(page);
     return 0;
@@ -783,7 +775,7 @@ static char *spa_admin(const spa_t *s, const char *path, const char *marker, err
     if (strstr(t, marker))
         return t;
     free(t);
-    fail(e, E_MSG, "The adapter didn't send its settings (is it a %s?).", "Cisco SPA112/SPA122");
+    ata_fail(e, E_MSG, "The adapter didn't send its settings (is it a %s?).", "Cisco SPA112/SPA122");
     return NULL;
 }
 
@@ -797,7 +789,7 @@ static json *spa_config(const spa_t *s, char **raw, err_t *e)
     cfg = ata_parse_flat(t, strlen(t));
     if (!cfg) {
         free(t);
-        fail(e, E_NET, "out of memory", NULL);
+        ata_fail(e, E_NET, "out of memory", NULL);
         return NULL;
     }
     if (raw)
@@ -816,7 +808,7 @@ static json *spa_status(const spa_t *s, err_t *e)
     st = ata_parse_status(t, strlen(t));
     free(t);
     if (!st)
-        fail(e, E_NET, "out of memory", NULL);
+        ata_fail(e, E_NET, "out of memory", NULL);
     return st;
 }
 
@@ -922,12 +914,12 @@ static json *spa_resync(const spa_t *s, const json *params, const char *server_i
     uint16_t port = 0;
     uint32_t me;
     int ok, tries;
-    if (parse_ip(server_ip, &me) < 0) {
-        fail(e, E_NET, "this PC has no address on the home network", NULL);
+    if (ata_parse_ip(server_ip, &me) < 0) {
+        ata_fail(e, E_NET, "this PC has no address on the home network", NULL);
         return NULL;
     }
     if (!(xml = ata_profile_xml(params))) {
-        fail(e, E_NET, "out of memory", NULL);
+        ata_fail(e, E_NET, "out of memory", NULL);
         return NULL;
     }
     memset(&o, 0, sizeof o);
@@ -942,7 +934,7 @@ static json *spa_resync(const spa_t *s, const json *params, const char *server_i
         if (o.mu)
             plat_mutex_free(o.mu);
         free(xml);
-        fail(e, E_NET, "can't open a port on this PC", NULL);
+        ata_fail(e, E_NET, "can't open a port on this PC", NULL);
         return NULL;
     }
     snprintf(target, sizeof target, "/admin/resync?http://%s:%u%s", server_ip, (unsigned)port, path);
@@ -957,7 +949,7 @@ static json *spa_resync(const spa_t *s, const json *params, const char *server_i
                 while (!(ok = oneshot_fetched(&o)) && plat_now_ms() < until)
                     plat_sleep_ms(100);
                 if (!ok)
-                    fail(e, E_MSG, "The adapter never picked up the new settings. A firewall on this PC may be "
+                    ata_fail(e, E_MSG, "The adapter never picked up the new settings. A firewall on this PC may be "
                                    "blocking it. Nothing was changed.", NULL);
                 else
                     plat_sleep_ms(1000);
@@ -981,11 +973,11 @@ static json *spa_resync(const spa_t *s, const json *params, const char *server_i
             json *bad = ata_check(params, cfg);
             json_free(cfg);
             if (!bad)
-                fail(e, E_NET, "out of memory", NULL);
+                ata_fail(e, E_NET, "out of memory", NULL);
             return bad;
         }
     }
-    fail(e, E_MSG, "The adapter didn't answer again within a minute. Check its lights, then press Check settings.",
+    ata_fail(e, E_MSG, "The adapter didn't answer again within a minute. Check its lights, then press Check settings.",
          NULL);
     return NULL;
 }
@@ -1015,6 +1007,28 @@ static int backup_path(char *out, size_t cap, const char *dir, const char *mac, 
     return (k < 0 || (size_t)k >= cap) ? -1 : 0;
 }
 
+int ata_backup(const char *dir, const char *mac, const char *text, err_t *e)
+{
+    char first[1100], last[1100];
+    plat_mkdir(dir);
+    if (backup_path(first, sizeof first, dir, mac, "original") < 0 ||
+        backup_path(last, sizeof last, dir, mac, "last") < 0)
+        return ata_fail(e, E_MSG, "The settings folder's name is too long.", NULL);
+    /* the state before DreamDial ever touched it = the Undo target */
+    if ((plat_file_mtime(first) < 0 && file_write(first, text, strlen(text), 1) != 0) ||
+        file_write(last, text, strlen(text), 1) != 0)
+        return ata_fail(e, E_MSG, "Couldn't save a copy of the adapter's settings in %s, so nothing was changed.", dir);
+    return 0;
+}
+
+char *ata_backup_read(const char *dir, const char *mac, size_t *n, err_t *e)
+{
+    char first[1200], *text = NULL;
+    if (backup_path(first, sizeof first, dir, mac, "original") < 0 || !(text = file_read(first, ATA_MAX_REPLY, n)))
+        ata_fail(e, E_MSG, "There's no saved copy of this adapter's old settings.", NULL);
+    return text;
+}
+
 static json *spa_report(const spa_t *s, int port, const char *me, int gain, const char *imp, err_t *e)
 {
     json *cfg, *want, *bad, *st, *out;
@@ -1035,7 +1049,7 @@ static json *spa_report(const spa_t *s, int port, const char *me, int gain, cons
         json_free(bad);
         json_free(st);
         json_free(out);
-        fail(e, E_NET, "out of memory", NULL);
+        ata_fail(e, E_NET, "out of memory", NULL);
         return NULL;
     }
     json_set_str(out, "host", s->host);
@@ -1068,7 +1082,7 @@ static json *spa_report(const spa_t *s, int port, const char *me, int gain, cons
     return out;
 }
 
-static json *resync_result(json *params, json *bad, long uptime_before)
+json *ata_result(const json *params, json *bad, long uptime_before)
 {
     json *out = json_new(JSON_OBJ);
     if (!out) {
@@ -1087,7 +1101,7 @@ static json *resync_result(json *params, json *bad, long uptime_before)
 static json *spa_setup(const spa_t *s, int port, const char *me, int gain, const char *imp, const char *dir,
                        err_t *e)
 {
-    char *before = NULL, why[300], mac[64], first[1100], last[1100];
+    char *before = NULL, why[300], mac[64];
     json *cfg, *want, *bad, *out;
     long up;
     if (spa_login(s, e) < 0 || !(cfg = spa_config(s, &before, e)))
@@ -1095,7 +1109,7 @@ static json *spa_setup(const spa_t *s, int port, const char *me, int gain, const
     if (ata_provider_use(cfg, me, why, sizeof why)) {
         json_free(cfg);
         free(before);
-        fail(e, E_MSG, "DreamDial won't change this adapter: it is in use by a phone company. %s", why);
+        ata_fail(e, E_MSG, "DreamDial won't change this adapter: it is in use by a phone company. %s", why);
         return NULL;
     }
     json_free(cfg);
@@ -1103,49 +1117,37 @@ static json *spa_setup(const spa_t *s, int port, const char *me, int gain, const
         free(before);
         return NULL;
     }
-    plat_mkdir(dir);
-    if (backup_path(first, sizeof first, dir, mac, "original") < 0 ||
-        backup_path(last, sizeof last, dir, mac, "last") < 0) {
+    if (ata_backup(dir, mac, before, e) < 0) {
         free(before);
-        fail(e, E_MSG, "The settings folder's name is too long.", NULL);
-        return NULL;
-    }
-    /* the state before DreamDial ever touched it = the Undo target */
-    if ((plat_file_mtime(first) < 0 && file_write(first, before, strlen(before), 1) != 0) ||
-        file_write(last, before, strlen(before), 1) != 0) {
-        free(before);
-        fail(e, E_MSG, "Couldn't save a copy of the adapter's settings in %s, so nothing was changed.", dir);
         return NULL;
     }
     free(before);
     up = spa_uptime(s);
     if (!(want = ata_wanted(port, me, gain, imp))) {
-        fail(e, E_NET, "out of memory", NULL);
+        ata_fail(e, E_NET, "out of memory", NULL);
         return NULL;
     }
     bad = spa_resync(s, want, me, e);
-    out = bad ? resync_result(want, bad, up) : NULL;
+    out = bad ? ata_result(want, bad, up) : NULL;
     json_free(want);
     return out;
 }
 
 static json *spa_undo(const spa_t *s, const char *me, const char *dir, err_t *e)
 {
-    char mac[64], first[1200], *text;
+    char mac[64], *text;
     size_t n;
     json *old, *keys, *params, *bad, *out;
     int ports, p;
     size_t k;
     if (spa_mac(s, mac, sizeof mac, e) < 0)
         return NULL;
-    if (backup_path(first, sizeof first, dir, mac, "original") < 0 || !(text = file_read(first, MAX_REPLY, &n))) {
-        fail(e, E_MSG, "There's no saved copy of this adapter's old settings.", NULL);
+    if (!(text = ata_backup_read(dir, mac, &n, e)))
         return NULL;
-    }
     old = ata_parse_flat(text, n);
     free(text);
     if (!old) {
-        fail(e, E_NET, "out of memory", NULL);
+        ata_fail(e, E_NET, "out of memory", NULL);
         return NULL;
     }
     /* every name DreamDial may have changed, on any port */
@@ -1164,7 +1166,7 @@ static json *spa_undo(const spa_t *s, const char *me, const char *dir, err_t *e)
         json_free(keys);
         json_free(params);
         json_free(old);
-        fail(e, E_NET, "out of memory", NULL);
+        ata_fail(e, E_NET, "out of memory", NULL);
         return NULL;
     }
     /* sorted names, like the Python version */
@@ -1183,7 +1185,7 @@ static json *spa_undo(const spa_t *s, const char *me, const char *dir, err_t *e)
     json_free(keys);
     json_free(old);
     bad = spa_resync(s, params, me, e);
-    out = bad ? resync_result(params, bad, -1) : NULL;
+    out = bad ? ata_result(params, bad, -1) : NULL;
     json_free(params);
     return out;
 }
@@ -1196,16 +1198,30 @@ static uint32_t lan_ip(const char *towards)
 {
     uint32_t ip = 0xc0000201u;          /* 192.0.2.1: just "the network" */
     if (towards && *towards)
-        parse_ip(towards, &ip);
+        ata_parse_ip(towards, &ip);
     return plat_local_ip_towards(ip);
+}
+
+int ata_card(uint32_t ip, uint8_t mac[6])
+{
+    const char *t = getenv("DREAMDIAL_TEST_ATA_MAC");   /* tests: 127.0.0.1 has no network card */
+    unsigned m[6];
+    int k;
+    if (!t || ip != 0x7f000001u)
+        return plat_arp_mac(ip, mac);
+    if (sscanf(t, "%2x:%2x:%2x:%2x:%2x:%2x", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) != 6)
+        return -1;
+    for (k = 0; k < 6; k++)
+        mac[k] = (uint8_t)m[k];
+    return 0;
 }
 
 static int cmp_host(const void *a, const void *b)
 {
     const json *x = a, *y = b;
     uint32_t i = 0, j = 0;
-    parse_ip(json_get_str(x, "host", ""), &i);
-    parse_ip(json_get_str(y, "host", ""), &j);
+    ata_parse_ip(json_get_str(x, "host", ""), &i);
+    ata_parse_ip(json_get_str(y, "host", ""), &j);
     return i < j ? -1 : i > j;
 }
 
@@ -1253,7 +1269,7 @@ static void sip_agent(const char *t, char *out, size_t cap)
     }
 }
 
-/* [{host, agent, model, profile, ports}] of everything that answered a SIP
+/* [{host, agent, model, profile, ports, mac}] of everything that answered a SIP
  * OPTIONS. only = one address, "" = every address of this PC's /24. */
 static json *find(const char *only, unsigned timeout_ms, const char *user, const char *pass, err_t *e)
 {
@@ -1265,24 +1281,24 @@ static json *find(const char *only, unsigned timeout_ms, const char *user, const
     uint64_t end;
     size_t k;
     if (!found) {
-        fail(e, E_NET, "out of memory", NULL);
+        ata_fail(e, E_NET, "out of memory", NULL);
         return NULL;
     }
-    if (*only && parse_ip(only, &hosts_one) < 0) {
+    if (*only && ata_parse_ip(only, &hosts_one) < 0) {
         json_free(found);
-        fail(e, E_MSG, "Type the adapter's address as numbers, like 192.168.1.50 (not \"%s\").", only);
+        ata_fail(e, E_MSG, "Type the adapter's address as numbers, like 192.168.1.50 (not \"%s\").", only);
         return NULL;
     }
     if (!me) {
         json_free(found);
-        fail(e, E_MSG, "This PC isn't connected to a network.", NULL);
+        ata_fail(e, E_MSG, "This PC isn't connected to a network.", NULL);
         return NULL;
     }
     ip_text(me, me_s);
     s = plat_udp_open(0, &lport);
     if (s == PLAT_BADSOCK) {
         json_free(found);
-        fail(e, E_NET, "can't open a network port", NULL);
+        ata_fail(e, E_NET, "can't open a network port", NULL);
         return NULL;
     }
     {
@@ -1344,9 +1360,15 @@ static json *find(const char *only, unsigned timeout_ms, const char *user, const
             json_set_str(d, "profile", "spa");
             json_set_int(d, "ports", 2);        /* SPA112/SPA122, until it tells us */
         } else {
-            json_set_str(d, "model", agent[0] ? agent : "SIP device");
-            json_set_null(d, "profile");
-            json_set_null(d, "ports");
+            int gs = ata_gs_model_of(agent, model, sizeof model);
+            json_set_str(d, "model", gs >= 0 ? model : agent[0] ? agent : "SIP device");
+            if (gs > 0) {
+                json_set_str(d, "profile", "gs");
+                json_set_int(d, "ports", gs);
+            } else {
+                json_set_null(d, "profile");
+                json_set_null(d, "ports");
+            }
         }
         if (json_push(found, d) < 0)
             break;
@@ -1354,6 +1376,48 @@ static json *find(const char *only, unsigned timeout_ms, const char *user, const
             break;
     }
     plat_close(s);
+    /* A new Grandstream doesn't answer SIP until a phone account is turned on.
+     * Our probes made the PC learn everybody's network card: look for theirs. */
+    {
+        uint32_t first = *only ? hosts_one : (me & 0xffffff00u) + 1;
+        uint32_t last = *only ? hosts_one : (me & 0xffffff00u) + 254;
+        uint32_t h;
+        for (h = first; h <= last && h >= first && found->len < 254; h++) {
+            char hs[16], model[64];
+            int known = 0, kind;
+            json *d;
+            ip_text(h, hs);
+            for (k = 0; k < found->len; k++)
+                known |= !strcmp(json_get_str(&found->items[k], "host", ""), hs);
+            if (known || (!*only && h == me) || (kind = gs_probe(hs, model, sizeof model)) < 0)
+                continue;
+            if (!(d = json_new(JSON_OBJ)))
+                break;
+            json_set_str(d, "host", hs);
+            json_set_str(d, "agent", "");
+            json_set_str(d, "model", model);
+            if (kind)
+                json_set_str(d, "profile", "gs");
+            else
+                json_set_null(d, "profile");
+            json_set_null(d, "ports");
+            if (json_push(found, d) < 0)
+                break;
+        }
+    }
+    /* tells two of the same model apart (it's on the sticker underneath) */
+    for (k = 0; k < found->len; k++) {
+        uint32_t ip = 0;
+        uint8_t m[6];
+        char t[18];
+        ata_parse_ip(json_get_str(&found->items[k], "host", ""), &ip);
+        if (ata_card(ip, m) == 0) {
+            snprintf(t, sizeof t, "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
+            json_set_str(&found->items[k], "mac", t);
+        } else {
+            json_set_null(&found->items[k], "mac");
+        }
+    }
     /* known models: ask the adapter itself how many ports */
     for (k = 0; k < found->len; k++) {
         json *d = &found->items[k];
@@ -1460,10 +1524,37 @@ json *ata_command(const char *cmd, const ata_args *a)
     if (!strcmp(cmd, "steps")) {
         v = json_new(JSON_OBJ);
         if (v) {
-            json_set(v, "steps", manual_steps(me, a->gain, a->impedance));
+            json_set(v, "steps", strstr(a->model, "Grandstream") ? ata_gs_steps(me, a->gain, a->impedance)
+                                                                 : manual_steps(me, a->gain, a->impedance));
             json_set_str(v, "me", me);
         }
         return v;
+    }
+    if (!strcmp(a->profile, "gs") && strcmp(cmd, "steps")) {
+        gs_t g;
+        memset(&g, 0, sizeof g);
+        g.host = a->host;
+        g.user = user;
+        g.pass = pass;
+        if (!strcmp(cmd, "report")) {
+            r = gs_report(&g, a->port, me, a->gain, a->impedance, &e);
+            if (r)
+                json_set_str(r, "me", me);
+        } else if (!strcmp(cmd, "uptime")) {    /* only "back yet?": 0 = it answers */
+            r = json_new(JSON_OBJ);
+            if (r && gs_answers(&g))
+                json_set_int(r, "uptime", 0);
+            else if (r)
+                json_set_null(r, "uptime");
+            return r;
+        } else if (!strcmp(cmd, "setup")) {
+            r = gs_setup(&g, a->port, me, a->gain, a->impedance, a->backup_dir, &e);
+        } else if (!strcmp(cmd, "undo")) {
+            r = gs_undo(&g, me, a->backup_dir, &e);
+        } else {
+            return msg_reply("unknown request");
+        }
+        return r ? r : err_reply(&e, a->host);
     }
     if (!strcmp(cmd, "report") && strcmp(a->profile, "spa")) {
         json *found = find(a->host, 2000, user, pass, &e);

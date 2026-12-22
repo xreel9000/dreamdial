@@ -35,6 +35,11 @@ fetched at build time, in their own packages).
 - **dreamcast-cloud-vmu** by Robert Dale Smith and **dreamuploader** by ticky
   (both MIT): the VMU save layout and upload format. No code copied.
 
+## Artwork
+
+- **2D VMU drawings** (`dreamdial/web/vmu/vmu-flat-*.png`) by **Decy**, drawn for
+  DreamDial and used with permission.
+
 ## Online services (not bundled)
 
 Dreamcast Now (dreamcast.online), Dreamcast Live (dreamcastlive.net),

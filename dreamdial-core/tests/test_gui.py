@@ -31,6 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DREAMDIAL = os.path.normpath(os.path.join(HERE, "..", "..", "dreamdial"))
 PYAPP = os.path.normpath(os.path.join(HERE, "..", "..", "archive", "python-app"))   # the archived Python app, to compare
 sys.path.insert(0, HERE)
+import fake_gs  # noqa: E402
 import fake_spa  # noqa: E402
 
 checks = fails = 0
@@ -110,6 +111,9 @@ class Gui:
         if spa:             # the phone adapter tests talk to tests/fake_spa.py
             self.env["DREAMDIAL_TEST_ATA_HTTP_PORT"] = str(spa.http_port)
             self.env["DREAMDIAL_TEST_ATA_SIP_PORT"] = str(spa.sip_port)
+            if hasattr(spa, "https_port"):      # tests/fake_gs.py
+                self.env["DREAMDIAL_TEST_ATA_HTTPS_PORT"] = str(spa.https_port)
+                self.env["DREAMDIAL_TEST_ATA_MAC"] = "ec:74:d7:00:00:01"
         cmd = [exe, "--no-window", "--home", DREAMDIAL, "--core", fake]
         if wine:
             # Wine keeps its own %LOCALAPPDATA% (the test prefix's profile)
@@ -580,6 +584,7 @@ def test_ata(g, spa):
     check(f[0].get("model") == "Cisco SPA112" and f[0].get("profile") == "spa" and f[0].get("ports") == 2,
           "find: model, profile, ports from its settings")
     check(f[0].get("agent") == spa.agent and r.get("me") == "127.0.0.1", "find: agent + me")
+    check("mac" in f[0] and f[0]["mac"] is None, "find: no network card address here")
     check("Type the adapter" in ata(g, "find", {"host": "spa.local"}).get("error", ""), "find: numbers only")
 
     r = ata(g, "save", {"ata_host": "127.0.0.1", "ata_model": "Cisco SPA112", "ata_profile": "spa", "ata_port": 1,
@@ -676,6 +681,100 @@ def test_ata(g, spa):
     r = ata(g, "report")
     check(r.get("manual") is True and r.get("reachable") is True and r.get("me") == "127.0.0.1", "manual report")
     ata(g, "save", {"ata_profile": "spa", "modem": "at"})
+
+
+def test_ata_gs(g, gs):
+    """The Grandstream profile (src/modem/ata_gs.c) against tests/fake_gs.py."""
+    r = ata(g, "find", {"host": "127.0.0.1"}, timeout=30)
+    f = (r.get("found") or [{}])[0]
+    check(f.get("model") == "Grandstream adapter" and f.get("profile") == "gs", "gs find: by its network card, %s" % r)
+    check(gs.logins == 0, "gs find: no login")
+    check(f.get("mac") == "EC:74:D7:00:00:01", "gs find: network card address")
+    ata(g, "save", {"ata_host": "127.0.0.1", "ata_model": f.get("model"), "ata_profile": "gs", "ata_port": 1,
+                    "ata_gain": -3, "ata_impedance": "600", "ata_pass": "secret", "modem": "ata"})
+    before = dict(gs.cfg)
+    r = ata(g, "report", timeout=30)
+    check(r.get("fresh") is True and r.get("sound") is False and r.get("ports") == 2 and r.get("provider") is None,
+          "gs report: not set up yet, %s" % r)
+    check(r.get("firmware") == "1.0.15.7" and r.get("uptime") == 2 * 86400 + 3 * 3600 + 4 * 60 and
+          r.get("me") == "127.0.0.1" and "SIP server" in r.get("bad", []), "gs report: details, %s" % r)
+    check(gs.logins == 1 and gs.saves == 0 and gs.cfg == before, "gs report: one login, changes nothing")
+
+    r = ata(g, "setup", timeout=60)
+    check(r.get("bad") == [] and r.get("total") == 30 and r.get("restarting") is True, "gs setup: all took, %s" % r)
+    want = {"P271": "1", "P47": "127.0.0.1", "P31": "0", "P249": "14", "P854": "0", "P824": "1", "P228": "1",
+            "P133": "0", "P132": "2", "P46": "0", "P98": "0", "P20501": "0"}
+    check(all(gs.cfg[k] == v for k, v in want.items()), "gs setup: values")
+    check(gs.cfg["P763"] == "0" and all(gs.cfg[k] == before[k] for k in ("P401", "P747", "P283", "P237", "P4503")),
+          "gs setup: the other port and the rest untouched")
+    check(gs.restarts == 1 and gs.logins == 2, "gs setup: restarted once, one login")
+    check(ata(g, "uptime", timeout=30).get("uptime", 1) is None, "gs: gone while it restarts")
+    time.sleep(2.2)
+    check(ata(g, "uptime", timeout=30).get("uptime") == 0 and gs.logins == 2, "gs: back, asked without a login")
+    first = os.path.join(CONFIG, "ata", "ec74d7000001-original.xml")
+    check(os.path.exists(first) and "<P47></P47>" in open(first).read(), "gs setup: first backup")
+    r = ata(g, "report", timeout=30)
+    check(r.get("bad") == [] and r.get("fresh") is False and r.get("sound") is False, "gs report: ready, %s" % r)
+    ata(g, "save", {"ata_gain": -9, "ata_impedance": "270+750||150nF"})
+    r = ata(g, "report", timeout=30)
+    check(r.get("sound") is True and r.get("bad") == ["Line type", "Volume to the phone"], "gs report: sound, %s" % r)
+
+    # says it saved, but didn't
+    gs.ignore = {"P249"}
+    r = ata(g, "setup", timeout=60)
+    check(r.get("bad") == ["Volume to the phone"] and gs.cfg["P854"] == "4", "gs setup: read back catches it, %s" % r)
+    gs.ignore = set()
+    time.sleep(2.2)
+    r = ata(g, "undo", timeout=60)
+    check(r.get("bad") == [] and gs.cfg == before, "gs undo: exactly as before, %s" % r)
+    time.sleep(2.2)
+
+    # the second port
+    ata(g, "save", {"ata_port": 2, "ata_gain": -6})
+    r = ata(g, "setup", timeout=60)
+    check(r.get("bad") == [] and gs.cfg["P747"] == "127.0.0.1" and gs.cfg["P814"] == "0" and gs.cfg["P47"] == "" and
+          gs.cfg["P763"] == "0", "gs setup: port 2")
+    time.sleep(2.2)
+    ata(g, "undo", timeout=60)
+    time.sleep(2.2)
+    check(gs.cfg == before, "gs undo: port 2")
+
+    # hands off: a phone company's, another model, the older web page
+    saves = gs.saves
+    gs.cfg.update({"P271": "1", "P35": "5551234", "P47": "voip.example.com"})
+    r = ata(g, "setup", timeout=30)
+    check("in use by a phone company" in r.get("error", "") and "voip.example.com" in r["error"], "gs: provider, %s" % r)
+    gs.cfg = dict(before, P237="https://config.example.com/x")
+    check("managed remotely" in ata(g, "setup", timeout=30).get("error", ""), "gs: managed remotely")
+    gs.cfg = dict(before)
+    del gs.cfg["P825"]         # port 2 is picked
+    check("aren't the ones DreamDial knows" in ata(g, "setup", timeout=30).get("error", ""), "gs: a setting is missing")
+    gs.cfg = dict(before)
+    gs.product = "HT812V2"
+    check('says "HT812V2"' in ata(g, "setup", timeout=30).get("error", ""), "gs: another model")
+    gs.product = "HT801V2"
+    check("only has one phone port" in ata(g, "setup", timeout=30).get("error", ""), "gs: HT801 has no port 2")
+    gs.product = "HT802V2"
+    gs.older = True
+    check("older kind of web page" in ata(g, "setup", timeout=30).get("error", ""), "gs: older web page")
+    f = (ata(g, "find", {"host": "127.0.0.1"}, timeout=30).get("found") or [{}])[0]
+    check(f.get("profile") is None and "older" in f.get("model", ""), "gs find: older web page = written steps")
+    gs.older = False
+    check(gs.saves == saves, "gs: none of those changed anything")
+
+    # wrong password: one try per request, and it says so
+    n = gs.logins
+    ata(g, "save", {"ata_pass": "wrong"})
+    check("locks itself after 5" in ata(g, "report", timeout=30).get("error", ""), "gs: wrong password")
+    check(gs.logins == n + 1, "gs: tried it once")
+    gs.wrong = 5
+    check("locked after too many" in ata(g, "report", timeout=30).get("error", ""), "gs: locked")
+    gs.wrong = 0
+
+    # written steps with Grandstream's names
+    ata(g, "save", {"ata_profile": ""})
+    s = ata(g, "steps").get("steps", [])
+    check(len(s) == 8 and "Primary SIP Server: 127.0.0.1" in s[2] and "RX -6 dB" in s[6], "gs: written steps")
 
 
 # ---------------------------------------------------------------- VMU tab
@@ -1240,6 +1339,14 @@ def main():
             if g.proc.poll() is None:
                 g.proc.kill()
                 g.proc.wait()
+        gs = fake_gs.FakeGs()
+        g = Gui(exe, fake, tmp, wine, gs)
+        try:
+            test_ata_gs(g, gs)
+        finally:
+            gs.close()
+            g.proc.kill()
+            g.proc.wait()
     print("test_gui (%s): %d checks, %d failed" % (os.path.basename(exe), checks, fails))
     sys.exit(1 if fails else 0)
 

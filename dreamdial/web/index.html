@@ -608,7 +608,7 @@ body[data-theme=colors] input[type=text],body[data-theme=colors] input[type=emai
 /* Settings › Phone adapter */
 #sp-ata .ata-a,#sp-ata .ata-b,#sp-ata .ata-h{display:none}
 #sp-ata[data-v=find] .ata-a,#sp-ata[data-v=ready] .ata-b,#sp-ata[data-v=help] .ata-h{display:block}
-#sp-ata[data-v=ready]:not([data-p=spa]) .ata-spa,#sp-ata[data-v=ready][data-p=spa] .ata-man{display:none}
+#sp-ata[data-v=ready]:not([data-p=auto]) .ata-spa,#sp-ata[data-v=ready][data-p=auto] .ata-man{display:none}
 /* everyday view: login sits under Speed, beside the taller Sound panel; warnings and Undo after */
 #sp-ata[data-v=ready] #ata-login{order:1}#sp-ata[data-v=ready] .ata-man,#sp-ata[data-v=ready] #ata-undo{order:2}
 @media (min-width:761px){#sp-ata[data-v=ready] #ata-sound{grid-row:span 2}#sp-ata[data-v=ready] #ata-login{grid-column:2}}
@@ -862,7 +862,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
     </div>
     <div class="panel ata-b ata-man">
       <h2>Set it up by hand</h2>
-      <div class="hint" style="margin-top:0">DreamDial can't change this model itself. In the adapter's web page:</div>
+      <div class="hint" style="margin-top:0">In the adapter's web page:</div>
       <ol class="hp" id="atasteps"></ol>
     </div>
     <div class="panel wide ata-b ata-spa" id="ata-undo"><div class="adrow"><div class="msg">Want the adapter back the way it was before DreamDial set it up?</div><button class="btn" id="ataundo">Undo DreamDial's changes…</button></div></div>
@@ -871,7 +871,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
     <div class="panel ata-h"><h2>What is a phone adapter?</h2>
       <p class="hp">A small box that turns your home network into a phone line. Internet phone companies hand them out; you'll also see them called an <b>ATA</b> or a <b>VoIP adapter</b>. It has a phone jack (often two) and a network jack.</p>
       <p class="hp">For the Dreamcast it does what the inducer did, but better: it powers the line, plays the dial tone, and sends the modem sounds to this PC over the network. Nothing to power by hand, no USB modem.</p>
-      <p class="hp"><b>Which ones work?</b> Any adapter that supports <b>SIP</b> (almost all of them do). Some models can be set up automatically by DreamDial (Cisco SPA112 and SPA122 so far); the rest you set up yourself with written steps.</p>
+      <p class="hp"><b>Which ones work?</b> Any adapter that supports <b>SIP</b> (almost all of them do). Some models can be set up automatically by DreamDial (Cisco SPA112 and SPA122; Grandstream HT801 V2 and HT802 V2, not tried on a real one yet); the rest you set up yourself with written steps.</p>
       <p class="hp"><b>Use an adapter of your own</b>, not one your phone company gave you for your home phone. Those are usually locked, the company can change their settings remotely at any time, and changing them could break your home phone, including emergency calls. DreamDial won't set up an adapter that is in use by a phone company.</p>
     </div>
     <div class="panel ata-h"><h2>Plugging it in</h2>
@@ -984,6 +984,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
         <li><b>SoftV90</b> <span>· V.90 56k softmodem core: a dial-up ISP's modem, in software, by Xreel</span></li>
         <li><b>Dreamcast Now</b> <span>· dreamcast.online · who's online, player profiles, events</span></li>
         <li><b>dreamcast-cloud-vmu</b> by Robert Dale Smith and <b>dreamuploader</b> by ticky <span>· MIT licence · the VMU saves page (http://vmu) follows their work</span></li>
+        <li><b>Decy</b> <span>· the 2D VMU drawings</span></li>
         <li><b>Sylverant</b> <span>· Phantasy Star Online server status</span></li>
         <li><b>lwIP</b> <span>· BSD licence · the network stack in the C engine</span></li>
         <li><b>Mbed TLS</b> <span>· Apache 2.0 licence · secure connections in the C engine</span></li>
@@ -1293,24 +1294,25 @@ $("discordid").onchange=()=>api("/api/settings",{discord_app_id:$("discordid").v
 
 // ----- Settings › Phone adapter -----
 const AT={view:null,found:[],pick:null,report:null,busy:false,help:false,port:null};
+const ataAuto=p=>p==="spa"||p==="gs";     // models DreamDial can set up by itself
 const fmtUp=sec=>sec==null?"":sec<120?sec+" s":sec<7200?Math.round(sec/60)+" min":sec<172800?Math.round(sec/3600)+" h":Math.round(sec/86400)+" days";
 const ataApi=(cmd,b)=>api("/api/ata/"+cmd,b||{}).catch(e=>({error:"DreamDial didn't answer ("+e+")"}));
 function ataView(){
   const s=S.settings, pg=$("sp-ata");
-  pg.dataset.v=AT.help?"help":(s.ata_host?"ready":"find"); pg.dataset.p=s.ata_profile||"";
+  pg.dataset.v=AT.help?"help":(s.ata_host?"ready":"find"); pg.dataset.p=ataAuto(s.ata_profile)?"auto":"";
   if(document.activeElement!==$("atauser")) $("atauser").value=s.ata_user||"admin";
   $("atapass").placeholder=s.ata_has_pass?"(saved)":"Often on a sticker underneath";
-  $("atago").disabled=!AT.pick||AT.pick.profile!=="spa"; $("atamanual").disabled=!AT.pick;
+  $("atago").disabled=!AT.pick||!ataAuto(AT.pick.profile); $("atamanual").disabled=!AT.pick;
   if($("atasound").disabled){$("atagain").value=String(s.ata_gain); $("ataimp").value=s.ata_impedance}
   if(document.activeElement!==$("ataspeed")) $("ataspeed").value=String(s.ata_down_max||0);
   $("atastep").checked=s.ata_step_retrain===true;
   // the port only means something for adapters DreamDial set up itself and that have more than one
-  const portTxt=s.ata_profile==="spa"&&s.ata_ports!==1?", Phone "+(s.ata_port||1):"";
+  const portTxt=ataAuto(s.ata_profile)&&s.ata_ports!==1?", Phone "+(s.ata_port||1):"";
   $("atawhere").textContent=(s.ata_host||"")+portTxt.replace(",", " ·");
   const v=pg.dataset.v;
-  $("ata-login").style.display=(v==="find"?AT.pick&&AT.pick.profile==="spa":v==="ready"&&s.ata_profile==="spa")?"block":"none";
+  $("ata-login").style.display=(v==="find"?AT.pick&&ataAuto(AT.pick.profile):v==="ready"&&ataAuto(s.ata_profile))?"block":"none";
   $("atalogr").style.display=v==="ready"?"":"none";
-  $("atashared").style.display=s.ata_ports===1?"none":"";
+  $("atashared").style.display=s.ata_ports===1||s.ata_profile==="gs"?"none":"";
   $("atamodel").textContent=s.ata_model?"(detected: "+s.ata_model+")":"";
   const isAta=(s.modem||"auto")==="ata";
   $("atanote").style.display=isAta?"":"none";
@@ -1319,8 +1321,8 @@ function ataView(){
 }
 function ataFound(){
   $("atafound").innerHTML=AT.found.map((f,i)=>`<label class="fr${AT.pick&&AT.pick.host===f.host?" on":""}" data-i="${i}"><input type="radio" name="atafr" ${AT.pick&&AT.pick.host===f.host?"checked":""}>
-    <div><b>${esc(f.model)}</b> · ${esc(f.host)}<br><span class="msg">${f.profile?"Known model: DreamDial can set it up for you":"Works for calls; DreamDial shows you what to type in its web page"}</span></div>
-    <span class="tag${f.profile?" ok":""}">${f.profile?"Automatic setup":"Written steps"}</span></label>`).join("");
+    <div><b>${esc(f.model)}</b> · ${esc(f.host)}${f.mac?` <span class="msg" title="Hardware (MAC) address ${esc(f.mac)}, printed on the sticker underneath">· sticker ends in ${esc(f.mac.slice(-5))}</span>`:""}<br><span class="msg">${f.profile==="gs"?"DreamDial can set up the HT801 V2 and HT802 V2 for you. New: not tried on a real one yet":f.profile?"Known model: DreamDial can set it up for you":"Works for calls; DreamDial shows you what to type in its web page"}</span></div>
+    <span class="tag${f.profile?" ok":""}">${f.profile==="gs"?"Automatic setup (untested)":f.profile?"Automatic setup":"Written steps"}</span></label>`).join("");
   document.querySelectorAll("#atafound .fr").forEach(el=>el.onclick=()=>{AT.pick=AT.found[+el.dataset.i]; ataFound(); ataView()});
 }
 async function ataFind(host){
@@ -1342,8 +1344,8 @@ async function ataFind(host){
   $("atafmsg").textContent=host?"":(r.found.length?`Found ${r.found.length}`:"Found nothing. Is it plugged in? You can type its address below.");
   ataFound(); ataView();
 }
-async function ataSavePick(){
-  const b={ata_host:AT.pick.host,ata_model:AT.pick.profile?AT.pick.model:(AT.pick.model||"").slice(0,60),ata_profile:AT.pick.profile||"",
+async function ataSavePick(byHand){       // byHand: they want the written steps, even for a model we know
+  const b={ata_host:AT.pick.host,ata_model:AT.pick.profile?AT.pick.model:(AT.pick.model||"").slice(0,60),ata_profile:byHand?"":AT.pick.profile||"",
            ata_user:$("atauser").value.trim()||"admin",ata_ports:AT.pick.ports||null,
            ata_port:AT.pick.ports?Math.min(S.settings.ata_port||1,AT.pick.ports):(S.settings.ata_port||1)};
   if($("atapass").value) b.ata_pass=$("atapass").value;
@@ -1357,6 +1359,13 @@ function dlg(title,body,buttons){
 }
 function changeList(s,me,n){
   const one=s.ata_ports===1;
+  if(s.ata_profile==="gs") return `<div class="hint" style="margin-top:0"><b>Not tried on a real Grandstream yet.</b> DreamDial saves a copy of its settings first and reads everything back.</div>
+  <div class="hint">On <b>Phone ${n}</b>${one?"":" (the other port keeps its own settings)"}:</div><ul class="chg">
+  <li>Calls from Phone ${n} come to this PC (${esc(me||"")}); no phone company account needed. Any number the Dreamcast dials is accepted.</li>
+  <li>Echo cancelling, silence removal and switching to fax mode off (they break modem sounds).</li>
+  <li>Plain phone-quality sound only (G.711 µ-law), 20 ms packets, steadier timing.</li>
+  <li>Volume to the phone <b>${s.ata_gain} dB</b>, line type ${esc(s.ata_impedance)}.</li></ul>
+  <div class="hint">Then the adapter restarts by itself. <b>Undo</b> can put the old settings back.</div>`;
   return `<div class="hint" style="margin-top:0">On <b>Phone ${n}</b>${one?"":" (the other ports keep their own settings)"}:</div><ul class="chg">
   <li>Calls from Phone ${n} come to this PC (${esc(me||"")}); no phone company account needed. Any number the Dreamcast dials is accepted.</li>
   <li>Modem mode on; echo cancelling, silence removal and fax detection off (they break modem sounds).</li>
@@ -1379,7 +1388,8 @@ async function ataApply(kind,samePort){
   if(!ok) return;
   // the player restarts it (a self-restart after loading settings isn't reliable); if it did restart
   // by itself anyway, the uptime check below notices and finishes without waiting
-  const steps=(a,b,c,d)=>`<ol class="steps"><li class="${a}">Save a copy of the old settings</li><li class="${b}">Send the new settings and read them back</li><li class="${c}">Restart the adapter${c==="now"?": <b>unplug its power for 5 seconds</b>, then plug it back in":""}<br><span class="msg" id="atawait"></span></li><li class="${d}">Check that it answers again</li></ol>`;
+  let auto=false;            // it restarts by itself
+  const steps=(a,b,c,d)=>`<ol class="steps"><li class="${a}">Save a copy of the old settings</li><li class="${b}">Send the new settings and read them back</li><li class="${c}">Restart the adapter${c==="now"&&!auto?": <b>unplug its power for 5 seconds</b>, then plug it back in":""}<br><span class="msg" id="atawait"></span></li><li class="${d}">Check that it answers again</li></ol>`;
   const t0=Date.now(), secs=()=>Math.round((Date.now()-t0)/1000)+" s";
   const busy=()=>`<div class="hint"><b>Please wait, nothing to do yet.</b> This takes up to a minute; the adapter's lights may blink. Keep the Dreamcast hung up. <span id="atatick">${secs()}</span></div>`;
   dlg("Setting up the adapter…",steps("now","now","","")+busy(),[]);
@@ -1388,10 +1398,10 @@ async function ataApply(kind,samePort){
   if(r.error){ clearInterval(tick); $("atadb").innerHTML=steps("done","bad","","")+`<div class="msg" style="color:var(--red)">${esc(r.error)}</div>`;
     $("atadr").innerHTML=`<button class="btn" onclick="document.getElementById('atadlg').classList.remove('on')">Close</button>`; return false }
   const read=r.bad.length?`<span style="color:var(--red)">read back: ${r.total-r.bad.length} of ${r.total} OK (${esc(r.bad.join(", "))})</span>`:`read back: ${r.total} of ${r.total} OK`;
-  let stop=false;
-  const body=c=>steps("done","done",c,"")+`<div class="hint">${read}</div><div class="hint"><b>Your turn:</b> unplug the adapter's power, wait 5 seconds, plug it back in. DreamDial notices when it's back.</div>`;
+  let stop=false; auto=!!r.restarting;
+  const body=c=>steps("done","done",c,"")+`<div class="hint">${read}</div><div class="hint">${auto?"The adapter is restarting by itself. This takes a minute or two.</div>":`<b>Your turn:</b> unplug the adapter's power, wait 5 seconds, plug it back in. DreamDial notices when it's back.</div>`}`;
   clearInterval(tick); $("atadt").textContent="Almost done"; $("atadb").innerHTML=body("now");
-  $("atadr").innerHTML=`<button class="btn" id="ataskip">Skip, I'll do it later</button>`;
+  $("atadr").innerHTML=`<button class="btn" id="ataskip">${auto?"Close":"Skip, I'll do it later"}</button>`;
   $("ataskip").onclick=()=>{stop=true; clearInterval(tick); $("atadlg").classList.remove("on"); ataReport()};
   let before=r.uptime_before, gone=false;
   while(!stop){
@@ -1428,11 +1438,11 @@ async function ataReport(){
   const ok=!r.bad.length;
   $("atadot").className="dot "+(ok?"ok":"wa");
   // never set up (or reset, or set up for another PC): it doesn't send its calls to this PC
-  const fresh=!ok&&r.bad.includes(`Proxy_${s.ata_port}_`);
+  const fresh=!ok&&(r.fresh??r.bad.includes(`Proxy_${s.ata_port}_`));
   // only the volume / line type differ: picked here but not sent to the adapter yet
-  const sound=!ok&&!fresh&&r.bad.every(k=>k==="FXS_Port_Output_Gain"||k==="FXS_Port_Impedance");
-  $("atastate").textContent=(ok?"Ready · settings match":fresh?"Not set up for the Dreamcast yet":sound?`The ${r.bad.length>1?"volume and line type aren't":r.bad[0]==="FXS_Port_Output_Gain"?"volume isn't":"line type isn't"} on the adapter yet`:`${r.bad.length} of ${r.total} settings were changed since it was set up`)+(r.uptime!=null?" · on for "+fmtUp(r.uptime):"")+(r.firmware?" · firmware "+r.firmware:"");
-  if(ok&&s.ata_profile==="spa"){ fix.style.display="";
+  const sound=!ok&&!fresh&&(r.sound??r.bad.every(k=>k==="FXS_Port_Output_Gain"||k==="FXS_Port_Impedance"));
+  $("atastate").textContent=(ok?"Ready · settings match":fresh?"Not set up for the Dreamcast yet":sound?`The ${r.bad.length>1?"volume and line type aren't":r.bad[0]==="FXS_Port_Output_Gain"||r.bad[0]==="Volume to the phone"?"volume isn't":"line type isn't"} on the adapter yet`:`${r.bad.length} of ${r.total} settings were changed since it was set up`)+(r.uptime!=null?" · on for "+fmtUp(r.uptime):"")+(r.firmware?" · firmware "+r.firmware:"");
+  if(ok&&ataAuto(s.ata_profile)){ fix.style.display="";
     fix.innerHTML=`<div class="row"><button class="btn" id="atafixgo">Set it up again…</button></div>`; $("atafixgo").onclick=()=>ataApply("setup") }
   if(!ok){ fix.style.display="";
     fix.innerHTML=`<div class="row"><button class="btn pri" id="atafixgo">${fresh?"Set it up for the Dreamcast…":sound?"Send to the adapter…":"Put DreamDial's settings back…"}</button></div>`
@@ -1445,7 +1455,7 @@ $("atalook").onclick=()=>{const h=$("atahost").value.trim(); if(h) ataFind(h)};
 $("atahost").onkeydown=e=>{if(e.key==="Enter")$("atalook").click()};
 $("atago").onclick=async()=>{const r=await ataSavePick(); if(r.error){tell("Couldn't save",r.error);return}
   await ataApi("save",{modem:"ata"}).then(x=>{if(x.settings)S.settings=x.settings}); renderSettings(); ataView(); await ataApply("setup"); ataReport()};
-$("atamanual").onclick=async()=>{const r=await ataSavePick(); if(r.error){tell("Couldn't save",r.error);return}
+$("atamanual").onclick=async()=>{const r=await ataSavePick(true); if(r.error){tell("Couldn't save",r.error);return}
   await ataApi("save",{modem:"ata"}).then(x=>{if(x.settings)S.settings=x.settings}); renderSettings(); ataView(); ataReport()};
 $("atacheck").onclick=()=>ataReport();
 // the Set up dialog asks which port first (only when the adapter has more than one); the other

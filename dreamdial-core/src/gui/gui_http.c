@@ -1094,6 +1094,7 @@ static void ata_route(gui_server *s, conn *c, const char *cmd, const json *body)
     snprintf(j->args.user, sizeof j->args.user, "%s", json_get_str(set, "ata_user", "admin"));
     snprintf(j->args.pass, sizeof j->args.pass, "%s", json_get_str(set, "ata_pass", ""));
     snprintf(j->args.profile, sizeof j->args.profile, "%s", json_get_str(set, "ata_profile", ""));
+    snprintf(j->args.model, sizeof j->args.model, "%s", json_get_str(set, "ata_model", ""));
     snprintf(j->args.impedance, sizeof j->args.impedance, "%s", json_get_str(set, "ata_impedance", "600"));
     j->args.port = (int)json_get_int(set, "ata_port", 1);
     j->args.gain = (int)json_get_int(set, "ata_gain", -6);

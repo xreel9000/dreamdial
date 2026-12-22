@@ -3,8 +3,8 @@
  * server redirect list and the app's web feeds.
  *
  * TLS is mbedTLS 4.1 (third_party/mbedtls): TLS 1.2 + 1.3, certificates
- * always checked against the OS's root store (or a file given with
- * https_init) and the host name. Plain http:// works too (for signed
+ * checked against the OS's root store (or a file given with https_init) and
+ * the host name, except for a device on the home network (see lan_device). Plain http:// works too (for signed
  * downloads on old Windows, and tests).
  *
  * Non-blocking, like the rest of the core: one request is a small state
@@ -41,6 +41,10 @@ typedef struct {
     size_t max_body;            /* biggest reply body accepted; 0 = 256 KB */
     unsigned timeout_ms;        /* whole request incl. redirects; 0 = 15 s */
     int max_redirects;          /* followed for GET/HEAD only; 0 = none */
+    /* 1 = a box on the home network (a phone adapter): its certificate is its
+     * own, so there is nothing to check it against. Only for a URL with
+     * a private IPv4 address (anything else fails); never redirected. */
+    int lan_device;
     /* extra request headers: name, value, ..., NULL (http_headers_ok rules) */
     const char *const *headers;
     /* https_fetch only: the reply's cookies ("a=1; b=2", see http_resp) */

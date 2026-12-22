@@ -154,6 +154,29 @@ uint32_t plat_local_ip_towards(uint32_t ip)
     return me;
 }
 
+int plat_arp_mac(uint32_t ip, uint8_t mac[6])
+{
+    /* "IP address  HW type  Flags  HW address  Mask  Device" (Linux) */
+    FILE *f = fopen("/proc/net/arp", "r");
+    char line[256];
+    int ok = -1;
+    if (!f)
+        return -1;
+    while (ok != 0 && fgets(line, sizeof line, f)) {
+        unsigned a[4], m[6], type, flags;
+        int k;
+        if (sscanf(line, "%3u.%3u.%3u.%3u 0x%x 0x%x %2x:%2x:%2x:%2x:%2x:%2x", &a[0], &a[1], &a[2], &a[3], &type,
+                   &flags, &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) != 12 ||
+            !(flags & 2) || (a[0] << 24 | a[1] << 16 | a[2] << 8 | a[3]) != ip)
+            continue;
+        for (k = 0; k < 6; k++)
+            mac[k] = (uint8_t)m[k];
+        ok = 0;
+    }
+    fclose(f);
+    return ok;
+}
+
 uint32_t plat_sock_local_ip(plat_sock s)
 {
     struct sockaddr_in sa;

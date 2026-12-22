@@ -1303,6 +1303,25 @@ int plat_mac(uint8_t out[6])
     }
 }
 
+int plat_arp_mac(uint32_t ip, uint8_t mac[6])
+{
+    ULONG len = 0;
+    MIB_IPNETTABLE *t;
+    DWORD k;
+    int ok = -1;
+    if (GetIpNetTable(NULL, &len, FALSE) != ERROR_INSUFFICIENT_BUFFER || !len || !(t = malloc(len)))
+        return -1;
+    if (GetIpNetTable(t, &len, FALSE) == NO_ERROR)
+        for (k = 0; k < t->dwNumEntries && ok != 0; k++)
+            if (t->table[k].dwAddr == htonl(ip) && t->table[k].dwPhysAddrLen == 6 &&
+                t->table[k].dwType != MIB_IPNET_TYPE_INVALID) {
+                memcpy(mac, t->table[k].bPhysAddr, 6);
+                ok = 0;
+            }
+    free(t);
+    return ok;
+}
+
 /* ------------------------------------------------------------ the GUI backend */
 
 #include <shellapi.h>

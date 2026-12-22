@@ -94,6 +94,9 @@ json *feeds_api_players(const feeds_paths *p);
  * sends it in tests. user_agent NULL = the app's. Returns the HTTP status
  * (any; *text = the body as cleaned UTF-8, free it) or -1 with err. */
 int feeds_request(const https_opts *o, const char *test_name, char **text, char *err, size_t errcap);
+/* One request to a device on the home network (https_opts.lan_device), through
+ * the same lock. For ata_https. */
+int feeds_lan_request(const https_opts *o, char **text, char *err, size_t errcap);
 /* Game covers kept on disk. A cover id is a dreamcast.online game id
  * (letters, digits, _ and -, 1-40) or "dcl/YYYY/MM/name.jpg" (or .png), a
  * cover under Dreamcast Live's uploads. feeds_cover_url: its web address;

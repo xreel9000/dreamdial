@@ -38,6 +38,10 @@ uint32_t plat_sock_local_ip(plat_sock s);
  * is sent). 0 if there is no route. */
 uint32_t plat_local_ip_towards(uint32_t ip);
 
+/* The network card address of a device on this network the PC has just talked
+ * to (the OS's ARP table). 0 = ok, -1 = not known. */
+int plat_arp_mac(uint32_t ip, uint8_t mac[6]);
+
 /* UDP socket bound to port (0 = any). *bound gets the actual port. */
 plat_sock plat_udp_open(uint16_t port, uint16_t *bound);
 

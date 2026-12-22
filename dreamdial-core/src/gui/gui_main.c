@@ -13,6 +13,7 @@
 #include "gui.h"
 #include "../util/file.h"
 #include "../services/feeds.h"
+#include "../modem/ata.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -605,6 +606,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "dreamdial-gui: out of memory\n");
         return 1;
     }
+    ata_https = feeds_lan_request;
 #ifndef _WIN32
     if (geteuid() == 0)
         printf("Tip: run DreamDial as your normal user; it needs no admin rights.\n");

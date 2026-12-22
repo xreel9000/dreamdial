@@ -146,6 +146,29 @@ int feeds_request(const https_opts *opts, const char *test_name, char **text, ch
     return st;
 }
 
+int feeds_lan_request(const https_opts *opts, char **text, char *err, size_t errcap)
+{
+    https_opts o = *opts;
+    char *body = NULL;
+    size_t len = 0;
+    int st;
+    *text = NULL;
+    o.lan_device = 1;
+    o.max_redirects = 0;
+    plat_mutex_lock(g_lock);
+    st = roots_ready(o.url, err, errcap) ? https_fetch(&o, &body, &len, err, errcap) : -1;
+    plat_mutex_unlock(g_lock);
+    if (st < 0)
+        return -1;
+    *text = feeds_utf8(body ? body : "", body ? len : 0);
+    free(body);
+    if (!*text) {
+        snprintf(err, errcap, "out of memory");
+        return -1;
+    }
+    return st;
+}
+
 json *feeds_users_fresh(char *err, size_t errcap)
 {
     https_opts o;
