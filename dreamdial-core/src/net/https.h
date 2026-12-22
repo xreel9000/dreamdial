@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* https.h - a small HTTP(S) client for the core: Dreamcast Now updates, the
  * server redirect list and the app's web feeds.
  *

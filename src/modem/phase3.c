@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 #include "modem/phase3.h"
 #include <stdio.h>
 #include "modem/info.h"

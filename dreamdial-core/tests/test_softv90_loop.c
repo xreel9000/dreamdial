@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_softv90_loop.c - SoftV90 built into the core: our answerer (V.34
  * server menu, like the GUI's 33.6k setting) and a V.90-capable caller talk
  * through a simple line (delay, loss, a little noise) in one process, reach

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* plat.h - the little the core needs from the OS: clock, non-blocking
  * sockets, and waiting on them. plat_posix.c (Linux) and plat_win32.c
  * (Windows 7+; XP experimental) implement it.

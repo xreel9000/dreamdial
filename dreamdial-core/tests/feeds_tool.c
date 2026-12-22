@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* feeds_tool.c - runs src/services/feeds.c's parsers on files and prints JSON, for
  * tests/feeds_crosscheck.py (which runs dreamdial_games.py on the same input).
  *

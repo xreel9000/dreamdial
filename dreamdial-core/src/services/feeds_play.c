@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* feeds_play.c - "My play": the play log summed up per game and per day
  * (dreamdial_gui.py playtime_summary). See feeds.h. */
 #if !defined(_WIN32)

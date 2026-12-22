@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* apple.h - the Apple USB Modem (05ac:1401) as a softmodem line: off-hook,
  * dial tone, the Dreamcast's digits, then a softline for softcall (1 ms
  * chunks). A port of src/hw/line.py (DreamcastAnswer, Dtmf); the USB side is

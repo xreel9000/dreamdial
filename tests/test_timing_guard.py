@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Data-mode timing loop vs a burst of in-band noise (recordings/24, Dreamcast through the Cisco ATA).
 
 At 177.05 s (replay time) a ~3 s noise burst arrives on the upstream (decision SNR 34 -> 27 dB). Before

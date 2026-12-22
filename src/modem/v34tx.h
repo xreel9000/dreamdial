@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* V.34 primary-channel data transmitter (V.34 clauses 7-9), for SoftV90 as a V.34 answer modem
  * (33.6k clients). The receiving modem picks the encoder options in its MP (11.4): trellis code
  * (16-, 32- or 64-state), precoding coefficients h(1..3), the non-linear encoder (Θ = 0.3125) and

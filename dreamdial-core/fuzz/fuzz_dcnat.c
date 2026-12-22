@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* fuzz_dcnat.c - the redirect list parser against anything (the list is
  * downloaded, so untrusted). Every entry must be a public target with a
  * sane port and protocol, and the count must respect max. */

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* dreamdial-legacy - the legacy (native) DreamDial window, written in C with IUP.
  *
  * It doesn't run calls itself: dreamdial_gui.py starts it with the port of its local

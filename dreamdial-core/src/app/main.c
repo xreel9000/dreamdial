@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* main.c - dreamdial-core: DreamDial's engine, for a hardware (AT) modem, the Apple
  * USB Modem or a phone adapter (the last two answered by SoftV90).
  * Lets a Dreamcast get online through this PC: plays dial tone, answers,

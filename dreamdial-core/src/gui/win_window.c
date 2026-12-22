@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* dreamdial-window.exe: DreamDial's window on Windows (XP and up).
  *
  *   dreamdial-window.exe BROWSER.EXE [browser options...]

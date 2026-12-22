@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* json.h - a small JSON reader and writer for the GUI backend (settings file,
  * the page's request bodies, the web feeds).
  *

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* Flat C API for ctypes / the test harness. Handles are opaque pointers. */
 #include <stdlib.h>
 #include <math.h>

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* modem.h - AT modem control for the hardware path: dial tone, hearing the
  * number the Dreamcast dials, answering. Same steps and timings as
  * DreamPi and dreamdial_engine.py.

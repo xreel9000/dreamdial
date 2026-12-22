@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* nat.c - user-space NAT between the Dreamcast (lwIP side) and PC sockets. */
 #include "nat.h"
 

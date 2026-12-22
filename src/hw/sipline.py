@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """SIP ATA line: a minimal SIP server + RTP G.711u endpoint, so any SIP ATA (configured by
 ataprov.py, or by hand) can be the line interface instead of the inducer + Apple modem.
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Combine a call's two mono recordings into one stereo WAV: left = line (what the Apple modem
 heard: the Dreamcast, plus the echo of our own signal), right = what SoftV90 sent.
 Played normally you hear both modems together; on headphones each one is in its own ear.

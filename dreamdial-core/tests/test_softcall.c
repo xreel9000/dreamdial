@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_softcall.c - softcall's DSP thread on a loop line: the line backend
  * runs a SoftV90 caller in-process through G.711 µ-law both ways, the test
  * plays link.c's part on the other end of the sockpair. V.34 server menu

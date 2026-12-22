@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* softcall.h - one softmodem call inside the core: the line (a backend:
  * the phone adapter's RTP stream or the Apple USB Modem), SoftV90
  * answering on its own DSP thread, and the data bytes handed to link.c

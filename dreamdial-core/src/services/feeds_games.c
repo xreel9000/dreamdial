@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* feeds_games.c - the games list: games.json, popularity from Dreamcast Now
  * and our own history, Dreamcast Live's games, the players' activity. See feeds.h. */
 #if !defined(_WIN32)

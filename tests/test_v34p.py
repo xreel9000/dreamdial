@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """V.34 phases 3 and 4 (11.3.1 / 11.4.1) and data mode as the answer modem (v34p), against the same
 state machine in the call role, alone and inside the Session after V.8 + a V.34 phase 2."""
 import numpy as np

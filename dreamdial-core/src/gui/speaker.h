@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* speaker.h - the handshake speaker of dreamdial-gui (dreamdial_gui.py
  * HandshakeSpeaker): plays the call audio the engine writes (--listen, 8 kHz
  * mono s16) like an old modem's speaker.

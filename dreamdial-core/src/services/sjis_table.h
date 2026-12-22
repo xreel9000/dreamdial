@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* sjis_table.h - made by tools/make_sjis_table.py from Python's shift_jis codec.
  * SJIS_PAIR[lead row][trail - 0x40]; rows: leads 0x81-0x9F, then 0xE0-0xEA.
  * 0 = not a character (Python decodes it as U+FFFD and goes on with the next byte). */

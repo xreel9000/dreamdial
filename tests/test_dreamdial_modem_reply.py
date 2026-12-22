@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """DreamDial Python engine: AT replies must be read as whole lines. Matching on a half-arrived line
 cut the Lenovo's "CONNECT 33600" down to "CONNECT" (seen 2026-12-12: the C engine got the speed,
 the Python engine never had), so the download shaper fell back to 28800."""

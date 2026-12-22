@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* playlog.h - your own play sessions ("My play"; dreamdial_gui.py's PlayLog
  * and dreamdial_games.playtime_summary).
  *

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* apple.c - see apple.h. The waiting and the digits follow src/hw/line.py
  * (DreamcastAnswer, Dtmf) and keep its log wording. */
 #include "apple.h"

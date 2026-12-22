@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Throughput meter for Dreamcast calls (runs next to pppbridge.py, no root needed).
 
 Serves a few test pages for the Dreamcast browser on port 8000 and samples the ppp0 byte counters.

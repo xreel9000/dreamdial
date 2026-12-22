@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* shaper.h - download shaper for the line towards the Dreamcast.
  *
  * A hardware modem has its own send buffer, and the serial port is faster

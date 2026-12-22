@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Live view of a SoftV90 call in the browser.
 
 Every script that logs through line.log() (v90call.py, pppbridge.py) mirrors its

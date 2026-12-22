@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Writes src/services/sjis_table.h: Shift-JIS two-byte codes -> Unicode, taken from
 Python's own "shift_jis" codec (what dreamdial_vmu.py uses), so the C GUI
 shows save names exactly as the Python one does.

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Compare Apple-modem (Si3054 + Si3018 line side) settings with real Lenovo calls.
 
 Runs v90call.py --caller lenovo once per setting and prints one table: the rate the Lenovo chose,

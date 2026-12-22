@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* dcnat.h - DreamPi's server redirect list (dcnatrules, dnat.txt): game
  * servers that moved, as "old-ip new-ip [port] [tcp|udp]" per line.
  *

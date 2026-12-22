@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* plat_fake.c - plat.h with no real I/O, for fuzzing: sockets are numbers,
  * sends succeed, connects complete, nothing ever arrives. The fuzzer must
  * never put packets on the real network. */

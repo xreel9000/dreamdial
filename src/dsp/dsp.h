@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* DSP primitives. Sample-driven, no wall clock, float64 in int16 units. */
 #ifndef SV_DSP_H
 #define SV_DSP_H

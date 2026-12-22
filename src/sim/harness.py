@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Deterministic duplex test harness.
 
 An endpoint is any object with `process(rx_block) -> tx_block` (equal-length float arrays).

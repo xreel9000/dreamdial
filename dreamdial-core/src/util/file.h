@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* file.h - whole-file read and safe write, for settings, the play log and the
  * phone adapter's backups. */
 #ifndef DPC_FILE_H

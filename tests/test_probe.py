@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Line probing L1/L2 (V.34 10.1.2.4): generator and receiver/analyser (src/modem/probe.c)."""
 from pathlib import Path
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* vmu.c - see vmu.h. The folder of saves, the VMUs, browser uploads; the rest
  * is in vmu_util.c, vmu_format.c, vmu_page.c (the Dreamcast's side) and
  * vmu_app.c (the app's VMU tab). Formats (all Sega's):

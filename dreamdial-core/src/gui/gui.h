@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* gui.h - dreamdial-gui, the app's backend (it replaced dreamdial_gui.py).
  *
  * It serves DreamDial's page (dreamdial/web/index.html) on 127.0.0.1 behind

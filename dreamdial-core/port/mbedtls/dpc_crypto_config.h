@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* dpc_crypto_config.h - mbedTLS (TF-PSA-Crypto half) settings for
  * dreamdial-core: just what a TLS 1.2/1.3 client needs to talk to today's web
  * servers and check their certificates.

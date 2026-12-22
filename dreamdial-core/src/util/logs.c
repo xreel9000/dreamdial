@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* logs.c - session log names and the clean-up of old log days (see logs.h). */
 #define _POSIX_C_SOURCE 200809L
 

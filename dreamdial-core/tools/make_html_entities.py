@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Writes src/services/html_entities.h: what Python's html.unescape() knows (the HTML5
 named references, the replacements for bad numeric ones, the code points it
 drops), so the C GUI decodes web pages exactly as dreamdial_gui.py does.

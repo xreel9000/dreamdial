@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Where does the line noise come from?  Both modems listen at the same time.
 
 The Lenovo (Conexant, voice mode AT+FCLASS=8 / AT+VSM=133 / AT+VRX) records what it hears, which is

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
 # DreamDial's XP window: a trimmed copy of Supermium (Chromium for XP, 32-bit,
 # SSE2) that only shows DreamDial's page. Nothing is recompiled: the official
 # portable build is unpacked and what DreamDial never uses is left out.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_http.c - http.c on its own: URLs, request building, and the response
  * reader fed whole, byte by byte, and with hostile input. */
 #include <stdio.h>

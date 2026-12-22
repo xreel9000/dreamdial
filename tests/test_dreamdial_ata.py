@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """DreamDial phone adapter helpers: model detection, uptime parsing, and the phone-company guard."""
 import importlib.util
 import os

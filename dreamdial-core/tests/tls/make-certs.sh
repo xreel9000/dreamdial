@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
 # make-certs.sh - the TEST-ONLY certificates for tests/test_https.c (the keys
 # are public on purpose; nothing trusts this CA outside the tests).
 # Run from this folder; needs OpenSSL 3.4+ (for -not_before/-not_after).

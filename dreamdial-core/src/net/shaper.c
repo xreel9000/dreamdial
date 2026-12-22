@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* shaper.c - see shaper.h. */
 #include "shaper.h"
 

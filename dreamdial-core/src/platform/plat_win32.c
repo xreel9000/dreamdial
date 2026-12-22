@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* plat_win32.c - plat.h for Windows. Built against the XP API
  * (_WIN32_WINNT 0x0501) so the same code can serve XP later; tested on
  * Windows 7+ first.

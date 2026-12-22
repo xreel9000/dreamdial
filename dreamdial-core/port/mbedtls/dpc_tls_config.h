@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* dpc_tls_config.h - mbedTLS (TLS/X.509 half) settings for dreamdial-core.
  *
  * The core is only ever an HTTPS *client* (Dreamcast Now, the server redirect

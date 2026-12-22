@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* daemon.c - see daemon.h. */
 #include "daemon.h"
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* fake_engine.c - a stand-in for dreamdial-core in tests/test_gui.py (Linux,
  * and Windows under Wine): prints "@@" status lines like the real engine and
  * stops on a "stop" line or the end of stdin.

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* dnsq.h - one blocking DNS A lookup (used once at start for the public
  * IP: myip.opendns.com at an OpenDNS resolver, like dreamdial_engine.py). */
 #ifndef DPC_DNSQ_H

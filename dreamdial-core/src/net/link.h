@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* link.h - one PPP call over the modem's serial port: lwIP's PPP server
  * (PPPoS) for the Dreamcast, with the NAT behind it.
  *

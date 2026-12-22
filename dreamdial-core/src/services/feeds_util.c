@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* feeds_util.c - the feeds' shared helpers: Python-exact text handling
  * (UTF-8, html.unescape, str.strip, tags), day numbers, small JSON helpers. See feeds.h. */
 #if !defined(_WIN32)

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_daemon.c - the whole hardware-modem program against a fake modem.
  *
  * A pseudo-terminal stands in for the modem's serial port. The test plays

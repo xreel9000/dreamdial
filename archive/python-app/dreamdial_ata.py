@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """DreamDial: phone adapter (ATA) helpers for the GUI.
 
 Calls through an adapter are plain SIP + RTP (src/hw/sipline.py), so any SIP adapter works once it

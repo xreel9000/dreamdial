@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* V.34 primary-channel data receiver (V.34 clauses 8-9) for the upstream direction of V.90: decodes
  * what the analogue modem sends after E (B1, then data), as configured by our MP: trellis 16-state,
  * no precoding (MP type 0, so c(n) = p(n) = 0 and y = u = x), Θ = 0 (no non-linear encoder), minimum

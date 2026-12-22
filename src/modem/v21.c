@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 #include "modem/v21.h"
 #include <math.h>
 #include <string.h>

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* feeds_events.c - the Dreamcast Live events calendar: iCalendar parsing,
  * time zones, recurring events, which game an event is for. See feeds.h. */
 #if !defined(_WIN32)

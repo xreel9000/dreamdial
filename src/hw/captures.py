@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Where live runs keep their files: <project>/captures/ (not /tmp, which a reboot empties: the
 2026-11-29 Lenovo V.42 / V.42bis / latency recordings were lost that way).
 

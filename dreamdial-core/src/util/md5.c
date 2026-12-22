@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* md5.c - MD5 as in RFC 1321 (written from the RFC's description). */
 #include "md5.h"
 

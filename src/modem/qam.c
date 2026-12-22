@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 #include "modem/qam.h"
 #include "dsp/dsp.h"
 #include <math.h>

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 #include "modem/v34rx.h"
 #include <math.h>
 #include <stdlib.h>

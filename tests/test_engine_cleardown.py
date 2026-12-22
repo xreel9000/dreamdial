@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """LineEngine ending a V.34 call from our side (stop(), call limit): it must clear the call down (V.34 11.7)
 before returning, so the client hangs up cleanly instead of seeing our carrier vanish (the Lenovo logged
 RETRAIN FAILURE at every hang-up until 2026-11-30)."""

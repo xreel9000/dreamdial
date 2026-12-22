@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* fuzz_lwip_ppp.c - libFuzzer target: Dreamcast-side bytes into lwIP's PPP server
  * (with our port settings and patches).
  *

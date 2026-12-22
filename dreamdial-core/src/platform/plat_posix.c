@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* plat_posix.c - plat.h for Linux (and other POSIX systems). */
 #define _POSIX_C_SOURCE 200809L
 #define _DEFAULT_SOURCE 1

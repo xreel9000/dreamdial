@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* speaker.c - the handshake speaker of dreamdial-gui; see speaker.h. */
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L

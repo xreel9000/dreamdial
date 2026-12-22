@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
 # DreamDial for Windows XP and up (32-bit): the C programs, the page and the
 # bundled lite browser in one folder, zipped.
 #

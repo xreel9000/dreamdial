@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* hdlc.c - async HDLC framing for PPP (RFC 1662). */
 #include "hdlc.h"
 

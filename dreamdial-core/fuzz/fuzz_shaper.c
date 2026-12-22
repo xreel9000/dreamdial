@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* fuzz_shaper.c - libFuzzer: random push / pump / clear sequences into the
  * download shaper; every packet must come back exactly once (sent or dropped)
  * and the queue limits must hold. */

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* V.34 line probing signals L1/L2 (V.34 10.1.2.4, used unchanged by V.90 8.2.4): generator and
  * receiver/analyser.
  *

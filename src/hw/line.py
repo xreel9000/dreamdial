@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Reusable line engine: SoftV90 answering a Dreamcast through the Apple USB Modem (or a replayed recording).
 
 Pieces (also used by v90call.py):

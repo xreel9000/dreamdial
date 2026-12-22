@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* V.8 call setup. ANSam constants verified against ITU-T V.8 (11/2000) 7.2: 2100 Hz, 15 Hz AM with
  * envelope 0.8-1.2 of average (depth 0.2), phase reversal every 450 ms. */
 #ifndef SV_V8_H

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """DreamDial VMU store: VMU folders, moving/copying saves and their rules, the Dreamcast page."""
 import datetime as dt
 import importlib.util

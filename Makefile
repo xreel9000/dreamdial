@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 CC      ?= gcc
 CFLAGS  ?= -O2 -g -Wall -Wextra -std=c11 -fPIC -Isrc
 LDLIBS  = -lm

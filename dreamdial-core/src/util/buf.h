@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* buf.h - bounds-checked byte reader and writer.
  *
  * Every parser in dreamdial-core reads packets through rd_* and builds them

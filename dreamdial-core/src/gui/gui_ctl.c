@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* gui_ctl.c - the GUI backend's controller: settings, starting and stopping the
  * engine, its state, and what the page is told. It also feeds the play log,
  * Dreamcast Now and the handshake speaker. See gui.h.

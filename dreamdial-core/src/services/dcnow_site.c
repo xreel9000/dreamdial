@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* dcnow_site.c - see dcnow_site.h. The page reading follows the Python
  * version's regular expressions. */
 #include "dcnow_site.h"

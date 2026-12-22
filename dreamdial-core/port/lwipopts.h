@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* lwipopts.h - lwIP settings for dreamdial-core.
  * lwIP runs single-threaded (NO_SYS): the core's event loop feeds it line
  * bytes and calls sys_check_timeouts(). It is used for PPP (server side) and

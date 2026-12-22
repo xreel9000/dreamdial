@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* log.h - one logger for the whole core. The program sets the sink. */
 #ifndef DPC_LOG_H
 #define DPC_LOG_H

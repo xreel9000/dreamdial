@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* dcnow.h - Dreamcast Now (https://dreamcast.online/now): while a Dreamcast
  * is online, tell the site so, and which game it plays (from the last name
  * it looked up). Same protocol as DreamPi's dcnow.py and dreamdial_engine.py:

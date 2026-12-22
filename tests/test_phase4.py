@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """V.90 phase 4 (digital side): CP / MP sequences, the 5.4 PCM encoder, and the Ri .. B1d exchange."""
 from pathlib import Path
 

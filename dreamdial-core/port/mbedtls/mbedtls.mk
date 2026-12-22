@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 # mbedtls.mk - builds the vendored mbedTLS 4.1.x (third_party/mbedtls) with
 # our config (port/mbedtls/dpc_*_config.h). Included by the main Makefile;
 # expects BUILD, HARDEN and CC. Gives MBEDTLS_INC, MBEDTLS_SRCS,

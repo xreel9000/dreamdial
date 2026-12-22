@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* vmu_format.c - Sega's file formats: the VMS header and icon (as a GIF),
  * the VMI descriptor. See vmu.h. */
 #define _POSIX_C_SOURCE 200809L

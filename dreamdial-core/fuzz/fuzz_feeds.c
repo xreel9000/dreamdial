@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* fuzz_feeds.c - the web feed parsers (src/services/feeds.c): the Dreamcast Live
  * calendar, event descriptions, the Dreamcast Now page and the Sylverant
  * status page. Byte 0 picks the parser; the rest is the text, as raw bytes

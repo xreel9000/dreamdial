@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_nat.c - the NAT relay end to end: scripted Dreamcast <-> lwIP PPP <->
  * nat.c <-> real sockets on this PC (local echo servers stand in for the
  * internet, reached through server redirects). Linux only (uses pthreads). */

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """A normal hang-up must not be reported as a dropped call, on any softmodem line type; real
 problems (including ATA-side ones) still must be."""
 import os, sys

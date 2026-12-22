@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* feeds.c - see feeds.h. The fetching (the GUI's side) is here; the parsers
  * are in feeds_sites.c, feeds_games.c, feeds_events.c and feeds_play.c, with
  * the shared helpers in feeds_util.c. Every parser mirrors a regular

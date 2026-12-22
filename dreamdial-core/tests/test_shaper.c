@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_shaper.c - the download shaper against a simulated line: pacing,
  * a game packet going ahead of a download, a full queue, shaper off. */
 #include <stdio.h>

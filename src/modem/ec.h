@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* Line echo canceller for the digital modem: removes the echo of our own PCM transmission from the
  * received line signal, so the upstream QAM receiver can decode CP while we send TRN2d / MP / data.
  *

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* dpc_entropy.c - the OS random source for mbedTLS
  * (MBEDTLS_PSA_DRIVER_GET_ENTROPY in port/mbedtls/dpc_crypto_config.h).
  *

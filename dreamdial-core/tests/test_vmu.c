@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_vmu.c - the VMU page (src/services/vmu*.c).
  *
  *   test_vmu                 unit checks in a scratch folder (build/vmu-test)

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Retrains (V.90 9.5.1): instead of giving up, the digital modem goes back to phase 2 on the same call.
 It responds when the analogue modem sends Tone A during phases 3 / 4 (9.5.1.2), and starts one itself
 (9.5.1.1) when phase 2 / 3 / 4 fails, e.g. a rate renegotiation the client can no longer follow after a

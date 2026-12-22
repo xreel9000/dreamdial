@@ -1,5 +1,8 @@
 # Third-party notices
 
+DreamDial is free software under the Mozilla Public License, version 2.0
+(MPL-2.0). See `LICENSE`.
+
 It contains, links with or ships the following works. Each keeps its own
 licence; the full texts are in the folders named below (or, for parts
 fetched at build time, in their own packages).

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* daemon.h - the hardware-modem call loop: wait for the Dreamcast to dial,
  * answer, run PPP + NAT, hang up, repeat until asked to stop. Same steps and
  * timings as DreamPi (8 s before answering, 5 s after CONNECT). */

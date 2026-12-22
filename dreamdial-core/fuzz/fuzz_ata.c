@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* fuzz_ata.c - libFuzzer: anything a phone adapter could send (its settings
  * and status pages, a SIP Server header, an uptime text) into the parsers.
  * What the flat-profile reader accepts must write out as our profile XML and

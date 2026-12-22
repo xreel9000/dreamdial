@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_json.c - the JSON reader/writer (src/util/json.c). */
 #include <stdio.h>
 #include <stdlib.h>

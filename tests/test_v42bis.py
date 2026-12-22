@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """V.42bis data compression: round trips through our encoder and decoder (all modes, escape cycling,
 flushes, parameter corners), interoperability with spandsp's independent V.42bis codec in both
 directions, the XID negotiation against the Lenovo's recorded XID, and LAPM + V.42bis back to back."""

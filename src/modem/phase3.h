@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* V.90 phase 3 (9.3), first part: the analogue modem's upstream training as seen by the digital
  * modem, and the DIL descriptor it requests in Ja.
  *

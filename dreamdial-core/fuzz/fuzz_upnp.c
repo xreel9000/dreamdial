@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* fuzz_upnp.c - router answers (SSDP, URLs, description XML) into upnp.c's parsers. */
 #include <stdint.h>
 #include <stdlib.h>

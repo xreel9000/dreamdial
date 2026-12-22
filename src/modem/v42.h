@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* V.42 error correction (LAPM) between the data pump's bit streams and the user's byte streams.
  *
  * Sits where the V.14 async framing used to be: v42_tx_bit() feeds the downstream encoder one bit at

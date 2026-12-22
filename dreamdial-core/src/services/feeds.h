@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* feeds.h - the app's web feeds (dreamdial-gui; dreamdial_gui.py's
  * sylverant_status / games_list / events_list / dcnow_players and
  * dreamdial_games.py): Sylverant's ship list, the games list with popularity

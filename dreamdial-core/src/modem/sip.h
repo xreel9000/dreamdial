@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* sip.h - the phone adapter (ATA) as the line: a minimal SIP server and one
  * RTP G.711 µ-law stream, a port of src/hw/sipline.py.
  *

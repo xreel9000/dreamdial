@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Ping the Dreamcast over a live pppbridge call, idle and with the downstream full. No root needed:
 run it on the host (it talks over ppp0) while the call is up.
 

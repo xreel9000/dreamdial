@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_https.c - https.c with real TLS against local servers
  * (tests/https_server.py, certificates in tests/tls): good certificates
  * (EC, RSA, TLS 1.2 only), bad ones (expired, wrong name, self-signed),

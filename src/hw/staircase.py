@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Ucode staircase: how much noise does the 56k client hear at each signal level, and where does it come from?
 
 The Apple modem plays V.90-style PCM (Table 1 values x 0.498 x gain, exactly what SoftV90 sends) in steps:

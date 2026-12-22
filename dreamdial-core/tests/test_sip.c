@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_sip.c - sip.c against a fake phone adapter (ATA) on loopback: real
  * UDP sockets, the SIP messages an SPA112 sends, and RTP audio both ways. */
 #include <stdio.h>

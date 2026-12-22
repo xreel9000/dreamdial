@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """https_server.py - local servers for tests/test_https.c.
 
 Starts, on 127.0.0.1 with free ports:

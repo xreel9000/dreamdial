@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Simulated analogue modem for V.90 phase 4 tests (ideal channel), continuing tests/p3sim.py.
 
 Independent Python decoder of the digital modem's PCM (5.4 seen from the receiver):

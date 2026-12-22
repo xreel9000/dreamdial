@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 import os
 
 # Tests must never replace the browser live view's log (src/hw/line.py starts a new live.log per process):

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 #include "modem/v8.h"
 
 #define ANSAM_FREQ 2100.0

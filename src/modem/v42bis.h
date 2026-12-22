@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* V.42bis data compression (ITU-T V.42 bis, 01/90): one encoder (user bytes -> octets for LAPM I frames)
  * and one decoder (I-frame octets -> user bytes), each with its own dictionary.
  *

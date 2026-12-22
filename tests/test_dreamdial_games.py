@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """DreamDial games list, Dreamcast Now popularity and the events calendar parser."""
 import datetime as dt
 import importlib.util

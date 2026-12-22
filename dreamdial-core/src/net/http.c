@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* http.c - see http.h. */
 #include "http.h"
 

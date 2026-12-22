@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Phase 2: INFO0 exchange, Tone A/B ranging, line probing and INFO1, V.34 11.2 / V.90 9.2."""
 from pathlib import Path
 

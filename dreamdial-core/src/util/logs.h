@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* logs.h - the logs folder: logs/<YYYY-MM-DD>/ per day, holding a log per
  * session (session-HH-MM-SS.log), applemodem.log and recorded calls
  * (call-HH-MM-SS/: call.log + WAVs). Old days are cleaned up at start-up. */

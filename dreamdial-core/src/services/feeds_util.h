@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* feeds_util.h - helpers shared by the feeds_*.c files (not for the rest of
  * the app: feeds.h is the feeds' interface). */
 #ifndef DPC_FEEDS_UTIL_H

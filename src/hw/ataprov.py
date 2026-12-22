@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Configure a SIP ATA as a clean modem line for the softmodem, by provisioning instead of clicking.
 
 Model-independent part: LineIntent says what the line must do (G.711u only, no echo canceller,

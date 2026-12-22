@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Dial tone regions: dreamdial, the softmodem (src/hw/line.py) and dreamdial-core agree, and each
 region's tone has the right frequencies and level."""
 import importlib.util

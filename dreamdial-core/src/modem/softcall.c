@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* softcall.c - see softcall.h. Ported from src/hw/line.py (LineEngine,
  * SoftV90Link) and pppbridge.py's reports; the wording of the log lines is
  * kept so the analysis tools and the live view read both engines. */

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* softdaemon.h - the softmodem call loop: wait for the Dreamcast's call,
  * answer with SoftV90 (softcall.h), run PPP + NAT over it, hang up, repeat
  * until asked to stop. Two lines: a phone adapter (ATA: its SIP call; it

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 # dreamdial-core: the portable C core of DreamPi (PPP + NAT + modem control).
 # C99, no outside libraries. Hardening flags are on for every build.
 #

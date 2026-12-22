@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* fuzz_vmu.c - libFuzzer: whole HTTP requests into the VMU page (vmu_http),
  * plus the save parsers (icon GIF from arbitrary VMS bytes, upload decoding).
  * The save folder is build/fuzz-vmu, made read-only by `make fuzz-vmu-run`

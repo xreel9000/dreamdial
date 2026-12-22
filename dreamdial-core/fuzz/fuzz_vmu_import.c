@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* fuzz_vmu_import.c - files from the PC into the VMU tab (vmu_import): .DCI,
  * .VMS + .VMI and whole-VMU files (.bin, byte-swapped .dcm). The save folder
  * is read-only, so only the reading is exercised (nothing gets written).

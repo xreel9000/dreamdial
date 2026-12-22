@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /*
  * librtline: the live call loop in C. The Apple USB Modem (applemodem.c, compiled in) and a SoftV90
  * session run in one process with no pipe and no Python in the audio or data path:

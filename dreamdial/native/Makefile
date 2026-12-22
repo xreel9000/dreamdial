@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 # DreamPi's native windows (Linux, GTK 3):
 #   dreamdial-web     the modern interface in a plain window (system WebKitGTK, loaded at run time)
 #   dreamdial-legacy  the legacy interface (C + IUP). First build runs ./build-iup.sh to fetch IUP.

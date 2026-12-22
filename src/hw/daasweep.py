@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Si3054 register sweep against the series-inducer oscillation (~1650-1800 Hz).
 
 The Apple modem goes off-hook and waits for the Dreamcast (other inducer port) to pick up. It plays

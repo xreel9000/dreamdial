@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* V.90 phase 4 (9.4, Figure 7), digital-modem side, and the data-mode PCM encoder (5.4).
  *
  *  cp_t / cp_pack / cp_parse   CP sequences from the analogue modem (Table 14): rate, spectral

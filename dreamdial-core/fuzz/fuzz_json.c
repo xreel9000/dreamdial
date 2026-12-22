@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* fuzz_json.c - libFuzzer: anything into the JSON reader; what it accepts
  * must write back out and read again to the same text. */
 #include <stdint.h>

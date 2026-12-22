@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* vmu.h - the VMU saves page for the Dreamcast's web browser (http://vmu.local
  * while dialled in): back saves up from the VMU to a folder on the PC and
  * write them back. A C port of dreamdial_vmu.py's (archive/python-app) Dreamcast side;

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Replay a recording and trace the upstream (V.34) receiver in data mode.
 
 Prints SNR, timing shifts, equaliser group delay / centroid / peak tap and the carrier loop state

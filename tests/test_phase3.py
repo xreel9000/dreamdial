@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """V.90 phase 3, digital-modem receive side: S / S-bar / PP / TRN / Ja and the DIL descriptor."""
 from pathlib import Path
 

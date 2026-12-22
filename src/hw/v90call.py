@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Real-hardware V.90 start-up: SoftV90 answers through the Apple USB Modem (applemodem --pipe)
 and runs V.8 + phase 2 against a real analogue modem.
 

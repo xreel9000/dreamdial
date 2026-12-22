@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* vmu_util.c - the VMU code's helpers: a growing byte buffer, little-endian
  * numbers, dates, Shift-JIS text. See vmu.h. */
 #define _POSIX_C_SOURCE 200809L

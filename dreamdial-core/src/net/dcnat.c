@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* dcnat.c - see dcnat.h. */
 #include "dcnat.h"
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Transmit-path test: the Apple USB Modem plays a test signal into the line,
 a voice-capable AT modem (e.g. the Lenovo/Conexant on /dev/ttyACM0) records it.
 

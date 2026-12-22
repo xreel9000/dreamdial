@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* dcnow_site.h - the Dreamcast Now website from the app (dreamdial_gui.py's
  * dcnow_get_profile / dcnow_save_profile / gravatar_check /
  * resolve_dcnow_id): the name and picture a Dreamcast Now ID shows, and

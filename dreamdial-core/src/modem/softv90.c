@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* softv90.c - see softv90.h: the V.8 menus and INFO0 defaults, same values
  * as src/hw/line.py and src/sim/native.py. */
 #include "softv90.h"

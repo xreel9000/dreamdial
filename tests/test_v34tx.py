@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """V.34 primary-channel data transmitter (clause 9), for SoftV90 as a V.34 answer modem:
 - 16-state / no precoding: identical to the independent Python encoder of test_v34rx, and decoded by
   the real-call-proven receiver v34rx at every rate and symbol rate (and with expanded shaping);

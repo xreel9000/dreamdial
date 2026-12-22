@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """G.711 mu-law codec (vectorised). Linear samples are int16-scale."""
 import numpy as np
 

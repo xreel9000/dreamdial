@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* V.42 LAPM, see v42.h. Clause numbers refer to ITU-T V.42 (03/2002). */
 #include "modem/v42.h"
 #include <string.h>

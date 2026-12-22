@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* advice.c - see advice.h. The display text is "Title: what to do" (the app puts
  * the title in large letters), short enough for one line; the log has the rest. */
 #ifndef _WIN32

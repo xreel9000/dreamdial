@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Checks src/services/vmu*.c against archive/python-app/dreamdial_vmu.py byte for byte: icon GIFs,
 the Dreamcast page, downloads and the VMI files it writes.
 

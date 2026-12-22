@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* V.34 duplex start-up phases 3 and 4 (V.34 11.3.1 / 11.4.1) and data mode, both roles.
  *
  * The answer role is SoftV90 talking to a 33.6k client (V.8 picked V.34, phase 2 ran as the V.34 answer

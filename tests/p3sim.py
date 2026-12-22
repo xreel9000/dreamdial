@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Simulated analogue modem for V.90 phase 3 tests (ideal channel only): the C transmitter (P3ATx)
 plus a Python decoder of the digital modem's PCM that drives the analogue side's replies:
 

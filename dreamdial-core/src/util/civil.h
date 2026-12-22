@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* civil.h - calendar date <-> day number (days since 1970-01-01), proleptic
  * Gregorian, after H. Hinnant's days_from_civil / civil_from_days. Header
  * only: the feeds (feeds_util.c, feeds_events.c, feeds_play.c) and logs.c use it. */

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* file.c - whole-file read and safe write (see file.h). */
 #if !defined(_WIN32)
 #define _POSIX_C_SOURCE 200809L

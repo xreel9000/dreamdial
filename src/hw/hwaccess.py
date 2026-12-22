@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Can this user open the modems?  Root always can; otherwise the udev rule
 dreamdial/60-dreampi-modems.rules grants plugdev/seat access to the Apple
 USB Modem (05ac:1401) and the Lenovo USB Modem (17ef:7000, /dev/ttyACM*)."""

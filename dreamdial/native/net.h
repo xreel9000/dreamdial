@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* net.h - talk to the DreamDial GUI server (dreamdial_gui.py) on 127.0.0.1.
  * Plain sockets and threads; builds on Linux and on Windows (Winsock, XP+). */
 #ifndef DREAMDIAL_NET_H

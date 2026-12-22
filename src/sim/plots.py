@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Spectrogram / PSD / constellation plots (headless). CLI: python -m sim.plots spec in.wav out.png"""
 import sys
 

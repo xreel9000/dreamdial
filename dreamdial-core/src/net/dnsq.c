@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* dnsq.c - see dnsq.h. Replies are read through buf.h (bounds-checked). */
 #include "dnsq.h"
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* html_entities.h - made by tools/make_html_entities.py from Python's html module.
  * HTML_ENTITIES: name (with its ';' when it has one) -> UTF-8, sorted by name (strcmp).
  * HTML_BAD_REFS: numeric references html.unescape replaces; HTML_DROPPED_REFS: ones it drops. */

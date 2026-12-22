@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """
 dreamdial_vmu.py - VMU save manager for dreamdial.
 

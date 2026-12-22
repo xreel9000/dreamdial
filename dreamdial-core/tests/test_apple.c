@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_apple.c - the Apple modem line's DTMF detector (apple.c, a port of
  * src/hw/line.py Dtmf): line.py's dtmf_selftest (8 digits in noise, dial
  * tone echo before them must not count), plus quiet, loud and too-short

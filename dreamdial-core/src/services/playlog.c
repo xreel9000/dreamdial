@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* playlog.c - see playlog.h. Follows dreamdial_gui.py's PlayLog and
  * dreamdial_games.playtime_summary; sessions that Python couldn't read
  * either (not an object, times that aren't numbers) are skipped. */

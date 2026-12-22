@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* arch/cc.h - compiler/platform glue for lwIP (Linux, MinGW, MSVC). */
 #ifndef DPC_ARCH_CC_H
 #define DPC_ARCH_CC_H

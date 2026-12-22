@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* dreamdial-web - DreamDial's modern interface in a plain desktop window (GTK 3 + WebKitGTK).
  *
  * No browser is involved: the page from dreamdial_gui.py's local server is shown with the

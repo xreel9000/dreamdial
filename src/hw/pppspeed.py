@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Scripted PPP speed test, run on the CLIENT side of a call (pppbridge --caller lenovo --test runs it
 inside the Lenovo's network namespace). Talks to speedtest.py on the SoftV90 side.
 

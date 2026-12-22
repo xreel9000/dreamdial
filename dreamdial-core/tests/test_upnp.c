@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_upnp.c - upnp.c against a fake router on loopback (SSDP + HTTP),
  * and its parsers against odd router answers. */
 #define _POSIX_C_SOURCE 200809L

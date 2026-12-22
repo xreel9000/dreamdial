@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Runs dreamdial-core's C unit tests (normal build + AddressSanitizer/UBSan) from pytest."""
 import os
 import shutil

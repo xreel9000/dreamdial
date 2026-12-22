@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """sipline.Rtp receive statistics: arrival gaps are logged with their place in the received stream."""
 import os
 import socket

@@ -65,6 +65,8 @@ How the source is laid out, how to build, test and cross-build for Windows:
 
 ## Licence
 
-DreamDial builds on DreamPi (MIT, © Luke
-Benstead), lwIP, mbedTLS and others; their licences are listed in
-[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+Mozilla Public License 2.0 (see [`LICENSE`](LICENSE)). You can use DreamDial and SoftV90
+in any project, open or closed; changes to DreamDial's own files must stay open.
+
+DreamDial builds on DreamPi (MIT, © Luke Benstead), lwIP, mbedTLS and others; their
+licences are listed in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).

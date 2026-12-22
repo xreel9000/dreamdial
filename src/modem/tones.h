@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* V.34 phase 2 tones A (2400 Hz + 1800 Hz guard) and B (1200 Hz) with 180 degree phase
  * reversals (V.34 10.1.2.1/2), and a phase-reversal detector with sample-accurate timing. */
 #ifndef SV_TONES_H

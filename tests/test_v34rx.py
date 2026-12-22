@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """V.34 primary-channel data receiver (upstream of V.90): tables, parameters, and an end-to-end check
 against an independent Python V.34 encoder (clause 9: parser, shell mapper, differential encoder,
 mapper, 16-state trellis with superframe bit inversions, no precoding)."""

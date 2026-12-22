@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_plat.c - checks for the platform layer, the same file for
  * plat_posix.c (Linux) and plat_win32.c (Windows, or Wine on Linux).
  * Everything stays on 127.0.0.1. */

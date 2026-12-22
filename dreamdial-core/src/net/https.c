@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* https.c - see https.h. */
 #include "https.h"
 

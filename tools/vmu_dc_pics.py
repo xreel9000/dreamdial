@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """The small VMU pictures for the Dreamcast's page (vmu.local): 40x58 GIFs on the
 page colour, from the app's art in dreamdial/web/vmu/. Writes them to
 dreamdial/web/vmu/dc/ (the Python page) and dreamdial-core/src/services/vmu_pics.h (the

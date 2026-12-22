@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* sip.c - see sip.h. */
 #include "sip.h"
 

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """V.34-only answering (GUI speed "33.6k (V.34)"): the softmodem leaves PCM out of its V.8 menu, so even a
 V.90-capable caller (the Dreamcast) gets a V.34 call."""
 import importlib.util

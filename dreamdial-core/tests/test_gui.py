@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """test_gui.py - dreamdial-gui end to end, against tests/fake_engine.c.
 
     python3 -I tests/test_gui.py build/dreamdial-gui build/fake_engine

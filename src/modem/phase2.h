@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* Phase 2 start-up: INFO0 exchange, Tone A/B ranging (round-trip delay), line probing L1/L2 in both
  * directions and the INFO1 exchange.
  *

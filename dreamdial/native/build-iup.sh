@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
 # Fetch and build the IUP GUI toolkit (MIT licence) for the legacy DreamPi app.
 # Result: third_party/iup/include + third_party/iup/lib/libiup.a (GTK 3 build).
 # Needs: curl, make, a C compiler and the GTK 3 development headers.

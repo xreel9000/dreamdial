@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Duplex telephone channel between a server (A, digital end) and a client (B, analog end).
 
     A.tx --> [codec] -> loop -> + noise -> B.rx     (downstream, V.90 PCM direction)

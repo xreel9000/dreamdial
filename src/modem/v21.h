@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* V.21 300 bit/s FSK (ITU-T V.21 section 3, checked against reference/specs/V.21-198811.txt).
  * Channel 1 ("low", V.8 call DCE / CM): 1 = 980 Hz, 0 = 1180 Hz.
  * Channel 2 ("high", V.8 answer DCE / JM): 1 = 1650 Hz, 0 = 1850 Hz.

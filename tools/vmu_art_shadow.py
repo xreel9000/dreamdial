@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Bake the drop shadow into the VMU pictures for dreamdial/web/vmu/.
 
 The app used a CSS drop-shadow filter, but WebKitGTK's GPU path flickered random

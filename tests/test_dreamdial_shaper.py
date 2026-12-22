@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """DreamDial download shaper for hardware modems: line speed from the CONNECT result."""
 import importlib.util
 import os

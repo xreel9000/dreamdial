@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* gui_http.c - dreamdial-gui's local web server and event loop. See gui.h.
  *
  * HTTP/1.0 like Python's BaseHTTPRequestHandler: one request per connection,

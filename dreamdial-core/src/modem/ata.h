@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* ata.h - phone adapter (ATA) helpers for dreamdial-gui: the C port of
  * dreamdial_ata.py (archive/python-app).
  *

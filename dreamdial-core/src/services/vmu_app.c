@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* vmu_app.c - the app's VMU tab (dreamdial-gui): dreamdial_vmu.py's VmuStore -
  * overview, VMUs, moving/copying saves, files to and from the PC. See vmu.h. */
 #define _POSIX_C_SOURCE 200809L

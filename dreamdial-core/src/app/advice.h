@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* advice.h - what to tell the user when the modem can't be used: one place for
  * the wording (docs/error-messages-mockup.html), shared by the modem, Apple modem
  * and phone adapter paths. Each one logs the problem (ERROR), the fix ("-> " lines)

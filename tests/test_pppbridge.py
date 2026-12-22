@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Line engine + pty bridge on a replayed Dreamcast call (recordings/10), with a fake PPP peer instead of
 pppd (no root needed): upstream LCP frames must reach the tty intact, and the peer's answers must be
 queued and sent downstream by SoftV90."""

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """SoftV90 <-> pppd over a pseudo-terminal: the line engine (line.py) answers the Dreamcast, and once
 phase 4 reaches DATA, pppd is started on the pty slave. Upstream characters (Dreamcast -> us) are
 written to the pty master; whatever pppd writes is queued as downstream async characters. No AT layer:

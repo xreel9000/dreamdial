@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """
 dreamdial_gui.py - modern UI for dreamdial_engine.py, with Dreamcast Now built in.
 

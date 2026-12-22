@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_lwip_ppp.c - lwIP's PPP server against a scripted Dreamcast.
  *
  * Checks what dreamdial_engine.py needed from pppd: LCP, PAP with any login,

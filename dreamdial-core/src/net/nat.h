@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* nat.h - shares the PC's internet connection with the Dreamcast, in user
  * space (no iptables, no admin rights).
  *

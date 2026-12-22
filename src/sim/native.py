@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """ctypes binding to build/libsoftv90.so (built on demand) and endpoint wrappers for the harness."""
 import ctypes as C
 import subprocess

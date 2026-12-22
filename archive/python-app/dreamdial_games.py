@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Games list, popularity from Dreamcast Now, and the online events calendar.
 
 Pure functions (no network) so they can be tested: the GUI fetches the pages and

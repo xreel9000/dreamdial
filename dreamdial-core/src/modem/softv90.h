@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* softv90.h - the part of SoftV90's session API (../src/api/api.c) the core
  * uses for softmodem calls. The modem itself is built from ../src (dsp,
  * modem, api) into build/libsoftv90.a.

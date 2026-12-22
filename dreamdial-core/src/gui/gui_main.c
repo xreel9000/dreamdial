@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* gui_main.c - dreamdial-gui: DreamDial's app without Python. See gui.h.
  *
  *   dreamdial-gui [--no-window] [--home DIR] [--port N] [--core PROGRAM]

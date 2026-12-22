@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """8 kHz mono 16-bit WAV helpers."""
 import wave
 

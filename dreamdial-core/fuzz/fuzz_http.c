@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* fuzz_http.c - the HTTP response reader and URL parser against anything.
  * First byte picks the body limit and how the input is split into reads
  * (whole, byte by byte, or odd sizes); the reply must never crash, leak or

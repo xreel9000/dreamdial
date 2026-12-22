@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """V.90 phase 2 ending in a V.34 INFO1a (V.90 9.2.1.1.8 / 9.2.2.1.9): the digital modem goes on as the
 V.34 call modem, the analogue modem as the answer modem. Before the fix the server sat in phase 2 for
 ever (Lenovo through the SPA112 at 270+750||150nF, captures 2026-12-05 232148, 2026-12-06 101612 / 103813)."""

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* md5.h - MD5 (RFC 1321), only for Gravatar / Dreamcast Now: they name a
  * profile picture by the MD5 of the email address. Not for anything secret
  * (MD5 is broken as a security hash; our mbedTLS build leaves it out). */

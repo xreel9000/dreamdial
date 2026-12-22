@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """V.42 (LAPM) error correction: two of our entities back to back over delayed bit pipes at the real
 rates (31 200 up, 52 000 down), with bit errors; the async fallback for a client that sends no ODP;
 and interoperability with spandsp's independent V.42 (both roles), when libspandsp is installed."""

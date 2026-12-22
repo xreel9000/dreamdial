@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Python side of build/librtline.so (dreamdial-core/src/modem/rtline.c): the live call loop in C.
 
 RtModem replaces AppleModem (applemodem --pipe) for live calls. Before the answer it behaves the same

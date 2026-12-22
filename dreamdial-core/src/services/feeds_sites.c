@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* feeds_sites.c - Sylverant's ship list and the Dreamcast Now pages
  * (players, flags, levels, cards). See feeds.h. */
 #if !defined(_WIN32)

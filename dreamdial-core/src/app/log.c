@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* log.c - see log.h. Messages are cut at 512 bytes. */
 #ifndef _WIN32
 #  define _DEFAULT_SOURCE              /* realpath */

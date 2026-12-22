@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_dcnat.c - the redirect list parser (src/net/dcnat.c). */
 #include <stdio.h>
 #include <string.h>

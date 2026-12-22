@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* softdaemon.c - see softdaemon.h. */
 #define _POSIX_C_SOURCE 200809L
 

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* hdlc.h - PPP in HDLC-like framing over an async byte line (RFC 1662). */
 #ifndef DPC_HDLC_H
 #define DPC_HDLC_H

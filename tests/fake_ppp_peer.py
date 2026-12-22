@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Minimal stand-in for pppd on a tty (no root): answers each LCP Configure-Request with a Configure-Ack
 and sends one Configure-Request of its own, logging what it received to argv[2].
 Usage: python3 fake_ppp_peer.py <tty> <received.bin>"""

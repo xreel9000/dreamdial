@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* V.34-style QAM building blocks at the V.34 symbol rates (2400..3429 baud) on an 8 kHz line.
  *
  *  qam_tx   passband modulator: root-raised-cosine pulse evaluated at the exact symbol instants,

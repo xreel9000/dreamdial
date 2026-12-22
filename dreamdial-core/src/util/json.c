@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* json.c - see json.h. */
 #include "json.h"
 

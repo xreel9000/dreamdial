@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* link.c - see link.h. */
 #include "link.h"
 

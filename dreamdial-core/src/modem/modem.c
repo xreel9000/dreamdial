@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* modem.c - see modem.h. */
 #include "modem.h"
 

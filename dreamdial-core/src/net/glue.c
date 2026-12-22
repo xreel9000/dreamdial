@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* glue.c - what lwIP needs from the program (real clock). The tests that
  * drive lwIP with a fake clock bring their own copy instead. */
 #include <stdio.h>

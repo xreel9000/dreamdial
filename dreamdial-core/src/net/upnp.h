@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* upnp.h - asks the home router (UPnP IGD) to forward game ports to this PC,
  * like dreamdial_engine.py's UPnP class: SSDP search, the router's description,
  * then SOAP AddPortMapping / DeletePortMapping on WANIPConnection or

@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /*
  * applemodem: drive the Apple USB Modem (05ac:1401, Motorola softmodem) as a
  * raw analog line interface via libusb. No kernel modules, no system config.

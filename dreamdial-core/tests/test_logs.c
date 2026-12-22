@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_logs.c - session log names and the clean-up of old log days (util/logs.c),
  * in a scratch folder. Built with LOGS_MAX_REC_BYTES 3000 so the size cap shows. */
 #define _POSIX_C_SOURCE 200809L

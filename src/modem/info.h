@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* V.34 INFO sequences (clause 10.1.2.3): bit layout, CRC, DPSK modulation at 600 bit/s.
  * Checked against reference/specs/V.34-199802.txt Tables 14-16, Figures 13-14.
  * UNVERIFIED against a real modem: CRC output convention (see info.c). */

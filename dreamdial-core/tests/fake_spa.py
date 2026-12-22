@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """fake_spa.py - a pretend Cisco SPA112 phone adapter on 127.0.0.1, for test_gui.py.
 
 What DreamDial's adapter setup uses of the real box (seen on the user's SPA112,

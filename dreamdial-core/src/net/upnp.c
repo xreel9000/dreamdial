@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* upnp.c - UPnP IGD port mapping client (see upnp.h). */
 #include "upnp.h"
 

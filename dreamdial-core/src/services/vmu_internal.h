@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* vmu_internal.h - what the vmu*.c files share (vmu.h is the interface for
  * the rest of the app). */
 #ifndef DPC_VMU_INTERNAL_H

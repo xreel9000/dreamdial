@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* test_dcnow.c - Dreamcast Now updates (src/services/dcnow.c) against the local test
  * server (tests/https_server.py echoes a POST's Content-Type, User-Agent,
  * Host and body): IDs, the update bodies, shared names, the interval, a dead

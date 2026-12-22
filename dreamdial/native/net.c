@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* net.c - see net.h */
 #ifndef _WIN32
 #  define _POSIX_C_SOURCE 200809L

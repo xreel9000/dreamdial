@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Writes fuzz/vmu-seeds/ (starting inputs for build/fuzz_vmu)."""
 import os
 

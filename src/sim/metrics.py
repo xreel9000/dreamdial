@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Link metrics: BER, throughput, delay/gain-aligned SNR."""
 import numpy as np
 

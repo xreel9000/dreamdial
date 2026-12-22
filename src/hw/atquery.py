@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Ask an AT modem what it is and which voice-mode features it supports (read-only queries,
 the modem stays on-hook). Run:  sudo python3 src/hw/atquery.py [--tty /dev/ttyACM0] [extra AT cmds...]"""
 import argparse, os, select, termios, time, tty

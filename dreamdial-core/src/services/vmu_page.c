@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: MPL-2.0 */
 /* vmu_page.c - the Dreamcast's side: the pages its web browser sees
  * (dreamdial_vmu.py's dc_*, byte for byte) and the HTTP server they come from. See vmu.h. */
 #define _POSIX_C_SOURCE 200809L

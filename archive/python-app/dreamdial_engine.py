@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """
 dreamdial_engine.py - run DreamPi-style Dreamcast dial-up on an ordinary Linux PC.
 
