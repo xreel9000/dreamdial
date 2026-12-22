@@ -260,7 +260,7 @@ typedef struct {
     size_t body_len;
 } request;
 
-enum { FEED_SYLVERANT, FEED_GAMES, FEED_EVENTS, FEED_PLAYERS };
+enum { FEED_SYLVERANT, FEED_GAMES, FEED_EVENTS, FEED_PLAYERS, FEED_NEWS };
 static void feed_route(gui_server *s, conn *c, int which, const request *r);
 
 static void serve_logo(gui_server *s, conn *c)
@@ -671,6 +671,8 @@ static void get_route(gui_server *s, conn *c, const request *r)
         feed_route(s, c, FEED_GAMES, r);
     } else if (!strcmp(r->path, "/api/events")) {
         feed_route(s, c, FEED_EVENTS, r);
+    } else if (!strcmp(r->path, "/api/news")) {
+        feed_route(s, c, FEED_NEWS, r);
     } else if (!strcmp(r->path, "/api/players")) {
         feed_route(s, c, FEED_PLAYERS, r);
     } else if (!strcmp(r->path, "/api/modems")) {
@@ -737,7 +739,7 @@ static void feed_job_run(void *ctx)
     p.here = j->here;
     r = j->which == FEED_SYLVERANT ? feeds_api_sylverant() : j->which == FEED_GAMES ? feeds_api_games(&p) :
         j->which == FEED_EVENTS ? feeds_api_events(&p, j->from[0] ? j->from : NULL, j->to[0] ? j->to : NULL) :
-        feeds_api_players(&p);
+        j->which == FEED_NEWS ? feeds_api_news() : feeds_api_players(&p);
     t = r ? json_dump(r, 0) : NULL;
     json_free(r);
     /* the page reads these like the Python app's: 200 with {"error"} when a site is down */

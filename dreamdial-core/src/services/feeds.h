@@ -107,6 +107,14 @@ int feeds_cover_is_png(const char *id);
 int feeds_cover_url(const char *id, char *out, size_t cap);
 int feeds_cover_file(const char *dir, const char *id, int none, char *out, size_t cap);
 int feeds_save_cover(const char *dir, const char *id);
+/* ---- News: The Dreamcast Junkyard and Dreamcast Live ---- */
+/* one RSS feed's articles: [{src, title, link, date, img, text, video?}] */
+json *feeds_news_parse(const char *xml, const char *src);
+int64_t feeds_rss_date(const char *s);      /* RFC 822 date -> Unix time, -1 if not one */
+/* both sites' articles, newest first: {items, updated (Unix time), error?}.
+ * Fetched at most hourly, kept in memory only. */
+json *feeds_api_news(void);
+
 /* dreamcast.online's users.json now, not the cached copy; NULL + err if unreachable */
 json *feeds_users_fresh(char *err, size_t errcap);
 

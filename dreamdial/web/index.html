@@ -226,6 +226,25 @@ body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-ra
 /* Games & Events */
 #v-games .stabs{margin-bottom:8px}
 .gpage{display:none;flex:1;min-height:0}.gpage.on{display:flex}#gp-cal.on{display:grid}
+/* News: the newest real article large, then every article as a row; each opens on its site */
+.nwp{flex:1;display:flex;flex-direction:column;min-height:0;min-width:0}
+.nwbar{display:flex;gap:10px;align-items:center;margin-bottom:10px;flex:none}.nwbar .seg{margin-left:0}.nwbar .upd{margin-left:auto;font-size:11.5px;color:var(--muted)}
+.nwscroll{flex:1;overflow:auto;min-height:0;padding-right:2px}
+.nsrc{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:var(--muted);white-space:nowrap}.nsrc i{width:8px;height:8px;border-radius:50%;flex:none}
+.nvid{position:absolute;left:6px;bottom:6px;background:rgba(0,0,0,.7);color:#fff;font-size:10px;font-weight:700;padding:2px 6px;border-radius:5px}
+.nnew{font-size:10px;font-weight:800;color:#fff;background:var(--orange);border-radius:5px;padding:1px 5px;margin-left:6px;vertical-align:2px}
+.na{display:flex;gap:12px;padding:10px 6px;border-top:1px solid var(--edge);cursor:pointer;border-radius:8px}
+.na:hover,.nbf:hover .t{background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.na .th{position:relative;width:150px;aspect-ratio:16/9;flex:none;border-radius:8px;overflow:hidden;background:var(--plastic)}
+.na .th img,.nbf .th img{width:100%;height:100%;object-fit:cover;display:block}
+.na .bd{min-width:0;display:flex;flex-direction:column;gap:4px}
+.na .t{font-weight:700;font-size:14.5px;line-height:1.25}
+.na .x{font-size:12.5px;color:var(--muted);line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.na .m{display:flex;gap:10px;align-items:center;font-size:11.5px;color:var(--muted)}
+.nbf{display:grid;grid-template-columns:minmax(0,440px) minmax(0,1fr);gap:14px;margin-bottom:14px;cursor:pointer}
+.nbf .th{position:relative;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:var(--plastic)}
+.nbf .t{font-size:19px;font-weight:750;line-height:1.2;margin:6px 0;border-radius:6px}.nbf .x{font-size:13px;color:var(--muted);line-height:1.45}
+@media (max-width:760px){.nbf{grid-template-columns:minmax(0,1fr)}.nbf .th{max-height:220px}.na .th{width:110px}}
 .gpanel{flex:1;min-height:0;display:flex;flex-direction:column}
 .gbar{display:flex;gap:8px;align-items:center;flex:none;margin-bottom:8px}.gbar .seg{margin-left:0;flex:none}
 .gbar input{flex:1;min-width:90px;padding:6px 10px}
@@ -649,7 +668,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
 
 <section class="view" id="v-games">
   <div class="stabs"><div class="seg" id="gtabs">
-    <button data-p="me">My play</button><button class="on" data-p="games">Games</button><button data-p="cal">Events</button>
+    <button data-p="me">My play</button><button class="on" data-p="games">Games</button><button data-p="cal">Events</button><button data-p="news">News</button>
   </div></div>
   <div class="gpage on" id="gp-games">
   <div class="panel gpanel">
@@ -699,6 +718,13 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <h2 id="caldayt">Today</h2>
       <div class="dayev" id="dayev"></div>
       <div class="gfoot">From the <a href="https://dreamcastlive.net/" data-ext>Dreamcast Live</a> calendar, in your time zone. <span class="tbakey">Pale</span> = repeats every week, game not announced yet.</div>
+    </div>
+  </div>
+  <div class="gpage" id="gp-news">
+    <div class="panel nwp">
+      <div class="nwbar"><div class="seg sm" id="nwseg"><button class="on" data-f="all">All</button><button data-f="junkyard">Dreamcast Junkyard</button><button data-f="dclive">Dreamcast Live</button></div>
+        <span class="upd" id="nwupd"></span></div>
+      <div class="nwscroll" id="nwbody"><div class="empty">Loading…</div></div>
     </div>
   </div>
 </section>
@@ -1003,7 +1029,7 @@ const apiNow=(p,b)=>fetch(p,{method:b===undefined?"GET":"POST",headers:{"X-Token
 // The lookups that wait on websites go one at a time (the app fetches them one at a time anyway): the window
 // only opens a few connections to the app, and these would hold them all for seconds, so local things
 // (VMU icons, play time, covers on disk) would wait behind them.
-const WEB_API=/^\/api\/(players|sylverant|games|events|gravatar|profile|dcnow\/)/;
+const WEB_API=/^\/api\/(players|sylverant|games|events|news|gravatar|profile|dcnow\/)/;
 let webQ=Promise.resolve();
 const api=(p,b)=>{ if(!WEB_API.test(p)) return apiNow(p,b);
   const r=webQ.then(()=>apiNow(p,b)); webQ=r.catch(()=>{}); return r};
@@ -2207,11 +2233,43 @@ document.querySelectorAll("#gper button").forEach(b=>b.onclick=()=>{
   gper=b.dataset.p; document.querySelectorAll("#gper button").forEach(x=>x.classList.toggle("on",x===b)); renderGames()});
 document.querySelectorAll("#gview button").forEach(b=>b.onclick=()=>{gmode=b.dataset.m; localStorage.setItem("gmode",gmode); renderGames()});
 let gpage="games";
+// ---- News: The Dreamcast Junkyard (blue) and Dreamcast Live (orange), design D ----
+const NSRC={junkyard:{name:"Dreamcast Junkyard",col:"#2f6fd0"},dclive:{name:"Dreamcast Live",col:"#f0661c"}};
+let NEWS=null, nwFilt="all", nwAt=0;
+const nAgo=t=>{const d=Math.floor((Date.now()/1000-t)/86400); return d<=0?"Today":d===1?"Yesterday":d<7?d+" days ago":new Date(t*1000).toLocaleDateString([], {month:"short",day:"numeric"})};
+const nIsNew=t=>Date.now()/1000-t<3*86400;
+const nSrc=n=>NSRC[n.src]?`<span class="nsrc"><i style="background:${NSRC[n.src].col}"></i>${esc(NSRC[n.src].name)}</span>`:"";
+// Blogger pictures: ask for the size shown (16:9), whatever size the feed named
+const nSize=(u,w,h)=>/^https:\/\/blogger\.googleusercontent\.com\//.test(u)?u.replace(/\/(?:s\d+|w\d+)(?:-[a-z0-9]+)*\/(?=[^/]+$)/,`/w${w}-h${h}-c/`):u;
+const nThumb=(n,w)=>`<div class="th">${n.img?`<img src="${esc(nSize(n.img,w,Math.round(w*9/16)))}" alt="" loading="lazy" onerror="this.remove()">`:""}${n.video?'<span class="nvid">&#9654; VIDEO</span>':""}</div>`;
+// the big spot: the newest real article, not the weekly game-night video recaps (those stay in the list)
+const nFeatured=l=>l.find(n=>!/^Game Night Highlights/i.test(n.title))||l[0];
+function renderNews(){
+  const body=$("nwbody");
+  document.querySelectorAll("#nwseg button").forEach(b=>b.classList.toggle("on",b.dataset.f===nwFilt));
+  $("nwupd").textContent=nwAt?`Updated ${nAgo(nwAt)==="Today"?new Date(nwAt*1000).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}):nAgo(nwAt).toLowerCase()} · opens on their site`:"";
+  if(!NEWS){body.innerHTML='<div class="empty">Loading…</div>'; return}
+  const l=NEWS.filter(n=>nwFilt==="all"||n.src===nwFilt);
+  if(!l.length){body.innerHTML='<div class="empty">No news right now. DreamDial tries again when you open this tab while online.</div>'; return}
+  const f=nFeatured(l), i=n=>NEWS.indexOf(n), nw=n=>nIsNew(n.date)?'<span class="nnew">NEW</span>':"";
+  body.innerHTML=`<div class="nbf" data-i="${i(f)}">${nThumb(f,880)}<div><div>${nSrc(f)} <span class="nsrc" style="font-weight:500">· ${esc(nAgo(f.date))}</span></div><div class="t">${esc(f.title)}${nw(f)}</div><div class="x">${esc(f.text)}…</div></div></div>`+
+    '<div class="psec" style="margin:4px 0 2px">More news</div>'+
+    l.filter(n=>n!==f).map(n=>`<div class="na" data-i="${i(n)}">${nThumb(n,400)}<div class="bd"><div class="t">${esc(n.title)}${nw(n)}</div><div class="x">${esc(n.text)}</div><div class="m">${nSrc(n)}<span>${esc(nAgo(n.date))}</span></div></div></div>`).join("");
+  body.querySelectorAll("[data-i]").forEach(x=>x.onclick=()=>openExt(NEWS[+x.dataset.i].link));
+}
+let nwBusy=false;
+function loadNews(){
+  if(nwBusy) return; nwBusy=true;
+  api("/api/news").then(r=>{ if(r.items&&r.items.length){NEWS=r.items; nwAt=r.updated||0} else if(!NEWS) NEWS=[]; renderNews()})
+    .catch(()=>{if(!NEWS) NEWS=[]; renderNews()}).finally(()=>{nwBusy=false});
+}
+document.querySelectorAll("#nwseg button").forEach(b=>b.onclick=()=>{nwFilt=b.dataset.f; renderNews(); $("nwbody").scrollTop=0});
 function showGPage(p){
   gpage=p; localStorage.setItem("gpage",p); document.querySelectorAll("#gtabs button").forEach(x=>x.classList.toggle("on",x.dataset.p===p));
   document.querySelectorAll(".gpage").forEach(x=>x.classList.toggle("on",x.id==="gp-"+p));
   if(p==="cal") renderCal();
   if(p==="me") loadMe();
+  if(p==="news") loadNews();
 }
 document.querySelectorAll("#gtabs button").forEach(b=>b.onclick=()=>showGPage(b.dataset.p));
 {const p=localStorage.getItem("gpage"); showGPage(p&&$("gp-"+p)?p:"me"); if(gpage!=="me") loadMe()}

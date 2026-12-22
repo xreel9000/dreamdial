@@ -48,13 +48,17 @@ typedef struct {
 
 static cache_t g_cache[] = {{"dcnow_page", NULL, 0, 0, ""}, {"dcnow_json", NULL, 0, 0, ""}, {"events_ics", NULL, 0, 0, ""}};
 
+static plat_mutex *g_news_lock;    /* the News tab's list (feeds_api_news) */
+
 int feeds_init(void)
 {
     if (!g_lock)
         g_lock = plat_mutex_new();
     if (!g_hist_lock)
         g_hist_lock = plat_mutex_new();
-    return g_lock && g_hist_lock ? 0 : -1;
+    if (!g_news_lock)
+        g_news_lock = plat_mutex_new();
+    return g_lock && g_hist_lock && g_news_lock ? 0 : -1;
 }
 
 static int64_t now_s(void)
@@ -568,6 +572,96 @@ json *feeds_api_events(const feeds_paths *p, const char *from, const char *to)
     r = json_new(JSON_OBJ);
     json_set(r, "events", evs);
     json_set_str(r, "source", "Dreamcast Live calendar");
+    return r;
+}
+
+/* ---- News: both sites' RSS feeds, merged, newest first. Fetched at most
+ * hourly (a failed try waits RETRY_AFTER_FAIL), kept in memory only. A site
+ * that fails keeps the articles it had this run. Called on feed worker
+ * threads: g_news_lock. */
+#define NEWS_TTL 3600
+#define NEWS_MAX 40
+static const struct {
+    const char *src, *url, *test_name;
+} NEWS_FEEDS[] = {
+    {"junkyard", "https://www.thedreamcastjunkyard.co.uk/feeds/posts/default?alt=rss", "news-junkyard.xml"},
+    {"dclive", "https://dreamcastlive.net/feed", "news-dclive.xml"},
+};
+static json *g_news;            /* {"at": Unix time, "items": [...]} */
+static int64_t g_news_tried;
+
+static int news_newer(const void *a, const void *b)
+{
+    int64_t x = json_get_int(a, "date", 0), y = json_get_int(b, "date", 0);
+    return x < y ? 1 : x > y ? -1 : 0;
+}
+
+/* this run's articles: fetched ones replace the site's, the others stay */
+static json *news_merge(json *fresh[], const json *old)
+{
+    const json *items = json_get(old, "items");
+    json *out = json_new(JSON_ARR);
+    size_t k, i;
+    for (k = 0; out && k < sizeof NEWS_FEEDS / sizeof NEWS_FEEDS[0]; k++) {
+        if (fresh[k]) {
+            for (i = 0; i < fresh[k]->len; i++)
+                json_push(out, json_copy(&fresh[k]->items[i]));
+        } else {
+            for (i = 0; items && items->type == JSON_ARR && i < items->len; i++)
+                if (!strcmp(json_get_str(&items->items[i], "src", ""), NEWS_FEEDS[k].src))
+                    json_push(out, json_copy(&items->items[i]));
+        }
+    }
+    if (out && out->len)
+        qsort(out->items, out->len, sizeof out->items[0], news_newer);
+    if (out && out->len > NEWS_MAX) {           /* the newest NEWS_MAX */
+        json *keep = json_new(JSON_ARR);
+        for (i = 0; keep && i < NEWS_MAX; i++)
+            json_push(keep, json_copy(&out->items[i]));
+        json_free(out);
+        out = keep;
+    }
+    return out;
+}
+
+json *feeds_api_news(void)
+{
+    char err[200] = "";
+    json *r = json_new(JSON_OBJ);
+    int64_t now = now_s();
+    plat_mutex_lock(g_news_lock);
+    if ((!g_news || now - json_get_int(g_news, "at", 0) >= NEWS_TTL) && now - g_news_tried >= RETRY_AFTER_FAIL) {
+        json *fresh[sizeof NEWS_FEEDS / sizeof NEWS_FEEDS[0]] = {0};
+        size_t k, got = 0;
+        g_news_tried = now;
+        for (k = 0; k < sizeof NEWS_FEEDS / sizeof NEWS_FEEDS[0]; k++) {
+            char e[200] = "", *xml = fetch(NEWS_FEEDS[k].url, NEWS_FEEDS[k].test_name, 10000, e, sizeof e);
+            json *l = xml ? feeds_news_parse(xml, NEWS_FEEDS[k].src) : NULL;
+            free(xml);
+            if (l && l->len) {
+                fresh[k] = l;
+                got++;
+            } else {
+                json_free(l);
+                if (!err[0])
+                    snprintf(err, sizeof err, "%s", e[0] ? e : "the feed had no articles");
+            }
+        }
+        if (got) {
+            json *n = json_new(JSON_OBJ), *items = news_merge(fresh, g_news);
+            json_set_int(n, "at", now);
+            json_set(n, "items", items ? items : json_new(JSON_ARR));
+            json_free(g_news);
+            g_news = n;
+        }
+        for (k = 0; k < sizeof NEWS_FEEDS / sizeof NEWS_FEEDS[0]; k++)
+            json_free(fresh[k]);
+    }
+    json_set(r, "items", g_news ? json_copy(json_get(g_news, "items")) : json_new(JSON_ARR));
+    json_set_int(r, "updated", g_news ? json_get_int(g_news, "at", 0) : 0);
+    if (err[0])
+        json_set_str(r, "error", err);
+    plat_mutex_unlock(g_news_lock);
     return r;
 }
 

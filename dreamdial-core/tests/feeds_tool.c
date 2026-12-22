@@ -112,6 +112,10 @@ int main(int argc, char **argv)
         json_free(data);
         out(r);
         free(t);
+    } else if (!strcmp(cmd, "news") && argc > 3) {     /* news FEED.xml SRC: one RSS feed's articles */
+        char *t = slurp(argv[2]);
+        out(feeds_news_parse(t, argv[3]));
+        free(t);
     } else if (!strcmp(cmd, "cards") && argc > 3) {
         char *t = slurp(argv[2]);
         out(feeds_page_cards(t, argv[3]));
