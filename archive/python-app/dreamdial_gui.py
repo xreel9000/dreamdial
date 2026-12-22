@@ -1875,7 +1875,7 @@ def _launch(cmd, env):
 
 
 def _icon():
-    for name in ("logo.svg", "logo.png", "logo-dreamcast.svg"):
+    for name in ("logo.svg", "logo.png"):
         f = os.path.join(APP, name)
         if os.path.isfile(f):
             return f

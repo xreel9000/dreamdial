@@ -199,9 +199,9 @@ static char *load_page(const char *here, const char *token, size_t *len)
 
 static const char *icon_path(const app *a, char *out, size_t cap)
 {
-    static const char *const names[] = {"logo.svg", "logo.png", "logo-dreamcast.svg"};
+    static const char *const names[] = {"logo.svg", "logo.png"};
     size_t i;
-    for (i = 0; i < 3; i++) {
+    for (i = 0; i < 2; i++) {
         join(out, cap, a->paths.here, names[i]);
         if (is_file(out))
             return out;
