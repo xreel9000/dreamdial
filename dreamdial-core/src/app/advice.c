@@ -120,6 +120,34 @@ static void fix_install_rule(const char *shipped, const char *then)
     dpc_fix("  sudo udevadm control --reload");
     dpc_fix("%s", then);
 }
+
+/* Without the rule file (not found next to the program): the one line of it this
+ * modem needs, written by the command itself. NULL if no line fits (a motherboard
+ * serial port). */
+static const char *rule_line_for(const char *port, unsigned vid, unsigned pid)
+{
+    static char line[200];
+    const char *base = port ? strrchr(port, '/') : NULL;
+    base = base ? base + 1 : port;
+    if (base && !strncmp(base, "ttyACM", 6))
+        return "SUBSYSTEM==\"tty\", KERNEL==\"ttyACM[0-9]*\", TAG+=\"uaccess\"";
+    if (base && !strncmp(base, "ttyUSB", 6))
+        return "SUBSYSTEM==\"tty\", KERNEL==\"ttyUSB[0-9]*\", TAG+=\"uaccess\"";
+    if (vid && !port) {
+        snprintf(line, sizeof line, "SUBSYSTEM==\"usb\", ENV{DEVTYPE}==\"usb_device\", ATTR{idVendor}==\"%04x\", "
+                                    "ATTR{idProduct}==\"%04x\", TAG+=\"uaccess\"", vid, pid);
+        return line;
+    }
+    return NULL;
+}
+
+static void fix_write_rule(const char *line, const char *then)
+{
+    dpc_fix("Give your account the modem (one time). In a terminal:");
+    dpc_fix("  echo '%s' | sudo tee /etc/udev/rules.d/" RULE, line);
+    dpc_fix("  sudo udevadm control --reload");
+    dpc_fix("%s", then);
+}
 #endif
 
 #ifndef _WIN32
@@ -218,6 +246,11 @@ const char *advice_no_permission(const char *port, unsigned vid, unsigned pid)
         snprintf(g_text, sizeof g_text, "No permission: Add yourself to the '%s' group: the command is in the log below.", grp);
         return g_text;
     }
+    if (rule_line_for(port, vid, pid)) {
+        fix_write_rule(rule_line_for(port, vid, pid), "Then unplug the modem, plug it back in, and press Start.");
+        dpc_details("open %s: permission denied; DreamDial's rule file not found", port);
+        return "No permission: Give your account the modem: the commands are in the log below.";
+    }
     dpc_fix("Ask your system to let your account use %s (a udev rule or its group), then press Start.", port);
     dpc_details("open %s: permission denied; no DreamDial modem rule found", port);
     return "No permission: Your account can't use the modem yet. See the steps in the log below.";
@@ -241,10 +274,13 @@ const char *advice_apple_open(int present, const char *err)
     {
         char shipped[PATH_MAX], installed[PATH_MAX];
         int have_installed = installed_rule(installed, sizeof installed) == 0;
-        if (!have_installed && shipped_rule(shipped, sizeof shipped) == 0) {
+        if (!have_installed) {
             /* the Apple modem is used straight over USB: only the rule helps, a group doesn't */
             dpc_log(LOG_ERROR, "This PC doesn't let DreamDial use the Apple USB Modem yet.");
-            fix_install_rule(shipped, "Then unplug the modem, plug it back in, and press Start.");
+            if (shipped_rule(shipped, sizeof shipped) == 0)
+                fix_install_rule(shipped, "Then unplug the modem, plug it back in, and press Start.");
+            else
+                fix_write_rule(rule_line_for(NULL, 0x05ac, 0x1401), "Then unplug the modem, plug it back in, and press Start.");
             dpc_details("%s; rule not installed", err);
             return "No permission: Install DreamDial's modem rule: the commands are in the log below.";
         }
