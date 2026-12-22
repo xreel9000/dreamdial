@@ -336,7 +336,7 @@ body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme
 /* VMU Cloud: a grid of VMUs (folders); one opens in a panel under its row */
 .vbar{display:flex;gap:8px;align-items:center;flex:none;flex-wrap:wrap}
 .vbar .msg{margin-right:auto}
-.vbar .seg{margin-left:0;flex:none}
+.vstylerow{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:12.5px;font-weight:650}.vstylerow .seg{margin-left:0;flex:none}
 .vbar #vdead.on{background:var(--orange);border-color:var(--orange);color:#fff}
 .vhint{flex:none;font-size:12px;color:var(--muted);margin:8px 2px}
 .vhint b{color:var(--ink)} .vhint code{font:12px ui-monospace,monospace;background:var(--plastic);border:1px solid var(--edge);border-radius:6px;padding:1px 5px}
@@ -748,7 +748,6 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
         <button class="btn pri" id="vadd">Add saves…</button>
         <button class="btn" id="vaddvmu" title="A whole VMU file (.bin, .vmu or .dcm, e.g. from an emulator) becomes a new VMU here">Add a whole VMU…</button>
         <button class="btn" id="vfolder">Open folder</button>
-        <div class="seg" id="vstyle" title="How VMUs are drawn here"><button data-s="real">Real</button><button data-s="flat">2D</button></div>
         <button class="btn" id="vdead" title="While this is on, most links in a game's built-in web browser open VMU Cloud on the Dreamcast instead of their website, so you can back up and restore saves from inside the game. Game servers aren't affected. Turns itself off when the call ends.">In-game browser redirect</button>
         <input type="file" id="vfile" multiple accept=".vms,.vmi,.dci,.VMS,.VMI,.DCI" style="display:none">
         <input type="file" id="vimg" multiple accept=".bin,.vmu,.dcm,.BIN,.VMU,.DCM" style="display:none">
@@ -784,6 +783,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
   </div></div>
   <div class="spage sgrid on" id="sp-general">
     <div class="panel wide"><h2>Look</h2><div class="themes" id="themes"></div>
+      <div class="vstylerow">VMU pictures <div class="seg sm" id="vstyle"><button data-s="flat">2D</button><button data-s="real">Real</button></div></div>
       <div id="legacyrow" style="display:none;margin-top:10px;align-items:center;gap:10px">
         <button class="btn" id="golegacy">Switch to the legacy app</button>
         <span class="msg">A plain desktop window instead of this one, like old PC programs. A call in progress keeps going.</span>
@@ -1722,10 +1722,10 @@ const VSIZES=[[200,"200 blocks","Fits any VMU."],[241,"241 blocks","Fits a VMU t
   [0,"No limit","Too big to copy onto one VMU in one go."]];
 // "real" photos, or "flat" 2D drawings; 2D has no clear ones, so orange and purple take their two places
 const VFLAT={crystal:["orange","Orange"],smoke:["purple","Purple"]};
-const VART=c=>{const k=(S.settings||{}).vmu_style==="flat"?"flat-"+((VFLAT[c]||[c])[0]):c; return `/vmu-art/vmu-${k}.png?t=${T}`};
-function vstyleView(){const f=(S.settings||{}).vmu_style==="flat"; document.querySelectorAll("#vstyle button").forEach(b=>b.classList.toggle("on",(b.dataset.s==="flat")===f))}
+const VART=c=>{const k=(S.settings||{}).vmu_style!=="real"?"flat-"+((VFLAT[c]||[c])[0]):c; return `/vmu-art/vmu-${k}.png?t=${T}`};
+function vstyleView(){const f=(S.settings||{}).vmu_style!=="real"; document.querySelectorAll("#vstyle button").forEach(b=>b.classList.toggle("on",(b.dataset.s==="flat")===f))}
 document.querySelectorAll("#vstyle button").forEach(b=>b.onclick=()=>{
-  if(!S.settings||(S.settings.vmu_style||"real")===b.dataset.s) return;
+  if(!S.settings||(S.settings.vmu_style||"flat")===b.dataset.s) return;
   S.settings.vmu_style=b.dataset.s; vstyleView(); renderVmu(false);
   setSetting({vmu_style:b.dataset.s}).catch(()=>{}).finally(()=>{vstyleView(); renderVmu(false)})});
 let VS={vmus:[],unsorted:[],saves:[],dir:""}, vcur=null, vdrag=null, vbusy=false;   // vcur: VMU id, "" = Unsorted, null = closed
@@ -1900,7 +1900,7 @@ function vview(){
     sz.append(sel,vel("div","d",why));
     const col=vel("div"); col.append(vel("div","vlbl","Colour"));
     const dots=vel("div","vcols");
-    const flat=(S.settings||{}).vmu_style==="flat";     // 2D: orange and purple in the two clear ones' places
+    const flat=(S.settings||{}).vmu_style!=="real";     // 2D: orange and purple in the two clear ones' places
     VCOLOURS.map(([k,label])=>[k,flat&&VFLAT[k]?VFLAT[k][1]:label]).forEach(([k,label])=>{const b=vel("button",v.colour===k?"on":""); b.title=label; b.setAttribute("aria-label",label);
       const i=vel("img"); i.src=VART(k); i.alt=""; b.append(i); b.onclick=()=>vedit(v,{colour:k}); dots.append(b)});
     col.append(dots);
