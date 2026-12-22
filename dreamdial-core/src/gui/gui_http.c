@@ -336,8 +336,11 @@ static void vmu_get(gui_server *s, conn *c, const char *path)
 {
     static const char *const gif[] = {".gif"}, *const files[] = {".vms", ".vmi", ".dci"}, *const bin[] = {".bin"},
                       *const png[] = {".png"};
+    /* the real set, then the flat (2D) set, which has orange and purple but no clear ones */
     static const char *const colours[] = {"white", "black", "crystal", "smoke", "blue", "aqua", "green", "yellow",
-                                          "red", "rose"};
+                                          "red", "rose", "flat-white", "flat-black", "flat-blue", "flat-aqua",
+                                          "flat-green", "flat-yellow", "flat-red", "flat-rose", "flat-orange",
+                                          "flat-purple"};
     char id[128], fname[64], err[160];
     const char *mime;
     vmu_store st;
@@ -348,7 +351,7 @@ static void vmu_get(gui_server *s, conn *c, const char *path)
     if (!strcmp(path, "/api/vmu")) {
         respond_json(c, 200, vmu_overview(&st));
     } else if (path_name(path, "/vmu-art/vmu-", png, 1, id, sizeof id) == 0) {
-        for (i = 0; i < 10; i++)
+        for (i = 0; i < sizeof colours / sizeof colours[0]; i++)
             if (!strcmp(id, colours[i])) {
                 char file[GUI_PATH];
                 char *pic;
