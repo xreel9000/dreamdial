@@ -578,7 +578,7 @@ static void usage(void)
            "  --dcnow-id ID        Dreamcast Now ID to report as (64 hex digits;\n"
            "                       default: this PC's own)\n"
            "  --vmu-dir DIR        folder for VMU saves (default: shared with the DreamDial app)\n"
-           "  --no-vmu             no VMU saves page (http://vmu.local) for the Dreamcast\n"
+           "  --no-vmu             no VMU saves page (http://vmu) for the Dreamcast\n"
            "  --dead-sites-to-vmu  in-game browser redirect: web pages (and dead sites) open the VMU page\n"
            "  --log-file PATH      full debug log of this run (default: a new file per run\n"
            "                       in the per-user logs folder, one folder per day)\n"
@@ -1012,9 +1012,9 @@ static void setup_vmu(options *o)
     nc->nservices = 1;
     nc->local_names = vmu_names;
     nc->nlocal_names = COUNT(vmu_names);
-    dpc_log(LOG_INFO, "VMU saves page: http://vmu.local/ in the Dreamcast's browser (saves in %s)",
+    dpc_log(LOG_INFO, "VMU saves page: http://vmu in the Dreamcast's browser (saves in %s)",
             dpc_short_path(o->vmu_dir, sp, sizeof sp));
-    status(NULL, "vmu_url", "http://vmu.local/");
+    status(NULL, "vmu_url", "http://vmu/");
     nc->dead_names_local = plat_dead_sites;
     if (o->dead_to_vmu) {
         plat_set_dead_sites(1);

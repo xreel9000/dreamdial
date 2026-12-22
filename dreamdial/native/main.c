@@ -512,7 +512,7 @@ static void show_info(const char *key, const char *value)
     if (strcmp(key, "vmu") == 0) {
         char buf[700];
         snprintf(buf, sizeof buf, "On the Dreamcast, open %s in the web browser to load and save these.",
-                 *val ? val : "http://vmu.local/");
+                 *val ? val : "http://vmu/");
         IupSetAttribute(lbl_vmuurl, "TITLE", buf);
     }
     if (strcmp(key, "game") == 0 && strcmp(g_state, "connected") == 0)
@@ -1749,7 +1749,7 @@ static Ihandle *build_vmu_tab(void)
     IupSetAttribute(lbl_vmu, "EXPAND", "HORIZONTAL");
     IupSetAttribute(lbl_vmu, "ELLIPSIS", "YES");
     IupSetAttribute(lbl_vmu, "RASTERSIZE", "100x");
-    lbl_vmuurl = IupLabel("On the Dreamcast, open http://vmu.local/ in the web browser to load and save these.");
+    lbl_vmuurl = IupLabel("On the Dreamcast, open http://vmu in the web browser to load and save these.");
     IupSetAttribute(lbl_vmuurl, "EXPAND", "HORIZONTAL");
     IupSetAttribute(lbl_vmuurl, "WORDWRAP", "YES");
     IupSetAttribute(lbl_vmuurl, "RASTERSIZE", "100x34");

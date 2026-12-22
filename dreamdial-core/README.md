@@ -79,7 +79,7 @@ Headers are included by relative path (`"../util/json.h"`), so no `-I` is needed
 |---|---|
 | `dcnow.c` | Dreamcast Now: while a call is up, a POST every 15 s with the hashed name of the game's last lookup |
 | `dcnow_site.c` | the Dreamcast Now website for the app: profile name and picture |
-| `vmu.c`, `vmu_page.c`, `vmu_app.c`, `vmu_format.c`, `vmu_util.c` | VMU saves: the store, the Dreamcast's page (`http://vmu.local`), the app's VMU tab, Sega's file formats, helpers |
+| `vmu.c`, `vmu_page.c`, `vmu_app.c`, `vmu_format.c`, `vmu_util.c` | VMU saves: the store, the Dreamcast's page (`http://vmu`), the app's VMU tab, Sega's file formats, helpers |
 | `feeds.c`, `feeds_sites.c`, `feeds_games.c`, `feeds_events.c`, `feeds_play.c`, `feeds_util.c` | the app's web feeds: fetching, Sylverant and Dreamcast Now, the games list, the Dreamcast Live events calendar, "My play", helpers |
 | `playlog.c` | your own play sessions (`playtime.json`) |
 
@@ -166,7 +166,7 @@ fix (`../dreamdial/60-dreampi-modems.rules`, or the group to join).
 limit) and saved only after a good download; that copy is used when the server is down.
 
 **VMU page**: answered inside the program on the PC's end of the link (port 80), so no
-port is opened on the PC and Windows shows no firewall prompt for it. `vmu.local`,
+port is opened on the PC and Windows shows no firewall prompt for it. `vmu`, `vmu.local`,
 `vmu.dreampi` and `dreampi.vmu` are answered by the DNS proxy.
 
 **Dreamcast Now**: on unless `--no-dcnow`. ID = sha256 of the PC's MAC address (the

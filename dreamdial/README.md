@@ -1,7 +1,7 @@
 # DreamDial
 
-**DreamPi for your PC.** Dreamcast dial-up without the Raspberry Pi or VM: run it on a
-normal PC. Your PC keeps working normally while it runs.
+**A V.90 dial-up ISP for your Dreamcast and retro PCs.** DreamPi for the desktop: no
+Raspberry Pi or VM, it runs on a normal PC. Your PC keeps working normally while it runs.
 
 Based on [DreamPi](https://github.com/Kazade/dreampi) (MIT, © Luke Benstead) and
 the packet-fix helpers by Jonas Karlsson (MIT), re-implemented in C.
@@ -27,8 +27,8 @@ Apple USB Modem to the person logged in at the PC, and keeps ModemManager off th
 dial-up modems.
 
 Modems: a USB voice modem (the ones DreamPi supports), the Apple USB Modem (the PC's
-softmodem, SoftV90, answers; needs libusb-1.0 at build time), or a SIP phone adapter (ATA)
-in place of the line voltage inducer. With an adapter this PC's firewall must let in
+softmodem, SoftV90, answers; needs libusb-1.0 at build time), or a SIP phone adapter (ATA),
+which powers the line on its own (no inducer needed) while the softmodem answers. With an adapter this PC's firewall must let in
 UDP 5060 and 40000-40001.
 
 `dreamdial-core --help` lists the engine's options. `../dreamdial-core/README.md` explains
@@ -36,7 +36,7 @@ how it works.
 
 ## VMU saves
 
-While the Dreamcast is connected, open **`http://vmu.local`** in its web browser
+While the Dreamcast is connected, open **`http://vmu`** in its web browser
 (Planetweb or Dream Passport) to back up a save to the PC or put a stored one back on a VMU.
 The app's **VMU** tab manages the same folder (`~/.local/share/dreamdial/vmu`).
 Saves are kept as `NAME.VMS` + `NAME.VMI`, the same layout as

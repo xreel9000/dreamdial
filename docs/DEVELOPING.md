@@ -1,0 +1,29 @@
+# Developing DreamDial
+
+How the source is laid out and how to build and test it. The engine itself is explained in
+[`dreamdial-core/README.md`](../dreamdial-core/README.md).
+
+## Folders
+
+| Folder | What |
+|---|---|
+| `dreamdial-core/` | the app, in C: `dreamdial-core` (the engine that answers calls) and `dreamdial-gui` (the window's backend). See its [README](../dreamdial-core/README.md) |
+| `dreamdial/` | files the app uses: the interface (`web/`), the game list, the udev rule for USB modems, the native windows, dial tone samples |
+| `src/` | SoftV90 (C: `dsp/`, `modem/`, `api/`), built into `dreamdial-core`; plus the Python research code it grew from (`sim/` channel simulator, `hw/` line and capture tools) |
+| `tests/` | pytest suite: SoftV90's signal processing, and a run of the C engine's own tests |
+| `tools/` | `xp-browser/` (the Windows XP window), VMU art helpers |
+| `docs/` | plans, design notes and mockups (`PLAN.md`, `ARCHITECTURE.md` and `HANDOFF.md` date from the start of the project) |
+| `reference/` | ITU-T specs; how to fetch the DreamPi source we compare against |
+| `archive/python-app/` | the first, Python version of the app; still runs, no longer maintained |
+
+## Build and test
+
+| Command | What |
+|---|---|
+| `make -C dreamdial-core` | build the app (Linux) |
+| `make -C dreamdial-core test` | the C tests, including the GUI end to end |
+| `make -C dreamdial-core win` | cross-build both Windows versions (64- and 32-bit; needs `mingw-w64-gcc`) |
+| `make -C dreamdial-core wintest` | the Windows tests, under Wine |
+| `make -C dreamdial-core fuzz` | the fuzzers (clang + libFuzzer) |
+| `make test` | the pytest suite (needs numpy, scipy, matplotlib) |
+| `make rtline`, `make applemodem` | Apple USB Modem tools for the Python research code (need libusb-1.0) |

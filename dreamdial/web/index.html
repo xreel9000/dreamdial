@@ -942,7 +942,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
         <li><b>dcgamespy, dc2k2, dcvoip</b> by Jonas Karlsson <span>· MIT licence · the game fixes follow his packet-fix helpers</span></li>
         <li><b>SoftV90</b> <span>· V.90 56k softmodem core: a dial-up ISP's modem, in software, by Xreel</span></li>
         <li><b>Dreamcast Now</b> <span>· dreamcast.online · who's online, player profiles, events</span></li>
-        <li><b>dreamcast-cloud-vmu</b> by Robert Dale Smith and <b>dreamuploader</b> by ticky <span>· MIT licence · the VMU saves page (vmu.local) follows their work</span></li>
+        <li><b>dreamcast-cloud-vmu</b> by Robert Dale Smith and <b>dreamuploader</b> by ticky <span>· MIT licence · the VMU saves page (http://vmu) follows their work</span></li>
         <li><b>Sylverant</b> <span>· Phantasy Star Online server status</span></li>
         <li><b>lwIP</b> <span>· BSD licence · the network stack in the C engine</span></li>
         <li><b>Mbed TLS</b> <span>· Apache 2.0 licence · secure connections in the C engine</span></li>
@@ -1715,7 +1715,7 @@ $("vdead").onclick=()=>{
 };
 function vmuHint(){
   const url=S.running&&(S.info||{}).vmu;
-  const name=vesc(String(url||"vmu.local").replace(/^https?:\/\//,"").replace(/\/$/,""));
+  const name=vesc(String(url||"vmu").replace(/^https?:\/\//,"").replace(/\/$/,""));
   $("vhint").innerHTML=(url?`Ready: open <code>${name}</code> in your Dreamcast's web browser to back up or restore saves.`
     :`To back up or restore saves, go online with your Dreamcast and open <code>${name}</code> in its web browser.`)
     +' Saves go into the VMU you pick there, or <b>Unsorted</b>. Click a VMU here to open it.';
