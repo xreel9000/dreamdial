@@ -187,13 +187,15 @@ body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-ra
 .mcal .d small{position:absolute;right:5px;top:3px;font-size:10px;color:var(--orange);font-weight:750}
 .mcal .d img{position:absolute;bottom:4px;width:20px;height:20px;border-radius:4px;object-fit:cover}
 .meday{border-top:1px solid var(--edge);margin-top:8px;padding-top:4px;flex:1;min-height:0;overflow:auto}
-.dh{display:flex;justify-content:space-between;font-weight:750;font-size:12px;margin:8px 0 3px}.dh span{color:var(--muted);font-weight:600}
-.se,.axis{display:grid;grid-template-columns:32px minmax(0,1fr) 34% 54px;gap:10px;align-items:center}
-.se{padding:3px 0}.se img{width:32px;height:32px;border-radius:6px;object-fit:cover;background:var(--plastic)}
-.se .nm{font-weight:650;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.se .sb{font-size:11px;color:var(--muted);font-weight:400}.se .dr{color:var(--red);font-weight:700}
-.tl{position:relative;height:12px;border-radius:6px;background:repeating-linear-gradient(90deg,color-mix(in srgb,var(--ink) 9%,transparent) 0 1px,transparent 1px 25%),color-mix(in srgb,var(--ink) 4%,transparent)}
-.tl i{position:absolute;top:2px;bottom:2px;border-radius:4px;background:var(--orange);min-width:3px}.tl i.x{background:var(--red)}.se .d{text-align:right;font-size:12.5px;font-weight:700}
-.axis{font-size:9.5px;color:var(--muted)}.axis div{display:flex;justify-content:space-between}
+/* month view: the calendar takes the top 60%, the picked day the rest. The day's header spans the
+   width; its games fill a grid row by row (read left to right), so both columns start level */
+.mcal.big{flex:62 1 0;min-height:0}.mcal.big .d{height:auto;min-height:40px}.meday.big{flex:38 1 0}
+.dgh{display:flex;justify-content:space-between;align-items:baseline;font-weight:750;font-size:13px;margin:6px 0 6px}.dgh span{color:var(--muted);font-weight:650}
+.dgg{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px 24px;align-items:start}
+.dg{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:center}
+.dg img{width:34px;height:34px;border-radius:6px;object-fit:cover;background:var(--plastic)}
+.dg .nm{font-weight:650;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dg .nm small{display:block;font-size:11px;color:var(--muted);font-weight:400}
+.dg b{font-size:12.5px}
 .melist{display:grid;grid-template-columns:minmax(0,1fr) clamp(200px,34%,320px);gap:16px;flex:1;min-height:0}.melist>div{overflow:auto;min-height:0}
 /* the day numbers grow with the column (older browsers keep 10.5px) */
 .meside{padding:3px 3px 0;container-type:inline-size}.meside .mmini i{font-size:clamp(10px,4.6cqi,14px)}.meside .mmini .hd{font-size:clamp(9.5px,3.8cqi,12px)}  /* room for the picked day's ring */
@@ -2011,14 +2013,12 @@ let meMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1), meSel=nu
 const hm=secs=>{const m=Math.round((secs||0)/60); return Math.floor(m/60)+":"+String(m%60).padStart(2,"0")};
 function meSessions(){ // local day -> sessions (oldest first)
   const by={}; for(const x of (MY&&MY.recent)||[]){const k=isoDay(new Date(x.start*1000)); (by[k]=by[k]||[]).unshift(x)} return by}
-function seRow(x){const m=myGame(x), d=new Date(x.start*1000), sp=parseInt(x.speed)||0;
-  const h=d.getHours()+d.getMinutes()/60, w=Math.max(.8,100*x.secs/86400);
-  return `<div class="se"${m.id?` data-id="${esc(m.id)}"`:""}><img src="${esc(m.cover)}" alt="" onerror="this.style.visibility='hidden'"><div class="nm">${esc(m.name)}
-    <div class="sb">${esc(fmtTime(d))}${sp?" · "+(sp/1000).toFixed(1).replace(/\.0$/,"")+"k":""}${x.how==="dropped"?' · <span class="dr">dropped</span>':""}</div></div>
-    <div class="tl" title="${esc(fmtTime(d))} – ${esc(fmtTime(new Date(x.end*1000)))}"><i class="${x.how==="dropped"?"x":""}" style="left:${(100*h/24).toFixed(2)}%;width:${Math.min(w,100-100*h/24).toFixed(2)}%"></i></div><b class="d">${fmtDur(x.secs)}</b></div>`}
-const AXIS='<div class="axis"><span></span><span></span><div><span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>12a</span></div><span></span></div>';
-function dayBlock(k,ss){const d=new Date(k+"T00:00"), today=isoDay(new Date());
-  return `<div class="dh">${k===today?"Today":esc(fmtDay(d))}<span>${fmtDur(ss.reduce((a,x)=>a+x.secs,0))}</span></div>${ss.map(seRow).join("")}`}
+function dayGames(k,ss){const d=new Date(k+"T00:00"), today=isoDay(new Date()), m=new Map();
+  for(const x of [...ss].sort((a,b)=>a.start-b.start)){const g=myGame(x), key=g.id||nrm(g.name), e=m.get(key)||{g,secs:0,ss:[]}; e.secs+=x.secs; e.ss.push(x); m.set(key,e)}
+  const t=x=>esc(fmtTime(new Date(x*1000)));
+  return `<div class="dgh">${k===today?"Today":esc(fmtDay(d))}<span>${fmtDur(ss.reduce((a,x)=>a+x.secs,0))}</span></div><div class="dgg">`+
+    [...m.values()].sort((a,b)=>b.secs-a.secs).map(e=>`<div class="dg"><img src="${esc(e.g.cover)}" alt="" onerror="this.style.visibility='hidden'"><div class="nm">${esc(e.g.name)}
+      <small>${e.ss.length>1?`${e.ss.length} sessions · ${t(e.ss[0].start)} – ${t(e.ss[e.ss.length-1].end)}`:t(e.ss[0].start)}</small></div><b>${fmtDur(e.secs)}</b></div>`).join("")+`</div>`}
 function monthCells(){const y=meMonth.getFullYear(), mo=meMonth.getMonth(), first=new Date(y,mo,1), start=new Date(first); start.setDate(1-first.getDay());
   const out=[]; for(let d=new Date(start); out.length<42; d.setDate(d.getDate()+1)){ if(out.length%7===0&&d.getMonth()!==mo&&out.length>=28) break; out.push(new Date(d)) } return out}
 // the hours you usually play: the shortest run of hours (wrapping past midnight) holding 60% of your
@@ -2055,7 +2055,7 @@ function renderMe(){
     const head=["S","M","T","W","T","F","S"].map(x=>`<div class="hd">${x}</div>`).join("");
     const grid=cells.map(d=>{const k=isoDay(d), v=r.days[k]||0, gs=[...new Map((by[k]||[]).map(x=>{const m=myGame(x); return [m.name,m]})).values()].slice(0,3);
       return `<div class="d${d.getMonth()!==mo?" o":""}${v?" pl":""}${k===today?" td":""}${k===meSel?" sel":""}" data-k="${k}" title="${esc(fmtDay(d))}${v?": "+fmtDur(v):""}">${d.getDate()}${v?`<small>${fmtDur(v)}</small>`:""}${gs.map((m,i)=>`<img src="${esc(m.cover)}" alt="" style="left:${5+i*24}px" onerror="this.remove()">`).join("")}</div>`}).join("");
-    $("mebody").innerHTML=`<div class="mcal">${head}${grid}</div><div class="meday">${meSel&&by[meSel]?AXIS+dayBlock(meSel,by[meSel]):'<div class="msg" style="padding-top:8px">Pick a day you played to see its sessions.</div>'}</div>`;
+    $("mebody").innerHTML=`<div class="mcal big" style="grid-template-rows:auto repeat(${cells.length/7},minmax(0,1fr))">${head}${grid}</div><div class="meday big">${meSel&&by[meSel]?dayGames(meSel,by[meSel]):'<div class="msg" style="padding-top:8px">Pick a day you played to see it here.</div>'}</div>`;
     $("mebody").querySelectorAll(".mcal .d").forEach(c=>c.onclick=()=>{meSel=c.dataset.k; const d=new Date(meSel+"T00:00");
       if(d.getMonth()!==mo) meMonth=new Date(d.getFullYear(),d.getMonth(),1); renderMe()});
   } else {
