@@ -105,7 +105,7 @@ json *feeds_playtime_summary(const json *sessions, double now, int heat_days, in
          *recent_arr = json_new(JSON_ARR), *longest = NULL;
     sess *ss = NULL;
     game_t *games = NULL;
-    size_t n = 0, ng = 0, i, k;
+    size_t n = 0, ng = 0, i, k, counted = 0;
     int64_t today = local_day(now), total = 0, week = 0, month = 0, top = 0, consecutive = 0, day;
     if (!out || !days || !games_arr || !recent_arr)
         goto oom;
@@ -187,9 +187,11 @@ json *feeds_playtime_summary(const json *sessions, double now, int heat_days, in
         if (gid[0])
             json_set_str(games[k].g, "gid", gid);
         games[k].secs += d;
-        json_set_int(games[k].g, "sessions", json_get_int(games[k].g, "sessions", 0) + 1);
+        json_set_int(games[k].g, "sessions", json_get_int(games[k].g, "sessions", 0) + (d >= FEEDS_COUNT_SESSION));
         if (ss[i].end > games[k].last)
             games[k].last = ss[i].end;
+        if (d >= FEEDS_COUNT_SESSION)
+            counted++;
         sp = speed_of(s);
         top = sp > top ? sp : top;
     }
@@ -206,7 +208,7 @@ json *feeds_playtime_summary(const json *sessions, double now, int heat_days, in
         json_set_str(row, "game", json_get_str(g, "game", ""));
         json_set_str(row, "gid", json_get_str(g, "gid", ""));
         json_set_int(row, "secs", games[k].secs);
-        json_set_int(row, "sessions", json_get_int(g, "sessions", 0));
+        json_set_int(row, "sessions", json_get_int(g, "sessions", 0) ? json_get_int(g, "sessions", 0) : 1);
         json_set(row, "last", pt_num(games[k].last));
         json_free(g);
         json_push(games_arr, row);
@@ -232,12 +234,13 @@ json *feeds_playtime_summary(const json *sessions, double now, int heat_days, in
         if (!r)
             goto oom;
         json_set_int(r, "secs", ss[i - 1].secs);
+        json_set_bool(r, "counts", ss[i - 1].secs >= FEEDS_COUNT_SESSION);
         json_push(recent_arr, r);
     }
     json_set_int(out, "total", total);
     json_set_int(out, "week", week);
     json_set_int(out, "month", month);
-    json_set_int(out, "count", (int64_t)n);
+    json_set_int(out, "count", (int64_t)(counted ? counted : n ? 1 : 0));  /* played, if only briefly: 1 */
     if (longest)
         json_set(out, "longest", longest);
     else

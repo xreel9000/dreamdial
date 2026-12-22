@@ -56,6 +56,8 @@ json *feeds_player_activity(const json *history, int64_t now_civil, int days);
 
 /* ---- "My play": totals from our own play log (playtime_summary) ---- */
 #define FEEDS_MIN_SESSION 60    /* s: shorter calls (tests, failed logins) don't count as play */
+#define FEEDS_COUNT_SESSION 600 /* s: play time counts from 60 s, a "session" only from 10 min
+                                 * (VMU swaps, quick log-ins); recent[] says which with "counts" */
 /* sessions = playtime.json's list [{start, end, game, gid, speed, how}];
  * days are this PC's local days (a session that spans midnight counts on
  * the day it started); 'recent' = the newest sessions, newest first; 'days'
@@ -91,6 +93,12 @@ json *feeds_api_players(const feeds_paths *p);
  * sends it in tests. user_agent NULL = the app's. Returns the HTTP status
  * (any; *text = the body as cleaned UTF-8, free it) or -1 with err. */
 int feeds_request(const https_opts *o, const char *test_name, char **text, char *err, size_t errcap);
+/* Game covers kept on disk: a game id is letters, digits, _ and - (1-40).
+ * feeds_save_cover downloads dreamcast.online's cover into dir/ID.jpg, or
+ * leaves an empty dir/ID.none when the site has none. 0 = saved, 1 = none,
+ * -1 = failed (try again later). Blocking: call it off the event loop. */
+int feeds_cover_id_ok(const char *id);
+int feeds_save_cover(const char *dir, const char *id);
 /* dreamcast.online's users.json now, not the cached copy; NULL + err if unreachable */
 json *feeds_users_fresh(char *err, size_t errcap);
 

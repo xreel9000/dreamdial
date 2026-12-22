@@ -176,6 +176,64 @@ json *feeds_users_fresh(char *err, size_t errcap)
     return u;
 }
 
+int feeds_cover_id_ok(const char *id)
+{
+    size_t n = 0;
+    for (; id[n]; n++)
+        if (!isalnum((unsigned char)id[n]) && id[n] != '_' && id[n] != '-')
+            return 0;
+    return n > 0 && n <= 40;
+}
+
+static int write_whole(const char *path, const char *data, size_t len)
+{
+    char tmp[1100];
+    FILE *f;
+    int ok;
+    if ((size_t)snprintf(tmp, sizeof tmp, "%s.tmp", path) >= sizeof tmp || !(f = fopen(tmp, "wb")))
+        return -1;
+    ok = fwrite(data, 1, len, f) == len;
+    if (fclose(f) != 0 || !ok || plat_replace_file(tmp, path) != 0) {
+        remove(tmp);
+        return -1;
+    }
+    return 0;
+}
+
+int feeds_save_cover(const char *dir, const char *id)
+{
+    https_opts o;
+    char url[256], u[512], path[1024], err[200];
+    char *body = NULL;
+    size_t len = 0;
+    int st;
+    if (!feeds_cover_id_ok(id) || plat_mkdirs(dir) != 0)
+        return -1;
+    snprintf(url, sizeof url, FEEDS_COVER_URL, id);
+    snprintf(path, sizeof path, "cover-%s.jpg", id);
+    feed_url(url, path, u, sizeof u);
+    memset(&o, 0, sizeof o);
+    o.url = u;
+    o.user_agent = UA;
+    o.max_body = 4u << 20;
+    o.timeout_ms = 8000;
+    o.max_redirects = 5;
+    plat_mutex_lock(g_lock);
+    st = roots_ready(u, err, sizeof err) ? https_fetch(&o, &body, &len, err, sizeof err) : -1;
+    plat_mutex_unlock(g_lock);
+    if (st == 200 && len > 3 && (unsigned char)body[0] == 0xFF && (unsigned char)body[1] == 0xD8) {
+        snprintf(path, sizeof path, "%s%c%s.jpg", dir, PLAT_DIRSEP, id);
+        st = write_whole(path, body, len) == 0 ? 0 : -1;
+    } else if (st == 404 || st == 410) {
+        snprintf(path, sizeof path, "%s%c%s.none", dir, PLAT_DIRSEP, id);
+        st = write_whole(path, "", 0) == 0 ? 1 : -1;
+    } else {
+        st = -1;
+    }
+    free(body);
+    return st;
+}
+
 static char *fetch(const char *url, const char *test_name, unsigned timeout_ms, char *err, size_t errcap)
 {
     char u[512];

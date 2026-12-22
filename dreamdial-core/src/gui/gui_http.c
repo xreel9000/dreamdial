@@ -13,12 +13,14 @@
 #include "../modem/ata.h"
 #include "../services/vmu.h"
 #include "../services/feeds.h"
+#include "../services/feeds_util.h"
 #include "../services/dcnow.h"
 #include "../services/dcnow_site.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define MAX_HEAD (16 * 1024)
 #define MAX_BODY (32u * 1024 * 1024)     /* VMU imports come as base64 JSON */
@@ -545,6 +547,99 @@ static json *modems_json(void)
     return v;
 }
 
+/* ---- game covers: kept in data_dir/covers so they show offline and don't
+ * reload from the web every start. A cover not saved yet is sent to its web
+ * address and saved in the background for next time. ---- */
+
+#define COVER_QUEUE 256
+#define COVER_TRIED 1024
+#define COVER_NONE_DAYS 7       /* a cover the site lacked is asked for again after a week */
+static plat_mutex *g_cover_lock;
+static char g_cover_q[COVER_QUEUE][41], g_cover_tried[COVER_TRIED][41], g_cover_dir[GUI_PATH];
+static size_t g_cover_n, g_cover_ntried;
+static int g_cover_busy;
+static plat_thread *g_cover_thr;
+
+static void cover_main(void *ctx)
+{
+    char id[41], dir[GUI_PATH];
+    (void)ctx;
+    for (;;) {
+        plat_mutex_lock(g_cover_lock);
+        if (!g_cover_n) {
+            g_cover_busy = 0;
+            plat_mutex_unlock(g_cover_lock);
+            return;
+        }
+        memcpy(id, g_cover_q[--g_cover_n], sizeof id);
+        memcpy(dir, g_cover_dir, sizeof dir);
+        plat_mutex_unlock(g_cover_lock);
+        feeds_save_cover(dir, id);
+    }
+}
+
+/* once per id per run: one that failed isn't retried on every redraw */
+static void cover_queue(const char *dir, const char id[41])
+{
+    size_t i;
+    int start = 0;
+    if (!g_cover_lock)
+        return;
+    plat_mutex_lock(g_cover_lock);
+    for (i = 0; i < g_cover_ntried; i++)
+        if (!strcmp(g_cover_tried[i], id))
+            break;
+    if (i == g_cover_ntried && g_cover_ntried < COVER_TRIED && g_cover_n < COVER_QUEUE) {
+        snprintf(g_cover_tried[g_cover_ntried++], sizeof g_cover_tried[0], "%s", id);
+        snprintf(g_cover_q[g_cover_n++], sizeof g_cover_q[0], "%s", id);
+        snprintf(g_cover_dir, sizeof g_cover_dir, "%s", dir);
+        if (!g_cover_busy)
+            start = g_cover_busy = 1;
+    }
+    plat_mutex_unlock(g_cover_lock);
+    if (start) {
+        if (g_cover_thr)
+            plat_thread_join(g_cover_thr);      /* the last one has emptied the queue: it's ending */
+        if (!(g_cover_thr = plat_thread_start(cover_main, NULL))) {
+            plat_mutex_lock(g_cover_lock);
+            g_cover_busy = 0;
+            plat_mutex_unlock(g_cover_lock);
+        }
+    }
+}
+
+static void cover_get(gui_server *s, conn *c, const char *path)
+{
+    static const char *const jpg[] = {".jpg"};
+    char id[41], dir[GUI_PATH], file[GUI_PATH + 64], url[256];
+    char *pic;
+    size_t len = 0;
+    int64_t t;
+    int n;
+    if (path_name(path, "/cover/", jpg, 1, id, sizeof id) != 0 || !feeds_cover_id_ok(id) ||
+        (n = snprintf(dir, sizeof dir, "%s%ccovers", ctl_paths(s->cfg.ctl)->data_dir, PLAT_DIRSEP)) < 0 ||
+        (size_t)n >= sizeof dir) {
+        respond_error(c, 404, "not found");
+        return;
+    }
+    snprintf(file, sizeof file, "%s%c%s.jpg", dir, PLAT_DIRSEP, id);
+    if ((pic = file_read(file, 4 << 20, &len)) != NULL) {
+        respond_full(c, 200, "image/jpeg", pic, len, NULL, 1);
+        free(pic);
+        return;
+    }
+    snprintf(file, sizeof file, "%s%c%s.none", dir, PLAT_DIRSEP, id);
+    if ((t = plat_file_mtime(file)) >= 0 && (int64_t)time(NULL) - t < COVER_NONE_DAYS * 86400) {
+        respond_error(c, 404, "no cover");
+        return;
+    }
+    cover_queue(dir, id);
+    snprintf(url, sizeof url, FEEDS_COVER_URL, id);
+    jb_printf(&c->out, "HTTP/1.0 302 Found\r\nServer: dreamdial\r\nLocation: %s\r\nContent-Length: 0\r\n"
+                       "Cache-Control: no-store\r\n\r\n", url);
+    c->done = 1;
+}
+
 static void get_route(gui_server *s, conn *c, const request *r)
 {
     gui_ctl *ctl = s->cfg.ctl;
@@ -560,6 +655,8 @@ static void get_route(gui_server *s, conn *c, const request *r)
         respond_json(c, 200, ctl_about(ctl));
     } else if (!strcmp(r->path, "/api/vmu") || starts_with(r->path, "/vmu/") || starts_with(r->path, "/vmu-art/")) {
         vmu_get(s, c, r->path);
+    } else if (starts_with(r->path, "/cover/")) {
+        cover_get(s, c, r->path);
     } else if (!strcmp(r->path, "/api/sylverant")) {
         feed_route(s, c, FEED_SYLVERANT, r);
     } else if (!strcmp(r->path, "/api/games")) {
@@ -1277,6 +1374,8 @@ gui_server *gui_server_new(const gui_server_config *cfg, uint16_t port, uint16_t
     if (!s)
         return NULL;
     s->cfg = *cfg;
+    if (!g_cover_lock)
+        g_cover_lock = plat_mutex_new();
     if (!g_mail_lock) {
         g_mail_lock = plat_mutex_new();
         if (!g_mail_lock || plat_sockpair(g_wake) != 0) {

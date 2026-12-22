@@ -470,6 +470,7 @@ def player_activity(history, today=None, n_days=30):
 # --------------------------------------------------------------------------- #
 
 MIN_SESSION = 60        # shorter calls (tests, failed logins) don't count as play
+COUNT_SESSION = 600     # play time counts from MIN_SESSION, a "session" only from 10 min (VMU swaps, quick log-ins)
 
 
 def _local_day(ts):
@@ -486,7 +487,8 @@ def playtime_summary(sessions, now=None, heat_days=370, recent=600):
     ss = sorted((s for s in sessions or [] if s.get("end", 0) - s.get("start", 0) >= MIN_SESSION),
                 key=lambda s: s["start"])
     dur = lambda s: int(s["end"] - s["start"])
-    out = {"total": 0, "week": 0, "month": 0, "count": len(ss), "longest": None,
+    counts = lambda s: dur(s) >= COUNT_SESSION
+    out = {"total": 0, "week": 0, "month": 0, "count": max(sum(map(counts, ss)), 1 if ss else 0), "longest": None,
            "consecutive": 0, "top_speed": 0, "games": [], "days": {}, "recent": []}
     games = {}
     for s in ss:
@@ -504,15 +506,17 @@ def playtime_summary(sessions, now=None, heat_days=370, recent=600):
         g["game"] = s.get("game") or g["game"]
         g["gid"] = s.get("gid") or g["gid"]
         g["secs"] += d
-        g["sessions"] += 1
+        g["sessions"] += counts(s)
         g["last"] = max(g["last"], s["end"])
         sp = re.match(r"\s*(\d+)", str(s.get("speed") or ""))
         out["top_speed"] = max(out["top_speed"], int(sp.group(1)) if sp else 0)
+    for g in games.values():
+        g["sessions"] = max(g["sessions"], 1)   # played, if only briefly
     out["games"] = sorted(games.values(), key=lambda g: (-g["secs"], -g["last"]))
     played = {_local_day(s["start"]) for s in ss}
     day = today if today in played else today - dt.timedelta(days=1)   # not played yet today: count up to yesterday
     while day in played:
         out["consecutive"] += 1
         day -= dt.timedelta(days=1)
-    out["recent"] = [dict(s, secs=dur(s)) for s in reversed(ss[-recent:])]
+    out["recent"] = [dict(s, secs=dur(s), counts=counts(s)) for s in reversed(ss[-recent:])]
     return out

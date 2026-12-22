@@ -993,8 +993,15 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
 
 <script>
 const T="__TOKEN__", $=id=>document.getElementById(id);
-const api=(p,b)=>fetch(p,{method:b===undefined?"GET":"POST",headers:{"X-Token":T,"Content-Type":"application/json"},
+const apiNow=(p,b)=>fetch(p,{method:b===undefined?"GET":"POST",headers:{"X-Token":T,"Content-Type":"application/json"},
   body:b===undefined?undefined:JSON.stringify(b)}).then(r=>r.json());
+// The lookups that wait on websites go one at a time (the app fetches them one at a time anyway): the window
+// only opens a few connections to the app, and these would hold them all for seconds, so local things
+// (VMU icons, play time, covers on disk) would wait behind them.
+const WEB_API=/^\/api\/(players|sylverant|games|events|gravatar|profile|dcnow\/)/;
+let webQ=Promise.resolve();
+const api=(p,b)=>{ if(!WEB_API.test(p)) return apiNow(p,b);
+  const r=webQ.then(()=>apiNow(p,b)); webQ=r.catch(()=>{}); return r};
 const STATES={
   stopped:["Offline","Press Start, then connect from the Dreamcast."],
   starting:["Initializing","Getting the modem ready…"],
@@ -1319,7 +1326,7 @@ function changeList(s,me,n){
   <div class="hint">A copy of the adapter's settings is saved on this PC first, so <b>Undo</b> can put them back.</div>`;
 }
 async function ataApply(kind,samePort){
-  // kind: "setup" (first time / again) or "undo"
+  // kind: "setup" (first time / again) or "undo". Returns true once the adapter took the settings."
   const s=S.settings;
   if(S.running){tell("Press Stop first","Changing the adapter would cut a call."); return}
   const rep=await ataApi("report");
@@ -1338,7 +1345,7 @@ async function ataApply(kind,samePort){
   const tick=setInterval(()=>{const e=$("atatick"); if(e) e.textContent=secs()},1000);
   const r=await ataApi(kind,{});
   if(r.error){ clearInterval(tick); $("atadb").innerHTML=steps("done","bad","","")+`<div class="msg" style="color:var(--red)">${esc(r.error)}</div>`;
-    $("atadr").innerHTML=`<button class="btn" onclick="document.getElementById('atadlg').classList.remove('on')">Close</button>`; return }
+    $("atadr").innerHTML=`<button class="btn" onclick="document.getElementById('atadlg').classList.remove('on')">Close</button>`; return false }
   const read=r.bad.length?`<span style="color:var(--red)">read back: ${r.total-r.bad.length} of ${r.total} OK (${esc(r.bad.join(", "))})</span>`:`read back: ${r.total} of ${r.total} OK`;
   let stop=false;
   const body=c=>steps("done","done",c,"")+`<div class="hint">${read}</div><div class="hint"><b>Your turn:</b> unplug the adapter's power, wait 5 seconds, plug it back in. DreamDial notices when it's back.</div>`;
@@ -1353,10 +1360,11 @@ async function ataApply(kind,samePort){
     if(before==null) before=u.uptime;
     if(gone||u.uptime<before){
       clearInterval(tick); $("atadt").textContent="Done"; $("atadb").innerHTML=steps("done","done","done","done")+`<div class="hint">${read}. The adapter is back and using the new settings.</div>`;
-      $("atadr").innerHTML=`<button class="btn pri" id="atadone">OK</button>`; $("atadone").onclick=()=>{$("atadlg").classList.remove("on"); ataReport()}; return;
+      $("atadr").innerHTML=`<button class="btn pri" id="atadone">OK</button>`; $("atadone").onclick=()=>{$("atadlg").classList.remove("on"); ataReport()}; return true;
     }
     $("atawait").textContent="Waiting for the restart… (on for "+fmtUp(u.uptime)+")"; before=Math.min(before,u.uptime);
   }
+  return true;
 }
 async function ataReport(){
   const s=S.settings; if(!s.ata_host) return;
@@ -1380,13 +1388,15 @@ async function ataReport(){
   $("atadot").className="dot "+(ok?"ok":"wa");
   // never set up (or reset, or set up for another PC): it doesn't send its calls to this PC
   const fresh=!ok&&r.bad.includes(`Proxy_${s.ata_port}_`);
-  $("atastate").textContent=(ok?"Ready · settings match":fresh?"Not set up for the Dreamcast yet":`${r.bad.length} of ${r.total} settings were changed since it was set up`)+(r.uptime!=null?" · on for "+fmtUp(r.uptime):"")+(r.firmware?" · firmware "+r.firmware:"");
+  // only the volume / line type differ: picked here but not sent to the adapter yet
+  const sound=!ok&&!fresh&&r.bad.every(k=>k==="FXS_Port_Output_Gain"||k==="FXS_Port_Impedance");
+  $("atastate").textContent=(ok?"Ready · settings match":fresh?"Not set up for the Dreamcast yet":sound?`The ${r.bad.length>1?"volume and line type aren't":r.bad[0]==="FXS_Port_Output_Gain"?"volume isn't":"line type isn't"} on the adapter yet`:`${r.bad.length} of ${r.total} settings were changed since it was set up`)+(r.uptime!=null?" · on for "+fmtUp(r.uptime):"")+(r.firmware?" · firmware "+r.firmware:"");
   if(ok&&s.ata_profile==="spa"){ fix.style.display="";
     fix.innerHTML=`<div class="row"><button class="btn" id="atafixgo">Set it up again…</button></div>`; $("atafixgo").onclick=()=>ataApply("setup") }
   if(!ok){ fix.style.display="";
-    fix.innerHTML=`<div class="row"><button class="btn pri" id="atafixgo">${fresh?"Set it up for the Dreamcast…":"Put DreamDial's settings back…"}</button></div>`
+    fix.innerHTML=`<div class="row"><button class="btn pri" id="atafixgo">${fresh?"Set it up for the Dreamcast…":sound?"Send to the adapter…":"Put DreamDial's settings back…"}</button></div>`
       +`<details class="det"><summary>Which settings (${r.bad.length})</summary><code>${esc(r.bad.map(k=>k.replace(/_\d?_?$/,"")).join(" · "))}</code></details>`;
-    $("atafixgo").onclick=()=>ataApply("setup") }
+    $("atafixgo").onclick=()=>ataApply("setup",sound) }
   $("atasafe").style.display=r.factory_password?"":"none";
 }
 $("atafind").onclick=()=>ataFind();
@@ -1431,8 +1441,12 @@ $("atalogsave").onclick=async()=>{
   $("atalogmsg").textContent=AT.report&&AT.report.error?"":"Saved, the adapter accepted it."};
 const atasound=()=>{$("atasound").disabled=($("atagain").value===String(S.settings.ata_gain)&&$("ataimp").value===S.settings.ata_impedance)};
 $("atagain").onchange=atasound; $("ataimp").onchange=atasound;
-$("atasound").onclick=async()=>{const r=await ataApi("save",{ata_gain:+$("atagain").value,ata_impedance:$("ataimp").value});
-  if(r.error){tell("Couldn't save",r.error);return} S.settings=r.settings; $("atasound").disabled=true; await ataApply("setup",true); ataReport()};
+$("atasound").onclick=async()=>{const old={ata_gain:S.settings.ata_gain,ata_impedance:S.settings.ata_impedance};
+  const r=await ataApi("save",{ata_gain:+$("atagain").value,ata_impedance:$("ataimp").value});
+  if(r.error){tell("Couldn't save",r.error);return} S.settings=r.settings; $("atasound").disabled=true;
+  if(!await ataApply("setup",true)){      // not sent (a call on, cancelled, adapter away): keep the choice the adapter has
+    const b=await ataApi("save",old); if(b.settings) S.settings=b.settings; atasound()}
+  ataReport()};
 $("atastep").onchange=()=>ataApi("save",{ata_step_retrain:$("atastep").checked}).then(r=>{if(r.settings)S.settings=r.settings});
 $("ataspeed").onchange=()=>ataApi("save",{ata_down_max:+$("ataspeed").value}).then(r=>{if(r.settings)S.settings=r.settings});
 document.querySelectorAll("[data-help]").forEach(b=>b.onclick=()=>{AT.help=true; ataView()});
@@ -1575,12 +1589,15 @@ function renderPlayers(err){
     if(p.level){const l=document.createElement("span"); l.className="lv"; l.textContent=p.level; nr.append(l)}
     const a=document.createElement("div"); a.className="a"; a.textContent=p.activity;
     t.append(nr,a); d.append(dot,av,t);
-    if(p.cover){const c=document.createElement("img"); c.className="cv"; c.src=p.cover; c.title=(p.recent&&p.recent[0]&&p.recent[0].name)||""; c.onerror=()=>c.remove(); d.append(c)}
+    if(p.cover){const c=document.createElement("img"); c.className="cv"; c.src=cov(p.cover); c.title=(p.recent&&p.recent[0]&&p.recent[0].name)||""; c.onerror=()=>c.remove(); d.append(c)}
     box.append(d);
   });
 }
 const LEVELS=["Newbie","Occasional Gamer","Enthusiastic Gamer","Addict","Heroic Player","Frickin' Jedi!","Master of the Universe"];
 function findPlayer(name){const k=name.toLowerCase(); for(const l of ["online","offline"]){const p=PL[l].find(x=>x.name.toLowerCase()===k); if(p) return [p,l==="online"]} return [null,false]}
+// dreamcast.online covers come through the app, which keeps them on disk (offline, no reload every start)
+const COVER_RE=/^https:\/\/dreamcast\.online\/static\/img\/games\/covers\/US\/([A-Za-z0-9_-]{1,40})\.jpg$/;
+function cov(u){const m=COVER_RE.exec(u||""); return m?`/cover/${m[1]}.jpg?t=${T}`:(u||"")}
 function gameFor(id){return (GL.games||[]).find(g=>g.id===id||(g.dcnow||[]).includes(id))}
 function bigAvatar(u){return u?u.split("?")[0]+"?s=208":""}
 function isoDay(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
@@ -1967,7 +1984,7 @@ function fmtDur(s){s=Math.round(s/60); if(s<1) return "<1m"; const h=Math.floor(
 const nrm=x=>(x||"").toLowerCase().replace(/&/g,"and").replace(/[^a-z0-9]/g,"");
 function myGame(e){ // a session / game total -> {name, cover, id}
   const g=(e.gid&&gameFor(e.gid))||(GL.games||[]).find(x=>[x.name,...(x.aka||[])].some(n=>nrm(n)===nrm(e.game)));
-  return {name:e.game||(g&&g.name)||"Unknown game", cover:(g&&g.cover)||(e.gid?GAMES_COVER(e.gid):""), id:g?g.id:""};
+  return {name:e.game||(g&&g.name)||"Unknown game", cover:cov((g&&g.cover)||(e.gid?GAMES_COVER(e.gid):"")), id:g?g.id:(e.gid||"")};
 }
 const GAMES_COVER=id=>`https://dreamcast.online/static/img/games/covers/US/${encodeURIComponent(id)}.jpg`;
 function myFor(g){ if(!MY) return null; const ids=new Set([g.id,...(g.dcnow||[])]);
@@ -1975,7 +1992,8 @@ function myFor(g){ if(!MY) return null; const ids=new Set([g.id,...(g.dcnow||[])
   return hit.length?{secs:hit.reduce((a,x)=>a+x.secs,0),sessions:hit.reduce((a,x)=>a+x.sessions,0),last:Math.max(...hit.map(x=>x.last))}:null}
 async function loadMe(){
   const r=await api("/api/playtime").catch(e=>null); if(!r) return;
-  MY=r; if(!(GL.games||[]).length) await loadGames(); renderMe();
+  MY=r; renderMe();                 // straight from the play log; names and covers improve once the games list is in
+  if(!(GL.games||[]).length) loadGames();
 }
 let meMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1), meSel=null, meGame=null, meView=localStorage.getItem("meview")||"month";
 const hm=secs=>{const m=Math.round((secs||0)/60); return Math.floor(m/60)+":"+String(m%60).padStart(2,"0")};
@@ -1991,10 +2009,26 @@ function dayBlock(k,ss){const d=new Date(k+"T00:00"), today=isoDay(new Date());
   return `<div class="dh">${k===today?"Today":esc(fmtDay(d))}<span>${fmtDur(ss.reduce((a,x)=>a+x.secs,0))}</span></div>${ss.map(seRow).join("")}`}
 function monthCells(){const y=meMonth.getFullYear(), mo=meMonth.getMonth(), first=new Date(y,mo,1), start=new Date(first); start.setDate(1-first.getDay());
   const out=[]; for(let d=new Date(start); out.length<42; d.setDate(d.getDate()+1)){ if(out.length%7===0&&d.getMonth()!==mo&&out.length>=28) break; out.push(new Date(d)) } return out}
+// the hours you usually play: the shortest run of hours (wrapping past midnight) holding 60% of your
+// play time over the last 60 days (all of it if less), e.g. "9PM-1AM"; "-" with too little play
+function usualHours(recent){
+  const now=Date.now()/1000; let ss=(recent||[]).filter(x=>now-x.start<60*86400); if(ss.length<3) ss=recent||[];
+  if(ss.length<3) return "-";
+  const bin=new Array(24).fill(0);
+  for(const x of ss) for(let t=x.start;t<x.start+x.secs;){const d=new Date(t*1000), h=d.getHours();
+    const next=new Date(d); next.setMinutes(60,0,0); const e=Math.min(x.start+x.secs,next/1000); bin[h]+=e-t; t=e}
+  const tot=bin.reduce((a,b)=>a+b,0); if(!tot) return "-";
+  let best=null;
+  for(let len=1;len<=24&&!best;len++) for(let st=0;st<24;st++){let sum=0; for(let i=0;i<len;i++) sum+=bin[(st+i)%24];
+    if(sum>=tot*.6&&(!best||sum>best.sum)) best={st,len,sum}}
+  if(best.len>=20) return "Any time";
+  const ap=h=>(h%12||12)+(h%24<12?"AM":"PM"), a=best.st, b=(best.st+best.len)%24;
+  return (a<12)===(b<12)&&b>a ? (a%12||12)+"-"+ap(b) : ap(a)+"-"+ap(b);
+}
 function renderMe(){
   const r=MY||{games:[],recent:[],days:{},count:0}, lg=r.longest;
   $("melcd").innerHTML=`<div class="big"><span>ALL TIME</span><b>${hm(r.total)}</b></div>`+
-    [["This week",hm(r.week)],["Last 30 days",hm(r.month)],["Sessions",r.count||0],["Longest",lg?hm(lg.secs):"-"],
+    [["This week",hm(r.week)],["Last 30 days",hm(r.month)],["Sessions",r.count||0],["Longest",lg?hm(lg.secs):"-"],["Usual hours",usualHours(r.recent)],
      ["Consecutive days",r.consecutive||0],["Top speed",r.top_speed?(r.top_speed/1000).toFixed(1).replace(/\.0$/,"")+"K":"-"]]
     .map(([t,v])=>`<div class="lr"><span>${esc(t)}</span><b>${esc(v)}</b></div>`).join("");
   document.querySelectorAll("#meview button").forEach(b=>b.classList.toggle("on",b.dataset.v===meView));
@@ -2018,7 +2052,7 @@ function renderMe(){
     const moDays=Object.keys(by).filter(inMo).sort(), G=new Map();
     for(const k of moDays) for(const x of by[k]){const m=myGame(x), key=m.id||nrm(m.name), g0=m.id&&gameFor(m.id);
       const g=G.get(key)||{key, name:(g0&&g0.name)||m.name, cover:m.cover, id:m.id, secs:0, n:0, days:new Set(), last:0};
-      g.secs+=x.secs; g.n++; g.days.add(k); g.last=Math.max(g.last,x.start); G.set(key,g)}
+      g.secs+=x.secs; g.n+=x.counts!==false; g.days.add(k); g.last=Math.max(g.last,x.start); G.set(key,g)}
     const games=[...G.values()].sort((a,b)=>b.secs-a.secs), tot=games.reduce((a,g)=>a+g.secs,0);
     if(meGame&&!G.has(meGame)) meGame=null;
     if(!meSel||!inMo(meSel)||!by[meSel]) meSel=by[today]&&inMo(today)?today:(moDays[moDays.length-1]||null);
@@ -2029,15 +2063,15 @@ function renderMe(){
       return `<i class="${d.getMonth()!==mo?"o ":""}${l?"l"+l+" ":""}${k===today?"td ":""}${!pick&&k===meSel?"sel":""}" data-k="${k}" title="${esc(fmtDay(d))}${v?": "+fmtDur(v):""}">${d.getDate()}</i>`}).join("");
     const left=!games.length?`<div class="meempty"><b>No play in ${esc(meMonth.toLocaleDateString([], {month:"long"}))}</b>Pick another month with ‹ ›.</div>`:
       `<div class="mehd"><b>${fmtDur(tot)}</b><span>played in ${esc(meMonth.toLocaleDateString([], {month:"long"}))}</span></div>
-      <div class="mesub">${moDays.length} day${moDays.length===1?"":"s"} · ${games.reduce((a,g)=>a+g.n,0)} sessions · ${games.length} game${games.length===1?"":"s"}</div>`+
+      <div class="mesub">${moDays.length} day${moDays.length===1?"":"s"} · ${(n=>n+" session"+(n===1?"":"s"))(games.reduce((a,g)=>a+Math.max(1,g.n),0))} · ${games.length} game${games.length===1?"":"s"}</div>`+
       games.map(g=>`<div class="mg${g.key===meGame?" on":""}" data-g="${esc(g.key)}" title="${g.key===meGame?"Show the picked day again":"Show the days you played it"}">${img(g.cover)}<div class="mgb"><div class="mgt"><span>${esc(g.name)}</span><b>${fmtDur(g.secs)}</b></div>
         <div class="mgbar"><i style="width:${(100*g.secs/games[0].secs).toFixed(1)}%"></i></div></div></div>`).join("");
     let right="";
     if(pick) right=`<div class="psec" style="margin-top:14px">${esc(pick.name)}</div><div class="mpg"${pick.id?` data-id="${esc(pick.id)}"`:""}>${img(pick.cover)}<div><b>${fmtDur(pick.secs)}</b>
-      <div>${pick.days.size} day${pick.days.size===1?"":"s"} · ${pick.n} session${pick.n===1?"":"s"}</div><div>Last played ${esc(fmtDay(new Date(pick.last*1000)))}</div></div></div>
+      <div>${pick.days.size} day${pick.days.size===1?"":"s"} · ${Math.max(1,pick.n)} session${Math.max(1,pick.n)===1?"":"s"}</div><div>Last played ${esc(fmtDay(new Date(pick.last*1000)))}</div></div></div>
       <div class="msg" style="font-size:11px">Click the game again to go back to the days.</div>`;
     else if(meSel){const ds=new Map(); for(const x of by[meSel]){const m=myGame(x), key=m.id||nrm(m.name), g0=m.id&&gameFor(m.id);
-        const e=ds.get(key)||{name:(g0&&g0.name)||m.name, cover:m.cover, id:m.id, secs:0, n:0, start:x.start}; e.secs+=x.secs; e.n++; ds.set(key,e)}
+        const e=ds.get(key)||{name:(g0&&g0.name)||m.name, cover:m.cover, id:m.id, secs:0, n:0, start:x.start}; e.secs+=x.secs; e.n+=x.counts!==false; ds.set(key,e)}
       right=`<div class="psec" style="margin-top:14px">${meSel===today?"Today":esc(fmtDay(new Date(meSel+"T00:00")))}<span>${fmtDur(r.days[meSel]||0)}</span></div>`+
         [...ds.values()].sort((a,b)=>a.start-b.start).map(e=>`<div class="mpd"${e.id?` data-id="${esc(e.id)}"`:""}>${img(e.cover)}<div class="n">${esc(e.name)}<small>${e.n>1?e.n+" sessions":esc(fmtTime(new Date(e.start*1000)))}</small></div><b>${fmtDur(e.secs)}</b></div>`).join("");}
     $("mebody").innerHTML=`<div class="melist"><div>${left}</div><div class="meside"><div class="mmini">${mini}</div>${right}</div></div>`;
@@ -2074,7 +2108,7 @@ const PH_COLORS=["#c0532b","#2f6fd0","#1f8a70","#8e44ad","#b8860b","#c0392b","#1
 function phColor(n){let h=0; for(const c of n) h=(h*31+c.charCodeAt(0))>>>0; return `linear-gradient(140deg,${PH_COLORS[h%8]},${PH_COLORS[(h>>3)%8]})`}
 function coverHtml(g){
   const ph=`<div class="ph" style="background:${phColor(g.name)}">${esc(g.name)}</div>`;
-  return g.cover?`${ph}<img src="${esc(g.cover)}" alt="" onerror="this.remove()">`:ph;
+  return g.cover?`${ph}<img src="${esc(cov(g.cover))}" alt="" onerror="this.remove()">`:ph;
 }
 function openExt(url){ if(/^https?:\/\//.test(url)) window.open(url,"_blank","noopener") }
 document.addEventListener("click",e=>{const a=e.target.closest("a[data-ext]"); if(a){e.preventDefault(); openExt(a.href)}});
@@ -2146,7 +2180,7 @@ $("gmx").onclick=closeGame; $("gmodal").onclick=e=>{if(e.target===$("gmodal")) c
 document.addEventListener("keydown",e=>{if(e.key==="Escape") closeGame()});
 async function loadGames(){
   const r=await api("/api/games").catch(e=>null);
-  if(r&&r.games){GL=r; renderGames()}
+  if(r&&r.games){const first=!(GL.games||[]).length; GL=r; renderGames(); if(first&&gpage==="me"&&MY) renderMe()}
   else $("ggrid").innerHTML='<div class="empty">Couldn\'t load the games list</div>';
 }
 async function loadEvents(){
@@ -2239,7 +2273,7 @@ function renderDay(list){
     return `<div class="de${e.tba?" tba":""}" style="--c:${seriesColor(series(e))}"><div class="tm">${e.all_day?"All day":esc(fmtTime(s)+" – "+fmtTime(en))}${live?' · <span style="color:var(--green)">ON NOW</span>':""}</div>
       <div class="t">${esc(e.tba?series(e):e.title)}</div>
       ${e.tba?'<div class="d">Every week. The game isn\'t announced yet.</div>':about?`<div class="d">${linkify(about)}</div>`:""}
-      ${g?`<div class="gl" data-g="${esc(g.id)}">${g.cover?`<img src="${esc(g.cover)}" alt="">`:""}<span>${esc(g.name)} →</span></div>`:""}</div>`}).join("")
+      ${g?`<div class="gl" data-g="${esc(g.id)}">${g.cover?`<img src="${esc(cov(g.cover))}" alt="">`:""}<span>${esc(g.name)} →</span></div>`:""}</div>`}).join("")
     :'<div class="empty">Nothing planned this day</div>';
   $("dayev").querySelectorAll(".gl").forEach(x=>x.onclick=()=>openGame(x.dataset.g));
 }
