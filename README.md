@@ -35,7 +35,6 @@ Modem permissions, the phone adapter's firewall ports and the VMU page are cover
 | `tests/` | pytest suite: SoftV90's signal processing, and a run of the C engine's own tests |
 | `tools/` | `xp-browser/` (the Windows XP window), VMU art helpers |
 | `docs/` | plans, design notes and mockups (`PLAN.md`, `ARCHITECTURE.md` and `HANDOFF.md` date from the start of the project) |
-| `recordings/` | call recordings from real hardware, for comparing |
 | `reference/` | ITU-T specs; how to fetch the DreamPi source we compare against |
 | `archive/python-app/` | the first, Python version of the app; still runs, no longer maintained |
 
