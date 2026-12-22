@@ -177,9 +177,33 @@ json *feeds_users_fresh(char *err, size_t errcap)
     return u;
 }
 
+/* "YYYY/MM/name.jpg" or ".png": a cover under Dreamcast Live's uploads */
+static int dcl_cover_rel_ok(const char *r)
+{
+    size_t n, i;
+    for (i = 0; i < 8; i++)
+        if (i == 4 || i == 7 ? r[i] != '/' : !isdigit((unsigned char)r[i]))
+            return 0;
+    r += 8;
+    n = strlen(r);
+    if (n < 5 || n > 100 || r[0] == '.' || strstr(r, ".."))
+        return 0;
+    for (i = 0; i < n; i++)
+        if (!isalnum((unsigned char)r[i]) && r[i] != '_' && r[i] != '-' && r[i] != '.')
+            return 0;
+    return !strcmp(r + n - 4, ".jpg") || !strcmp(r + n - 4, ".png");
+}
+
+int feeds_dcl_cover_ok(const char *rel)
+{
+    return rel && dcl_cover_rel_ok(rel);
+}
+
 int feeds_cover_id_ok(const char *id)
 {
     size_t n = 0;
+    if (!strncmp(id, "dcl/", 4))
+        return dcl_cover_rel_ok(id + 4);
     for (; id[n]; n++)
         if (!isalnum((unsigned char)id[n]) && id[n] != '_' && id[n] != '-')
             return 0;
@@ -201,17 +225,59 @@ static int write_whole(const char *path, const char *data, size_t len)
     return 0;
 }
 
+int feeds_cover_is_png(const char *id)
+{
+    size_t n = strlen(id);
+    return n > 4 && !strcmp(id + n - 4, ".png");
+}
+
+int feeds_cover_url(const char *id, char *out, size_t cap)
+{
+    int n;
+    if (!feeds_cover_id_ok(id))
+        return -1;
+    n = !strncmp(id, "dcl/", 4) ? snprintf(out, cap, "%s%s", FEEDS_DCL_UPLOADS, id + 4)
+                                : snprintf(out, cap, FEEDS_COVER_URL, id);
+    return n < 0 || (size_t)n >= cap ? -1 : 0;
+}
+
+/* dreamcast.online's: dir/ID.jpg and dir/ID.none; Dreamcast Live's
+ * "dcl/YYYY/MM/name.ext": dir/dcl/YYYY-MM-name.ext and that + ".none" */
+int feeds_cover_file(const char *dir, const char *id, int none, char *out, size_t cap)
+{
+    int n;
+    if (!feeds_cover_id_ok(id))
+        return -1;
+    if (!strncmp(id, "dcl/", 4))
+        n = snprintf(out, cap, "%s%cdcl%c%.4s-%.2s-%s%s", dir, PLAT_DIRSEP, PLAT_DIRSEP, id + 4, id + 9, id + 12,
+                     none ? ".none" : "");
+    else
+        n = snprintf(out, cap, "%s%c%s%s", dir, PLAT_DIRSEP, id, none ? ".none" : ".jpg");
+    return n < 0 || (size_t)n >= cap ? -1 : 0;
+}
+
 int feeds_save_cover(const char *dir, const char *id)
 {
     https_opts o;
     char url[256], u[512], path[1024], err[200];
-    char *body = NULL;
+    char *body = NULL, *s;
     size_t len = 0;
     int st;
-    if (!feeds_cover_id_ok(id) || plat_mkdirs(dir) != 0)
+    if (feeds_cover_url(id, url, sizeof url) != 0 || feeds_cover_file(dir, id, 0, path, sizeof path) != 0)
         return -1;
-    snprintf(url, sizeof url, FEEDS_COVER_URL, id);
-    snprintf(path, sizeof path, "cover-%s.jpg", id);
+    if ((s = strrchr(path, PLAT_DIRSEP)) != NULL) {     /* dir, or dir/dcl */
+        *s = 0;
+        st = plat_mkdirs(path);
+        *s = PLAT_DIRSEP;
+        if (st != 0)
+            return -1;
+    }
+    snprintf(path, sizeof path, "cover-%s", id);
+    for (s = path; *s; s++)
+        if (*s == '/')
+            *s = '-';
+    if (strncmp(id, "dcl/", 4))
+        strcat(path, ".jpg");
     feed_url(url, path, u, sizeof u);
     memset(&o, 0, sizeof o);
     o.url = u;
@@ -222,11 +288,12 @@ int feeds_save_cover(const char *dir, const char *id)
     plat_mutex_lock(g_lock);
     st = roots_ready(u, err, sizeof err) ? https_fetch(&o, &body, &len, err, sizeof err) : -1;
     plat_mutex_unlock(g_lock);
-    if (st == 200 && len > 3 && (unsigned char)body[0] == 0xFF && (unsigned char)body[1] == 0xD8) {
-        snprintf(path, sizeof path, "%s%c%s.jpg", dir, PLAT_DIRSEP, id);
+    if (st == 200 && len > 8 && ((unsigned char)body[0] == 0xFF && (unsigned char)body[1] == 0xD8 ?
+                                     !feeds_cover_is_png(id) : !memcmp(body, "\x89PNG", 4) && feeds_cover_is_png(id))) {
+        feeds_cover_file(dir, id, 0, path, sizeof path);
         st = write_whole(path, body, len) == 0 ? 0 : -1;
     } else if (st == 404 || st == 410) {
-        snprintf(path, sizeof path, "%s%c%s.none", dir, PLAT_DIRSEP, id);
+        feeds_cover_file(dir, id, 1, path, sizeof path);
         st = write_whole(path, "", 0) == 0 ? 1 : -1;
     } else {
         st = -1;

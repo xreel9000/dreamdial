@@ -94,11 +94,18 @@ json *feeds_api_players(const feeds_paths *p);
  * sends it in tests. user_agent NULL = the app's. Returns the HTTP status
  * (any; *text = the body as cleaned UTF-8, free it) or -1 with err. */
 int feeds_request(const https_opts *o, const char *test_name, char **text, char *err, size_t errcap);
-/* Game covers kept on disk: a game id is letters, digits, _ and - (1-40).
- * feeds_save_cover downloads dreamcast.online's cover into dir/ID.jpg, or
- * leaves an empty dir/ID.none when the site has none. 0 = saved, 1 = none,
- * -1 = failed (try again later). Blocking: call it off the event loop. */
+/* Game covers kept on disk. A cover id is a dreamcast.online game id
+ * (letters, digits, _ and -, 1-40) or "dcl/YYYY/MM/name.jpg" (or .png), a
+ * cover under Dreamcast Live's uploads. feeds_cover_url: its web address;
+ * feeds_cover_file: where it's kept (none: the "site has none" marker).
+ * feeds_save_cover downloads it, or leaves an empty marker when the site has
+ * none. 0 = saved, 1 = none, -1 = failed (try again later). Blocking: call it
+ * off the event loop. feeds_dcl_cover_ok checks "YYYY/MM/name.jpg". */
 int feeds_cover_id_ok(const char *id);
+int feeds_dcl_cover_ok(const char *rel);
+int feeds_cover_is_png(const char *id);
+int feeds_cover_url(const char *id, char *out, size_t cap);
+int feeds_cover_file(const char *dir, const char *id, int none, char *out, size_t cap);
 int feeds_save_cover(const char *dir, const char *id);
 /* dreamcast.online's users.json now, not the cached copy; NULL + err if unreachable */
 json *feeds_users_fresh(char *err, size_t errcap);

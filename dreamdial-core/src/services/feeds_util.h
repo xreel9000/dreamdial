@@ -11,6 +11,7 @@
 
 /* Dreamcast Now */
 #define FEEDS_COVER_URL "https://dreamcast.online/static/img/games/covers/US/%s.jpg"   /* the game id */
+#define FEEDS_DCL_UPLOADS "https://dreamcastlive.net/wp-content/uploads/"     /* + "YYYY/MM/name.jpg" */
 #define FEEDS_DCNOW_LIST "https://dreamcast.online/now/"
 
 /* a jbuf's text, or NULL (and freed) if it ran out of memory; "" when empty */

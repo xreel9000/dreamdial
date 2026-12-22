@@ -556,14 +556,15 @@ static json *modems_json(void)
 #define COVER_TRIED 1024
 #define COVER_NONE_DAYS 7       /* a cover the site lacked is asked for again after a week */
 static plat_mutex *g_cover_lock;
-static char g_cover_q[COVER_QUEUE][41], g_cover_tried[COVER_TRIED][41], g_cover_dir[GUI_PATH];
+#define COVER_ID 128             /* "PSO", or "dcl/YYYY/MM/name.jpg" */
+static char g_cover_q[COVER_QUEUE][COVER_ID], g_cover_tried[COVER_TRIED][COVER_ID], g_cover_dir[GUI_PATH];
 static size_t g_cover_n, g_cover_ntried;
 static int g_cover_busy;
 static plat_thread *g_cover_thr;
 
 static void cover_main(void *ctx)
 {
-    char id[41], dir[GUI_PATH];
+    char id[COVER_ID], dir[GUI_PATH];
     (void)ctx;
     for (;;) {
         plat_mutex_lock(g_cover_lock);
@@ -580,7 +581,7 @@ static void cover_main(void *ctx)
 }
 
 /* once per id per run: one that failed isn't retried on every redraw */
-static void cover_queue(const char *dir, const char id[41])
+static void cover_queue(const char *dir, const char id[COVER_ID])
 {
     size_t i;
     int start = 0;
@@ -612,30 +613,33 @@ static void cover_queue(const char *dir, const char id[41])
 static void cover_get(gui_server *s, conn *c, const char *path)
 {
     static const char *const jpg[] = {".jpg"};
-    char id[41], dir[GUI_PATH], file[GUI_PATH + 64], url[256];
+    char id[COVER_ID], dir[GUI_PATH], file[GUI_PATH + 160], url[256];
     char *pic;
     size_t len = 0;
     int64_t t;
     int n;
-    if (path_name(path, "/cover/", jpg, 1, id, sizeof id) != 0 || !feeds_cover_id_ok(id) ||
+    if (starts_with(path, "/cover/dcl/"))       /* Dreamcast Live's: the id keeps its .jpg / .png */
+        n = snprintf(id, sizeof id, "%s", path + 7) < (int)sizeof id ? 0 : -1;
+    else
+        n = path_name(path, "/cover/", jpg, 1, id, sizeof id);
+    if (n != 0 || !feeds_cover_id_ok(id) ||
         (n = snprintf(dir, sizeof dir, "%s%ccovers", ctl_paths(s->cfg.ctl)->data_dir, PLAT_DIRSEP)) < 0 ||
-        (size_t)n >= sizeof dir) {
+        (size_t)n >= sizeof dir || feeds_cover_file(dir, id, 0, file, sizeof file) != 0 ||
+        feeds_cover_url(id, url, sizeof url) != 0) {
         respond_error(c, 404, "not found");
         return;
     }
-    snprintf(file, sizeof file, "%s%c%s.jpg", dir, PLAT_DIRSEP, id);
     if ((pic = file_read(file, 4 << 20, &len)) != NULL) {
-        respond_full(c, 200, "image/jpeg", pic, len, NULL, 1);
+        respond_full(c, 200, feeds_cover_is_png(id) ? "image/png" : "image/jpeg", pic, len, NULL, 1);
         free(pic);
         return;
     }
-    snprintf(file, sizeof file, "%s%c%s.none", dir, PLAT_DIRSEP, id);
+    feeds_cover_file(dir, id, 1, file, sizeof file);
     if ((t = plat_file_mtime(file)) >= 0 && (int64_t)time(NULL) - t < COVER_NONE_DAYS * 86400) {
         respond_error(c, 404, "no cover");
         return;
     }
     cover_queue(dir, id);
-    snprintf(url, sizeof url, FEEDS_COVER_URL, id);
     jb_printf(&c->out, "HTTP/1.0 302 Found\r\nServer: dreamdial\r\nLocation: %s\r\nContent-Length: 0\r\n"
                        "Cache-Control: no-store\r\n\r\n", url);
     c->done = 1;

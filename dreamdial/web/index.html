@@ -1597,9 +1597,10 @@ function renderPlayers(err){
 }
 const LEVELS=["Newbie","Occasional Gamer","Enthusiastic Gamer","Addict","Heroic Player","Frickin' Jedi!","Master of the Universe"];
 function findPlayer(name){const k=name.toLowerCase(); for(const l of ["online","offline"]){const p=PL[l].find(x=>x.name.toLowerCase()===k); if(p) return [p,l==="online"]} return [null,false]}
-// dreamcast.online covers come through the app, which keeps them on disk (offline, no reload every start)
+// dreamcast.online and Dreamcast Live covers come through the app, which keeps them on disk (offline, no reload every start)
 const COVER_RE=/^https:\/\/dreamcast\.online\/static\/img\/games\/covers\/US\/([A-Za-z0-9_-]{1,40})\.jpg$/;
-function cov(u){const m=COVER_RE.exec(u||""); return m?`/cover/${m[1]}.jpg?t=${T}`:(u||"")}
+const DCL_COVER_RE=/^https:\/\/dreamcastlive\.net\/wp-content\/uploads\/(\d{4}\/\d{2}\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,95}\.(?:jpg|png))$/;
+function cov(u){let m=COVER_RE.exec(u||""); if(m) return `/cover/${m[1]}.jpg?t=${T}`; m=DCL_COVER_RE.exec(u||""); return m&&!m[1].includes("..")?`/cover/dcl/${m[1]}?t=${T}`:(u||"")}
 function gameFor(id){return (GL.games||[]).find(g=>g.id===id||(g.dcnow||[]).includes(id))}
 function bigAvatar(u){return u?u.split("?")[0]+"?s=208":""}
 function isoDay(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}

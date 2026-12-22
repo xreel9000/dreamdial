@@ -352,6 +352,25 @@ static char *cell_text(const char *a, const char *b)
     return u;
 }
 
+/* the cover in a row's first cell: "YYYY/MM/name.jpg" of
+ * https://dreamcastlive.net/wp-content/uploads/YYYY/MM/name.jpg, else NULL */
+static char *dcl_cover(const char *a, const char *b)
+{
+    static const char at[] = "src=\"" FEEDS_DCL_UPLOADS;
+    char *cell = feeds_dupn(a, (size_t)(b - a)), *s, *e;
+    if (!cell)
+        return NULL;
+    if ((s = strstr(cell, at)) != NULL && (e = strchr(s += sizeof at - 1, '"')) != NULL) {
+        *e = 0;
+        if (feeds_dcl_cover_ok(s)) {
+            memmove(cell, s, strlen(s) + 1);
+            return cell;
+        }
+    }
+    free(cell);
+    return NULL;
+}
+
 json *feeds_dcl_games(const char *html)
 {
     json *out = json_new(JSON_ARR);
@@ -399,6 +418,10 @@ json *feeds_dcl_games(const char *html)
             char *t;
             json_set_str(g, "name", name);
             json_set_str(g, "status", status);
+            if ((t = dcl_cover(cell[0][0], cell[0][1])) != NULL) {
+                json_set_str(g, "dcl_cover", t);
+                free(t);
+            }
             if (nc == 8 && (t = cell_text(cell[2][0], cell[2][1])) != NULL) {
                 if (atoi(t) > 0)
                     json_set_int(g, "players", atoi(t));
@@ -476,7 +499,7 @@ int feeds_merge_dcl(json *games, const json *dcl)
             if (game_has_key(&games->items[k], key))
                 g = &games->items[k];
         if (g) {
-            static const char *const KEEP[] = {"status", "host", "net", "features"};
+            static const char *const KEEP[] = {"status", "host", "net", "features", "dcl_cover"};
             size_t j;
             for (j = 0; j < sizeof KEEP / sizeof KEEP[0]; j++) {
                 const char *v = json_get_str(d, KEEP[j], "");
@@ -522,6 +545,8 @@ json *feeds_games_with_popularity(const json *games, const json *pop, const json
         dc = json_get(row, "dcnow");
         if (dc && dc->type == JSON_ARR && dc->len && dc->items[0].type == JSON_STR)
             snprintf(cover, sizeof cover, FEEDS_COVER_URL, dc->items[0].str);
+        else if (feeds_dcl_cover_ok(json_get_str(row, "dcl_cover", "")))   /* not on DCNow: Dreamcast Live's */
+            snprintf(cover, sizeof cover, "%s%s", FEEDS_DCL_UPLOADS, json_get_str(row, "dcl_cover", ""));
         else
             cover[0] = 0;
         json_set_str(row, "cover", cover);
