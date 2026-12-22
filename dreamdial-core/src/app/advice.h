@@ -19,6 +19,6 @@ const char *advice_no_permission(const char *port, unsigned vid, unsigned pid);
 /* The Apple USB Modem couldn't be opened; present = seen on USB. */
 const char *advice_apple_open(int present, const char *err);
 /* The Apple USB Modem stopped sending sound. */
-const char *advice_apple_lost(void);
+const char *advice_apple_lost(int usb_gone);
 
 #endif

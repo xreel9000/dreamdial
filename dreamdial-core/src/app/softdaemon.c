@@ -219,9 +219,9 @@ static int apple_wait(apple_cfg *ac, char *number, size_t cap)
         return 1;
     }
     r = apple_wait_call(number, cap);
-    if (r == -2) {
+    if (r == -2 || r == -3) {
         apple_close();
-        status("error", advice_apple_lost());
+        status("error", advice_apple_lost(r == -3));
         return 1;
     }
     if (r != 0)

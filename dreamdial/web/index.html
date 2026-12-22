@@ -6,10 +6,9 @@
 <link rel="icon" href="/logo?t=__TOKEN__">
 <style>
 /* emoji and flags in player names on systems without an emoji font (Windows XP):
-   the XP package ships one; elsewhere this is never asked for (the system font
-   has them first) */
-@font-face{font-family:"DD Emoji";src:url("/font/emoji.ttf?t=__TOKEN__") format("truetype");
-  unicode-range:U+00A9,U+00AE,U+203C-3299,U+1F000-1FAFF,U+E0020-E007F,U+FE0F,U+200D}
+   the XP package ships one; the app drops this rule where the font isn't there */
+/*EMOJI-FONT*/@font-face{font-family:"DD Emoji";src:url("/font/emoji.ttf?t=__TOKEN__") format("truetype");
+  unicode-range:U+00A9,U+00AE,U+203C-3299,U+1F000-1FAFF,U+E0020-E007F,U+FE0F,U+200D}/*/EMOJI-FONT*/
 :root{
   --plastic:#e9e7e1; --plastic2:#f6f5f1; --edge:#cfccc3; --shadow:0 1px 0 #fff inset,0 2px 6px rgba(60,50,30,.12);
   --ink:#2a2a2c; --muted:#5c5952; --orange:#f0661c; --orange2:#ff8a3d; --blue:#2f6fd0;

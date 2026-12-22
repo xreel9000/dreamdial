@@ -256,10 +256,12 @@ const char *advice_apple_open(int present, const char *err)
 #endif
 }
 
-const char *advice_apple_lost(void)
+/* usb_gone: its USB transfers ended (unplugged), else it sent no sound for 5 s */
+const char *advice_apple_lost(int usb_gone)
 {
-    dpc_log(LOG_ERROR, "The Apple USB Modem stopped sending sound.");
+    dpc_log(LOG_ERROR, usb_gone ? "The Apple USB Modem was unplugged or stopped answering on USB."
+                                : "The Apple USB Modem stopped sending sound.");
     dpc_fix("Check its USB plug (a port on the PC, not a hub), then press Start and dial again.");
-    dpc_details("no USB audio for 5 s");
+    dpc_details(usb_gone ? "USB transfers ended" : "no USB audio for 5 s");
     return "Modem lost: The Apple USB Modem stopped. Check its USB plug, then press Start.";
 }

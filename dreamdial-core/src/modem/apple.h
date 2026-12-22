@@ -31,7 +31,8 @@ int apple_open(const apple_cfg *cfg, char *err, size_t errcap);
 
 /* Wait for the Dreamcast: dial tone when it picks up, then its digits.
  * 0 = it dialled (number, may be empty: answered blind), -1 = stop asked,
- * -2 = the modem stopped (unplugged?). */
+ * -2 = the modem sent no sound for 5 s, -3 = its USB transfers ended
+ * (unplugged, or gone from the bus). */
 int apple_wait_call(char *number, size_t cap);
 
 /* The answered call's line for softcall_start (1 ms chunks). Call right

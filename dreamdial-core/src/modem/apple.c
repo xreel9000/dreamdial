@@ -365,10 +365,10 @@ int apple_wait_call(char *number, size_t cap)
         char d;
         int r = rt_read(in, BLOCK, 1000);
         if (r < 0)
-            return -2;
+            return -3;                      /* no transfers left: the modem went away */
         if (r == 0) {
             if (++misses >= 5) {
-                dpc_log(LOG_ERROR, "The Apple USB Modem sent no audio for 5 s");
+                dpc_log(LOG_DEBUG, "Apple modem: no audio for 5 s");
                 return -2;
             }
             continue;

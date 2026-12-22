@@ -165,18 +165,25 @@ static void make_token(char out[33])
     out[32] = 0;
 }
 
-/* index.html with every __TOKEN__ replaced. */
+/* index.html with every __TOKEN__ replaced. Without the XP package's emoji
+ * font (browser/NotoEmoji.ttf) its @font-face rule is cut out, so the
+ * browser never asks for a font that isn't there. */
 static char *load_page(const char *here, const char *token, size_t *len)
 {
-    char web[GUI_PATH + 8], path[GUI_PATH + 32];
+    static const char cut_a[] = "/*EMOJI-FONT*/", cut_b[] = "/*/EMOJI-FONT*/";
+    char web[GUI_PATH + 8], path[GUI_PATH + 32], font[GUI_PATH + 32];
     size_t n;
-    char *src, *p;
+    char *src, *p, *a, *z;
     jbuf b;
     join(web, sizeof web, here, "web");
     join(path, sizeof path, web, "index.html");
     src = file_read(path, 8 << 20, &n);
     if (!src)
         return NULL;
+    join(web, sizeof web, here, "browser");
+    join(font, sizeof font, web, "NotoEmoji.ttf");
+    if (!is_file(font) && (a = strstr(src, cut_a)) != NULL && (z = strstr(a, cut_b)) != NULL)
+        memmove(a, z + sizeof cut_b - 1, strlen(z + sizeof cut_b - 1) + 1);
     jb_init(&b);
     for (p = src;;) {
         char *hit = strstr(p, "__TOKEN__");
