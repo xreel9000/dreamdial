@@ -230,6 +230,11 @@ body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-ra
 .nwp{flex:1;display:flex;flex-direction:column;min-height:0;min-width:0}
 .nwbar{display:flex;gap:10px;align-items:center;margin-bottom:10px;flex:none}.nwbar .seg{margin-left:0}.nwbar .upd{margin-left:auto;font-size:11.5px;color:var(--muted)}
 .nwscroll{flex:1;overflow:auto;min-height:0;padding-right:2px}
+/* an article, read inside the app (both sites allow framing); the list keeps its place behind it */
+.nwread{flex:1;display:flex;flex-direction:column;gap:8px;min-height:0}.nwread[hidden]{display:none}
+.nwrbar{display:flex;gap:10px;align-items:center;flex:none}.nwrbar #nwext{margin-left:auto}
+#nwframe{flex:1;min-height:0;width:100%;border:1px solid var(--edge);border-radius:12px;background:#fff}
+.nwp.reading .nwbar,.nwp.reading .nwscroll{display:none}
 .nsrc{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:var(--muted);white-space:nowrap}.nsrc i{width:8px;height:8px;border-radius:50%;flex:none}
 .nvid{position:absolute;left:6px;bottom:6px;background:rgba(0,0,0,.7);color:#fff;font-size:10px;font-weight:700;padding:2px 6px;border-radius:5px}
 .nnew{font-size:10px;font-weight:800;color:#fff;background:var(--orange);border-radius:5px;padding:1px 5px;margin-left:6px;vertical-align:2px}
@@ -725,6 +730,11 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <div class="nwbar"><div class="seg sm" id="nwseg"><button class="on" data-f="all">All</button><button data-f="junkyard">Dreamcast Junkyard</button><button data-f="dclive">Dreamcast Live</button></div>
         <span class="upd" id="nwupd"></span></div>
       <div class="nwscroll" id="nwbody"><div class="empty">Loading…</div></div>
+      <div class="nwread" id="nwread" hidden>
+        <div class="nwrbar"><button class="btn sm" id="nwback">&#8249; News</button><span class="nsrc" id="nwrsrc"></span>
+          <button class="btn sm" id="nwext">Open in browser</button></div>
+        <iframe id="nwframe" referrerpolicy="no-referrer"></iframe>
+      </div>
     </div>
   </div>
 </section>
@@ -2247,7 +2257,7 @@ const nFeatured=l=>l.find(n=>!/^Game Night Highlights/i.test(n.title))||l[0];
 function renderNews(){
   const body=$("nwbody");
   document.querySelectorAll("#nwseg button").forEach(b=>b.classList.toggle("on",b.dataset.f===nwFilt));
-  $("nwupd").textContent=nwAt?`Updated ${nAgo(nwAt)==="Today"?new Date(nwAt*1000).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}):nAgo(nwAt).toLowerCase()} · opens on their site`:"";
+  $("nwupd").textContent=nwAt?`Updated ${nAgo(nwAt)==="Today"?new Date(nwAt*1000).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}):nAgo(nwAt).toLowerCase()}`:"";
   if(!NEWS){body.innerHTML='<div class="empty">Loading…</div>'; return}
   const l=NEWS.filter(n=>nwFilt==="all"||n.src===nwFilt);
   if(!l.length){body.innerHTML='<div class="empty">No news right now. DreamDial tries again when you open this tab while online.</div>'; return}
@@ -2255,8 +2265,21 @@ function renderNews(){
   body.innerHTML=`<div class="nbf" data-i="${i(f)}">${nThumb(f,880)}<div><div>${nSrc(f)} <span class="nsrc" style="font-weight:500">· ${esc(nAgo(f.date))}</span></div><div class="t">${esc(f.title)}${nw(f)}</div><div class="x">${esc(f.text)}…</div></div></div>`+
     '<div class="psec" style="margin:4px 0 2px">More news</div>'+
     l.filter(n=>n!==f).map(n=>`<div class="na" data-i="${i(n)}">${nThumb(n,400)}<div class="bd"><div class="t">${esc(n.title)}${nw(n)}</div><div class="x">${esc(n.text)}</div><div class="m">${nSrc(n)}<span>${esc(nAgo(n.date))}</span></div></div></div>`).join("");
-  body.querySelectorAll("[data-i]").forEach(x=>x.onclick=()=>openExt(NEWS[+x.dataset.i].link));
+  body.querySelectorAll("[data-i]").forEach(x=>x.onclick=()=>readNews(NEWS[+x.dataset.i]));
 }
+// read an article in the app; "Open in browser" for the user's own browser
+let nwOpen=null;
+function readNews(n){
+  if(!/^https:\/\//.test(n.link||"")) return;
+  nwOpen=n; $("nwrsrc").innerHTML=nSrc(n); $("nwframe").src=n.link;
+  $("nwread").hidden=false; document.querySelector(".nwp").classList.add("reading");
+}
+function closeNews(){
+  nwOpen=null; $("nwread").hidden=true; document.querySelector(".nwp").classList.remove("reading");
+  $("nwframe").src="about:blank";          // stops its videos and sounds
+}
+$("nwback").onclick=closeNews;
+$("nwext").onclick=()=>{if(nwOpen) openExt(nwOpen.link)};
 let nwBusy=false;
 function loadNews(){
   if(nwBusy) return; nwBusy=true;
