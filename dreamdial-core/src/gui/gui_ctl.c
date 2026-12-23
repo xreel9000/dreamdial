@@ -558,6 +558,11 @@ static void ctl_logf(gui_ctl *c, const char *level, const char *fmt, ...)
     ctl_add_log(c, line);
 }
 
+void ctl_log_info(gui_ctl *c, const char *text)
+{
+    ctl_logf(c, "INFO", "%s", text);
+}
+
 void ctl_log_details(gui_ctl *c, const char *text)
 {
     ctl_logf(c, "INFO", "details: %s", text);
@@ -1071,6 +1076,19 @@ static void reset_for_start(gui_ctl *c)
     set_info(c, "logfile", c->session_log);
 }
 
+int ctl_firewall(const gui_ctl *c)
+{
+#ifdef _WIN32
+    char self[GUI_PATH];
+    DWORD n = GetModuleFileNameA(NULL, self, sizeof self);
+    if (n && n < sizeof self && c->paths.core[0])
+        return plat_firewall_state(self, c->paths.core);
+#else
+    (void)c;
+#endif
+    return PLAT_FW_FINE;
+}
+
 void ctl_start(gui_ctl *c)
 {
     char **args, err[300];
@@ -1094,6 +1112,15 @@ void ctl_start(gui_ctl *c)
             set_state(c, "error", "Engine missing: Part of DreamDial is missing. Reinstall it.");
         }
         return;
+    }
+    if (!strcmp(S(c, "modem"), "ata")) {
+        int fw = ctl_firewall(c);
+        if (fw == PLAT_FW_ASK || fw == PLAT_FW_BLOCKED) {
+            ctl_logf(c, "WARNING", fw == PLAT_FW_BLOCKED ? "Windows Firewall is blocking DreamDial, so calls from the phone "
+                                                           "adapter can't come in."
+                                                         : "Windows Firewall may block calls from the phone adapter.");
+            ctl_logf(c, "INFO", "-> Allow DreamDial in Settings \xE2\x80\xBA Phone adapter.");
+        }
     }
     ctl_add_log(c, "$ starting the engine (dreamdial-core)\n");
     args = ctl_core_args(c);

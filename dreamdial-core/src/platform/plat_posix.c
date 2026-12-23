@@ -1503,3 +1503,23 @@ int plat_resolve_ipv4(const char *host, char *out, size_t cap)
     freeaddrinfo(res);
     return ok;
 }
+
+/* Windows only */
+int plat_firewall_state(const char *gui, const char *engine)
+{
+    (void)gui;
+    (void)engine;
+    return PLAT_FW_FINE;
+}
+
+int plat_firewall_allow(void)
+{
+    return -1;
+}
+
+int plat_firewall_apply(const char *gui, const char *engine)
+{
+    (void)gui;
+    (void)engine;
+    return -1;
+}

@@ -40,7 +40,7 @@ typedef struct {
     uint16_t port;
     int windows;                /* our own window programs still open */
     unsigned window_gen;
-    int modern_gen;             /* number of the modern window (exit 3 = no WebKitGTK: fall back) */
+    int modern_gen;             /* number of the modern window (exit 3 or 4: fall back) */
     int bundled_gen;            /* number of the bundled browser window (Windows) */
     uint64_t bundled_at;        /* when it started */
     struct {
@@ -146,7 +146,11 @@ static int find_paths(gui_paths *p, const char *home, const char *core)
             p->checkout = 1;
     }
     if (join(native, sizeof native, p->here, "native") != 0 ||
-        join(p->web_app, sizeof p->web_app, native, "dreamdial-web" EXE) != 0 ||
+#ifdef _WIN32
+        join(p->web_app, sizeof p->web_app, exe, "dreamdial-webview.exe") != 0 ||   /* Windows 10/11: WebView2 */
+#else
+        join(p->web_app, sizeof p->web_app, native, "dreamdial-web") != 0 ||
+#endif
         join(p->legacy_app, sizeof p->legacy_app, native, "dreamdial-legacy" EXE) != 0)
         return -1;
     return 0;
@@ -431,9 +435,9 @@ static unsigned open_bundled_browser(app *a)
 static void open_frontend(app *a)
 {
     const json *s = ctl_settings(a->ctl);
-    char env_url[160], icon[GUI_PATH];
+    char env_url[160], env_dir[GUI_PATH + 32], icon[GUI_PATH];
     const char *argv[4];
-    const char *env[2];
+    const char *env[3];
     unsigned gen;
     int n = 0;
     if (!strcmp(json_get_str(s, "interface", "modern"), "legacy") && open_legacy(a) == 0)
@@ -452,8 +456,11 @@ static void open_frontend(app *a)
         argv[n++] = icon;
     }
     argv[n] = NULL;
+    plat_mkdir(a->paths.state_dir);
+    snprintf(env_dir, sizeof env_dir, "DREAMDIAL_VIEW_DIR=%s%cwebview", a->paths.state_dir, PLAT_DIRSEP);
     env[0] = env_url;
-    env[1] = NULL;
+    env[1] = env_dir;           /* only the Windows window uses it */
+    env[2] = NULL;
     if ((gen = launch(a, argv, env)) != 0) {
         a->modern_gen = (int)gen;
         return;
@@ -494,8 +501,17 @@ static void on_mail(void *ctx, int kind, unsigned gen, int code)
     }
     if (a->windows > 0)
         a->windows--;
-    if (code == 3 && (int)gen == a->modern_gen) {
-        /* the plain window couldn't load WebKitGTK: open another one */
+    if ((code == 3 || code == 4) && (int)gen == a->modern_gen) {
+        /* the plain window has no WebKitGTK / WebView2 (3), or it wouldn't start (4): open another one */
+#ifdef _WIN32
+        ctl_log_info(a->ctl, code == 3 ? "DreamDial's own window needs Microsoft WebView2, which isn't on this PC, so "
+                                         "it's open in your web browser. Everything works the same."
+                                       : "DreamDial's own window didn't start, so it's open in your web browser. "
+                                         "Everything works the same.");
+        if (code == 3)
+            ctl_log_info(a->ctl, "-> To get the window: install WebView2 from Microsoft (search for \"WebView2 Runtime\"), "
+                                 "then start DreamDial again.");
+#endif
         a->modern_gen = 0;
         if (open_legacy(a) != 0)
             open_browser(a);
@@ -589,6 +605,17 @@ int main(int argc, char **argv)
                 usage();
                 return 2;
             }
+#ifdef _WIN32
+        } else if (!strcmp(argv[i], "--allow-firewall") && argc == 2) {
+            /* the copy of us with admin rights (plat_firewall_allow): only our own
+             * two programs, never a path from the command line */
+            char self[GUI_PATH], dir[GUI_PATH], eng[GUI_PATH];
+            DWORD n = GetModuleFileNameA(NULL, self, sizeof self);
+            if (!n || n >= sizeof self || plat_exe_dir(dir, sizeof dir) != 0 ||
+                join(eng, sizeof eng, dir, "dreamdial-core.exe") != 0)
+                return 1;
+            return plat_firewall_apply(self, eng) == 0 ? 0 : 1;
+#endif
         } else if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
             usage();
             return 0;

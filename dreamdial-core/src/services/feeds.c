@@ -438,7 +438,7 @@ static json *load_history(const feeds_paths *p)
 static void save_history(const feeds_paths *p, const json *hist)
 {
     char path[1024], tmp[1040];
-    char *t = json_dump(hist, 0);
+    char *t = json_dump(hist, 2);
     FILE *f;
     if (!t)
         return;
@@ -476,7 +476,7 @@ static json *dcl_list(const feeds_paths *p)
     l = page ? feeds_dcl_games(page) : NULL;
     free(page);
     if (l && l->len >= 20) {        /* a real list, not a changed or broken page */
-        if ((t = json_dump(l, 0)) != NULL) {
+        if ((t = json_dump(l, 2)) != NULL) {
             plat_mkdirs(p->config_dir);
             snprintf(tmp, sizeof tmp, "%s.tmp", path);
             if ((f = fopen(tmp, "wb")) != NULL) {

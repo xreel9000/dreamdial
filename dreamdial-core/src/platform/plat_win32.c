@@ -1799,3 +1799,193 @@ int plat_resolve_ipv4(const char *host, char *out, size_t cap)
     freeaddrinfo(res);
     return ok;
 }
+
+/* ------------------------------------------------------------ Windows' firewall */
+
+#define FW_POLICY "SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy"
+
+/* XP keeps a list of programs, Vista and later a list of rules */
+static int fw_is_xp(void)
+{
+    return LOBYTE(LOWORD(GetVersion())) < 6;
+}
+
+int plat_firewall_rule(const char *rule, const char *exe, int proto)
+{
+    char tok[1024], val[MAX_PATH * 2];
+    int action = 0, in = 0, active = 1, ours = 0, p = 0, limited = 0, prof = 0;
+    while (*rule) {
+        size_t n = strcspn(rule, "|");
+        if (n < sizeof tok) {
+            memcpy(tok, rule, n);
+            tok[n] = 0;
+            if (!lstrcmpiA(tok, "Action=Allow"))
+                action = 1;
+            else if (!lstrcmpiA(tok, "Action=Block"))
+                action = 2;
+            else if (!lstrcmpiA(tok, "Dir=In"))
+                in = 1;
+            else if (!lstrcmpiA(tok, "Active=FALSE"))
+                active = 0;
+            else if (!strncmp(tok, "Protocol=", 9))
+                p = atoi(tok + 9);
+            else if (!strncmp(tok, "Profile=", 8))
+                prof |= !lstrcmpiA(tok + 8, "Public") ? 2 : 1;
+            else if (!strncmp(tok, "App=", 4)) {
+                DWORD k = ExpandEnvironmentStringsA(tok + 4, val, sizeof val);
+                ours = k && k <= sizeof val && !lstrcmpiA(val, exe);
+            } else if (!strncmp(tok, "LPort", 5) || !strncmp(tok, "RPort", 5) || !strncmp(tok, "RA", 2) ||
+                       !strncmp(tok, "LA", 2) || !strncmp(tok, "IF", 2)) {
+                limited = 1;            /* only some ports or addresses */
+            }
+        }
+        rule += n;
+        if (*rule)
+            rule++;
+    }
+    if (!ours || !in || !active || !action || (p && p != proto && p != 256))
+        return PLAT_FW_ASK;
+    if (action == 2)
+        return PLAT_FW_BLOCKED;
+    if (limited)
+        return PLAT_FW_ASK;
+    return prof && !(prof & 2) ? PLAT_FW_PRIVATE : PLAT_FW_FINE;
+}
+
+static int fw_on(const char *profile)
+{
+    char path[300];
+    HKEY k;
+    DWORD v = 0, n = sizeof v, type;
+    LONG r;
+    snprintf(path, sizeof path, "%s\\%s", FW_POLICY, profile);
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &k) != ERROR_SUCCESS)
+        return 0;
+    r = RegQueryValueExA(k, "EnableFirewall", NULL, &type, (BYTE *)&v, &n);
+    RegCloseKey(k);
+    return r == ERROR_SUCCESS && type == REG_DWORD && v;
+}
+
+/* the worst of what the rules say; a block beats everything, as in Windows */
+static int fw_state_of(HKEY k, const char *exe, int proto)
+{
+    int best = PLAT_FW_ASK;
+    DWORD i;
+    for (i = 0; i < 20000; i++) {
+        char name[512], val[4096];
+        DWORD nn = sizeof name, vn = sizeof val - 1, type;
+        LONG r = RegEnumValueA(k, i, name, &nn, NULL, &type, (BYTE *)val, &vn);
+        int st;
+        if (r == ERROR_NO_MORE_ITEMS)
+            break;
+        if (r != ERROR_SUCCESS || type != REG_SZ)
+            continue;
+        val[vn] = 0;
+        st = plat_firewall_rule(val, exe, proto);
+        if (st == PLAT_FW_BLOCKED)
+            return st;
+        if (st < best)
+            best = st;
+    }
+    return best;
+}
+
+/* XP: the value named after the program says "path:scope:Enabled:name" */
+static int fw_xp_state(HKEY k, const char *exe)
+{
+    char val[1024];
+    DWORD n = sizeof val - 1, type;
+    if (RegQueryValueExA(k, exe, NULL, &type, (BYTE *)val, &n) != ERROR_SUCCESS || type != REG_SZ)
+        return PLAT_FW_ASK;
+    val[n] = 0;
+    return strstr(val, ":Enabled:") ? PLAT_FW_FINE : PLAT_FW_BLOCKED;
+}
+
+int plat_firewall_state(const char *gui, const char *engine)
+{
+    HKEY k;
+    int a, b, xp = fw_is_xp();
+    if (!fw_on("StandardProfile") && !fw_on("PublicProfile"))
+        return PLAT_FW_FINE;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE,
+                      xp ? FW_POLICY "\\StandardProfile\\AuthorizedApplications\\List" : FW_POLICY "\\FirewallRules", 0,
+                      KEY_READ, &k) != ERROR_SUCCESS)
+        return PLAT_FW_FINE;            /* can't tell: say nothing */
+    a = xp ? fw_xp_state(k, engine) : fw_state_of(k, engine, 17);
+    b = xp ? fw_xp_state(k, gui) : fw_state_of(k, gui, 6);
+    RegCloseKey(k);
+    return a > b ? a : b;
+}
+
+/* Windows' own netsh, by its full path; its exit code, -1 = didn't run */
+static int fw_netsh(const char *args)
+{
+    char sys[MAX_PATH], exe[MAX_PATH + 16], cmd[2048];
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    DWORD code = 1;
+    UINT n = GetSystemDirectoryA(sys, sizeof sys);
+    int k;
+    if (!n || n >= sizeof sys)
+        return -1;
+    snprintf(exe, sizeof exe, "%s\\netsh.exe", sys);
+    k = snprintf(cmd, sizeof cmd, "\"%s\" %s", exe, args);
+    if (k < 0 || (size_t)k >= sizeof cmd)
+        return -1;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    if (!CreateProcessA(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
+        return -1;
+    if (WaitForSingleObject(pi.hProcess, 30000) == WAIT_OBJECT_0)
+        GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return (int)code;
+}
+
+int plat_firewall_apply(const char *gui, const char *engine)
+{
+    const char *exe[2];
+    char args[1200];
+    int i, bad = 0;
+    exe[0] = gui;
+    exe[1] = engine;
+    for (i = 0; i < 2; i++) {
+        if (strchr(exe[i], '"') || strlen(exe[i]) > 1000)
+            return -1;
+        if (fw_is_xp()) {
+            snprintf(args, sizeof args, "firewall set allowedprogram program=\"%s\" name=\"DreamDial\" mode=ENABLE "
+                                        "scope=ALL profile=ALL", exe[i]);
+        } else {
+            /* old rules first: a block left by "Cancel" would win over ours */
+            snprintf(args, sizeof args, "advfirewall firewall delete rule name=all dir=in program=\"%s\"", exe[i]);
+            fw_netsh(args);     /* (fails when there are none) */
+            snprintf(args, sizeof args, "advfirewall firewall add rule name=\"DreamDial\" dir=in action=allow "
+                                        "program=\"%s\" enable=yes profile=any", exe[i]);
+        }
+        bad |= fw_netsh(args) != 0;
+    }
+    return bad ? -1 : 0;
+}
+
+int plat_firewall_allow(void)
+{
+    char self[MAX_PATH];
+    SHELLEXECUTEINFOA se;
+    DWORD n = GetModuleFileNameA(NULL, self, sizeof self), code = 1;
+    if (!n || n >= sizeof self)
+        return -1;
+    memset(&se, 0, sizeof se);
+    se.cbSize = sizeof se;
+    se.fMask = SEE_MASK_NOCLOSEPROCESS;
+    se.lpVerb = fw_is_xp() ? "open" : "runas";  /* XP: the user is an admin already, or it can't be done */
+    se.lpFile = self;
+    se.lpParameters = "--allow-firewall";
+    se.nShow = SW_HIDE;
+    if (!ShellExecuteExA(&se) || !se.hProcess)
+        return -1;
+    if (WaitForSingleObject(se.hProcess, 120000) == WAIT_OBJECT_0)
+        GetExitCodeProcess(se.hProcess, &code);
+    CloseHandle(se.hProcess);
+    return code == 0 ? 0 : -1;
+}

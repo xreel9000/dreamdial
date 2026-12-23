@@ -1,0 +1,51 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# DreamDial for Windows 10 and 11 (64-bit): one folder, zipped. The window is
+# Microsoft's WebView2, a part of Windows. (Windows XP: tools/xp-browser.)
+#
+#   tools/package/package-win.sh [OUTDIR]
+#
+# Run DreamDial.exe from the folder. Builds dreamdial-core first.
+set -eu
+here=$(cd "$(dirname "$0")/../.." && pwd)
+out=${1:-$here/dist}
+b=$here/dreamdial-core/build/win64
+make -s -C "$here/dreamdial-core" build/win64/dreamdial-gui.exe build/win64/dreamdial-core.exe build/win64/dreamdial-webview.exe
+pkg=$out/DreamDial
+rm -rf "$pkg"
+mkdir -p "$pkg"
+cp "$b/dreamdial-gui.exe" "$pkg/DreamDial.exe"          # the one to run gets the plain name
+cp "$b/dreamdial-core.exe" "$b/dreamdial-webview.exe" "$b/WebView2Loader.dll" "$pkg/"
+python3 "$here/tools/package/windowed.py" "$pkg/DreamDial.exe"
+cp -r "$here/dreamdial/web" "$pkg/"
+cp "$here/dreamdial/games.json" "$here/tools/xp-browser/cacert.pem" "$pkg/"
+for f in logo.png dcnat.txt; do         # not in git (dreamdial/.gitignore)
+    if [ -f "$here/dreamdial/$f" ]; then
+        cp "$here/dreamdial/$f" "$pkg/"
+    else
+        echo "warning: dreamdial/$f is missing, the package goes without it" >&2
+    fi
+done
+sh "$here/tools/package/licences.sh" "$pkg"
+cat > "$pkg/README.txt" <<'TXT'
+DreamDial - DreamPi and dial-up ISP for desktop          (beta)
+
+For Windows 10 and 11 (64-bit).
+
+1. Unzip the whole folder first (don't run it from inside the zip).
+2. Start DreamDial.exe. Windows may say it protected your PC, because the
+   program isn't signed: More info -> Run anyway.
+3. If Windows Firewall asks about DreamDial, allow it. A phone adapter
+   can't call this PC otherwise.
+4. Plug in your USB modem, or set up your phone adapter in
+   Settings > Phone adapter. Press Start, then dial from the Dreamcast.
+
+The window uses Microsoft WebView2, which Windows 11 and nearly every
+Windows 10 already have. Without it, DreamDial opens in your web browser.
+
+Your settings and VMU saves are kept in %LOCALAPPDATA%\DreamDial, so you can
+replace this folder with a newer one without losing them.
+TXT
+sed -i 's/$/\r/' "$pkg/README.txt"
+(cd "$out" && rm -f DreamDial-win64.zip && python3 -c 'import shutil; shutil.make_archive("DreamDial-win64", "zip", ".", "DreamDial")')
+echo "$out/DreamDial-win64.zip: $(du -h "$out/DreamDial-win64.zip" | cut -f1)"

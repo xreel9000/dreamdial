@@ -20,17 +20,7 @@ cp "$here/dreamdial-core/build/win32/dreamdial-core.exe" "$here/dreamdial-core/b
 # a windowed program, not a console one: no command window when double-clicked
 # (PE optional header Subsystem 3 -> 2; the build itself stays a console
 # program for the tests)
-python3 - "$pkg/DreamDial.exe" <<'PY'
-import struct, sys
-p = sys.argv[1]
-b = bytearray(open(p, "rb").read())
-pe = struct.unpack_from("<I", b, 0x3C)[0]
-assert b[pe:pe + 4] == b"PE\0\0"
-off = pe + 24 + 68                      # Subsystem in the optional header
-assert struct.unpack_from("<H", b, off)[0] in (2, 3)
-struct.pack_into("<H", b, off, 2)
-open(p, "wb").write(bytes(b))
-PY
+python3 "$here/tools/package/windowed.py" "$pkg/DreamDial.exe"
 cp -r "$here/dreamdial/web" "$pkg/"
 # shipped data read from the app folder: the games list, the server redirect list.
 # logo.png and dcnat.txt aren't in git (dreamdial/.gitignore): put them in
@@ -48,6 +38,7 @@ done
 cp "$here/tools/xp-browser/cacert.pem" "$pkg/"
 cp -r "$here/tools/xp-browser/drivers" "$pkg/"
 "$here/tools/xp-browser/make-lite.sh" "$zip_in" "$pkg"
+sh "$here/tools/package/licences.sh" "$pkg"
 cat > "$pkg/README.txt" <<'TXT'
 DreamDial - DreamPi and dial-up ISP for desktop          (beta)
 

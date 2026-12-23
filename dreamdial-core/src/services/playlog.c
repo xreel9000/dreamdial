@@ -29,7 +29,7 @@ static void save(playlog *p)
     if (!root)
         return;
     json_set(root, "sessions", json_copy(p->sessions));
-    t = json_dump(root, 0);
+    t = json_dump(root, 2);
     json_free(root);
     if (t)
         file_write(p->path, t, strlen(t), 0);   /* best effort, like Python's */

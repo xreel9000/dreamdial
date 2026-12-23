@@ -313,6 +313,27 @@ static void test_sockpair_serial(void)
     plat_close(sp[1]);
 }
 
+#ifdef _WIN32
+static void test_firewall(void)
+{
+    static const char me[] = "C:\\Dream Dial\\dreamdial-core.exe";
+#define APP "App=C:\\dream dial\\DREAMDIAL-CORE.EXE|Name=x|"
+    CHECK(plat_firewall_rule("v2.30|Action=Allow|Active=TRUE|Dir=In|" APP, me, 17) == PLAT_FW_FINE);
+    CHECK(plat_firewall_rule("v2.30|Action=Allow|Active=TRUE|Dir=In|Protocol=17|Profile=Private|" APP, me, 17) ==
+          PLAT_FW_PRIVATE);
+    CHECK(plat_firewall_rule("v2.30|Action=Allow|Active=TRUE|Dir=In|Protocol=17|Profile=Private|Profile=Public|" APP, me,
+                             17) == PLAT_FW_FINE);
+    CHECK(plat_firewall_rule("v2.30|Action=Allow|Active=TRUE|Dir=In|Protocol=6|" APP, me, 17) == PLAT_FW_ASK);
+    CHECK(plat_firewall_rule("v2.30|Action=Block|Active=TRUE|Dir=In|Protocol=17|Profile=Public|" APP, me, 17) ==
+          PLAT_FW_BLOCKED);
+    CHECK(plat_firewall_rule("v2.30|Action=Block|Active=FALSE|Dir=In|" APP, me, 17) == PLAT_FW_ASK);
+    CHECK(plat_firewall_rule("v2.30|Action=Allow|Active=TRUE|Dir=Out|" APP, me, 17) == PLAT_FW_ASK);
+    CHECK(plat_firewall_rule("v2.30|Action=Allow|Active=TRUE|Dir=In|LPort=5060|Protocol=17|" APP, me, 17) == PLAT_FW_ASK);
+    CHECK(plat_firewall_rule("v2.30|Action=Allow|Active=TRUE|Dir=In|App=C:\\other.exe|", me, 17) == PLAT_FW_ASK);
+    CHECK(plat_firewall_rule("", me, 17) == PLAT_FW_ASK);
+}
+#endif
+
 int main(void)
 {
     CHECK(plat_init() == 0);
@@ -323,6 +344,9 @@ int main(void)
     test_sockpair_serial();
     test_icmp();
     test_serial_and_stop();
+#ifdef _WIN32
+    test_firewall();
+#endif
     printf("test_plat: %d checks, %d failed%s\n", checks, failures, skipped ? " (ping skipped)" : "");
     return failures != 0;
 }

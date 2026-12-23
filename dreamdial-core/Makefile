@@ -429,6 +429,15 @@ build/win32/dreamdial-window.exe: src/gui/win_window.c build/win32/window_res.o
 build/win64/dreamdial-window.exe: src/gui/win_window.c build/win64/window_res.o
 	$(WIN64CC) -std=c99 -O2 -Wall -mcrtdll=msvcrt-os -D_WIN32_WINNT=0x0501 -mwindows -static -o $@ src/gui/win_window.c build/win64/window_res.o
 
+# the window on Windows 10 and 11: Microsoft's WebView2
+WEBVIEW_FLAGS := -std=c99 -O2 -Wall -mcrtdll=msvcrt-os -D_WIN32_WINNT=0x0501 -mwindows -static -isystem third_party/webview2
+build/win32/dreamdial-webview.exe: src/gui/win_webview.c build/win32/window_res.o third_party/webview2/WebView2.h
+	$(WIN32CC) $(WEBVIEW_FLAGS) -o $@ src/gui/win_webview.c build/win32/window_res.o -lole32 -lshell32 -luuid
+	cp third_party/webview2/x86/WebView2Loader.dll build/win32/
+build/win64/dreamdial-webview.exe: src/gui/win_webview.c build/win64/window_res.o third_party/webview2/WebView2.h
+	$(WIN64CC) $(WEBVIEW_FLAGS) -o $@ src/gui/win_webview.c build/win64/window_res.o -lole32 -lshell32 -luuid
+	cp third_party/webview2/x64/WebView2Loader.dll build/win64/
+
 build/win32/fake_engine.exe: tests/fake_engine.c
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/fake_engine.c
@@ -478,7 +487,8 @@ $(eval $(call WIN_TLS,win64,WIN64CC))
 $(eval $(call WIN_TLS,win32,WIN32CC))
 
 win: build/win64/dreamdial-gui.exe build/win32/dreamdial-gui.exe build/win64/fake_engine.exe build/win32/fake_engine.exe build/win64/test_https.exe build/win32/test_https.exe build/win64/dreamdial-core.exe build/win32/dreamdial-core.exe build/win64/test_plat.exe build/win32/test_plat.exe \
-     build/win64/test_vmu.exe build/win32/test_vmu.exe build/win64/dreamdial-window.exe build/win32/dreamdial-window.exe
+     build/win64/test_vmu.exe build/win32/test_vmu.exe build/win64/dreamdial-window.exe build/win32/dreamdial-window.exe \
+     build/win64/dreamdial-webview.exe build/win32/dreamdial-webview.exe
 
 # Windows checks under Wine, in a private prefix (build/wineprefix): the
 # platform layer, then a whole fake call against each .exe on COM42 (a

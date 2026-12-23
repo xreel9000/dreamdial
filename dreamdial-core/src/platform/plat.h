@@ -196,6 +196,29 @@ int plat_exe_dir(char *out, size_t cap);
 int plat_open_folder(const char *path);
 int plat_open_url(const char *url);
 
+/* ---- Windows' own firewall ----
+ * Calls from a phone adapter come in from the network, and the adapter fetches
+ * its settings from us. Windows asks once per program; "Cancel" leaves a block
+ * behind and it never asks again. */
+enum {
+    PLAT_FW_FINE = 0,           /* allowed on every network, turned off, or not Windows' firewall */
+    PLAT_FW_PRIVATE,            /* allowed, but not on networks Windows calls public */
+    PLAT_FW_ASK,                /* nothing decided yet: Windows will ask, or block silently */
+    PLAT_FW_BLOCKED             /* a rule blocks us */
+};
+/* engine = path of dreamdial-core (takes calls: UDP); gui = our own (TCP). */
+int plat_firewall_state(const char *gui, const char *engine);
+/* Ask for admin rights (Windows' own question) and let both programs in: runs
+ * ourselves with --allow-firewall and waits. 0, -1 = refused or failed. */
+int plat_firewall_allow(void);
+/* What that copy does: replaces our rules. 0 / -1. */
+int plat_firewall_apply(const char *gui, const char *engine);
+#ifdef _WIN32
+/* One of Windows' stored rules (v2.30|Action=Allow|...): what it says about
+ * program exe for protocol proto (6 TCP, 17 UDP): a PLAT_FW_*, ASK = nothing. */
+int plat_firewall_rule(const char *rule, const char *exe, int proto);
+#endif
+
 /* ---- files (the VMU save folder) ---- */
 #ifdef _WIN32
 #define PLAT_DIRSEP '\\'

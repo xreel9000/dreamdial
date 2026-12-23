@@ -68,6 +68,7 @@ const char *ctl_dcnow_id(const gui_ctl *c);
 int ctl_own_id(const gui_ctl *c);
 
 int ctl_running(const gui_ctl *c);
+int ctl_firewall(const gui_ctl *c);                 /* a PLAT_FW_* */
 void ctl_start(gui_ctl *c);
 void ctl_stop(gui_ctl *c);
 /* From the mailbox. Lines/exits of an older engine run (gen) are ignored. */
@@ -81,6 +82,7 @@ json *ctl_playtime(gui_ctl *c);                     /* GET /api/playtime; caller
 const char *ctl_own_dcnow_id(const gui_ctl *c);
 
 void ctl_add_log(gui_ctl *c, const char *line);    /* line ends with \n */
+void ctl_log_info(gui_ctl *c, const char *text);        /* a line with the time in front */
 void ctl_log_details(gui_ctl *c, const char *text);     /* a "details:" line with the time in front */
 json *ctl_about(gui_ctl *c);                         /* Settings > About; caller frees */
 int ctl_legacy_available(const gui_ctl *c);

@@ -14,6 +14,7 @@ fetched at build time, in their own packages).
 | **DreamPi** by Kazade (Luke Benstead), the project DreamDial grew from: game fixes, server redirects, Dreamcast Now support | MIT | re-implemented in the C core (`dreamdial-core/`); its licence text is below |
 | **lwIP** (PPP server and TCP/IP for the C core) | BSD 3-clause | `dreamdial-core/third_party/lwip/COPYING` (patched: `dreamdial-core/third_party/patches/`) |
 | **Mbed TLS** 4.1 (HTTPS client) | Apache 2.0 or GPL 2.0-or-later, used under Apache 2.0 | `dreamdial-core/third_party/mbedtls/LICENSE` |
+| **Microsoft WebView2 SDK** (Windows 10/11 window: WebView2Loader.dll and its header, unmodified) | BSD 3-clause style | `dreamdial-core/third_party/webview2/LICENSE.txt` |
 | **cJSON** (legacy app) | MIT | `dreamdial/native/third_party/cjson/LICENSE` |
 | **certifi / Mozilla CA list** (`tools/xp-browser/cacert.pem`, shipped with the XP package) | MPL 2.0 | header of the file; https://mozilla.org/MPL/2.0/ |
 

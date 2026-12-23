@@ -1,0 +1,2 @@
+Microsoft.Web.WebView2 SDK 1.0.4402.50 (nuget.org), unmodified: WebView2.h, x64/ and x86/
+WebView2Loader.dll, LICENSE.txt. EventToken.h is ours (a file name MinGW spells differently).

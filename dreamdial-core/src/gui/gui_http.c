@@ -1126,6 +1126,33 @@ static void ata_route(gui_server *s, conn *c, const char *cmd, const json *body)
         s->changing_ata = j->id;
 }
 
+/* ---- Windows' firewall: {"state": 0-3 (PLAT_FW_*)}; {"allow": true} first
+ * asks Windows to let us in (its admin question can stay open a while) ---- */
+
+static void firewall_job(void *ctx)
+{
+    unsigned *id = ctx;
+    gui_mail_post(MAIL_JOB_DONE, *id, 0, plat_firewall_allow() == 0 ? "{\"allowed\":true}" : "{\"allowed\":false}");
+    free(id);
+}
+
+static void firewall_route(gui_server *s, conn *c, const json *body)
+{
+    const json *allow = json_get(body, "allow");
+    unsigned *id;
+    json *v;
+    if (allow && allow->type == JSON_BOOL && allow->b) {
+        if (!(id = malloc(sizeof *id)) || start_job(s, c, firewall_job, id, id) < 0) {
+            free(id);
+            respond_error(c, 200, "Still busy, try again in a moment.");
+        }
+        return;
+    }
+    v = json_new(JSON_OBJ);
+    json_set_int(v, "state", ctl_firewall(s->cfg.ctl));
+    respond_json(c, 200, v);
+}
+
 /* Leaves what a search for adapters saw in the log, to tell why it found
  * nothing. The page searches again for 2 minutes: once is enough. */
 static void log_find(gui_server *s, const char *reply)
@@ -1226,6 +1253,8 @@ static void post_route(gui_server *s, conn *c, const request *r)
             respond_error(c, 400, "unknown folder");
     } else if (!strcmp(r->path, "/api/vmu/folder")) {
         open_folder_reply(c, ctl_paths(ctl)->vmu_dir);
+    } else if (!strcmp(r->path, "/api/firewall")) {
+        firewall_route(s, c, body);
     } else if (starts_with(r->path, "/api/ata/")) {
         ata_route(s, c, r->path + 9, body);
     } else if (starts_with(r->path, "/api/vmu/") && vmu_post(s, c, r->path, body)) {

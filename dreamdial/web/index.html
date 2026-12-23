@@ -821,6 +821,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
     </div>
   </div>
   <div class="spage sgrid" id="sp-ata">
+    <div class="panel wide warn" id="fwp" style="display:none"><div class="adrow"><div><b id="fwt"></b><br><span class="msg" id="fwd"></span></div><button class="btn pri" id="fwgo">Allow DreamDial…</button></div></div>
     <!-- not set up yet: find the adapter -->
     <div class="panel wide ata-a" id="ata-find">
       <h2>Phone adapter <span class="tag" style="text-transform:none;letter-spacing:0;font-weight:600" title="Works, but some calls slow down or retrain more than with a modem">Experimental</span> <button class="btn pri qh" data-help>Setup help</button></h2>
@@ -1368,6 +1369,17 @@ async function ataSavePick(byHand){       // byHand: they want the written steps
   if($("atapass").value) b.ata_pass=$("atapass").value;
   const r=await ataApi("save",b); if(r.settings){S.settings=r.settings; $("atapass").value=""} return r;
 }
+// Windows' firewall (state 0 = fine or not Windows, 1 = private networks only, 2 = not decided, 3 = blocked)
+const FWT=["",
+  ["Windows Firewall only lets DreamDial in on private networks","If calls from the adapter don't come in, Windows may think your home network is a public one. This allows DreamDial on both."],
+  ["Windows Firewall may block your phone adapter","The adapter has to reach this PC to make calls. Windows will ask for an administrator's OK."],
+  ["Windows Firewall is blocking DreamDial","That happens when its question was cancelled: Windows then never asks again. Calls from the adapter can't come in until you allow it."]];
+async function fwCheck(failed){
+  const r=await api("/api/firewall",{}).catch(()=>({})), t=FWT[r.state];
+  $("fwp").style.display=t?"block":"none"; if(!t) return;
+  $("fwt").textContent=t[0]; $("fwd").textContent=failed?"Windows didn't change anything: its question was refused, or this account isn't allowed to. "+t[1]:t[1];
+}
+$("fwgo").onclick=async()=>{ $("fwgo").disabled=true; $("fwd").textContent="Waiting for Windows… answer Yes if it asks."; const r=await api("/api/firewall",{allow:true}).catch(()=>({})); $("fwgo").disabled=false; fwCheck(!r.allowed) };
 // the settings guide (from the engine, so it always shows the values DreamDial uses)
 const gRow=x=>`<div class="gset"><b>${esc(x.name)}</b><div class="fld${x.value?"":" nil"}">${x.value?esc(x.value):"leave empty"}</div><span>${esc(x.why)}</span></div>`;
 const guideHtml=steps=>(steps||[]).map((g,i)=>`<div class="gst"><h3><i>${i+1}</i>${esc(g.title)}</h3><p>${esc(g.text)}</p>${(g.set||[]).map(gRow).join("")}</div>`).join("");
@@ -1535,7 +1547,7 @@ $("atastep").onchange=()=>ataApi("save",{ata_step_retrain:$("atastep").checked})
 $("ataspeed").onchange=()=>ataApi("save",{ata_down_max:+$("ataspeed").value}).then(r=>{if(r.settings)S.settings=r.settings});
 document.querySelectorAll("[data-help]").forEach(b=>b.onclick=()=>{AT.help=true; const m=(AT.pick||{}).model||S.settings.ata_model||""; $("atagm").value=/Grandstream/.test(m)?"Grandstream":!m||/Cisco/.test(m)?"Cisco SPA112":"other"; ataView(); guideHelp()});
 $("atahelpx").onclick=()=>{AT.help=false; ataView()};
-document.querySelector('#stabs button[data-p=ata]').addEventListener("click",()=>{ if(S.settings.ata_host&&!AT.report) ataReport() });
+document.querySelector('#stabs button[data-p=ata]').addEventListener("click",()=>{ fwCheck(); if(S.settings.ata_host&&!AT.report) ataReport() });
 
 function connect(){
   const es=new EventSource("/events?t="+T);
