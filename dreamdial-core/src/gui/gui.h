@@ -23,6 +23,7 @@
 
 #define GUI_PATH 1024
 #define GUI_APP_VERSION "0.1"
+#define GUI_RELEASES_PAGE "https://github.com/xreel9000/dreamdial/releases"    /* where to get a new version */
 /* DreamPi our port was last compared with (dreamdial_gui.py DREAMPI_COMPARED) */
 #define GUI_DREAMPI_COMPARED "2.1 (2026-08-17 build)"
 
@@ -87,6 +88,9 @@ const char *ctl_own_dcnow_id(const gui_ctl *c);
 void ctl_add_log(gui_ctl *c, const char *line);    /* line ends with \n */
 void ctl_log_info(gui_ctl *c, const char *text);        /* a line with the time in front */
 void ctl_log_details(gui_ctl *c, const char *text);     /* a "details:" line with the time in front */
+/* What a look for a new version found (feeds_api_update; copied). asked = by
+ * the user in About; at start only good news is logged. */
+void ctl_update_checked(gui_ctl *c, const json *found, int asked);
 json *ctl_about(gui_ctl *c);                         /* Settings > About; caller frees */
 int ctl_legacy_available(const gui_ctl *c);
 

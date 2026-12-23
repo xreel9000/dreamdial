@@ -114,6 +114,7 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
 .abhead{display:flex;align-items:center;gap:12px;margin-bottom:8px}.abhead img{width:48px;height:48px;object-fit:contain}
 .abhead .t{font-size:20px;font-weight:750}.abhead .v{font-size:12px;color:var(--muted)}
 .abcred{margin:0;padding-left:18px;font-size:13px;line-height:1.55}.abcred span{color:var(--muted)}
+.abup{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px;font-size:13px}.abup .btn{flex:none}.abup span{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}
 .abbtns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .spage{display:none}.spage.on{display:grid}.sgrid .wide{grid-column:1/-1}
 .tg.sub{padding-left:16px}.tg.off{opacity:.5}
@@ -1017,6 +1018,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
   <div class="spage sgrid" id="sp-about">
     <div class="panel">
       <div class="abhead"><img src="/logo?t=__TOKEN__" alt="" onerror="this.remove()"><div><div class="t">DreamDial</div><div class="v" id="ab-ver">-</div></div></div>
+      <div class="abup"><button class="btn" id="ab-update">Check for updates</button><span id="ab-upmsg" aria-live="polite"></span></div>
       <dl class="abrow">
         <dt>Made by</dt><dd>Xreel</dd>
         <dt>Licence</dt><dd>Mozilla Public License 2.0 (free software)</dd>
@@ -1024,6 +1026,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
         <dt>Game list</dt><dd id="ab-games">-</dd>
         <dt>Server list</dt><dd id="ab-servers">-</dd>
       </dl>
+      <div id="tg-update" style="margin-top:10px"></div>
     </div>
     <div class="panel">
       <h2>This computer</h2>
@@ -1120,6 +1123,8 @@ const TOGGLES={
     ["handshake_sound","Hear the handshake (softmodem only)","Play the dial tone and modem handshake through your PC speakers, like an old modem. Also the speaker button next to Start."],
     ["listen_always","Keep listening during the call (softmodem only)","Leave the modem sound on for the whole call, so you hear retrains and renegotiations.","handshake_sound"],
     ["hear_retrains","Hear retrains (softmodem only)","When the Dreamcast trains the line again mid-call (about 15 s), play it, then go quiet again at the new CONNECT.","handshake_sound"]],
+  update:[
+    ["update_check","Look for updates at start","Asks GitHub once if there's a newer DreamDial and says so in the log. Nothing is downloaded or installed by itself."]],
   dcnow:[
     ["dcnow","Report to Dreamcast Now","Show up on dreamcast.online/now while you play."]],
   discord:[
@@ -1325,7 +1330,24 @@ async function loadAbout(){
   const a=await api("/api/about").catch(()=>null); if(!a) return; ABOUT=a;
   $("ab-ver").textContent="Version "+a.version+(a.build?" · build "+a.build:"");
   for(const k of ["dreampi","games","servers","modem","engine","os","logs","config"]) $("ab-"+k).textContent=a[k]||"-";
+  if(!$("ab-update").disabled) showUpdate(a.update);
 }
+function showUpdate(u){      // u: the last look for a new version, null = none yet
+  const b=$("ab-update"), m=$("ab-upmsg"); b.disabled=false;
+  b.dataset.get=u&&u.newer?"1":""; b.classList.toggle("pri",!!(u&&u.newer));
+  b.textContent=u&&u.newer?"Get version "+u.latest:"Check for updates";
+  m.textContent=!u?"":u.error?"Couldn't check: "+u.error+".":u.newer?(u.note||"A new version is out."):"You have the newest version.";
+}
+$("ab-update").onclick=async()=>{
+  const b=$("ab-update");
+  if(b.dataset.get){
+    const r=await api("/api/update/open",{}).catch(()=>({}));
+    if(!r.ok) tell("Couldn't open the browser","Get the new version from "+(r.url||"DreamDial's page on GitHub")+".");
+    return;
+  }
+  b.disabled=true; $("ab-upmsg").textContent="Checking…";
+  showUpdate(await api("/api/update/check",{}).catch(()=>({error:"DreamDial didn't answer"})));
+};
 $("ab-openlogs").onclick=async()=>{
   const r=await api("/api/about/folder",{which:"logs"}).catch(()=>({}));
   if(!r.ok) tell("Couldn't open the folder","The logs are in "+(r.dir||ABOUT&&ABOUT.logs||"?")+".");
@@ -1619,6 +1641,7 @@ function connect(){
     else if(m.type==="info"){ if(m.key==="dead_sites"&&S.settings){S.settings.vmu_dead_sites=false; vdeadView();} setInfo(m.key,m.value); if(m.key==="vmu"){S.info=Object.assign(S.info||{},{vmu:m.value}); vmuHint();} if(m.key==="game"||m.key==="discord"||m.key==="line") S.info=Object.assign(S.info||{},{[m.key]:m.value}); showGame(); }
     else if(m.type==="info_reset") ["game","modem","speed","lookup","dcnow","fixes"].forEach(k=>setInfo(k,""));
     else if(m.type==="need_password") askPassword(m.reason);
+    else if(m.type==="update") showUpdate(m.found);
     else if(m.type==="vmu") loadVmu();
   };
   es.onerror=()=>{es.close(); setTimeout(connect,2000)};

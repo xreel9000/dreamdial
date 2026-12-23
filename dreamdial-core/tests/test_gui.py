@@ -1169,6 +1169,7 @@ class FakeFeeds:
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         feeds = self
         self.down = False
+        self.releases = None    # GitHub's list for the update check; None = 404, like a repo without releases
         self.hits = {}
         self.profiles = {}      # Dreamcast Now ID -> {"username", "email_hash"}
         self.posts = []
@@ -1204,7 +1205,8 @@ class FakeFeeds:
                 if name == "dreampi":
                     return self.reply(200, json.dumps({"mac_address": feeds.PI_ID.upper()}))
                 body = {"sylverant": feeds.SYL, "dcnow": feeds.PAGE, "users.json": json.dumps(feeds.USERS),
-                        "events.ics": feeds.ICS}.get(name)
+                        "events.ics": feeds.ICS,
+                        "releases.json": None if feeds.releases is None else json.dumps(feeds.releases)}.get(name)
                 self.reply(200 if body is not None else 404, body)
 
             def do_POST(self):
@@ -1402,6 +1404,91 @@ def test_feeds(g, feeds):
     feeds.down = False
 
 
+def test_update(exe, fake, tmp, wine, spa, feeds):
+    """The look for a newer DreamDial: at start, from About, and with the setting off."""
+    def start():
+        feeds.hits = {}
+        return Gui(exe, fake, tmp, wine, spa)
+
+    def stop(g):
+        g.proc.kill()
+        g.proc.wait()
+
+    def said(g):
+        ev = g.events()
+        s = ev.wait(lambda e: e.get("type") == "snapshot", 10, "snapshot")["log"]
+        ev.close()
+        return [x[9:].split(None, 1)[1].strip() for x in s if "Update available" in x or "-> " in x]
+
+    opened = os.path.join(tmp, "opened")
+    if not wine:                            # a stand-in for the program that opens web pages
+        os.makedirs(os.path.join(tmp, "bin"), exist_ok=True)
+        with open(os.path.join(tmp, "bin", "xdg-open"), "w") as f:
+            f.write('#!/bin/sh\necho "$*" >> "%s"\n' % opened)
+        os.chmod(f.name, 0o755)
+    path = os.environ["PATH"]
+    os.environ["PATH"] = os.path.join(tmp, "bin") + os.pathsep + path
+    feeds.releases = [{"tag_name": "v0.2-beta", "prerelease": True, "html_url": "https://evil.example/",
+                       "body": "## New\n- **Added** modem support <b>x</b>\n- more"}, {"tag_name": "v0.1"}]
+    write_settings({"modem": "at"})
+    g = start()
+    try:
+        st, r = g.request("GET", "/api/about")
+        check(r.get("update", 0) is None, "update: nothing known yet")
+        end = time.time() + 20
+        while time.time() < end and not said(g):
+            time.sleep(0.2)
+        want = ["Update available: DreamDial 0.2-beta (you have 0.1)", "-> Added modem support <b>x</b>",
+                "-> Get it in Settings \u203a About."]
+        check(said(g) == want, "update: the log at start, %r" % said(g))
+        st, r = g.request("GET", "/api/about")
+        u = r.get("update") or {}
+        check(u.get("newer") is True and u.get("latest") == "0.2-beta" and "url" not in u, "update: about, %r" % u)
+        st, r = g.request("POST", "/api/update/check", {})
+        check(st == 200 and r.get("newer") is True and feeds.hits.get("releases.json") == 2, "update: asked again")
+        check(said(g) == want, "update: but logged once")
+        ev = g.events()
+        g.request("POST", "/api/update/check", {})
+        e = ev.wait(lambda e: e.get("type") == "update", 10, "update event")
+        ev.close()
+        check(bool(e) and e["found"].get("latest") == "0.2-beta", "update: the windows are told")
+        if not wine:
+            st, r = g.request("POST", "/api/update/open", {"url": "https://evil.example/"})
+            for _ in range(50):
+                if os.path.exists(opened):
+                    break
+                time.sleep(0.1)
+            check(r.get("ok") is True and open(opened).read() == "https://github.com/xreel9000/dreamdial/releases\n",
+                  "update: opens our page, whatever the reply or the request say")
+        feeds.releases = [{"tag_name": "v0.1", "body": "x"}]
+        st, r = g.request("POST", "/api/update/check", {})
+        check(r.get("newer") is False and r.get("current") == "0.1" and "error" not in r, "update: up to date, %r" % r)
+        feeds.releases = None
+        st, r = g.request("POST", "/api/update/check", {})
+        check(r.get("error") == "no version has been published yet", "update: no releases, %r" % r)
+        feeds.releases = {"message": "hi"}
+        st, r = g.request("POST", "/api/update/check", {})
+        check(r.get("error") == "GitHub sent something unexpected", "update: odd reply, %r" % r)
+        feeds.down = True
+        st, r = g.request("POST", "/api/update/check", {})
+        check(r.get("error") == "GitHub answered with error 500", "update: down, %r" % r)
+        feeds.down = False
+    finally:
+        stop(g)
+    feeds.releases = [{"tag_name": "v0.2"}]
+    write_settings({"modem": "at", "update_check": False})
+    g = start()
+    try:
+        time.sleep(8)
+        check(not said(g) and "releases.json" not in feeds.hits, "update: off = no look at start")
+        st, r = g.request("POST", "/api/update/check", {})
+        check(r.get("newer") is True, "update: the button still works")
+    finally:
+        stop(g)
+        feeds.releases = None
+        os.environ["PATH"] = path
+
+
 def main():
     global CONFIG
     args = sys.argv[1:]
@@ -1459,6 +1546,13 @@ def main():
             gs.close()
             g.proc.kill()
             g.proc.wait()
+        spa, feeds = fake_spa.FakeSpa(), FakeFeeds()
+        os.environ["DREAMDIAL_TEST_FEEDS"] = feeds.base
+        try:
+            test_update(exe, fake, tmp, wine, spa, feeds)
+        finally:
+            spa.close()
+            feeds.close()
     print("test_gui (%s): %d checks, %d failed" % (os.path.basename(exe), checks, fails))
     sys.exit(1 if fails else 0)
 

@@ -30,6 +30,9 @@ static const Toggle SOUND[] = {
     {"ata_step_retrain", "Retrain when the speed drops (test)", "Phone adapter: when the Dreamcast lowers the speed, "
      "start the connection over instead. Cuts the connection for about 14 seconds, enough to lose a game, and never "
      "brought the speed back in our tests. Leave it off unless you are testing.", NULL},
+}, UPDATE[] = {
+    {"update_check", "Look for updates at start", "Asks GitHub once if there's a newer DreamDial and says so in the "
+     "log. Nothing is downloaded or installed by itself.", NULL},
 };
 #define COUNT(a) ((int)(sizeof(a) / sizeof(a)[0]))
 
@@ -44,7 +47,7 @@ static const char *TONE_NAMES[NTONES] = {"North America", "United Kingdom", "Eur
 static const char *LAYOUTS[NLAYOUTS] = {"list", "under", "grouped"};
 static const char *LAYOUT_NAMES[NLAYOUTS] = {"List", "Tech underneath", "Grouped by call"};
 
-static Ihandle *g_toggles[COUNT(SOUND) + COUNT(CONNECTION) + COUNT(DIAGNOSIS)];
+static Ihandle *g_toggles[COUNT(SOUND) + COUNT(CONNECTION) + COUNT(DIAGNOSIS) + COUNT(UPDATE)];
 static const Toggle *g_tinfo[COUNT(g_toggles)];
 static int g_ntoggles;
 static Ihandle *lst_modem, *lst_tone, *lst_style, *lst_layout, *lst_iface, *txt_device, *lbl_modems, *txt_name,
@@ -413,7 +416,8 @@ static const char *CREDITS[][2] = {     /* what, who */
     {"Players, events", "Dreamcast Now, Dreamcast Live, Sylverant"},
     {"Built with", "lwIP (BSD), Mbed TLS (Apache 2.0), IUP, WinDrawLib, cJSON (MIT), stb_image"},
 };
-static Ihandle *lbl_fact[NFACTS], *lbl_version, *cv_logo;
+static Ihandle *lbl_fact[NFACTS], *lbl_version, *cv_logo, *btn_update, *lbl_update;
+static int g_update_ready;              /* a newer version is out: the button opens its page */
 
 static int logo_draw(Ihandle *ih, float px, float py)
 {
@@ -425,6 +429,40 @@ static int logo_draw(Ihandle *ih, float px, float py)
     IupDrawGetSize(ih, &w, &h);
     pic_draw(ih, "/logo", 0, 0, w, h);
     IupDrawEnd(ih);
+    return IUP_DEFAULT;
+}
+
+/* u: the last look for a new version; NULL or null = none yet */
+static void show_update(const cJSON *u)
+{
+    char t[400] = "", b[64] = "Check for updates";
+    g_update_ready = u && jbool(u, "newer");
+    if (g_update_ready) {
+        snprintf(b, sizeof b, "Get version %s", jstr(u, "latest"));
+        copystr(t, sizeof t, *jstr(u, "note") ? jstr(u, "note") : "A new version is out.");
+    } else if (u && *jstr(u, "error")) {
+        snprintf(t, sizeof t, "Couldn't check: %s.", jstr(u, "error"));
+    } else if (u && *jstr(u, "latest")) {
+        copystr(t, sizeof t, "You have the newest version.");
+    }
+    IupSetStrAttribute(btn_update, "TITLE", b);
+    IupSetAttribute(btn_update, "ACTIVE", "YES");
+    IupSetStrAttribute(lbl_update, "TITLE", t);
+    IupSetStrAttribute(lbl_update, "TIP", t);
+    IupRefresh(btn_update);
+}
+
+static int do_update(Ihandle *ih)
+{
+    cJSON *b = cJSON_CreateObject();
+    if (g_update_ready) {
+        fetch("POST", "/api/update/open", "_updateopen", b);
+    } else {
+        IupSetAttribute(ih, "ACTIVE", "NO");
+        IupSetAttribute(lbl_update, "TITLE", "Checking...");
+        fetch("POST", "/api/update/check", "_update", b);
+    }
+    cJSON_Delete(b);
     return IUP_DEFAULT;
 }
 
@@ -440,13 +478,15 @@ static void show_about(const cJSON *d)
     }
     IupSetStrAttribute(btn_logs, "TIP", jstr(d, "logs"));
     IupSetStrAttribute(btn_conf, "TIP", jstr(d, "config"));
+    if (IupGetInt(btn_update, "ACTIVE"))        /* not while it is checking */
+        show_update(cJSON_GetObjectItem(d, "update"));
     IupRefresh(lbl_version);
 }
 
 /* the icon, name and version on top; this PC; who made what */
 static Ihandle *about_page(void)
 {
-    Ihandle *name = IupLabel("DreamDial"), *head, *text, *g = IupGridBox(NULL), *c = IupGridBox(NULL), *b;
+    Ihandle *name = IupLabel("DreamDial"), *head, *text, *g = IupGridBox(NULL), *c = IupGridBox(NULL), *b, *up;
     size_t i;
     btn_logs = button("Open logs folder", (Icallback)do_logs);
     btn_conf = button("Open settings folder", (Icallback)do_logs);
@@ -487,7 +527,15 @@ static Ihandle *about_page(void)
     grid2(c);
     IupSetAttribute(g, "GAPLIN", "2");
     IupSetAttribute(c, "GAPLIN", "2");
-    return page(IupVbox(head, frame("This PC", g), frame("Credits", c), NULL));
+    btn_update = button("Check for updates", (Icallback)do_update);
+    lbl_update = IupLabel("");
+    IupSetAttribute(lbl_update, "EXPAND", "HORIZONTAL");
+    IupSetAttribute(lbl_update, "ELLIPSIS", "YES");
+    up = IupHbox(btn_update, lbl_update, NULL);
+    IupSetAttribute(up, "ALIGNMENT", "ACENTER");
+    IupSetAttribute(up, "NGAP", "8");
+    IupSetAttribute(up, "NMARGIN", "6x0");
+    return page(IupVbox(head, frame("Updates", IupVbox(up, toggles(UPDATE, COUNT(UPDATE)), NULL)), frame("This PC", g), frame("Credits", c), NULL));
 }
 
 /* ------------------------------------------------------------------ the tab */
@@ -527,6 +575,17 @@ int settings_message(const char *type, const cJSON *m)
     } else if (!strcmp(type, "_folder")) {
         if (d && !jbool(d, "ok"))       /* it couldn't be opened: say where it is */
             IupMessage("DreamDial", jstr(d, "dir"));
+    } else if (!strcmp(type, "update")) {
+        show_update(cJSON_GetObjectItem(m, "found"));
+    } else if (!strcmp(type, "_update")) {
+        cJSON *none = d ? NULL : cJSON_CreateObject();
+        if (none)
+            cJSON_AddStringToObject(none, "error", "DreamDial didn't answer");
+        show_update(d ? d : none);
+        cJSON_Delete(none);
+    } else if (!strcmp(type, "_updateopen")) {
+        if (d && !jbool(d, "ok"))       /* no browser: say where it is */
+            IupMessage("DreamDial", jstr(d, "url"));
     } else if (!strcmp(type, "_about")) {
         show_about(d);
     } else if (!strcmp(type, "_idname")) {

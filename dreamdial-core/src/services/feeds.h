@@ -122,6 +122,14 @@ int64_t feeds_rss_date(const char *s);      /* RFC 822 date -> Unix time, -1 if 
  * Fetched at most hourly, kept in memory only. */
 json *feeds_api_news(void);
 
+/* ---- Is there a newer DreamDial? (feeds_update.c) ---- */
+int feeds_version_ok(const char *s);         /* "0.2", "v0.2.1", "0.2-beta.3" ... */
+int feeds_version_cmp(const char *a, const char *b);     /* -1, 0, 1; a beta is older than its release */
+char *feeds_release_note(const char *body);  /* a release's text -> its first real line, as plain text */
+json *feeds_newest_release(const json *list);        /* GitHub's list -> {latest, note} or NULL */
+/* {current, latest, note, newer} or {current, error} */
+json *feeds_api_update(const char *current);
+
 /* dreamcast.online's users.json now, not the cached copy; NULL + err if unreachable */
 json *feeds_users_fresh(char *err, size_t errcap);
 

@@ -79,6 +79,7 @@ static const sdef DEFAULTS[] = {
     {"ata_step_retrain", S_BOOL, NULL, 0},
     {"hear_retrains", S_BOOL, NULL, 0},      /* the speaker plays a retrain's training, like an old modem */
     {"log_layout", S_STR, "list", 0},        /* list, under (tech lines under their event), grouped (per call) */   /* speed step-down -> full retrain (test; off: 14 s gaps, no gain) */
+    {"update_check", S_BOOL, NULL, 1},     /* look for a new version once at start */
     {"vmu_dead_sites", S_BOOL, NULL, 0},   /* one call: in-game browser links (web pages) open VMU Cloud */
     {"vmu_style", S_STR, "flat", 0},       /* VMU Cloud's pictures: "flat" (2D drawings) or "real" (photos) */
 };
@@ -221,6 +222,8 @@ struct gui_ctl {
     plat_thread *pushing;
 
     speaker *spk;               /* the handshake speaker (NULL = nothing to play with) */
+    json *update;               /* the last look for a new version, NULL = none yet */
+    char update_told[32];       /* the version the log already mentioned */
     int spk_data;               /* this call reached data mode (told the speaker) */
 
     char modem_cache_port[GUI_PATH];
@@ -405,6 +408,7 @@ void ctl_free(gui_ctl *c)
     for (i = 0; i < c->log_count; i++)
         free(c->log[(c->log_start + i) % LOG_KEEP]);
     json_free(c->settings);
+    json_free(c->update);
     json_free(c->info);
     json_free(c->learned);
     playlog_free(c->play);      /* a watch/push thread still out owns only its own copy: left to end */
@@ -1767,6 +1771,28 @@ static void date_of(int64_t t, char *out, size_t cap)
     strftime(out, cap, "%Y-%m-%d", &tmv);
 }
 
+void ctl_update_checked(gui_ctl *c, const json *found, int asked)
+{
+    const char *latest = json_get_str(found, "latest", ""), *note = json_get_str(found, "note", "");
+    const json *newer = json_get(found, "newer");
+    if (json_get(found, "error") && !asked)
+        return;                             /* offline at start, or GitHub down: not worth a line */
+    json_free(c->update);
+    c->update = json_copy(found);
+    {
+        json *ev = event("update");
+        json_set(ev, "found", json_copy(found));
+        emit_json(c, ev);
+    }
+    if (!newer || newer->type != JSON_BOOL || !newer->b || !strcmp(latest, c->update_told))
+        return;
+    snprintf(c->update_told, sizeof c->update_told, "%s", latest);
+    ctl_logf(c, "INFO", "Update available: DreamDial %s (you have %s)", latest, GUI_APP_VERSION);
+    if (note[0])
+        ctl_logf(c, "INFO", "-> %s", note);
+    ctl_logf(c, "INFO", "-> Get it in Settings \xE2\x80\xBA About.");
+}
+
 json *ctl_about(gui_ctl *c)
 {
     json *a = json_new(JSON_OBJ);
@@ -1834,5 +1860,6 @@ json *ctl_about(gui_ctl *c)
     json_set_str(a, "logs", c->paths.logs_dir);
     json_set_str(a, "config", c->paths.config_dir);
     json_set_str(a, "vmu", c->paths.vmu_dir);
+    json_set(a, "update", c->update ? json_copy(c->update) : json_new(JSON_NULL));
     return a;
 }

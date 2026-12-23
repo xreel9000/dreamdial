@@ -116,6 +116,14 @@ int main(int argc, char **argv)
         char *t = slurp(argv[2]);
         out(feeds_news_parse(t, argv[3]));
         free(t);
+    } else if (!strcmp(cmd, "newest") && argc > 3) {   /* newest RELEASES.json VERSION: what the update check makes of it */
+        json *list = slurp_json(argv[2]), *r = feeds_newest_release(list);
+        if (r)
+            json_set_int(r, "cmp", feeds_version_cmp(json_get_str(r, "latest", ""), argv[3]));
+        out(r ? r : json_new(JSON_NULL));
+        json_free(list);
+    } else if (!strcmp(cmd, "vercmp") && argc > 3) {
+        printf("%d %d %d\n", feeds_version_ok(argv[2]), feeds_version_ok(argv[3]), feeds_version_cmp(argv[2], argv[3]));
     } else if (!strcmp(cmd, "cards") && argc > 3) {
         char *t = slurp(argv[2]);
         out(feeds_page_cards(t, argv[3]));

@@ -114,6 +114,9 @@ struct gui_server {
     unsigned next_job;
     uint64_t find_logged;       /* when a search for adapters was last logged */
     unsigned check_job;         /* the check after Start, 0 = none */
+    uint64_t update_at;         /* when to look for a new version by ourselves, 0 = done */
+    unsigned update_job;        /* the look that is out, 0 = none */
+    int update_asked;           /* by the user, not at start */
     unsigned changing_ata;      /* the setup/undo job running, 0 = none */
     struct job_thread { unsigned id; plat_thread *t; int kind; } jobs[8];
 };
@@ -829,6 +832,43 @@ static void feed_route(gui_server *s, conn *c, int which, const request *r)
     }
 }
 
+/* ---- a newer DreamDial? ---- */
+
+#define UPDATE_DELAY_MS 5000        /* after start: the page's own requests go first */
+
+static void update_job_run(void *ctx)
+{
+    unsigned *id = ctx;
+    json *r = feeds_api_update(GUI_APP_VERSION);
+    char *t = r ? json_dump(r, 0) : NULL;
+    json_free(r);
+    gui_mail_post(MAIL_JOB_DONE, *id, 0, t ? t : "{\"error\":\"out of memory\"}");
+    free(t);
+    free(id);
+}
+
+/* c = the page that asked, NULL = the look at start */
+static void check_update(gui_server *s, conn *c)
+{
+    unsigned *id;
+    if (s->update_job) {                    /* one is out already: its answer does */
+        if (c) {
+            c->job = s->update_job;
+            s->update_asked = 1;
+        }
+        return;
+    }
+    id = malloc(sizeof *id);
+    if (!id || start_job(s, c, update_job_run, id, id) < 0) {
+        free(id);
+        if (c)
+            respond_error(c, 200, "Busy, try again in a moment.");
+        return;
+    }
+    s->update_job = s->next_job;
+    s->update_asked = c != NULL;
+}
+
 /* ---- Dreamcast Now: name, picture, which ID (Settings > Dreamcast Now) ---- */
 
 enum { SJ_GRAVATAR = 1, SJ_PROFILE_GET, SJ_PROFILE_SAVE, SJ_DCNOW_ID };
@@ -1296,6 +1336,13 @@ static void job_done(gui_server *s, unsigned id, const char *reply)
             ctl_ata_checked(s->cfg.ctl, rep);
         json_free(rep);
     }
+    if (s->update_job == id) {
+        json *found = json_parse(reply, strlen(reply), NULL, 0);
+        s->update_job = 0;
+        if (found)
+            ctl_update_checked(s->cfg.ctl, found, s->update_asked);
+        json_free(found);
+    }
     log_find(s, reply);
     for (c = s->conns; c; c = c->next)
         if (c->job == id) {
@@ -1357,6 +1404,13 @@ static void post_route(gui_server *s, conn *c, const request *r)
             open_folder_reply(c, p->config_dir);
         else
             respond_error(c, 400, "unknown folder");
+    } else if (!strcmp(r->path, "/api/update/check")) {
+        check_update(s, c);
+    } else if (!strcmp(r->path, "/api/update/open")) {
+        v = json_new(JSON_OBJ);
+        json_set_bool(v, "ok", plat_open_url(GUI_RELEASES_PAGE) == 0);
+        json_set_str(v, "url", GUI_RELEASES_PAGE);
+        respond_json(c, 200, v);
     } else if (!strcmp(r->path, "/api/vmu/folder")) {
         open_folder_reply(c, ctl_paths(ctl)->vmu_dir);
     } else if (!strcmp(r->path, "/api/firewall")) {
@@ -1719,6 +1773,7 @@ static void handle_mail(gui_server *s)
 void gui_server_run(gui_server *s, void (*tick)(void *ctx), void *ctx)
 {
     uint64_t next_tick = plat_now_ms() + 1000;
+    s->update_at = plat_now_ms() + UPDATE_DELAY_MS;
     while (!s->quit) {
         plat_pollent pe[MAX_CONNS + 2];
         conn *cs[MAX_CONNS + 2];
@@ -1769,6 +1824,11 @@ void gui_server_run(gui_server *s, void (*tick)(void *ctx), void *ctx)
         if (now >= next_tick) {
             next_tick = now + 1000;
             ctl_tick(s->cfg.ctl);
+            if (s->update_at && now >= s->update_at) {
+                s->update_at = 0;
+                if (json_get_bool(ctl_settings(s->cfg.ctl), "update_check", 1))
+                    check_update(s, NULL);
+            }
             if (tick)
                 tick(ctx);
         }

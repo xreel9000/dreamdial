@@ -19,7 +19,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     t = feeds_utf8((const char *)data + 1, size - 1);
     if (!t)
         return 0;
-    switch (data[0] % 6) {
+    switch (data[0] % 7) {
     case 0:     /* a two-month window round now */
         r = feeds_parse_events(t, 1788000000, 1788000000 + 62 * 86400, err, sizeof err);
         break;
@@ -39,6 +39,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     case 4:
         r = feeds_sylverant(t);
         break;
+    case 5: {   /* GitHub's list of releases */
+        json *list = json_parse(t, strlen(t), NULL, 0);
+        r = feeds_newest_release(list);
+        json_free(list);
+        free(feeds_release_note(t));
+        feeds_version_cmp(t, "0.1");
+        break;
+    }
     default: {
         int64_t v;
         free(feeds_unescape(t, strlen(t)));
