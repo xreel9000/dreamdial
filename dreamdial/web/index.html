@@ -852,6 +852,9 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
         <button class="btn" id="modemscan">Detect modems</button>
       </div>
       <div class="hint" id="modemlist"></div>
+      <div id="portrow"><label class="f" for="device">Modem port</label>
+      <input type="text" id="device" placeholder="Found by itself (e.g. /dev/ttyACM0)">
+      <div class="hint">Leave empty: DreamDial finds the modem. Type a port (like COM5 or /dev/ttyS0) only if a hardware modem is never found, e.g. one on the PC's own serial port.</div></div>
       <div class="note" id="atanote" style="display:none"></div>
       <div id="tonerow"><label class="f" for="tonesel">Dial tone</label>
       <select id="tonesel" aria-label="Dial tone">
@@ -1010,10 +1013,6 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
         <option value="grouped">Grouped by call</option>
       </select>
       <div class="hint">List: one line each, technical lines dimmed. Tech underneath: technical lines indented under the line they belong to. Grouped by call: start-up and each call in their own section, with a summary at the end of each call.</div></div>
-    <div class="panel"><h2>Modem port</h2>
-      <input type="text" id="device" aria-label="Modem port" placeholder="Found by itself (e.g. /dev/ttyACM0)">
-      <div class="hint">Leave empty: DreamDial finds the modem. Type a port (like COM5 or /dev/ttyS0) only if a hardware modem is never found, e.g. one on the PC's own serial port; DreamDial then uses that port instead of searching.</div>
-    </div>
   </div>
   <div class="spage sgrid" id="sp-about">
     <div class="panel">
@@ -1310,7 +1309,7 @@ function renderSettings(){
     setSetting({[i.dataset.k]:i.checked});
   });
   const isAta=(s.modem||"auto")==="ata";
-  modemOptions(); $("tonerow").style.display=isAta?"none":"";
+  modemOptions(); $("tonerow").style.display=isAta?"none":""; $("portrow").style.display=isAta||S.settings.modem==="softv90"?"none":"";   // the port is for hardware modems
   ataView(); vdeadView(); vstyleView(); $("discordrow").style.display=s.discord?"":"none";
   const snd=$("snd"), on=!!s.handshake_sound; snd.classList.toggle("mute",!on); snd.setAttribute("aria-pressed",on);
   snd.title=(on?"Handshake sound on (click to mute)":"Handshake sound off (click to hear it)")+" (softmodem only)";
@@ -1688,6 +1687,7 @@ async function loadSiteName(force){
 }
 function showSiteName(r){
   if(!r||r.error){$("idname").textContent="(couldn't check)"; return}
+  if(r.settings){S.settings=r.settings; renderSettings()}      // the name was only on Dreamcast Now: saved here too
   const n=r.username||"", unnamed=n.startsWith("Unnamed_");
   $("idname").textContent=unnamed?n+" (no name saved yet)":n;
   siteName=unnamed?"":n; if(siteName) me.add(siteName.toLowerCase());
@@ -2604,7 +2604,7 @@ function modemOptions(scanned){
     +ports.map(m=>o("at:"+m.port,m.name+" · "+m.port+" · hardware modem, up to 33.6k")).join("")
     +nodrv.map(m=>o("",m.name+(m.driver?" · winmodem, no modem port (not supported yet)":" · needs a driver first"),1)).join("");
   let other=(apple?"":o("apple","Apple USB Modem · softmodem, up to 56k (not plugged in)"))   // always offered: the only softmodem USB modem for now
-    +(hit?"":o("at",dev?"Hardware modem on "+dev+" (port set in Advanced)"   // always offered, like the Apple one
+    +(hit?"":o("at",dev?"Hardware modem on "+dev+" (port typed below)"   // always offered, like the Apple one
       :(ports.length?"Other hardware modem":"Hardware modem")+", like DreamPi uses · found when you press Start, up to 33.6k"))
     +o("ata","Phone adapter (ATA, experimental)"+(s.ata_host?" · "+s.ata_host:"")+" · softmodem, the adapter powers the line");
   const html=o("auto","Auto-detect (picks the best modem found on this PC)")
@@ -2613,8 +2613,8 @@ function modemOptions(scanned){
   if(document.activeElement!==sel){ if(sel.dataset.h!==html){sel.innerHTML=html; sel.dataset.h=html} sel.value=want }
   const pick=mode!=="auto"?null:apple?apple.name+" (softmodem)":ports[0]?ports[0].name+" on "+ports[0].port:null;
   const n=ms.length, head=scanned&&n?n+" modem"+(n===1?"":"s")+" found. ":"";
-  $("modemlist").textContent=MODEMS==null?"":scanned&&!n?"No modem found. Plug one in and press Detect modems again (a modem on the PC's own serial port: set its port under Advanced).":(head+(mode==="auto"
-    ?(pick?"Auto will use: "+pick+".":"No modem found yet. Plug one in and press Detect modems (a modem on the PC's own serial port: set its port under Advanced).")
+  $("modemlist").textContent=MODEMS==null?"":scanned&&!n?"No modem found. Plug one in and press Detect modems again (a modem on the PC's own serial port: type its port below).":(head+(mode==="auto"
+    ?(pick?"Auto will use: "+pick+".":"No modem found yet. Plug one in and press Detect modems (a modem on the PC's own serial port: type its port below).")
     :!n?"No modem found. Plug one in and press Detect modems.":"")).trim();
 }
 function loadModems(manual){

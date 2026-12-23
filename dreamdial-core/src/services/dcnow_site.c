@@ -218,10 +218,10 @@ static int error_lists(const char *resp, char *out, size_t cap)
     return any;
 }
 
-int site_save_profile(const char *id, const char *username, const char *email, char *err, size_t errcap)
+int site_save_profile(const char *id, const char *username, const char *email, int keep_picture, char *err, size_t errcap)
 {
     char url[256], test[128], cookies[HTTP_COOKIES_MAX], hash[33], referer[128], cookie_copy[HTTP_COOKIES_MAX];
-    char *page, *token, *e1 = NULL, *e2 = NULL, *e3 = NULL, *stored;
+    char *page, *token, *e1 = NULL, *e2 = NULL, *e3 = NULL, *stored, *kept;
     char trimmed[512];
     jbuf form;
     https_opts o;
@@ -232,8 +232,10 @@ int site_save_profile(const char *id, const char *username, const char *email, c
     if (!(page = get_page(url, test, 15000, cookies, sizeof cookies, err, errcap)))
         return -1;
     token = form_value(page, "csrfmiddlewaretoken", 1);
+    kept = keep_picture ? form_value(page, "email_hash", 0) : NULL;
     free(page);
     if (!token) {
+        free(kept);
         snprintf(err, errcap, "the Dreamcast Now page didn't contain the expected form");
         return -1;
     }
@@ -241,6 +243,9 @@ int site_save_profile(const char *id, const char *username, const char *email, c
     hash[0] = 0;
     if (trimmed[0])
         site_email_hash(trimmed, hash);
+    else if (kept && strlen(kept) == 32 && strspn(kept, "0123456789abcdefABCDEF") == 32)
+        memcpy(hash, kept, 33);         /* no email known here: the site's picture stays */
+    free(kept);
     jb_init(&form);
     e1 = site_urlencode(token);
     e2 = site_urlencode(username);

@@ -1364,7 +1364,7 @@ static void push_main(void *arg)
 {
     push_job *j = arg;
     char err[600] = "";
-    int r = site_save_profile(j->id, j->name, j->email, err, sizeof err);
+    int r = site_save_profile(j->id, j->name, j->email, 1, err, sizeof err);
     gui_mail_post(MAIL_DCNOW_PUSH, 0, r, r == 0 ? j->name : err);
     free(j);
 }

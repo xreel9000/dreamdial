@@ -22,7 +22,7 @@ json *site_get_profile(const char *id, char *err, size_t errcap);
 /* Fill in the form dreamcast.online/now/configure/ shows after it detects a
  * DreamPi, directly; then read it back (the site answers 200 even when it
  * keeps nothing). 0 = saved, -1 = err. */
-int site_save_profile(const char *id, const char *username, const char *email, char *err, size_t errcap);
+int site_save_profile(const char *id, const char *username, const char *email, int keep_picture, char *err, size_t errcap);
 /* Gravatar picture for the email (MD5 of it, trimmed and lowercased):
  * {"registered": true, "image": url} / {"registered": false}, or NULL + err */
 json *site_gravatar(const char *email, char *err, size_t errcap);

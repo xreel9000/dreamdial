@@ -872,7 +872,8 @@ static void check_update(gui_server *s, conn *c)
 /* ---- Dreamcast Now: name, picture, which ID (Settings > Dreamcast Now) ---- */
 
 enum { SJ_GRAVATAR = 1, SJ_PROFILE_GET, SJ_PROFILE_SAVE, SJ_DCNOW_ID };
-#define JOB_DCNOW_ID 1          /* job kind: the reply changes settings when it comes back */
+#define JOB_DCNOW_ID 1          /* job kinds: the reply changes settings when it comes back */
+#define JOB_DCNOW_NAME 2
 
 typedef struct {
     unsigned id;
@@ -917,7 +918,7 @@ static void site_job_run(void *ctx)
             error_text(r = json_new(JSON_OBJ), "Dreamcast Now", err);
     } else if (j->what == SJ_PROFILE_SAVE) {
         r = json_new(JSON_OBJ);
-        if (site_save_profile(j->dc_id, j->a, j->b, err, sizeof err) == 0)
+        if (site_save_profile(j->dc_id, j->a, j->b, 0, err, sizeof err) == 0)
             json_set_bool(r, "ok", 1);
         else
             json_set_str(r, "error", err);
@@ -1010,8 +1011,11 @@ static void site_route(gui_server *s, conn *c, const char *path, const json *bod
             respond_error(c, 200, "out of memory");
             return;
         }
-        json_set_str(ch, "username", j->a);
-        json_set_str(ch, "email", j->b);
+        /* an empty box never wipes the saved name (or, with it, the email) */
+        if (j->a[0])
+            json_set_str(ch, "username", j->a);
+        if (j->a[0] || j->b[0])
+            json_set_str(ch, "email", j->b);
         ctl_update_settings(ctl, ch);
         json_free(ch);
         if (!j->a[0]) {
@@ -1033,10 +1037,10 @@ static void site_route(gui_server *s, conn *c, const char *path, const json *bod
         respond_error(c, 200, "Busy, try again in a moment.");
         return;
     }
-    if (!strcmp(path, "/api/dcnow/id"))
+    if (!strcmp(path, "/api/dcnow/id") || !strcmp(path, "/api/dcnow/profile"))
         for (k = 0; k < sizeof s->jobs / sizeof s->jobs[0]; k++)
             if (s->jobs[k].t && s->jobs[k].id == c->job)
-                s->jobs[k].kind = JOB_DCNOW_ID;
+                s->jobs[k].kind = strcmp(path, "/api/dcnow/id") ? JOB_DCNOW_NAME : JOB_DCNOW_ID;
 }
 
 /* back on the loop: switch to the new ID (and its name), then the page's reply */
@@ -1074,6 +1078,28 @@ static char *finish_dcnow_id(gui_server *s, const char *reply)
     json_free(out);
     json_free(r);
     return t;
+}
+
+/* back on the loop: Dreamcast Now has a name for this ID and none is saved here (settings from
+ * another folder or PC): take it over, or the app calls a named player "unnamed" */
+static char *finish_dcnow_name(gui_server *s, const char *reply)
+{
+    gui_ctl *ctl = s->cfg.ctl;
+    json *r = json_parse(reply, strlen(reply), NULL, 0), *mine = ctl_public_settings(ctl), *ch;
+    const char *name = json_get_str(r, "username", "");
+    char *t = NULL;
+    if (r && r->type == JSON_OBJ && !json_get(r, "error") && name[0] && strncmp(name, "Unnamed_", 8) &&
+        !json_get_str(mine, "username", "")[0]) {
+        ch = json_new(JSON_OBJ);
+        json_set_str(ch, "username", name);
+        ctl_update_settings(ctl, ch);
+        json_free(ch);
+        json_set(r, "settings", ctl_public_settings(ctl));
+        t = json_dump(r, 0);
+    }
+    json_free(mine);
+    json_free(r);
+    return t;                   /* NULL: answer as it is */
 }
 
 /* ---- the phone adapter (Settings > Phone adapter) ---- */
@@ -1326,6 +1352,8 @@ static void job_done(gui_server *s, unsigned id, const char *reply)
             kind = s->jobs[k].kind;
         }
     if (kind == JOB_DCNOW_ID && (changed = finish_dcnow_id(s, reply)) != NULL)
+        reply = changed;
+    if (kind == JOB_DCNOW_NAME && (changed = finish_dcnow_name(s, reply)) != NULL)
         reply = changed;
     if (s->changing_ata == id)
         s->changing_ata = 0;

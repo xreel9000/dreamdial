@@ -1292,6 +1292,15 @@ def test_dcnow(g, feeds):
     saved = [p for p in feeds.profiles.values() if p["username"] == "DreamFan"]
     check(saved and saved[0]["email_hash"] == h, "save profile: the site got the name and the email's MD5")
     check(read_settings()[0].get("username") == "DreamFan", "save profile: kept in settings")
+    st, r = g.request("POST", "/api/profile", {"username": "", "email": ""})
+    check(r == {"error": "Enter a username first."} and read_settings()[0].get("username") == "DreamFan"
+          and read_settings()[0].get("email") == "Me@Example.com", "save profile: empty boxes don't wipe what's saved")
+    g.request("POST", "/api/settings", {"username": ""})
+    st, r = g.request("POST", "/api/dcnow/profile", {})
+    check(r.get("username") == "DreamFan" and r.get("settings", {}).get("username") == "DreamFan"
+          and read_settings()[0].get("username") == "DreamFan", "profile: a name only the site knows is saved here too")
+    st, r = g.request("POST", "/api/dcnow/profile", {})
+    check(r.get("username") == "DreamFan" and "settings" not in r, "profile: a saved name is left alone")
     st, r = g.request("POST", "/api/profile", {"username": "taken", "email": ""})
     check("didn't keep the name 'taken' (it still shows 'DreamFan')" in r.get("error", ""), "save profile: name taken, %r" % (r,))
     st, r = g.request("POST", "/api/profile", {"username": "bad", "email": ""})

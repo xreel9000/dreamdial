@@ -186,28 +186,6 @@ static Ihandle *general_page(void)
     row = IupHbox(lst_modem, button("Detect", (Icallback)do_detect), NULL);
     IupSetAttribute(row, "NGAP", "4");
     IupSetAttribute(row, "ALIGNMENT", "ACENTER");
-    lst_tone = choice("dial_tone", TONES, TONE_NAMES, NTONES);
-    IupSetAttribute(lst_tone, "TIP", "Pick the dial tone of the Dreamcast's region if it won't dial.");
-    lbl_modems = note("Detect lists the modems plugged into this PC.", 2);
-    modem = IupVbox(row, lbl_modems, grid2(IupGridBox(IupLabel("Dial tone:"), lst_tone, NULL)), NULL);
-    IupSetAttribute(IupGetChild(modem, 2), "NMARGIN", "0x0");
-    IupSetAttribute(modem, "NMARGIN", "6x3");
-    IupSetAttribute(modem, "NGAP", "5");
-    return page(IupVbox(columns(IupVbox(frame("Look", look), frame("Sound (softmodem only)", toggles(SOUND, COUNT(SOUND))), NULL),
-                                IupVbox(frame("Modem", modem), NULL)),
-                        IupLabel("Modem changes apply the next time you press Start."), NULL));
-}
-
-static Ihandle *advanced_page(void)
-{
-    Ihandle *diag, *port;
-    lst_layout = choice("log_layout", LAYOUTS, LAYOUT_NAMES, NLAYOUTS);
-    IupSetAttribute(lst_layout, "TIP", "List: one line each. Tech underneath: technical lines indented under the line they "
-                                       "belong to. Grouped by call: each call in its own section, with a summary.");
-    diag = toggles(DIAGNOSIS, COUNT(DIAGNOSIS));
-    IupAppend(diag, IupHbox(IupLabel("Log layout:"), lst_layout, NULL));
-    IupSetAttribute(IupGetChild(diag, COUNT(DIAGNOSIS)), "ALIGNMENT", "ACENTER");
-    IupSetAttribute(IupGetChild(diag, COUNT(DIAGNOSIS)), "NGAP", "8");
     txt_device = IupText(NULL);
     IupSetAttribute(txt_device, "EXPAND", "HORIZONTAL");
 #ifdef _WIN32
@@ -218,11 +196,31 @@ static Ihandle *advanced_page(void)
     IupSetAttribute(txt_device, "TIP", "Leave empty: DreamDial finds the modem. Type a port only if a hardware modem is "
                                        "never found, e.g. one on the PC's own serial port.");
     IupSetCallback(txt_device, "KILLFOCUS_CB", (Icallback)device_done);
-    port = IupVbox(txt_device, NULL);
-    IupSetAttribute(port, "NMARGIN", "6x3");
+    lst_tone = choice("dial_tone", TONES, TONE_NAMES, NTONES);
+    IupSetAttribute(lst_tone, "TIP", "Pick the dial tone of the Dreamcast's region if it won't dial.");
+    lbl_modems = note("Detect lists the modems plugged into this PC.", 2);
+    modem = IupVbox(row, lbl_modems, grid2(IupGridBox(IupLabel("Port:"), txt_device, IupLabel("Dial tone:"), lst_tone, NULL)), NULL);
+    IupSetAttribute(IupGetChild(modem, 2), "NMARGIN", "0x0");
+    IupSetAttribute(modem, "NMARGIN", "6x3");
+    IupSetAttribute(modem, "NGAP", "5");
+    return page(IupVbox(columns(IupVbox(frame("Look", look), frame("Sound (softmodem only)", toggles(SOUND, COUNT(SOUND))), NULL),
+                                IupVbox(frame("Modem", modem), NULL)),
+                        IupLabel("Modem changes apply the next time you press Start."), NULL));
+}
+
+static Ihandle *advanced_page(void)
+{
+    Ihandle *diag;
+    lst_layout = choice("log_layout", LAYOUTS, LAYOUT_NAMES, NLAYOUTS);
+    IupSetAttribute(lst_layout, "TIP", "List: one line each. Tech underneath: technical lines indented under the line they "
+                                       "belong to. Grouped by call: each call in its own section, with a summary.");
+    diag = toggles(DIAGNOSIS, COUNT(DIAGNOSIS));
+    IupAppend(diag, IupHbox(IupLabel("Log layout:"), lst_layout, NULL));
+    IupSetAttribute(IupGetChild(diag, COUNT(DIAGNOSIS)), "ALIGNMENT", "ACENTER");
+    IupSetAttribute(IupGetChild(diag, COUNT(DIAGNOSIS)), "NGAP", "8");
     return page(IupVbox(IupLabel("The defaults suit almost everyone. Change these only to troubleshoot a game or a modem."),
                         columns(IupVbox(frame("Connection", toggles(CONNECTION, COUNT(CONNECTION))), NULL),
-                                IupVbox(frame("Diagnosis", diag), frame("Modem port", port), NULL)), NULL));
+                                IupVbox(frame("Diagnosis", diag), NULL)), NULL));
 }
 
 /* ------------------------------------------------------------------ online profile */
@@ -244,6 +242,12 @@ static void show_name(const cJSON *r)
 {
     char t[200];
     const char *u = jstr(r, "username");
+    if (cJSON_IsObject(cJSON_GetObjectItem(r, "settings"))) {   /* the name was only on Dreamcast Now: saved here too */
+        cJSON *copy = cJSON_Duplicate(r, 1);
+        take_settings(copy);
+        cJSON_Delete(copy);
+        sync_settings();
+    }
     if (!r || *jstr(r, "error"))
         snprintf(t, sizeof t, "%s; couldn't check its name", g_own_id ? "This PC's own ID" : "Imported ID");
     else
@@ -540,8 +544,20 @@ static Ihandle *about_page(void)
 
 /* ------------------------------------------------------------------ the tab */
 
+/* the saved text, unless the box holds something typed and not saved yet */
+static void fill_text(Ihandle *txt, char *was, size_t cap, const char *now)
+{
+    const char *v = IupGetAttribute(txt, "VALUE");
+    if (v && *v && strcmp(v, was) && strcmp(v, now))
+        return;
+    if (!v || strcmp(v, now))
+        IupSetStrAttribute(txt, "VALUE", now);
+    copystr(was, cap, now);
+}
+
 void settings_sync(void)
 {
+    static char name_was[300], email_was[300];
     const char *modem = jstr(g_settings, "modem");
     int i;
     for (i = 0; i < g_ntoggles; i++) {
@@ -559,10 +575,8 @@ void settings_sync(void)
     /* the softmodem has no serial port; the phone adapter plays its own dial tone */
     IupSetAttribute(txt_device, "ACTIVE", strcmp(modem, "softv90") && strcmp(modem, "ata") ? "YES" : "NO");
     IupSetAttribute(lst_tone, "ACTIVE", strcmp(modem, "ata") ? "YES" : "NO");
-    if (IupGetFocus() != txt_name && IupGetFocus() != txt_email) {
-        IupSetStrAttribute(txt_name, "VALUE", jstr(g_settings, "username"));
-        IupSetStrAttribute(txt_email, "VALUE", jstr(g_settings, "email"));
-    }
+    fill_text(txt_name, name_was, sizeof name_was, jstr(g_settings, "username"));
+    fill_text(txt_email, email_was, sizeof email_was, jstr(g_settings, "email"));
     show_id();
     ata_sync();
 }
