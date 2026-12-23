@@ -458,8 +458,9 @@ speaker *speaker_start(void)
             free(s);
             return NULL;
         }
-        snprintf(s->where, sizeof s->where, "%s/dreamdial-gui-%ld-handshake.fifo",
-                 dir && dir[0] ? dir : "/tmp", (long)getuid());
+        /* the process number too: a second DreamDial must not take this one's pipe away when it closes */
+        snprintf(s->where, sizeof s->where, "%s/dreamdial-gui-%ld-%ld-handshake.fifo",
+                 dir && dir[0] ? dir : "/tmp", (long)getuid(), (long)getpid());
         if (lstat(s->where, &st) == 0) {
             if (!S_ISFIFO(st.st_mode) || st.st_uid != getuid()) {   /* not ours: don't use it */
                 free(s);
