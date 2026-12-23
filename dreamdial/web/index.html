@@ -132,7 +132,7 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
 .p .fl{flex:none;font-size:12px}.p .st{flex:none;color:#e5a400;font-size:12px}
 .p .lv{flex:none;font-size:9.5px;font-weight:750;letter-spacing:.6px;text-transform:uppercase;color:var(--orange);opacity:.85}
 .p.fr{background:color-mix(in srgb,#f5b301 8%,var(--cellbg,#fff))}
-.modal .panel.pm{width:min(540px,94vw);position:relative;padding:0;max-height:90vh;overflow:auto}
+.modal .panel.pm{width:min(430px,94vw);position:relative;padding:0;max-height:90vh;overflow:auto}
 .pmh{display:flex;gap:16px;align-items:center;padding:18px 18px 16px;border-bottom:1px solid var(--edge);
   background:linear-gradient(135deg,color-mix(in srgb,var(--orange) 20%,transparent),transparent 70%)}
 .pmh .bav{width:104px;height:104px;border-radius:18px;object-fit:cover;flex:none;border:3px solid var(--plastic2,#fff);box-shadow:0 4px 12px rgba(0,0,0,.25);background:var(--plastic)}
@@ -146,20 +146,15 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
 .pst{margin-top:9px;font-size:13px;display:flex;align-items:center;gap:7px}
 .pst .dot{width:9px;height:9px;border-radius:50%;background:#b9b6ad;flex:none}.pst .dot.on{background:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 25%,transparent)}
 .pact{margin-top:11px}.pact .btn{padding:5px 12px;font-size:12.5px}.pact .btn.fr{color:#b07d00;border-color:#e5b400}
-.pmb{padding:14px 18px 18px}
+.pmh:last-child{border-bottom:0}.pmb{padding:14px 18px 18px}
 .psec{font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:750;margin:2px 0 8px;display:flex;justify-content:space-between;gap:8px}
 .psec span{text-transform:none;letter-spacing:0;font-weight:500}
-.prec{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:9px;margin-bottom:16px}
+.prec{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}      /* Dreamcast Now gives the last 3 */
 .prec>div{cursor:pointer;min-width:0}.prec>div:hover .cov{box-shadow:0 0 0 2px var(--orange2)}
 .prec .cov{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;border:1px solid var(--edge);background:var(--plastic)}
 .prec .cov img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1}.prec .ph{font-size:9.5px;padding:4px}
-.prec .nm{font-size:11px;line-height:1.2;margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.prec .now{position:absolute;z-index:2;left:4px;top:4px;background:var(--green);color:#fff;font-size:9px;font-weight:800;border-radius:999px;padding:1px 6px}
-.strip{display:grid;grid-template-columns:repeat(30,minmax(0,1fr));gap:3px}
-.strip i{aspect-ratio:1;border-radius:3px;background:color-mix(in srgb,var(--ink) 9%,transparent)}
-.strip i.on{background:var(--green)}.strip i.na{background:none;outline:1px dashed color-mix(in srgb,var(--ink) 18%,transparent);outline-offset:-1px}
-.strip i.td{box-shadow:0 0 0 1.5px var(--orange)}
-.pnote{font-size:12.5px;margin-top:8px}.pnote b{color:var(--ink)}.pnote .m{color:var(--muted)}
+.prec .nm{font-size:12px;line-height:1.25;margin-top:5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.prec .now{position:absolute;z-index:2;left:6px;top:6px;background:var(--green);color:#fff;font-size:10px;font-weight:800;border-radius:999px;padding:1px 6px}
 .gpl{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
 .gpl div{display:flex;align-items:center;gap:6px;border:1px solid var(--edge);background:var(--plastic);border-radius:999px;padding:2px 10px 2px 2px;font-size:12px;cursor:pointer}
 .gpl div:hover{border-color:var(--orange2)}.gpl img{width:22px;height:22px;border-radius:50%;object-fit:cover;background:var(--edge)}
@@ -776,7 +771,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
     <div class="panel calday">
       <h2 id="caldayt">Today</h2>
       <div class="dayev" id="dayev"></div>
-      <div class="gfoot">From the <a href="https://dreamcastlive.net/" data-ext>Dreamcast Live</a> calendar, in your time zone. <span class="tbakey">Pale</span> = repeats every week, game not announced yet.</div>
+      <div class="gfoot">Events from the <a href="https://dreamcastlive.net/" data-ext>Dreamcast Live</a> calendar, shown in your time zone. For <span class="tbakey">faded</span> events, the game hasn't been announced yet.</div>
     </div>
   </div>
   <div class="gpage" id="gp-news">
@@ -802,7 +797,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
         <button class="btn pri" id="vadd">Add saves…</button>
         <button class="btn" id="vaddvmu" title="Import a VMU file (.bin, .vmu or .dcm)">Add a whole VMU…</button>
         <button class="btn" id="vfolder">Open folder</button>
-        <button class="btn" id="vdead" title="Opens VMU Cloud instead of websites in a game's built-in browser. Doesn't affect online play. Turns off when the call ends.">In-game browser redirect: <span>Off</span></button>
+        <button class="btn" id="vdead" title="Opens VMU Cloud instead of websites in a game's built-in browser. Shouldn't affect online play. Turns off when the call ends.">In-game browser redirect: <span>Off</span></button>
         <input type="file" id="vfile" multiple accept=".vms,.vmi,.dci,.VMS,.VMI,.DCI" style="display:none">
         <input type="file" id="vimg" multiple accept=".bin,.vmu,.dcm,.BIN,.VMU,.DCM" style="display:none">
       </div>
@@ -1785,22 +1780,11 @@ function openPlayer(name){
   const lvl=p.level?`<div class="lvl" title="Dreamcast Now levels: ${esc(LEVELS.join(" › "))}"><b>${esc(p.level)}</b>${rank?`<span class="pips">${pips}</span><span class="nx">${rank<7?"Next: "+esc(LEVELS[rank]):"Top level!"}</span>`:""}</div>`:"";
   const recent=(p.recent||[]).map((r,i)=>{const g=gameFor(r.id), nm=(g&&g.name)||r.name||r.id;
     return `<div data-g="${esc(g?g.id:"")}" title="${esc(nm)}"><div class="cov">${coverHtml({name:nm,cover:r.cover})}${on&&i===0?'<span class="now">NOW</span>':""}</div><div class="nm">${esc(nm)}</div></div>`}).join("");
-  // 30-day strip from this PC's own history
-  const since=PL.tracking_since?new Date(PL.tracking_since+"T00:00"):new Date(), days=new Set(p.days||[]), today=new Date(new Date().toDateString());
-  let cells="", tracked=0;
-  for(let i=29;i>=0;i--){const d=new Date(today); d.setDate(d.getDate()-i); const k=isoDay(d), na=d<since; if(!na) tracked++;
-    cells+=`<i class="${days.has(k)?"on":na?"na":""}${i===0?" td":""}" title="${esc(fmtDay(d))}${na?" (not counted yet)":days.has(k)?": played":""}"></i>`}
-  const gd=p.games_days||{}, fav=Object.keys(gd).sort((a,b)=>gd[b]-gd[a])[0], favName=fav?((gameFor(fav)||{}).name||((p.recent||[]).find(r=>r.id===fav)||{}).name||fav):"";
-  const nd=(p.days||[]).length;
-  const note=nd?`<b>Played on ${nd} of the last ${tracked} day${tracked===1?"":"s"}</b>${favName?` · mostly <b>${esc(favName)}</b>`:""}`
-    :`<span class="m">This PC hasn't seen ${esc(p.name)} play yet.</span>`;
   $("pmbody").innerHTML=`<div class="pmh"><img class="bav" src="${esc(bigAvatar(p.avatar))}" alt="" onerror="this.style.visibility='hidden'"><div style="min-width:0">
       <h3>${esc(p.name)}${p.flag?`<span>${esc(p.flag)}</span>`:""}${mine?'<span class="you">You</span>':""}</h3>${lvl}
       <div class="pst"><span class="dot${on?" on":""}"></span>${esc(on?(p.activity||"Online"):(p.activity||"Offline"))}</div>
       ${mine?"":`<div class="pact"><button class="btn${isFr?" fr":""}" id="pfr">${isFr?"★ Friend":"☆ Add to friends"}</button></div>`}</div></div>
-    <div class="pmb">${recent?`<div class="psec">Recent games</div><div class="prec">${recent}</div>`:""}
-      <div class="psec">Last 30 days<span>${tracked<30?"counted while DreamDial is open":""}</span></div><div class="strip">${cells}</div>
-      <div class="pnote">${note}</div></div>`;
+    ${recent?`<div class="pmb"><div class="psec">Recent games</div><div class="prec">${recent}</div></div>`:""}`;
   $("pmodal").classList.add("on");
   if($("pfr")) $("pfr").onclick=()=>{toggleFriend(p.name); openPlayer(p.name)};
   $("pmbody").querySelectorAll(".prec [data-g]").forEach(d=>d.onclick=()=>{if(d.dataset.g){closePlayer(); openGame(d.dataset.g)}});
