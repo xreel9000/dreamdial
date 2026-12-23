@@ -594,7 +594,7 @@ static void show_state(const char *st, const char *detail, const cJSON *cf, int 
     }
     if (!strcmp(st, "connected") && !strcmp(jstr(g_info, "line"), "retraining")) {
         label = "Retraining";
-        copystr(det, sizeof det, "The line is training again. Back in about 15 s; the call stays up.");
+        copystr(det, sizeof det, "The line is retraining. This takes about 15 seconds.");
         retrain = 1;
     } else if (strcmp(st, "connected") == 0 && *jstr(g_info, "game"))
         snprintf(det, sizeof det, "Playing %s", jstr(g_info, "game"));

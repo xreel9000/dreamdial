@@ -8,31 +8,36 @@
 typedef struct { const char *key, *label, *tip, *needs; } Toggle;
 
 static const Toggle SOUND[] = {
-    {"handshake_sound", "Hear the handshake", "Play the dial tone and modem handshake through your PC speakers, like "
-     "an old modem (softmodem only).", NULL},
-    {"listen_always", "Keep listening during the call", "Leave the modem sound on for the whole call, so you hear "
-     "retrains and renegotiations (softmodem only).", "handshake_sound"},
-    {"hear_retrains", "Hear retrains", "When the Dreamcast trains the line again mid-call (about 15 s), play it, then "
-     "go quiet again (softmodem only).", "handshake_sound"},
+    {"handshake_sound", "Hear the handshake",
+     "Play the dial tone and handshake through the PC speakers (softmodem only).", NULL},
+    {"listen_always", "Keep listening during the call",
+     "Keep the modem sound on for the whole call (softmodem only).", "handshake_sound"},
+    {"hear_retrains", "Hear retrains",
+     "Play the modem sound when the line retrains during a call (softmodem only).", "handshake_sound"},
 }, CONNECTION[] = {
-    {"fixes", "DreamPi game fixes", "Packet fixes for GameSpy games, NBA 2K2 and Planet Ring, and redirects from dead "
-     "game servers to their replacements. Only turn off if you have a reason to.", NULL},
-    {"download_shaper", "Download shaper (experimental)", "Sends downloads a little below the line speed, so game "
-     "packets never wait behind them: lower lag in games, slightly slower downloads.", NULL},
-    {"port_forwarding", "Port forwarding (UPnP)", "For peer-to-peer games. Uses UPnP on your router if available.", NULL},
+    {"fixes", "DreamPi game fixes",
+     "Fixes for GameSpy games, NBA 2K2 and Planet Ring, and redirects to replacement servers. Leave "
+     "on for the Dreamcast.", NULL},
+    {"download_shaper", "Download shaper (experimental)", "Prioritizes small packets, such as game data, "
+     "over large downloads to reduce lag.", NULL},
+    {"port_forwarding", "Port forwarding (UPnP)",
+     "For peer-to-peer games. Uses UPnP if your router supports it.", NULL},
     {"pap", "Ask for a login (PAP)", "Try this if a game fails while logging in.", NULL},
-    {"data_only", "Data-only answer (blind dial)", "No dial tone, the modem just answers. Set the Dreamcast to blind "
-     "dial. Games that can't blind dial (e.g. Quake III Arena) won't connect.", NULL},
+    {"data_only", "Data-only answer (blind dial)",
+     "Answers without a dial tone. The Dreamcast must be set to blind dial. Some games, such as Quake "
+     "III Arena, don't support it.", NULL},
 }, DIAGNOSIS[] = {
-    {"record_calls", "Record calls", "Save every call's line audio (last 30 min) and logs in the captures folder, to "
-     "find out why a call dropped (softmodem only).", NULL},
-    {"verbose", "Verbose log", "Show every modem command and debug line in the log.", NULL},
-    {"ata_step_retrain", "Retrain when the speed drops (test)", "Phone adapter: when the Dreamcast lowers the speed, "
-     "start the connection over instead. Cuts the connection for about 14 seconds, enough to lose a game, and never "
-     "brought the speed back in our tests. Leave it off unless you are testing.", NULL},
+    {"record_calls", "Record calls",
+     "Save the line audio (last 30 minutes) and log of each call, for troubleshooting (softmodem "
+     "only).", NULL},
+    {"verbose", "Verbose log",
+     "Show modem commands and debug details in the log.", NULL},
+    {"ata_step_retrain", "Retrain when the speed drops (test)",
+     "Phone adapter: retrain the line when the speed drops during a call. Interrupts the connection "
+     "for about 14 seconds. For testing only.", NULL},
 }, UPDATE[] = {
-    {"update_check", "Look for updates at start", "Asks GitHub once if there's a newer DreamDial and says so in the "
-     "log. Nothing is downloaded or installed by itself.", NULL},
+    {"update_check", "Check for updates at start",
+     "Check GitHub for a new version at start. Nothing is installed automatically.", NULL},
 };
 #define COUNT(a) ((int)(sizeof(a) / sizeof(a)[0]))
 
@@ -189,12 +194,12 @@ static Ihandle *general_page(void)
     txt_device = IupText(NULL);
     IupSetAttribute(txt_device, "EXPAND", "HORIZONTAL");
 #ifdef _WIN32
-    IupSetAttribute(txt_device, "CUEBANNER", "Found by itself (e.g. COM5)");
+    IupSetAttribute(txt_device, "CUEBANNER", "Automatic (e.g. COM5)");
 #else
-    IupSetAttribute(txt_device, "CUEBANNER", "Found by itself (e.g. /dev/ttyACM0)");
+    IupSetAttribute(txt_device, "CUEBANNER", "Automatic (e.g. /dev/ttyACM0)");
 #endif
-    IupSetAttribute(txt_device, "TIP", "Leave empty: DreamDial finds the modem. Type a port only if a hardware modem is "
-                                       "never found, e.g. one on the PC's own serial port.");
+    IupSetAttribute(txt_device, "TIP", "Leave empty to detect automatically. Enter a port (e.g. COM5 or "
+                                       "/dev/ttyS0) only if your modem isn't found.");
     IupSetCallback(txt_device, "KILLFOCUS_CB", (Icallback)device_done);
     lst_tone = choice("dial_tone", TONES, TONE_NAMES, NTONES);
     IupSetAttribute(lst_tone, "TIP", "Pick the dial tone of the Dreamcast's region if it won't dial.");

@@ -800,14 +800,14 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <div class="vbar">
         <span class="msg" id="vsum">Loading…</span>
         <button class="btn pri" id="vadd">Add saves…</button>
-        <button class="btn" id="vaddvmu" title="A whole VMU file (.bin, .vmu or .dcm, e.g. from an emulator) becomes a new VMU here">Add a whole VMU…</button>
+        <button class="btn" id="vaddvmu" title="Import a VMU file (.bin, .vmu or .dcm)">Add a whole VMU…</button>
         <button class="btn" id="vfolder">Open folder</button>
-        <button class="btn" id="vdead" title="While this is on, most links in a game's built-in web browser open VMU Cloud on the Dreamcast instead of their website, so you can back up and restore saves from inside the game. Game servers aren't affected. Turns itself off when the call ends.">In-game browser redirect: <span>Off</span></button>
+        <button class="btn" id="vdead" title="Opens VMU Cloud instead of websites in a game's built-in browser. Doesn't affect online play. Turns off when the call ends.">In-game browser redirect: <span>Off</span></button>
         <input type="file" id="vfile" multiple accept=".vms,.vmi,.dci,.VMS,.VMI,.DCI" style="display:none">
         <input type="file" id="vimg" multiple accept=".bin,.vmu,.dcm,.BIN,.VMU,.DCM" style="display:none">
       </div>
       <div class="vhint" id="vhint"></div>
-      <div class="vdragmsg" id="vdragmsg">Drop it on a VMU to move or copy it there.</div>
+      <div class="vdragmsg" id="vdragmsg">Drop on a VMU to move or copy.</div>
       <div class="vtiles" id="vtiles"></div>
     </div>
     <div class="vopenv" id="vopenv"></div>
@@ -825,7 +825,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
   </div>
   <div id="syldown" class="empty" hidden style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;border:1px solid var(--edge);border-radius:12px;text-align:center;padding:20px">
     <b>Can't reach sylverant.net right now</b>
-    <span>No internet connection, or the Sylverant site is down. This page tries again every minute.</span>
+    <span>Check your internet connection. Retrying every minute.</span>
     <button class="btn" id="sylretry">Try again</button>
   </div>
   <iframe id="sylframe" style="flex:1;min-height:0;width:100%;border:1px solid var(--edge);border-radius:12px;background:#fff" referrerpolicy="no-referrer"></iframe>
@@ -837,10 +837,10 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
   </div></div>
   <div class="spage sgrid on" id="sp-general">
     <div class="panel wide"><h2>Look</h2><div class="themes" id="themes"></div>
-      <div class="vstylerow" title="In VMU Cloud here and on the Dreamcast's page. 2D loads faster over dial-up.">VMU style <div class="seg sm" id="vstyle"><button data-s="flat">2D</button><button data-s="real">Real</button></div></div>
+      <div class="vstylerow" title="Also used on the Dreamcast's VMU page. 2D loads faster.">VMU style <div class="seg sm" id="vstyle"><button data-s="flat">2D</button><button data-s="real">Real</button></div></div>
       <div id="legacyrow" style="display:none;margin-top:10px;align-items:center;gap:10px">
         <button class="btn" id="golegacy">Switch to the legacy app</button>
-        <span class="msg">A plain desktop window instead of this one, like old PC programs. A call in progress keeps going.</span>
+        <span class="msg">A simpler window for older PCs. Doesn't interrupt a call.</span>
       </div></div>
     <div class="panel">
       <h2>Sound</h2>
@@ -854,8 +854,8 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       </div>
       <div class="hint" id="modemlist"></div>
       <div id="portrow"><label class="f" for="device">Modem port</label>
-      <input type="text" id="device" placeholder="Found by itself (e.g. /dev/ttyACM0)">
-      <div class="hint">Leave empty: DreamDial finds the modem. Type a port (like COM5 or /dev/ttyS0) only if a hardware modem is never found, e.g. one on the PC's own serial port.</div></div>
+      <input type="text" id="device" placeholder="Automatic (e.g. /dev/ttyACM0)">
+      <div class="hint">Leave empty to detect automatically. Enter a port (e.g. COM5 or /dev/ttyS0) only if your modem isn't found.</div></div>
       <div class="note" id="atanote" style="display:none"></div>
       <div id="tonerow"><label class="f" for="tonesel">Dial tone</label>
       <select id="tonesel" aria-label="Dial tone">
@@ -865,7 +865,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
         <option value="france">France (440 Hz)</option>
         <option value="japan">Japan (400 Hz)</option>
       </select></div>
-      <div class="hint">Modem changes apply the next time you press Start. Pick the dial tone of the Dreamcast's region if it won't dial.</div>
+      <div class="hint">Changes apply the next time you press Start. If the Dreamcast won't dial, try the dial tone for its region.</div>
     </div>
   </div>
   <div class="spage sgrid" id="sp-ata">
@@ -873,11 +873,11 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
     <!-- not set up yet: find the adapter -->
     <div class="panel wide ata-a" id="ata-find">
       <h2>Phone adapter <span class="tag" style="text-transform:none;letter-spacing:0;font-weight:600" title="Works, but some calls slow down or retrain more than with a modem">Experimental</span> <button class="btn pri qh" data-help>Setup help</button></h2>
-      <div class="hint" style="margin-top:0">A phone adapter (ATA) replaces the inducer: it powers the line and plays the dial tone, and the softmodem talks to it over your home network. Plug the Dreamcast into the adapter's phone port and the adapter into your router, then:</div>
+      <div class="hint" style="margin-top:0">A phone adapter (ATA) replaces the line inducer and USB modem. Connect the Dreamcast to its phone port and the adapter to your router, then:</div>
       <div class="row" style="margin-top:10px"><button class="btn pri" id="atafind">Find my adapter</button><span class="msg" id="atafmsg"></span></div>
       <div class="found" id="atafound"></div>
       <div class="idgrid" style="margin-top:8px">
-        <label class="f span" for="atahost">Not in the list? Type its address</label>
+        <label class="f span" for="atahost">Not in the list? Enter its address</label>
         <input type="text" id="atahost" placeholder="e.g. 192.168.1.20"><button class="btn" id="atalook">Look</button>
       </div>
     </div>
@@ -885,8 +885,8 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <h2>Adapter login</h2>
       <label class="f" for="atauser">User</label><input type="text" id="atauser" autocomplete="off">
       <label class="f" for="atapass">Password</label><input type="password" id="atapass" autocomplete="new-password" placeholder="Often on a sticker underneath">
-      <div class="hint">Only used to change the adapter's settings. Saved on this PC (readable by your user only).</div>
-      <div class="hint" id="atasafe" style="display:none">Still the factory password. Fine on a home network you trust (DreamDial notices if its settings get changed); if other people share your network, change it in the adapter's web page (Administration › Management) and save the new one here.</div>
+      <div class="hint">Used to change the adapter's settings. Saved on this PC.</div>
+      <div class="hint" id="atasafe" style="display:none">This is the factory password. If other people use your network, change it on the adapter's web page (Administration › Management) and enter the new one here.</div>
       <div class="row" id="atalogr" style="margin-top:10px"><button class="btn" id="atalogsave" disabled>Save login</button><span class="msg" id="atalogmsg"></span></div>
     </div>
     <div class="panel ata-a" id="ata-portp">
@@ -908,7 +908,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <label class="f" for="ataimp">Line type (impedance)</label>
       <select id="ataimp"><option value="600">600 Ω (North America)</option><option value="900">900 Ω</option><option value="600+2.16uF">600 Ω + 2.16 µF</option><option value="900+2.16uF">900 Ω + 2.16 µF</option><option value="270+750||150nF">270 Ω + 750 Ω ‖ 150 nF (Europe)</option><option value="220+820||120nF">220 Ω + 820 Ω ‖ 120 nF</option><option value="220+820||115nF">220 Ω + 820 Ω ‖ 115 nF</option><option value="370+620||310nF">370 Ω + 620 Ω ‖ 310 nF</option></select>
       <div class="row" style="margin-top:10px"><button class="btn" id="atasound" disabled>Send to the adapter</button></div>
-      <div class="hint"><span id="atashared">Shared by all phone ports on this adapter. </span>Sending them means restarting the adapter. Lower the volume if calls keep slowing down.</div>
+      <div class="hint"><span id="atashared">Shared by all phone ports on this adapter. </span>The adapter restarts to apply changes. Try a lower volume if calls slow down.</div>
     </div>
     <div class="panel ata-b">
       <h2>Speed</h2>
@@ -916,16 +916,16 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <select id="ataspeed"><option value="0">Highest the line allows (default)</option><option value="52000">52k (V.90)</option><option value="48000">48k (V.90)</option><option value="44000">44k (V.90)</option><option value="42667">42.7k (V.90)</option><option value="40000">40k (V.90)</option><option value="33600">33.6k (V.34)</option></select>
       <label class="f" for="ataup" style="margin-top:10px">Fastest upload speed to offer</label>
       <select id="ataup"><option value="0">Highest the line allows</option><option value="31200">31.2k</option><option value="28800">28.8k</option><option value="26400">26.4k (recommended)</option><option value="24000">24k</option><option value="21600">21.6k</option><option value="19200">19.2k</option></select>
-      <div class="hint">Leave the download on the highest unless calls drop or slow down after a minute. A slightly slower call that stays up is better for games. Many phone adapters hold 42.7k steadily. For the upload, 26.4k held up better than 28.8k in our tests. Takes effect after Disconnect, then Start, on Home.</div>
-      <div class="tg" style="margin-top:12px"><div><div class="t">Retrain when the speed drops (test)</div><div class="d">When the Dreamcast lowers the speed during a call, start the connection over instead. Each restart cuts the connection for about 14 seconds, enough to lose a game, and in our tests it never brought the speed back. Leave it off unless you are testing. Takes effect after Disconnect, then Start, on Home.</div></div>
+      <div class="hint">Lower the download speed if calls drop or slow down. 26.4k is recommended for upload. Changes apply the next time you press Start.</div>
+      <div class="tg" style="margin-top:12px"><div><div class="t">Retrain when the speed drops (test)</div><div class="d">Retrain the line when the speed drops during a call. Interrupts the connection for about 14 seconds. For testing only.</div></div>
         <label class="sw"><input type="checkbox" id="atastep"><span></span></label></div>
     </div>
     <div class="panel wide ata-b ata-man">
       <h2>Set it up by hand</h2>
-      <div class="hint" style="margin-top:0">Press <b>Open its web page</b> above and go through these steps. For each setting: its name, what to choose, and what it does.</div>
+      <div class="hint" style="margin-top:0">Press <b>Open its web page</b> above and change these settings.</div>
       <div id="atasteps"></div>
     </div>
-    <div class="panel wide ata-b ata-spa" id="ata-undo"><div class="adrow"><div class="msg">Want the adapter back the way it was before DreamDial set it up?</div><button class="btn" id="ataundo">Undo DreamDial's changes…</button></div></div>
+    <div class="panel wide ata-b ata-spa" id="ata-undo"><div class="adrow"><div class="msg">Restore the adapter's settings from before DreamDial set it up.</div><button class="btn" id="ataundo">Undo DreamDial's changes…</button></div></div>
     <!-- help -->
     <div class="ata-h panel wide"><div class="adrow"><b style="flex:1">Setting up a phone adapter</b><button class="btn" id="atahelpx">‹ Back</button></div></div>
     <div class="panel ata-h"><h2>What is a phone adapter?</h2>
@@ -984,12 +984,12 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
         <div class="idrow"><code id="dcid"></code><button class="btn" id="idshow" style="width:72px">Show</button><button class="btn" id="copy">Copy</button></div>
         <div class="row" style="margin-top:8px"><button class="btn" id="idchange">Change…</button><button class="btn" id="idreset" style="display:none" title="Go back to this PC's own ID">Restore this PC's ID</button></div>
         <div id="idedit" style="display:none;margin-top:8px">
-          <div class="row" style="margin-top:0"><button class="btn pri" id="idfind">Find my DreamPi</button><span class="msg">Looks for dreampi.local on your network and uses its ID (same player on both).</span></div>
-          <label class="f" for="idfrom">Or type the DreamPi's address, or paste an ID copied from another PC</label>
+          <div class="row" style="margin-top:0"><button class="btn pri" id="idfind">Find my DreamPi</button><span class="msg">Use the ID of the DreamPi on your network.</span></div>
+          <label class="f" for="idfrom">Or enter a DreamPi address or an ID from another PC</label>
           <div class="idrow"><input type="text" id="idfrom" placeholder="e.g. 192.168.1.50 or a copied ID"><button class="btn" id="idimport">Use this</button><button class="btn" id="idcancel">Cancel</button></div>
         </div>
         <div class="msg gmsg" id="idmsg" style="min-height:0"></div>
-        <div class="hint"><span id="idwho"></span> · name: <b id="idname">…</b><br>Have a DreamPi? Press Change…, then Find my DreamPi to play as the same player. Moving to another PC? Copy it here, then press Change… on that PC and paste it. Keep it private: anyone with it can rename you.</div>
+        <div class="hint"><span id="idwho"></span> · name: <b id="idname">…</b><br>To use the same ID on another PC, copy it here and paste it there with Change…. Keep it private: anyone who has it can change your name.</div>
       </div>
       <!-- Discord: hidden for the beta, the engine doesn't do it yet (settings kept) -->
       <div class="panel" id="discordpanel" style="display:none">
@@ -1004,7 +1004,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
     </div>
   </div>
   <div class="spage sgrid" id="sp-advanced">
-    <div class="panel wide"><div class="hint" style="margin:0">The defaults suit almost everyone. Change these only to troubleshoot a game or a modem.</div></div>
+    <div class="panel wide"><div class="hint" style="margin:0">These settings are for troubleshooting. Most people can leave them as they are.</div></div>
     <div class="panel"><h2>Connection</h2><div id="tg-conn"></div></div>
     <div class="panel"><h2>Diagnosis</h2><div id="tg-diag"></div>
       <label class="f" for="loglayout">Log layout</label>
@@ -1013,7 +1013,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
         <option value="under">Tech underneath</option>
         <option value="grouped">Grouped by call</option>
       </select>
-      <div class="hint">List: one line each, technical lines dimmed. Tech underneath: technical lines indented under the line they belong to. Grouped by call: start-up and each call in their own section, with a summary at the end of each call.</div></div>
+      <div class="hint">How technical details and calls are arranged in the log.</div></div>
   </div>
   <div class="spage sgrid" id="sp-about">
     <div class="panel">
@@ -1115,29 +1115,29 @@ const STATES={
   connected:["Connected","Have fun!"],
   ended:["Disconnected","Resetting the modem…"],
   dropped:["Call dropped","The connection was lost."],
-  hangup_wait:["Line in use","The Dreamcast is still on the last call. Cancel or hang up on the Dreamcast, then connect again."],
+  hangup_wait:["Line in use","The Dreamcast is still on the last call. Hang up, then connect again."],
   error:["Error","Press Start to try again."]
 };
 const TOGGLES={
   sound:[
-    ["handshake_sound","Hear the handshake (softmodem only)","Play the dial tone and modem handshake through your PC speakers, like an old modem. Also the speaker button next to Start."],
-    ["listen_always","Keep listening during the call (softmodem only)","Leave the modem sound on for the whole call, so you hear retrains and renegotiations.","handshake_sound"],
-    ["hear_retrains","Hear retrains (softmodem only)","When the Dreamcast trains the line again mid-call (about 15 s), play it, then go quiet again at the new CONNECT.","handshake_sound"]],
+    ["handshake_sound","Hear the handshake (softmodem only)","Play the dial tone and handshake through the PC speakers."],
+    ["listen_always","Keep listening during the call (softmodem only)","Keep the modem sound on for the whole call.","handshake_sound"],
+    ["hear_retrains","Hear retrains (softmodem only)","Play the modem sound when the line retrains during a call.","handshake_sound"]],
   update:[
-    ["update_check","Look for updates at start","Asks GitHub once if there's a newer DreamDial and says so in the log. Nothing is downloaded or installed by itself."]],
+    ["update_check","Check for updates at start","Check GitHub for a new version at start. Nothing is installed automatically."]],
   dcnow:[
     ["dcnow","Report to Dreamcast Now","Show up on dreamcast.online/now while you play."]],
   discord:[
     ["discord","Show on Discord","Your game as your Discord status."]],
   conn:[
-    ["fixes","DreamPi game fixes","DreamPi's patches: packet fixes for GameSpy games, NBA 2K2 and Planet Ring, and redirects from dead game servers to their replacements. Only turn off if you have a reason to, e.g. when you connect something other than a Dreamcast, like an old PC."],
-    ["download_shaper","Download shaper (experimental)","Sends downloads a little below the line speed, so game packets never wait behind a web page or a download: lower lag in games, slightly slower downloads."],
-    ["port_forwarding","Port forwarding","For peer-to-peer games. Uses UPnP on your router if available."],
+    ["fixes","DreamPi game fixes","Fixes for GameSpy games, NBA 2K2 and Planet Ring, and redirects to replacement servers. Leave on for the Dreamcast."],
+    ["download_shaper","Download shaper (experimental)","Prioritizes small packets, such as game data, over large downloads to reduce lag."],
+    ["port_forwarding","Port forwarding","For peer-to-peer games. Uses UPnP if your router supports it."],
     ["pap","Ask for a login (PAP)","Try this if a game fails while logging in."],
-    ["data_only","Data-only answer (blind dial)","No dial tone, the modem just answers. Set the Dreamcast to blind dial. Games that can't blind dial (e.g. Quake III Arena) won't connect. Turns on by itself for modems without voice mode."]],
+    ["data_only","Data-only answer (blind dial)","Answers without a dial tone. The Dreamcast must be set to blind dial. Some games, such as Quake III Arena, don't support it. Used automatically for modems without voice mode."]],
   diag:[
-    ["record_calls","Record calls","Save every call's line audio (last 30 min) and logs in the captures folder, to find out why a call dropped (softmodem only)."],
-    ["verbose","Verbose log","Show every modem command and pppd's debug output in the log."]]
+    ["record_calls","Record calls","Save the line audio (last 30 minutes) and log of each call, for troubleshooting (softmodem only)."],
+    ["verbose","Verbose log","Show modem commands and debug details in the log."]]
 };
 let S={settings:{},running:false,id:""}, since=null, me=new Set(), list="online", PL={online:[],offline:[]};
 let siteNameFor=null, siteName="";
@@ -1174,7 +1174,7 @@ function showGame(){ const g=(S.info||{}).game;
   if(S.state!=="connected") return;
   const rt=(S.info||{}).line==="retraining";       // ~15 s without a connection; the call stays up
   $("lcd").dataset.tone=rt?"busy":"on"; $("ic-net").classList.toggle("on",!rt);
-  if(rt){ $("state").textContent="Retraining"; $("detail").textContent="The line is training again. Back in about 15 s; the call stays up."; }
+  if(rt){ $("state").textContent="Retraining"; $("detail").textContent="The line is retraining. This takes about 15 seconds."; }
   else{ $("detail").textContent=g?("Playing "+g):"Have fun!"; $("state").textContent="Connected"; } }
 // Red: error-level lines, tracebacks (the whole block) and anything that says it failed.
 // A word followed by a number is a counter ("shell errors 0", "lost 3"), not an error.
@@ -1336,7 +1336,7 @@ function showUpdate(u){      // u: the last look for a new version, null = none 
   const b=$("ab-update"), m=$("ab-upmsg"); b.disabled=false;
   b.dataset.get=u&&u.newer?"1":""; b.classList.toggle("pri",!!(u&&u.newer));
   b.textContent=u&&u.newer?"Get version "+u.latest:"Check for updates";
-  m.textContent=!u?"":u.error?"Couldn't check: "+u.error+".":u.newer?(u.note||"A new version is out."):"You have the newest version.";
+  m.textContent=!u?"":u.error?"Couldn't check: "+u.error+".":u.newer?(u.note||"A new version is out."):"DreamDial is up to date.";
 }
 $("ab-update").onclick=async()=>{
   const b=$("ab-update");
@@ -1354,7 +1354,7 @@ $("ab-openlogs").onclick=async()=>{
 };
 $("snd").onclick=()=>setSetting({handshake_sound:!S.settings.handshake_sound});
 $("golegacy").onclick=async()=>{
-  if(!await ask("Switch to the legacy app?","This window closes and the plain desktop window opens. A call in progress keeps going.","Switch","Cancel")) return;
+  if(!await ask("Switch to the legacy app?","This window will close. A call in progress won't be interrupted.","Switch","Cancel")) return;
   const r=await api("/api/relaunch",{interface:"legacy"}).catch(e=>({error:String(e)}));
   if(!r.ok){tell("Couldn't switch",r.error||"DreamDial couldn't open the legacy app."); return}
   window.close();   // browsers may refuse; then say so instead
@@ -1710,11 +1710,11 @@ async function setId(body){
 function idEdit(on){$("idedit").style.display=on?"":"none"; $("idchange").style.display=on?"none":""; if(on){$("idmsg").textContent=""; $("idfrom").focus()}}
 $("idchange").onclick=()=>idEdit(true);
 $("idcancel").onclick=()=>{$("idfrom").value=""; idEdit(false)};
-$("idimport").onclick=()=>{const v=$("idfrom").value.trim(); if(!v){$("idmsg").className="msg gmsg err"; $("idmsg").textContent="Type an address or paste an ID first, or press Find my DreamPi."; return} setId({from:v})};
+$("idimport").onclick=()=>{const v=$("idfrom").value.trim(); if(!v){$("idmsg").className="msg gmsg err"; $("idmsg").textContent="Enter an address or ID, or press Find my DreamPi."; return} setId({from:v})};
 $("idfind").onclick=()=>setId({from:""});
 $("idfrom").onkeydown=e=>{if(e.key==="Enter")$("idimport").click(); if(e.key==="Escape")$("idcancel").click()};
 $("idreset").onclick=async()=>{
-  const go=await vask("Restore this PC's ID?","Dreamcast Now goes back to this PC's own ID and name. Copy the ID you use now first if you want it back later.",[["Restore","yes","pri"],["Cancel",null]]);
+  const go=await vask("Restore this PC's ID?","Dreamcast Now will use this PC's own ID and name again. Copy the current ID first if you want to keep it.",[["Restore","yes","pri"],["Cancel",null]]);
   if(go) setId({reset:true});
 };
 $("idshow").onclick=()=>{idShown=!idShown; $("idshow").textContent=idShown?"Hide":"Show"; $("dcid").textContent=idText()};
@@ -1852,8 +1852,8 @@ $("sylretry").onclick=()=>openSyl(sylUrl);
 // VMUs are folders of saves (200 / 241 blocks or no limit). A VMU opens in a
 // panel under its row of tiles; saves drag onto any tile to move or copy.
 const VCOLOURS=[["white","White"],["red","Clear red"],["blue","Clear blue"],["green","Clear green"],["yellow","Clear yellow"],["black","Black"],["crystal","Clear"],["smoke","Clear black"],["aqua","Clear aqua"],["rose","Clear pink"]];  // the common colours first
-const VSIZES=[[200,"200 blocks","Fits any VMU."],[241,"241 blocks","Fits a VMU that has its 41 extra blocks unlocked."],
-  [0,"No limit","Too big to copy onto one VMU in one go."]];
+const VSIZES=[[200,"200 blocks","Fits any VMU."],[241,"241 blocks","For VMUs with the 41 extra blocks unlocked."],
+  [0,"No limit","May not fit on one real VMU."]];
 // "real" photos, or "flat" 2D drawings; 2D has no clear ones, so orange and purple take their two places
 const VFLAT={crystal:["orange","Orange"],smoke:["purple","Purple"]};
 const VART=c=>{const k=(S.settings||{}).vmu_style!=="real"?"flat-"+((VFLAT[c]||[c])[0]):c; return `/vmu-art/vmu-${k}.png?t=${T}`};
@@ -1899,9 +1899,9 @@ $("vdead").onclick=()=>{
 function vmuHint(){
   const url=S.running&&(S.info||{}).vmu;
   const name=vesc(String(url||"vmu").replace(/^https?:\/\//,"").replace(/\/$/,"")), link=`<code>http://${name}</code> (or just <code>${name}</code>)`;
-  $("vhint").innerHTML=(url?`Ready: open ${link} in your Dreamcast's web browser to back up or restore saves.`
-    :`To back up or restore saves, go online with your Dreamcast and open ${link} in its web browser.`)
-    +' Saves go into the VMU you pick there, or <b>Unsorted</b>. Click a VMU here to open it.';
+  $("vhint").innerHTML=(url?`Open ${link} in your Dreamcast's browser to back up or restore saves.`
+    :`To back up or restore saves, connect your Dreamcast and open ${link} in its browser.`)
+    +' Click a VMU to see its saves.';
 }
 async function loadVmu(){
   const r=await api("/api/vmu").catch(e=>({error:String(e)}));
@@ -2030,7 +2030,7 @@ function vview(){
     const sel=vel("select"); VSIZES.forEach(([n,label])=>sel.append(new Option(label,n))); sel.value=v.size;
     sel.onchange=()=>vedit(v,{size:+sel.value});
     const why=(VSIZES.find(x=>x[0]===v.size)||VSIZES[0])[2];
-    sel.title="This only limits what DreamDial keeps here; your real VMU isn't touched.";
+    sel.title="Doesn't change your real VMU.";
     sz.append(sel,vel("div","d",why));
     const col=vel("div"); col.append(vel("div","vlbl","Colour"));
     const dots=vel("div","vcols");
@@ -2039,7 +2039,7 @@ function vview(){
       const i=vel("img"); i.src=VART(k); i.alt=""; b.append(i); b.onclick=()=>vedit(v,{colour:k}); dots.append(b)});
     col.append(dots);
     const acts=vel("div","acts2");
-    const exp=vel("button","btn","Download as a VMU file"); exp.title="One .bin file with all its saves, for emulators or a VMU tool";
+    const exp=vel("button","btn","Download as a VMU file"); exp.title="Save as a .bin file for emulators and VMU tools";
     exp.onclick=()=>{
       if(!list.length) return vask("Nothing to download",`${vesc(v.name)} is empty.`,[["OK",null,"pri"]]);
       if(u>241) return vask("Too big for one VMU file",`${vesc(v.name)} uses ${u} blocks; a VMU file holds at most 241. Move some saves out first.`,[["OK",null,"pri"]]);
@@ -2057,16 +2057,16 @@ function vview(){
     side.append(im,nm,use,sz,col,acts);
   }else{
     side.append(vel("div","vtray","▤"),vel("div","vname","Unsorted"),
-      vel("div","note","Saves that aren't in any VMU: backups from the Dreamcast, older saves from before VMUs, files added from the PC, and saves from deleted VMUs."));
+      vel("div","note","Saves that aren't in a VMU."));
   }
   const hd=vel("div","hd");
   const add=vel("button","btn","Add saves…"); add.onclick=()=>$("vfile").click();
   hd.append(vel("span","msg",v?`${vpl(list.length,"save")} on ${v.name}`:vpl(list.length,"save")),add);
   const g=vel("div","vlist");
-  if(!list.length) g.append(vel("div","empty",v?"This VMU is empty. Drag saves onto it, or add save files from the PC.":"Nothing here."));
+  if(!list.length) g.append(vel("div","empty",v?"This VMU is empty.":"Nothing here."));
   list.forEach(s=>g.append(vsaveCard(s)));
   main.append(hd,g);
-  if(list.length) main.append(vel("div","vhelp","Drag a save to move or copy it: all VMUs show up so you can drop it on one."));
+  if(list.length) main.append(vel("div","vhelp","Drag a save onto another VMU to move or copy it."));
   body.append(side,main);
   return body;
 }
@@ -2082,15 +2082,15 @@ function vsaveCard(s){
   const t=vel("div","t",vtitle(s)); t.title=t.textContent;
   const nm=vel("div","n",s.vmu_name);
   nm.append(vel("span","tag"+(s.type==="game"?" game":""),s.type.toUpperCase()));
-  if(s.protected){const l=vel("span","tag lock","NO COPY"); l.title="Copy-protected: the game may refuse it on another VMU"; nm.append(l)}
-  if(s.no_vmi){const l=vel("span","tag lock","MISSING .VMI"); l.title="This save came without its .VMI file, so it doesn't have its real name and probably won't work. Add its .VMI file and it's fixed."; nm.append(l)}
+  if(s.protected){const l=vel("span","tag lock","NO COPY"); l.title="Copy-protected. May not work on another VMU."; nm.append(l)}
+  if(s.no_vmi){const l=vel("span","tag lock","MISSING .VMI"); l.title="The .VMI file is missing, so this save may not work. Add the .VMI file to fix it."; nm.append(l)}
   const m=vel("div","m",`${s.date} · ${vpl(s.blocks,"block")}`);
   const a=vel("div","acts");
   const mv=vel("select"); mv.title="Move or copy to another VMU"; mv.append(new Option("Move to…",""));
   VS.vmus.filter(x=>x.id!==s.vmu).forEach(x=>mv.append(new Option(x.name,"v:"+x.id)));
   if(s.vmu!=="") mv.append(new Option("Unsorted","v:"));
   mv.onchange=()=>{const to=mv.value.slice(2); mv.value=""; vtransfer(s,to)};
-  const dl=vel("button",null,"Download"); dl.title="Save it on this PC as a file";
+  const dl=vel("button",null,"Download"); dl.title="Save to this PC";
   dl.onclick=async()=>{
     const f=await vask("Download "+vtitle(s),`<b>DCI</b>: one file, for DreamShell and emulators.<br><b>VMS + VMI</b>: the pair of files the Dreamcast's browser uses.`,
       [["DCI","dci","pri"],["VMS + VMI","pair"],["Cancel",null]]);
@@ -2217,7 +2217,7 @@ function renderMe(){
   $("metitle").textContent=meMonth.toLocaleDateString([], {month:"long",year:"numeric"});
   const by=meSessions(), today=isoDay(new Date()), mo=meMonth.getMonth(), cells=monthCells();
   if(!r.count){
-    $("mebody").innerHTML=`<div class="meempty"><b>No play time yet</b>Start DreamDial and play online. Every session shows up here: which game, how long, and when.</div>`;
+    $("mebody").innerHTML=`<div class="meempty"><b>No play time yet</b>Your online sessions will appear here.</div>`;
   } else if(meView==="month"){
     if(!meSel||new Date(meSel+"T00:00").getMonth()!==mo){ // default: today, else the last day played this month
       const inMo=Object.keys(by).filter(k=>new Date(k+"T00:00").getMonth()===mo&&new Date(k+"T00:00").getFullYear()===meMonth.getFullYear()).sort();
@@ -2225,7 +2225,7 @@ function renderMe(){
     const head=["S","M","T","W","T","F","S"].map(x=>`<div class="hd">${x}</div>`).join("");
     const grid=cells.map(d=>{const k=isoDay(d), v=r.days[k]||0, gs=[...new Map((by[k]||[]).map(x=>{const m=myGame(x); return [m.name,m]})).values()].slice(0,3);
       return `<div class="d${d.getMonth()!==mo?" o":""}${v?" pl":""}${k===today?" td":""}${k===meSel?" sel":""}" data-k="${k}" title="${esc(fmtDay(d))}${v?": "+fmtDur(v):""}">${d.getDate()}${v?`<small>${fmtDur(v)}</small>`:""}${gs.map((m,i)=>`<img src="${esc(m.cover)}" alt="" style="left:${5+i*24}px" onerror="this.remove()">`).join("")}</div>`}).join("");
-    $("mebody").innerHTML=`<div class="mcal big" style="grid-template-rows:auto repeat(${cells.length/7},minmax(0,1fr))">${head}${grid}</div><div class="meday big">${meSel&&by[meSel]?dayGames(meSel,by[meSel]):'<div class="msg" style="padding-top:8px">Pick a day you played to see it here.</div>'}</div>`;
+    $("mebody").innerHTML=`<div class="mcal big" style="grid-template-rows:auto repeat(${cells.length/7},minmax(0,1fr))">${head}${grid}</div><div class="meday big">${meSel&&by[meSel]?dayGames(meSel,by[meSel]):'<div class="msg" style="padding-top:8px">Select a day to see its games.</div>'}</div>`;
     $("mebody").querySelectorAll(".mcal .d").forEach(c=>c.onclick=()=>{meSel=c.dataset.k; const d=new Date(meSel+"T00:00");
       if(d.getMonth()!==mo) meMonth=new Date(d.getFullYear(),d.getMonth(),1); renderMe()});
   } else {
@@ -2272,7 +2272,7 @@ function renderMe(){
   // friends
   const fr=S.settings.friends||[]; $("mefrn").textContent=fr.length?String(fr.length):"";
   const box=$("mefriends"); box.innerHTML="";
-  if(!fr.length) box.innerHTML='<div class="msg" style="padding:2px 0 4px">Star players on their card (☆ Add to friends) to keep them here.</div>';
+  if(!fr.length) box.innerHTML='<div class="msg" style="padding:2px 0 4px">No friends yet. Open a player\'s card to add them.</div>';
   fr.map(n=>{const [p,on]=findPlayer(n); return [n,p,on]}).sort((a,b)=>(b[2]-a[2])||(!!b[1]-!!a[1])).forEach(([n,p,on])=>{
     const d=document.createElement("div"); d.className="p fr";
     d.innerHTML=`<span class="dot${on?" on":""}"></span><img class="av" src="${esc(p?p.avatar:"")}" alt="" onerror="this.style.visibility='hidden'"><div style="min-width:0"><div class="n">${esc(n)} ${esc(p&&p.flag||"")}</div><div class="a">${esc(p?p.activity:"Not seen this week")}</div></div>`;
@@ -2334,7 +2334,7 @@ function renderGames(){
   if(showTop){
     const top=all.filter(g=>g.status==="online"&&g.kind!=="app"&&g[gper]>0).sort((a,b)=>(b[gper]-a[gper])||(b.now-a.now)).slice(0,6);
     $("toprow").innerHTML=top.map((g,i)=>card(g,i+1)).join("")||'<div class="empty" style="padding:20px">No one played yet</div>';
-    $("gnote").textContent=gper==="month"&&td<30?`This PC has counted ${td} day${td===1?"":"s"} so far; it adds up while DreamDial is open`:"Players seen on Dreamcast Now";
+    $("gnote").textContent=gper==="month"&&td<30?`Based on ${td} day${td===1?"":"s"} of data`:"Players seen on Dreamcast Now";
   }
   const g=$("ggrid"); g.classList.toggle("list",gmode==="list");
   g.innerHTML=arr.length?arr.map(x=>gmode==="list"?row(x):card(x)).join(""):`<div class="empty" style="grid-column:1/-1">${q?"No game matches":"No games here"}</div>`;
@@ -2395,7 +2395,7 @@ function renderNews(){
   $("nwupd").textContent=nwAt?`Updated ${nAgo(nwAt)==="Today"?new Date(nwAt*1000).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}):nAgo(nwAt).toLowerCase()}`:"";
   if(!NEWS){body.innerHTML='<div class="empty">Loading…</div>'; return}
   const l=NEWS.filter(n=>nwFilt==="all"||n.src===nwFilt);
-  if(!l.length){body.innerHTML='<div class="empty">No news right now. DreamDial tries again when you open this tab while online.</div>'; return}
+  if(!l.length){body.innerHTML='<div class="empty">No news to show. Check your internet connection.</div>'; return}
   const f=nFeatured(l), i=n=>NEWS.indexOf(n), nw=n=>nIsNew(n.date)?'<span class="nnew">NEW</span>':"";
   body.innerHTML=`<div class="nbf" data-i="${i(f)}">${nThumb(f,880)}<div><div>${nSrc(f)} <span class="nsrc" style="font-weight:500">· ${esc(nAgo(f.date))}</span></div><div class="t">${esc(f.title)}${nw(f)}</div><div class="x">${esc(f.text)}…</div></div></div>`+
     '<div class="psec" style="margin:4px 0 2px">More news</div>'+
@@ -2469,7 +2469,7 @@ async function renderCal(){
   if(!CAL[key]) $("dayev").innerHTML='<div class="empty">Loading events…</div>';
   const evs=await loadCal(m);
   if(m!==calMonth) return;
-  if(!evs){$("dayev").innerHTML='<div class="empty">Couldn\'t reach the Dreamcast Live calendar (no internet, or the site is down). Events show up here when it\'s back.</div>'; return}
+  if(!evs){$("dayev").innerHTML='<div class="empty">Couldn\'t load the Dreamcast Live calendar. Check your internet connection.</div>'; return}
   drawCal(m, evs);
 }
 function drawCal(m, evs){
@@ -2605,17 +2605,17 @@ function modemOptions(scanned){
     +ports.map(m=>o("at:"+m.port,m.name+" · "+m.port+" · hardware modem, up to 33.6k")).join("")
     +nodrv.map(m=>o("",m.name+(m.driver?" · winmodem, no modem port (not supported yet)":" · needs a driver first"),1)).join("");
   let other=(apple?"":o("apple","Apple USB Modem · softmodem, up to 56k (not plugged in)"))   // always offered: the only softmodem USB modem for now
-    +(hit?"":o("at",dev?"Hardware modem on "+dev+" (port typed below)"   // always offered, like the Apple one
-      :(ports.length?"Other hardware modem":"Hardware modem")+", like DreamPi uses · found when you press Start, up to 33.6k"))
-    +o("ata","Phone adapter (ATA, experimental)"+(s.ata_host?" · "+s.ata_host:"")+" · softmodem, the adapter powers the line");
-  const html=o("auto","Auto-detect (picks the best modem found on this PC)")
+    +(hit?"":o("at",dev?"Hardware modem on "+dev+" (set below)"   // always offered, like the Apple one
+      :(ports.length?"Other hardware modem":"Hardware modem")+" · up to 33.6k"))
+    +o("ata","Phone adapter (ATA, experimental)"+(s.ata_host?" · "+s.ata_host:"")+" · softmodem");
+  const html=o("auto","Auto-detect")
     +(found?`<optgroup label="Found on this PC">${found}</optgroup>`:"")+`<optgroup label="${found?"Other":"Other kinds"}">${other}</optgroup>`;
   const want=mode==="softv90"?"apple":mode==="at"?(hit?"at:"+hit.port:"at"):mode;
   if(document.activeElement!==sel){ if(sel.dataset.h!==html){sel.innerHTML=html; sel.dataset.h=html} sel.value=want }
   const pick=mode!=="auto"?null:apple?apple.name+" (softmodem)":ports[0]?ports[0].name+" on "+ports[0].port:null;
   const n=ms.length, head=scanned&&n?n+" modem"+(n===1?"":"s")+" found. ":"";
-  $("modemlist").textContent=MODEMS==null?"":scanned&&!n?"No modem found. Plug one in and press Detect modems again (a modem on the PC's own serial port: type its port below).":(head+(mode==="auto"
-    ?(pick?"Auto will use: "+pick+".":"No modem found yet. Plug one in and press Detect modems (a modem on the PC's own serial port: type its port below).")
+  $("modemlist").textContent=MODEMS==null?"":scanned&&!n?"No modem found. Plug one in and press Detect modems, or enter its port below.":(head+(mode==="auto"
+    ?(pick?"Auto will use: "+pick+".":"No modem found. Plug one in and press Detect modems, or enter its port below.")
     :!n?"No modem found. Plug one in and press Detect modems.":"")).trim();
 }
 function loadModems(manual){
@@ -2623,7 +2623,7 @@ function loadModems(manual){
   api("/api/modems").then(r=>{
     MODEMS=(r&&r.modems)||[];
     const port=MODEMS.find(m=>m.port);
-    if(port) $("device").placeholder=`Found by itself (e.g. ${port.port})`;
+    if(port) $("device").placeholder=`Automatic (e.g. ${port.port})`;
     modemOptions(manual);
   }).catch(()=>{MODEMS=MODEMS||[]; modemOptions()}).finally(()=>{b.disabled=false});
 }
