@@ -41,10 +41,16 @@ static const Toggle SOUND[] = {
 };
 #define COUNT(a) ((int)(sizeof(a) / sizeof(a)[0]))
 
-#define NMODEMS 4
+#ifdef _WIN32       /* the Apple modem as a softmodem is Linux only */
+#  define NMODEMS 3
+static const char *MODEMS[NMODEMS] = {"auto", "ata", "at"};
+static const char *MODEM_NAMES[NMODEMS] = {"Auto-detect", "Phone adapter (softmodem)", "Hardware modem (like DreamPi)"};
+#else
+#  define NMODEMS 4
 static const char *MODEMS[NMODEMS] = {"auto", "ata", "softv90", "at"};
 static const char *MODEM_NAMES[NMODEMS] = {"Auto-detect", "Phone adapter (softmodem)", "Apple USB Modem (softmodem)",
                                            "Hardware modem (like DreamPi)"};
+#endif
 #define NTONES 5
 static const char *TONES[NTONES] = {"north-america", "uk", "europe", "france", "japan"};
 static const char *TONE_NAMES[NTONES] = {"North America", "United Kingdom", "Europe", "France", "Japan"};
@@ -176,7 +182,7 @@ static Ihandle *columns(Ihandle *a, Ihandle *b)
 static Ihandle *general_page(void)
 {
     static const char *STYLES[] = {"flat", "real"}, *STYLE_NAMES[] = {"2D", "Real"};
-    static const char *IFACES[] = {"Legacy (this window)", "Modern"};
+    static const char *IFACES[] = {"Retro (this window)", "Modern"};
     Ihandle *look, *modem, *row;
     lst_iface = droplist(IFACES, 2, (Icallback)iface_pick);
     IupSetAttribute(lst_iface, "VALUE", "1");
@@ -421,7 +427,7 @@ static const char *CREDITS[][2] = {     /* what, who */
     {"DreamPi", "Kazade (Luke Benstead), MIT: where DreamDial grew from"},
     {"Game fixes", "after dcgamespy, dc2k2, dcvoip by Jonas Karlsson, MIT"},
     {"VMU page", "after dreamcast-cloud-vmu by Robert Dale Smith and dreamuploader by ticky, MIT"},
-    {"2D VMUs", "drawn by Decy"},
+    {"2D VMUs", "drawn by DecyGenus"},
     {"Players, events", "Dreamcast Now, Dreamcast Live, Sylverant"},
     {"Built with", "lwIP (BSD), Mbed TLS (Apache 2.0), IUP, WinDrawLib, cJSON (MIT), stb_image"},
 };

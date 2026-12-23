@@ -60,6 +60,7 @@ static const sdef DEFAULTS[] = {
     {"dcnow", S_BOOL, NULL, 1}, {"fixes", S_BOOL, NULL, 1}, {"download_shaper", S_BOOL, NULL, 0},
     {"port_forwarding", S_BOOL, NULL, 0}, {"pap", S_BOOL, NULL, 0}, {"verbose", S_BOOL, NULL, 0},
     {"theme", S_STR, "console", 0},
+    {"accent", S_STR, "", 0},                /* orange, blue (PAL Dreamcasts); "" = the page picks at the first start */
     {"discord", S_BOOL, NULL, 0}, {"discord_app_id", S_STR, "", 0},
     {"device", S_STR, "", 0}, {"username", S_STR, "", 0}, {"email", S_STR, "", 0},
     {"modem", S_STR, "auto", 0}, {"handshake_sound", S_BOOL, NULL, 1},
@@ -505,6 +506,11 @@ json *ctl_snapshot(gui_ctl *c)
     json_set(ev, "log", log);
     json_set_bool(ev, "running", ctl_running(c));
     json_set_bool(ev, "legacy_available", ctl_legacy_available(c));
+#ifdef __linux__
+    json_set_bool(ev, "apple_softmodem", 1);        /* SoftV90 on the Apple USB Modem */
+#else
+    json_set_bool(ev, "apple_softmodem", 0);
+#endif
     return ev;
 }
 

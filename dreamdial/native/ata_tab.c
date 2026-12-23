@@ -218,25 +218,25 @@ static char *guide(const char *model, int port)
 
 static const char HELP[] =
     "WHAT IT IS\n"
-    "A phone adapter (ATA, or VoIP adapter) is a small box that turns your home network into a phone line. "
-    "It powers the line, plays the dial tone and sends the modem sounds to this PC. No USB modem needed.\n\n"
-    "Use an adapter of your own, not one a phone company gave you: those are locked, and changing them could "
-    "break your home phone, including emergency calls.\n\n"
+    "A phone adapter (ATA or VoIP adapter) connects a phone line to your home network. You don't need a line "
+    "inducer or USB modem.\n\n"
+    "Don't use an adapter from your phone company. Changing it could stop your home phone from working, including "
+    "emergency calls.\n\n"
     "PLUGGING IT IN\n"
     "Dreamcast modem port -> phone cord -> adapter, Phone 1 -> network cable -> your router. "
-    "This PC must be on the same home network.\n\n"
+    "The PC and the adapter must be on the same network.\n\n"
     "SETTING IT UP\n"
-    "1. Plug everything in and wait a minute for the adapter to start.\n"
-    "2. Press Find my adapter (or type its address and press Use).\n"
-    "3. Cisco SPA112 / SPA122 (also ATA 191 / 192 and Grandstream HT801 / HT802 V2, not tried on real ones yet): "
-    "enter its login, then press Set it up.\n"
-    "4. Another model: press Open its web page and copy the settings listed below.\n"
-    "5. Restart the adapter when asked, press Start, and dial from the Dreamcast as usual.\n\n"
+    "1. Connect everything and wait a minute for the adapter to start.\n"
+    "2. Press Find my adapter, or enter its address and press Use.\n"
+    "3. Cisco SPA112 / SPA122 (untested: ATA 191 / 192, Grandstream HT801 / HT802 V2): enter its login, then press "
+    "Set it up.\n"
+    "4. Other models: press Open its web page and enter the settings listed below.\n"
+    "5. Restart the adapter when asked, then press Start and dial from the Dreamcast.\n\n"
     "IF IT DOESN'T WORK\n"
-    "No dial tone: the adapter has no power, or the cord is in the wrong jack (use the phone jack).\n"
-    "Dials but nothing answers: DreamDial isn't started, or the adapter's address changed: press Find my adapter "
-    "again. A firewall on this PC must let in UDP 5060 and 40000-40001.\n"
-    "Connects but slow, or drops: lower the volume one step, or pick a lower top speed.\n\n";
+    "No dial tone: check the adapter's power, and that the cord is in the phone jack.\n"
+    "Dials but nothing answers: make sure DreamDial is started. If the adapter's address changed, press Find my "
+    "adapter again. Allow UDP ports 5060 and 40000-40001 in your firewall.\n"
+    "Connects but slow, or drops: try a lower volume or a lower top speed.\n\n";
 
 static int help(Ihandle *ih)
 {
@@ -538,7 +538,7 @@ static void search_answer(const cJSON *d)
 static void apply(const char *kind, int sound_only)
 {
     if (g_running) {
-        IupMessage("Phone adapter", "Press Disconnect first: changing the adapter would cut a call.");
+        IupMessage("Phone adapter", "Press Disconnect first. The adapter can't be changed while DreamDial is running.");
         return;
     }
     copystr(g_kind, sizeof g_kind, kind);
@@ -562,12 +562,12 @@ static void apply_ask(const cJSON *r)
         ports = (int)jnum(g_settings, "ata_ports") >= 1 ? (int)jnum(g_settings, "ata_ports") : 1;
     n = port_no() <= ports ? port_no() : 1;
     if (!strcmp(g_kind, "undo")) {
-        ok = IupAlarm("Undo DreamDial's changes?", "The settings DreamDial changed go back to how they were the first "
-                      "time it set up this adapter (every port). The adapter then needs a restart.",
+        ok = IupAlarm("Undo DreamDial's changes?", "All ports go back to the settings they had before "
+                      "DreamDial. The adapter needs a restart.",
                       "Undo", "Cancel", NULL) == 1;
     } else if (g_sound_only) {
-        snprintf(t, sizeof t, "Send volume %d dB and line type %s to the adapter? Every phone port on it shares "
-                 "them. The adapter then needs a restart.", (int)jnum(g_settings, "ata_gain"),
+        snprintf(t, sizeof t, "Volume %d dB, line type %s. "
+                 "The adapter needs a restart.", (int)jnum(g_settings, "ata_gain"),
                  jstr(g_settings, "ata_impedance"));
         ok = IupAlarm("Send to the adapter?", t, "Send", "Cancel", NULL) == 1;
     } else {
@@ -609,8 +609,7 @@ static void apply_ask(const cJSON *r)
         return;
     }
     snprintf(path, sizeof path, "/api/ata/%s", g_kind);
-    busy(1, "Saving a copy of the old settings, then sending the new ones. This takes a minute or two: "
-            "keep the Dreamcast hung up.");
+    busy(1, "Sending the settings. This takes a minute or two. Keep the Dreamcast hung up.");
     fetch("POST", path, "_ata_apply", NULL);
 }
 
@@ -628,8 +627,8 @@ static void applied(const cJSON *r)
     g_wait_before = cJSON_IsNumber(up) ? up->valuedouble : -1;
     g_wait_gone = 0;
     g_waiting = 1;
-    state(g_wait_auto ? "Settings sent. The adapter is restarting by itself (a minute or two)..."
-                      : "Settings sent. Unplug the adapter's power, wait 5 seconds, plug it back in...", C_BUSY);
+    state(g_wait_auto ? "Settings sent. The adapter is restarting..."
+                      : "Settings sent. Unplug the adapter's power for 5 seconds, then plug it back in.", C_BUSY);
     if (nbad) {
         snprintf(t, sizeof t, "%d of %d settings didn't stick on the adapter. Try again after it restarts.\n\n",
                  nbad, (int)jnum(r, "total"));
@@ -638,8 +637,8 @@ static void applied(const cJSON *r)
     }
     if (!g_wait_auto) {
         size_t o = strlen(t);
-        snprintf(t + o, sizeof t - o, "Almost done. Your turn: unplug the adapter's power, wait 5 seconds, "
-                 "then plug it back in. DreamDial notices when it's back.");
+        snprintf(t + o, sizeof t - o, "Restart the adapter: unplug its power for 5 seconds, "
+                 "then plug it back in.");
     }
     if (*t)
         IupMessage("Phone adapter", t);

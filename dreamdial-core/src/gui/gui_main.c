@@ -524,9 +524,9 @@ static void on_mail(void *ctx, int kind, unsigned gen, int code)
          * user's own browser (XP's Internet Explorer can't show our page) */
         int legacy = open_legacy(a) == 0;
         printf("The built-in window didn't start (exit code %d): opening %s instead.\n", code,
-               legacy ? "the legacy window" : "a web browser");
+               legacy ? "the Retro app" : "a web browser");
         if (legacy)
-            ctl_log_info(a->ctl, "The modern window didn't start on this PC, so this is the legacy one.");
+            ctl_log_info(a->ctl, "The modern window didn't start on this PC, so this is the Retro app.");
         a->bundled_gen = 0;
         if (!legacy)
             open_browser(a);

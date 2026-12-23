@@ -11,7 +11,7 @@
   unicode-range:U+00A9,U+00AE,U+203C-3299,U+1F000-1FAFF,U+E0020-E007F,U+FE0F,U+200D}/*/EMOJI-FONT*/
 :root{
   --plastic:#e9e7e1; --plastic2:#f6f5f1; --edge:#cfccc3; --shadow:0 1px 0 #fff inset,0 2px 6px rgba(60,50,30,.12);
-  --ink:#2a2a2c; --muted:#5c5952; --orange:#f0661c; --orange2:#ff8a3d; --blue:#2f6fd0;
+  --ink:#2a2a2c; --muted:#5c5952; --accent:#f0661c; --accent2:#ff8a3d; --accent-d:#cf5714; --accent-dd:#b44610; --blue:#2f6fd0;
   --lcd:#a9c1a5; --lcd2:#93ad8f; --lcdink:#1e2b1f; --green:#2e9d4f; --red:#d23b3b; --yellow:#c99a06;
 }
 *{box-sizing:border-box}
@@ -22,7 +22,7 @@ header{display:flex;align-items:center;gap:10px;flex:none}
 .logo{width:34px;height:34px;filter:drop-shadow(0 1px 1px rgba(0,0,0,.15))}
 #userlogo{width:40px;height:40px;margin:-3px 0}
 header h1{margin:0;font-size:17px;font-weight:750;letter-spacing:.3px}
-header h1 span{color:var(--orange)}
+header h1 span{color:var(--accent)}
 header .sub{color:var(--muted);font-size:11.5px}
 .nav{margin-left:auto;display:flex;background:var(--plastic);border:1px solid var(--edge);border-radius:999px;padding:3px;box-shadow:var(--shadow)}
 .nav button{border:0;background:none;font:inherit;font-weight:650;color:var(--muted);padding:5px 14px;border-radius:999px;cursor:pointer}
@@ -36,7 +36,7 @@ header .sub{color:var(--muted);font-size:11.5px}
 @media (prefers-reduced-motion:reduce){.slider,.nav>button,.seg>button{transition:none}}
 .panel{background:var(--plastic2);border:1px solid var(--edge);border-radius:12px;box-shadow:var(--shadow);padding:10px 12px}
 .panel h2{margin:0 0 8px;font-size:12px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:750;display:flex;align-items:center;gap:8px}
-.panel h2::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--orange)}
+.panel h2::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--accent)}
 /* status bar */
 .status{display:flex;gap:10px;align-items:stretch;flex:none}
 .lcd{flex:1;min-width:0;border-radius:9px;padding:8px 14px;position:relative;overflow:hidden;display:flex;align-items:center;gap:14px;
@@ -59,9 +59,9 @@ header .sub{color:var(--muted);font-size:11.5px}
 .lcd[data-tone=busy]{--lcd:#ecd88f;--lcd2:#dcc266;--lcdink:#3a2e05;--lcdedge:#a8913f}
 .lcd[data-tone=err]{--lcd:#eaa9a6;--lcd2:#d98682;--lcdink:#4a1110;--lcdedge:#a85a57}
 .blink{animation:blink 1.1s steps(2,start) infinite}@keyframes blink{to{visibility:hidden}}
-.go{flex:none;align-self:center;min-width:96px;border:1px solid #cf5714;border-radius:10px;padding:9px 16px;cursor:pointer;
-  font:inherit;font-weight:700;color:#fff;background:var(--orange);box-shadow:0 2px 0 #b44610}
-.go:hover{filter:brightness(1.06)} .go:active{transform:translateY(1px);box-shadow:0 1px 0 #b44610}
+.go{flex:none;align-self:center;min-width:96px;border:1px solid var(--accent-d);border-radius:10px;padding:9px 16px;cursor:pointer;
+  font:inherit;font-weight:700;color:#fff;background:var(--accent);box-shadow:0 2px 0 var(--accent-dd)}
+.go:hover{filter:brightness(1.06)} .go:active{transform:translateY(1px);box-shadow:0 1px 0 var(--accent-dd)}
 .go.stop{background:var(--plastic);color:var(--ink);border-color:var(--edge);box-shadow:0 2px 0 var(--edge)}
 .info{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:6px;padding:0 2px;font-size:12px;color:var(--muted)}
 .info b{color:var(--ink);font-weight:650}
@@ -70,14 +70,14 @@ header .sub{color:var(--muted);font-size:11.5px}
 .main>.panel{display:flex;flex-direction:column;min-height:0;min-width:0}
 .screen{background:#14161b;border-radius:10px;border:4px solid #2b2c30;box-shadow:inset 0 0 0 1px #000,0 1px 0 #fff;
   flex:1;min-height:0;overflow:auto;padding:8px 10px;font:12px/1.5 ui-monospace,"DejaVu Sans Mono",Consolas,"Lucida Console",monospace;color:#cfd6e2;white-space:pre-wrap;overflow-wrap:anywhere}
-.screen .w{color:#f5c542}.screen .e{color:#ff7b7b}.screen .c{color:var(--orange2)}.screen .g{color:#7ee2a0}
+.screen .w{color:#f5c542}.screen .e{color:#ff7b7b}.screen .c{color:var(--accent2)}.screen .g{color:#7ee2a0}
 .screen .t{color:#6f7787}.screen .fix{color:#9fd0ff}.screen .d{color:#7f8899}
 .seg{display:flex;background:var(--plastic);border:1px solid var(--edge);border-radius:999px;padding:3px;margin-left:auto}
 .seg button{border:0;background:none;font:inherit;font-size:12px;font-weight:700;color:var(--muted);padding:4px 12px;border-radius:999px;cursor:pointer}
 .seg button.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.15)}
 .players{display:flex;flex-direction:column;gap:6px;flex:1;min-height:0;overflow:auto;padding-right:2px}
 .p{display:flex;gap:9px;align-items:center;background:#fff;border:1px solid var(--edge);border-radius:10px;padding:5px 8px;flex:none}
-.p.me{border-color:var(--orange);box-shadow:0 0 0 1px var(--orange) inset}
+.p.me{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
 .p .av{width:30px;height:30px;border-radius:9px;object-fit:cover;background:var(--plastic);flex:none}
 .p .dot{width:8px;height:8px;border-radius:50%;flex:none;background:#b9b6ad}.p .dot.on{background:var(--green)}
 .p .n{font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -87,14 +87,14 @@ header .sub{color:var(--muted);font-size:11.5px}
 .syl{flex:none;margin-top:8px;padding-top:7px;border-top:1px dashed var(--edge);font-size:12px;color:var(--muted)}
 .syl b{color:var(--ink)}
 .btn{border:1px solid var(--edge);background:var(--plastic);color:var(--ink);border-radius:10px;padding:8px 14px;font:inherit;font-weight:650;cursor:pointer;box-shadow:0 1px 0 #fff inset}
-.btn:hover{background:#fff}.btn.pri{background:var(--orange);color:#fff;border-color:#cf5714;box-shadow:0 2px 0 #b44610}
+.btn:hover{background:#fff}.btn.pri{background:var(--accent);color:#fff;border-color:var(--accent-d);box-shadow:0 2px 0 var(--accent-dd)}
 .btn.pri:hover{filter:brightness(1.05)} .btn:disabled{opacity:.55;cursor:default}
 .view{display:none}.view.on{display:flex;flex-direction:column}
 .sgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;overflow:auto;min-height:0;align-items:start}
 label.f{display:block;font-size:12px;color:var(--muted);font-weight:650;margin:9px 0 4px}
 select{-webkit-appearance:none;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0h10L5 6z' fill='%23555'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;padding-right:30px!important;cursor:pointer}
 input[type=text],input[type=email],input[type=password],select{width:100%;background-color:#fff;border:1px solid var(--edge);border-radius:10px;padding:9px 11px;font:inherit;color:var(--ink);outline:none}
-input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)}
+input:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 15%,transparent)}
 .idrow{display:flex;gap:8px}.idrow code{flex:1;min-width:0;background:var(--plastic);border:1px solid var(--edge);border-radius:10px;padding:9px 11px;font:12px ui-monospace,monospace;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row{display:flex;gap:10px;align-items:center;margin-top:14px;flex-wrap:wrap}
 .msg{font-size:12.5px;color:var(--muted)}.msg.ok{color:var(--green)}.msg.err{color:var(--red)}
@@ -107,7 +107,7 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
 .sw{position:relative;width:44px;height:24px;flex:none}.sw input{opacity:0;width:0;height:0}
 .sw span{position:absolute;inset:0;background:#c9c6bd;border-radius:999px;cursor:pointer;transition:.2s;box-shadow:inset 0 1px 2px rgba(0,0,0,.2)}
 .sw span::before{content:"";position:absolute;width:18px;height:18px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s;box-shadow:0 1px 2px rgba(0,0,0,.3)}
-.sw input:checked+span{background:var(--orange)}.sw input:checked+span::before{transform:translateX(20px)}
+.sw input:checked+span{background:var(--accent)}.sw input:checked+span::before{transform:translateX(20px)}
 .stabs{display:flex;flex:none;margin-bottom:10px}.stabs .seg{margin-left:0}
 .abrow{display:grid;grid-template-columns:110px minmax(0,1fr);gap:4px 10px;font-size:13px}
 .abrow dt{color:var(--muted)}.abrow dd{margin:0;overflow-wrap:anywhere}
@@ -127,21 +127,21 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
 @media (max-width:760px){.sgrid{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:560px){.main{grid-template-columns:minmax(0,1fr)}}
 /* Player cards */
-.p{cursor:pointer;transition:border-color .15s}.p:hover{border-color:var(--orange2)}
+.p{cursor:pointer;transition:border-color .15s}.p:hover{border-color:var(--accent2)}
 .p .nr{display:flex;align-items:center;gap:5px;min-width:0}.p .nr .n{min-width:0}
 .p .fl{flex:none;font-size:12px}.p .st{flex:none;color:#e5a400;font-size:12px}
-.p .lv{flex:none;font-size:9.5px;font-weight:750;letter-spacing:.6px;text-transform:uppercase;color:var(--orange);opacity:.85}
+.p .lv{flex:none;font-size:9.5px;font-weight:750;letter-spacing:.6px;text-transform:uppercase;color:var(--accent);opacity:.85}
 .p.fr{background:color-mix(in srgb,#f5b301 8%,var(--cellbg,#fff))}
 .modal .panel.pm{width:min(430px,94vw);position:relative;padding:0;max-height:90vh;overflow:auto}
 .pmh{display:flex;gap:16px;align-items:center;padding:18px 18px 16px;border-bottom:1px solid var(--edge);
-  background:linear-gradient(135deg,color-mix(in srgb,var(--orange) 20%,transparent),transparent 70%)}
+  background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 20%,transparent),transparent 70%)}
 .pmh .bav{width:104px;height:104px;border-radius:18px;object-fit:cover;flex:none;border:3px solid var(--plastic2,#fff);box-shadow:0 4px 12px rgba(0,0,0,.25);background:var(--plastic)}
 .pmh h3{margin:0 26px 0 0;font-size:21px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.pmh h3 .you{font-size:10.5px;letter-spacing:.8px;text-transform:uppercase;background:var(--orange);color:#fff;border-radius:999px;padding:2px 8px}
+.pmh h3 .you{font-size:10.5px;letter-spacing:.8px;text-transform:uppercase;background:var(--accent);color:#fff;border-radius:999px;padding:2px 8px}
 .lvl{display:flex;align-items:center;gap:9px;margin-top:6px;flex-wrap:wrap}
-.lvl b{font-size:11.5px;letter-spacing:1.1px;text-transform:uppercase;color:var(--orange)}
+.lvl b{font-size:11.5px;letter-spacing:1.1px;text-transform:uppercase;color:var(--accent)}
 .pips{display:flex;gap:3px}.pips i{width:16px;height:7px;border-radius:4px;background:color-mix(in srgb,var(--ink) 14%,transparent)}
-.pips i.f{background:linear-gradient(90deg,var(--orange),var(--orange2))}
+.pips i.f{background:linear-gradient(90deg,var(--accent),var(--accent2))}
 .lvl .nx{font-size:11px;color:var(--muted)}
 .pst{margin-top:9px;font-size:13px;display:flex;align-items:center;gap:7px}
 .pst .dot{width:9px;height:9px;border-radius:50%;background:#b9b6ad;flex:none}.pst .dot.on{background:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 25%,transparent)}
@@ -150,14 +150,14 @@ input:focus{border-color:var(--orange);box-shadow:0 0 0 3px rgba(240,102,28,.15)
 .psec{font-size:11px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:750;margin:2px 0 8px;display:flex;justify-content:space-between;gap:8px}
 .psec span{text-transform:none;letter-spacing:0;font-weight:500}
 .prec{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}      /* Dreamcast Now gives the last 3 */
-.prec>div{cursor:pointer;min-width:0}.prec>div:hover .cov{box-shadow:0 0 0 2px var(--orange2)}
+.prec>div{cursor:pointer;min-width:0}.prec>div:hover .cov{box-shadow:0 0 0 2px var(--accent2)}
 .prec .cov{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;border:1px solid var(--edge);background:var(--plastic)}
 .prec .cov img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1}.prec .ph{font-size:9.5px;padding:4px}
 .prec .nm{font-size:12px;line-height:1.25;margin-top:5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .prec .now{position:absolute;z-index:2;left:6px;top:6px;background:var(--green);color:#fff;font-size:10px;font-weight:800;border-radius:999px;padding:1px 6px}
 .gpl{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
 .gpl div{display:flex;align-items:center;gap:6px;border:1px solid var(--edge);background:var(--plastic);border-radius:999px;padding:2px 10px 2px 2px;font-size:12px;cursor:pointer}
-.gpl div:hover{border-color:var(--orange2)}.gpl img{width:22px;height:22px;border-radius:50%;object-fit:cover;background:var(--edge)}
+.gpl div:hover{border-color:var(--accent2)}.gpl img{width:22px;height:22px;border-radius:50%;object-fit:cover;background:var(--edge)}
 .gpl .on{width:7px;height:7px;border-radius:50%;background:var(--green)}
 body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-radius:2px}
 /* My play */
@@ -167,7 +167,7 @@ body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-ra
 .mecard{display:flex;gap:11px;align-items:center;padding:2px 0 12px;cursor:pointer}
 .mecard img{width:56px;height:56px;border-radius:12px;object-fit:cover;background:var(--plastic);flex:none}
 .mecard .n{font-weight:750;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mecard .pips i{width:11px;height:5px}
-.mecard .lv{font-size:10.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--orange);font-weight:750}
+.mecard .lv{font-size:10.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--accent);font-weight:750}
 .melcd{display:block;padding:7px 12px}
 .melcd .big{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px dashed currentColor;padding-bottom:3px;margin-bottom:3px}
 .melcd .big span{font-size:9.5px;letter-spacing:1.5px;font-weight:700;opacity:.8}.melcd .big b{font-size:19px;font-weight:800;letter-spacing:1px}
@@ -179,9 +179,9 @@ body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-ra
 .mcal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;flex:none}
 .mcal .hd{font-size:9.5px;color:var(--muted);font-weight:700;text-align:center}
 .mcal .d{height:52px;border:1px solid var(--edge);border-radius:7px;background:var(--cellbg,#fff);position:relative;padding:3px 5px;font-size:11px;font-weight:700;cursor:pointer}
-.mcal .d.o{opacity:.4}.mcal .d.pl{background:color-mix(in srgb,var(--orange) 7%,var(--cellbg,#fff));border-color:color-mix(in srgb,var(--orange) 40%,var(--edge))}
-.mcal .d.td{box-shadow:inset 0 0 0 2px var(--ink)}.mcal .d.sel{box-shadow:0 0 0 2px var(--orange)}
-.mcal .d small{position:absolute;right:5px;top:3px;font-size:10px;color:var(--orange);font-weight:750}
+.mcal .d.o{opacity:.4}.mcal .d.pl{background:color-mix(in srgb,var(--accent) 7%,var(--cellbg,#fff));border-color:color-mix(in srgb,var(--accent) 40%,var(--edge))}
+.mcal .d.td{box-shadow:inset 0 0 0 2px var(--ink)}.mcal .d.sel{box-shadow:0 0 0 2px var(--accent)}
+.mcal .d small{position:absolute;right:5px;top:3px;font-size:10px;color:var(--accent);font-weight:750}
 .mcal .d img{position:absolute;bottom:4px;width:20px;height:20px;border-radius:4px;object-fit:cover}
 .meday{border-top:1px solid var(--edge);margin-top:8px;padding-top:4px;flex:1;min-height:0;overflow:auto}
 /* month view: the calendar takes the top 60%, the picked day the rest. The day's header spans the
@@ -200,10 +200,10 @@ body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-ra
 .mehd{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.mehd b{font-size:34px;letter-spacing:-1px;line-height:1.1}.mehd span{color:var(--muted)}
 .mesub{color:var(--muted);margin:2px 0 10px}
 .mg{display:flex;gap:10px;align-items:center;padding:6px;border-radius:8px;cursor:pointer;border-top:1px solid color-mix(in srgb,var(--edge) 60%,transparent)}
-.mg:hover{background:color-mix(in srgb,var(--ink) 4%,transparent)}.mg.on{background:color-mix(in srgb,var(--orange) 12%,transparent);border-top-color:transparent}.mg.on+.mg{border-top-color:transparent}
+.mg:hover{background:color-mix(in srgb,var(--ink) 4%,transparent)}.mg.on{background:color-mix(in srgb,var(--accent) 12%,transparent);border-top-color:transparent}.mg.on+.mg{border-top-color:transparent}
 .mg img{width:34px;height:34px;border-radius:6px;object-fit:cover;background:var(--plastic);flex:none}
 .mgb{flex:1;min-width:0}.mgt{display:flex;justify-content:space-between;gap:10px;font-weight:700}.mgt span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mgbar{height:7px;border-radius:4px;background:color-mix(in srgb,var(--ink) 8%,transparent);margin-top:5px;overflow:hidden}.mgbar i{display:block;height:100%;border-radius:4px;background:var(--orange)}
+.mgbar{height:7px;border-radius:4px;background:color-mix(in srgb,var(--ink) 8%,transparent);margin-top:5px;overflow:hidden}.mgbar i{display:block;height:100%;border-radius:4px;background:var(--accent)}
 .meside .psec span{text-transform:none;letter-spacing:0;color:var(--muted)}
 .mpd{display:flex;gap:8px;align-items:center;margin-bottom:8px;font-size:12px}.mpd[data-id],.mpg[data-id]{cursor:pointer}
 .mpd img{width:30px;height:30px;border-radius:6px;object-fit:cover;background:var(--plastic);flex:none}
@@ -217,7 +217,7 @@ body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-ra
 .mmini i.td{box-shadow:inset 0 0 0 2px var(--ink)}.mmini i.sel{outline:2px solid var(--blue);outline-offset:1px}
 .meempty{border:2px dashed var(--edge);border-radius:14px;padding:26px;text-align:center;color:var(--muted);margin-top:10px}
 .meempty b{display:block;color:var(--ink);font-size:15px;margin-bottom:4px}
-.myline{font-size:12.5px;margin-top:10px;padding:7px 10px;border-radius:10px;background:color-mix(in srgb,var(--orange) 10%,transparent)}
+.myline{font-size:12.5px;margin-top:10px;padding:7px 10px;border-radius:10px;background:color-mix(in srgb,var(--accent) 10%,transparent)}
 @media (max-width:560px){#gp-me.on{grid-template-columns:minmax(0,1fr)}.melist{grid-template-columns:minmax(0,1fr)}.melist>div{overflow:visible}.meside .mmini{max-width:320px}}
 /* Games & Events */
 #v-games .stabs{margin-bottom:8px}
@@ -233,7 +233,7 @@ body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-ra
 .nwp.reading .nwbar,.nwp.reading .nwscroll{display:none}
 .nsrc{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:var(--muted);white-space:nowrap}.nsrc i{width:8px;height:8px;border-radius:50%;flex:none}
 .nvid{position:absolute;left:6px;bottom:6px;background:rgba(0,0,0,.7);color:#fff;font-size:10px;font-weight:700;padding:2px 6px;border-radius:5px}
-.nnew{font-size:10px;font-weight:800;color:#fff;background:var(--orange);border-radius:5px;padding:1px 5px;margin-left:6px;vertical-align:2px}
+.nnew{font-size:10px;font-weight:800;color:#fff;background:var(--accent);border-radius:5px;padding:1px 5px;margin-left:6px;vertical-align:2px}
 .na{display:flex;gap:12px;padding:10px 6px;border-top:1px solid var(--edge);cursor:pointer;border-radius:8px}
 .na:hover,.nbf:hover .t{background:color-mix(in srgb,var(--ink) 4%,transparent)}
 .na .th{position:relative;width:150px;aspect-ratio:16/9;flex:none;border-radius:8px;overflow:hidden;background:var(--plastic)}
@@ -254,7 +254,7 @@ body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-ra
 .gsec{display:flex;align-items:center;gap:10px;font-size:12px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:750;margin:2px 0 8px}
 .gsec .seg{margin-left:0;text-transform:none;letter-spacing:0}.gnote{text-transform:none;letter-spacing:0;font-weight:500;font-size:11.5px}
 /* most played: its own tinted band, bigger fixed-size covers at any window size */
-.topband{background:color-mix(in srgb,var(--orange) 9%,transparent);border:1px solid color-mix(in srgb,var(--orange) 35%,transparent);
+.topband{background:color-mix(in srgb,var(--accent) 9%,transparent);border:1px solid color-mix(in srgb,var(--accent) 35%,transparent);
   border-radius:14px;padding:10px 12px 8px;margin-bottom:14px}
 .toprow{display:grid;grid-template-columns:repeat(6,minmax(0,170px));justify-content:space-between;gap:12px}
 .toprow .gc .nm{font-size:13.5px}
@@ -272,20 +272,20 @@ body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-ra
 .gc .gn{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gc .st{font-size:11.5px;color:var(--muted)}
 .badge{position:absolute;font-size:10.5px;font-weight:800;border-radius:6px;padding:1px 6px;box-shadow:0 1px 3px rgba(0,0,0,.3);white-space:nowrap}
-.badge.rank{top:6px;left:6px;background:var(--orange);color:#fff;font-size:15px;padding:1px 8px}
+.badge.rank{top:6px;left:6px;background:var(--accent);color:#fff;font-size:15px;padding:1px 8px}
 .badge.live{top:6px;right:6px;background:#1f9d55;color:#fff}
 .badge.ev{bottom:6px;left:6px;background:rgba(20,20,25,.82);color:#ffb37a}
 .badge.offb{bottom:6px;left:6px;background:rgba(20,20,25,.82);color:#ff9a9a}
 /* list view */
 .gl-row{display:flex;gap:10px;align-items:center;background:var(--cellbg,#fff);border:1px solid var(--edge);border-radius:10px;padding:5px 10px 5px 5px;cursor:pointer;min-width:0}
-.gl-row:hover{border-color:var(--orange)}
+.gl-row:hover{border-color:var(--accent)}
 .gl-row .cov{position:relative;width:46px;height:46px;flex:none;border-radius:8px;overflow:hidden;background:var(--plastic)}
 .gl-row .ph{font-size:9px;padding:3px}
 .gl-row .bd{flex:1;min-width:0}.gl-row .nm{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gl-row .mt{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .gl-row .pop{flex:none;text-align:right;font-size:12px;color:var(--muted);line-height:1.35}.gl-row .pop b{color:var(--green)}
 .pill{font-size:10px;font-weight:750;letter-spacing:.4px;border-radius:5px;padding:0 5px;margin-right:6px;border:1px solid var(--edge);background:var(--plastic);white-space:nowrap}
-.pill.ev{color:var(--orange)}.pill.off{color:var(--red)}
+.pill.ev{color:var(--accent)}.pill.off{color:var(--red)}
 .gfoot{flex:none;margin-top:8px;padding-top:7px;border-top:1px dashed var(--edge);font-size:12px;color:var(--muted)}
 .gfoot a{color:inherit}
 /* game details */
@@ -298,7 +298,7 @@ body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-ra
 .gstats{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px;margin:12px 0 4px}
 .gstats div{background:var(--plastic);border:1px solid var(--edge);border-radius:10px;padding:6px;text-align:center;font-size:11px;color:var(--muted)}
 .gstats b{display:block;font-size:18px;color:var(--ink)}
-.gmev{margin-top:10px;font-size:12.5px}.gmev div{padding:5px 0;border-top:1px dashed var(--edge);cursor:pointer}.gmev b{color:var(--orange)}
+.gmev{margin-top:10px;font-size:12.5px}.gmev div{padding:5px 0;border-top:1px dashed var(--edge);cursor:pointer}.gmev b{color:var(--accent)}
 /* calendar */
 .calwrap{grid-template-columns:minmax(0,1fr) 236px;gap:10px}
 .calp{display:flex;flex-direction:column;min-height:0;overflow:hidden}
@@ -310,9 +310,9 @@ body[data-theme=classic] .pmh .bav,body[data-theme=classic] .prec .cov{border-ra
 .calhead{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;flex:none;font-size:11px;font-weight:750;color:var(--muted);text-transform:uppercase;letter-spacing:1px;padding:0 2px 3px}
 .calgrid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:4px;overflow:hidden}
 .cell{background:var(--cellbg,#fff);border:1px solid var(--edge);border-radius:8px;padding:3px 4px;min-width:0;min-height:0;overflow:hidden;cursor:pointer;display:flex;flex-direction:column;gap:2px}
-.cell.out{opacity:.45}.cell.sel{outline:2px solid var(--orange);outline-offset:-1px}
+.cell.out{opacity:.45}.cell.sel{outline:2px solid var(--accent);outline-offset:-1px}
 .cell .dn{font-size:11.5px;font-weight:700;color:var(--muted);line-height:16px;flex:none}
-.cell.today .dn span{background:var(--orange);color:#fff;border-radius:999px;padding:0 5px}
+.cell.today .dn span{background:var(--accent);color:#fff;border-radius:999px;padding:0 5px}
 .chip{font-size:10.5px;line-height:13px;border-left:3px solid var(--c);background:color-mix(in srgb,var(--c) 16%,transparent);border-radius:3px;padding:1px 3px;
   overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;flex:none}
 .chip b{font-weight:750}.cell.tight .chip{-webkit-line-clamp:1;display:block;white-space:nowrap;text-overflow:ellipsis}
@@ -341,12 +341,12 @@ body[data-theme=classic] #vdead.on{box-shadow:var(--sunken)}
 .vtiles{--vw:clamp(56px,11vh,124px);position:relative;flex:1;min-height:0;overflow:auto;display:grid;
   grid-template-columns:repeat(auto-fill,minmax(calc(var(--vw) + 58px),1fr));grid-auto-rows:max-content;
   gap:12px;align-content:start;padding:4px 4px 12px;border-radius:12px;outline:2px dashed transparent;outline-offset:-2px;transition:outline-color .15s}
-.vtiles.drop{outline-color:var(--orange)}
+.vtiles.drop{outline-color:var(--accent)}
 .vt{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 8px 9px;border-radius:14px;background:var(--cellbg,#fff);border:1px solid var(--edge);
   cursor:pointer;transition:top .15s,box-shadow .15s,border-color .15s,opacity .2s;min-width:0;position:relative;top:0}
-.vt:hover{top:-2px;box-shadow:0 6px 16px rgba(60,50,30,.15);border-color:var(--orange2)}
-.vt.on{border-color:var(--orange);box-shadow:0 0 0 2px var(--orange) inset}
-.vt.drop{border-color:var(--orange);border-style:dashed;background:color-mix(in srgb,var(--orange) 8%,var(--cellbg,#fff));opacity:1!important}
+.vt:hover{top:-2px;box-shadow:0 6px 16px rgba(60,50,30,.15);border-color:var(--accent2)}
+.vt.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}
+.vt.drop{border-color:var(--accent);border-style:dashed;background:color-mix(in srgb,var(--accent) 8%,var(--cellbg,#fff));opacity:1!important}
 .vt.nofit{border-color:var(--red);border-style:dashed;background:color-mix(in srgb,var(--red) 8%,var(--cellbg,#fff));opacity:1!important}
 /* the pictures carry their own shadow (tools/vmu_art_shadow.py): a CSS drop-shadow filter or a transform
    here made WebKitGTK's GPU path flicker random colours. The hover lift moves the tile with top instead. */
@@ -354,7 +354,7 @@ body[data-theme=classic] #vdead.on{box-shadow:var(--sunken)}
 .vt .nm{font-weight:750;font-size:13px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
 .vt .us{font-size:11.5px;color:var(--muted);line-height:1.3}
 .vt.new{background:transparent;border:2px dashed var(--edge);color:var(--muted);font-weight:700;justify-content:center;min-height:calc(var(--vw) * 1.445 + 74px)}
-.vt.new:hover{border-color:var(--orange);color:var(--orange);box-shadow:none}
+.vt.new:hover{border-color:var(--accent);color:var(--accent);box-shadow:none}
 .vt.new b{font-size:30px;line-height:1}
 .vtray{width:var(--vw);height:calc(var(--vw) * 1.445);border:2px dashed var(--edge);border-radius:12px;display:grid;place-items:center;color:var(--muted);font-size:26px;pointer-events:none;flex:none}
 .vmeter{width:100%;height:6px;border-radius:4px;background:color-mix(in srgb,var(--ink) 12%,transparent);overflow:hidden;display:flex}
@@ -368,7 +368,7 @@ body[data-theme=classic] #vdead.on{box-shadow:var(--sunken)}
 #vroot.open .vopenv{display:flex}
 #vroot.dragging .vgridv{visibility:visible}
 #vroot.dragging .vopenv{opacity:0;pointer-events:none}
-.vdragmsg{display:none;flex:none;font-size:13px;font-weight:650;color:var(--orange);margin:2px 2px 8px}
+.vdragmsg{display:none;flex:none;font-size:13px;font-weight:650;color:var(--accent);margin:2px 2px 8px}
 #vroot.dragging .vdragmsg{display:block}
 #vroot.dragging .vbar,#vroot.dragging .vhint{display:none}
 #vroot.dragging .vt.on{opacity:.45}
@@ -383,16 +383,16 @@ body[data-theme=classic] #vdead.on{box-shadow:var(--sunken)}
 .varr{flex:none;width:24px;height:24px;padding:0;border-radius:50%;border:1px solid var(--edge);background:var(--cellbg,#fff);color:inherit;
   font-size:15px;line-height:1;cursor:pointer;visibility:hidden}
 .varr.show{visibility:visible}
-.varr:hover:not(:disabled){border-color:var(--orange2)}
+.varr:hover:not(:disabled){border-color:var(--accent2)}
 .varr:disabled{opacity:.35;cursor:default}
 .vchip{flex:none;display:flex;align-items:center;gap:6px;padding:2px 11px 2px 4px;border:1px solid var(--edge);border-radius:999px;background:var(--cellbg,#fff);
   font:inherit;font-size:12px;font-weight:650;color:var(--ink);cursor:pointer;white-space:nowrap;max-width:170px}
 .vchip img{width:17px;height:25px;object-fit:contain;flex:none}
 .vchip .tr{width:17px;height:23px;border:1.5px dashed var(--edge);border-radius:4px;flex:none}
 .vchip span{overflow:hidden;text-overflow:ellipsis}
-.vchip:hover{border-color:var(--orange2)}
-.vchip.on{border-color:var(--orange);box-shadow:0 0 0 1px var(--orange) inset}
-.vchip.drop{border-color:var(--orange);border-style:dashed}
+.vchip:hover{border-color:var(--accent2)}
+.vchip.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.vchip.drop{border-color:var(--accent);border-style:dashed}
 .vchip.nofit{border-color:var(--red);border-style:dashed}
 /* body: VMU settings on the left, saves on the right */
 .vbody{flex:1;min-height:0;display:grid;grid-template-columns:minmax(190px,230px) 1fr;gap:14px}
@@ -400,7 +400,7 @@ body[data-theme=classic] #vdead.on{box-shadow:var(--sunken)}
 .vbig{width:calc(clamp(64px,16vh,150px) * 1.109);height:calc(clamp(64px,16vh,150px) * 1.547);margin-bottom:-10px;object-fit:contain;align-self:center;flex:none}
 .vside .vtray{width:clamp(64px,16vh,150px);height:calc(clamp(64px,16vh,150px) * 1.2);align-self:center}
 .vname{width:100%;border:1px solid transparent;background:transparent;border-radius:8px;padding:4px 6px;font:inherit;font-size:16px;font-weight:750;color:var(--ink);text-align:center}
-.vname:hover{border-color:var(--edge)} .vname:focus{outline:none;border-color:var(--orange);background:var(--cellbg,#fff);box-shadow:0 0 0 3px rgba(240,102,28,.15)}
+.vname:hover{border-color:var(--edge)} .vname:focus{outline:none;border-color:var(--accent);background:var(--cellbg,#fff);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 15%,transparent)}
 .vnums{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--muted);margin-top:3px;white-space:nowrap}
 .vnums b{color:var(--ink)}
 .vlbl{font-size:11px;letter-spacing:1.1px;text-transform:uppercase;color:var(--muted);font-weight:750;margin-bottom:4px}
@@ -409,7 +409,7 @@ body[data-theme=classic] #vdead.on{box-shadow:var(--sunken)}
 .vcols{display:grid;grid-template-columns:repeat(5,minmax(0,30px));gap:4px}
 .vcols button{border:1px solid var(--edge);background:var(--cellbg,#fff);border-radius:6px;padding:2px 0 1px;cursor:pointer}
 .vcols button img{width:18px;height:26px;object-fit:contain;display:block;margin:0 auto}
-.vcols button.on{outline:2px solid var(--orange);outline-offset:1px}
+.vcols button.on{outline:2px solid var(--accent);outline-offset:1px}
 .vside .acts2{display:flex;flex-direction:column;gap:6px;margin-top:auto;padding-top:4px}
 .vside .acts2 .btn{padding:5px 10px;font-size:12.5px}
 .vside .acts2 .vdel{color:var(--red);background:transparent;box-shadow:none}
@@ -461,7 +461,7 @@ body[data-theme=bios] .sv{background:rgba(255,255,255,.9)}
 /* ===================== themes ===================== */
 /* Classic: a Windows 98/2000 desktop program - grey 3D bevels, navy title bar, square corners */
 body[data-theme=classic]{--plastic:#c0c0c0;--plastic2:#c0c0c0;--edge:#808080;--shadow:none;--ink:#000;--muted:#404040;
-  --orange:#000080;--orange2:#000080;--cellbg:#fff;
+  --accent:#000080;--accent2:#000080;--cellbg:#fff;
   --raised:inset -1px -1px #404040,inset 1px 1px #fff,inset -2px -2px #808080,inset 2px 2px #dfdfdf;
   --sunken:inset 1px 1px #808080,inset -1px -1px #fff,inset 2px 2px #404040,inset -2px -2px #dfdfdf;
   background:#008080;font:12px/1.35 Tahoma,"MS Sans Serif","Liberation Sans","DejaVu Sans",Arial,sans-serif}
@@ -521,7 +521,7 @@ body[data-theme=classic] ::-webkit-scrollbar-button:single-button{background:#c0
 body[data-theme=classic] ::-webkit-scrollbar-corner{background:#c0c0c0}
 
 /* System Menu: bright blue sky and white panels, like the console's menu screens */
-body[data-theme=bios]{--plastic:#eaf2fc;--plastic2:rgba(255,255,255,.82);--edge:#b9cfe9;--ink:#13315c;--muted:#435d88;--orange:#f0661c;
+body[data-theme=bios]{--plastic:#eaf2fc;--plastic2:rgba(255,255,255,.82);--edge:#b9cfe9;--ink:#13315c;--muted:#435d88;--accent:#f0661c;
   --shadow:0 4px 16px rgba(20,60,120,.15);
   background:radial-gradient(1200px 600px at 20% -10%,#ffffff,transparent 60%),linear-gradient(170deg,#3f7fd4 0%,#86b4ea 45%,#dcebfb 100%) fixed}
 body[data-theme=bios] .panel{backdrop-filter:blur(6px);border-radius:16px}
@@ -538,7 +538,7 @@ body[data-theme=bios] .p{background:rgba(255,255,255,.9)}
 body[data-theme=bios] .sw input:checked+span{background:#2f6fd0}
 
 /* Midnight: dark, with an amber status display */
-body[data-theme=midnight]{color-scheme:dark;--plastic:#1d212b;--plastic2:#161920;--edge:#2a2f3c;--ink:#e6e8ee;--muted:#a7adbb;--orange:#ff7a1a;
+body[data-theme=midnight]{color-scheme:dark;--plastic:#1d212b;--plastic2:#161920;--edge:#2a2f3c;--ink:#e6e8ee;--muted:#a7adbb;--accent:#ff7a1a;
   --shadow:0 1px 0 rgba(255,255,255,.03) inset;background:#0d0f14}
 /* the LCD lights up in the state's colour like the main theme (grey off, amber
    ready, yellow busy, green connected, red failed), as a glowing display */
@@ -556,20 +556,28 @@ body[data-theme=midnight] .go.stop{background:#262b37;color:#e6e8ee;border-color
 body[data-theme=midnight] .p{background:#1d212b}
 body[data-theme=midnight] .seg button.on,body[data-theme=midnight] .nav button.on{background:#2a2f3c;color:#fff}
 body[data-theme=midnight] .btn,body[data-theme=midnight] .snd{box-shadow:0 1px 0 rgba(255,255,255,.04) inset}
-body[data-theme=midnight] .btn:hover{background:#262b37}
+body[data-theme=midnight] .btn:not(.pri):hover{background:#262b37}
 body[data-theme=midnight] .btn.pri{color:#1a0d00}
 body[data-theme=midnight] input[type=text],body[data-theme=midnight] input[type=email],body[data-theme=midnight] input[type=password],body[data-theme=midnight] select{background-color:#0d0f14;color:#e6e8ee}
 body[data-theme=midnight] select{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0h10L5 6z' fill='%23aab0bf'/%3E%3C/svg%3E")}
 body[data-theme=midnight] select option{background:#161920;color:#e6e8ee}
 body[data-theme=midnight] .snd:hover{background:#262b37}
 body[data-theme=midnight] .screen{background:#090b10;border-color:#1d212b;box-shadow:none}
-body[data-theme=midnight] .sw span{background:#3a4050}
+body[data-theme=midnight] .sw input:not(:checked)+span{background:#3a4050}
+
+/* ===================== blue: PAL Dreamcasts have a blue swirl, not an orange one =====================
+   Classic has no orange, so it stays as it is. */
+body[data-theme=classic] #accentrow{display:none}
+body[data-accent=blue]:not([data-theme=classic]){--accent:#1f66c8;--accent2:#5b9cf2;--accent-d:#184f9d;--accent-dd:#123f80}
+body[data-accent=blue][data-theme=midnight]{--accent:#4b93f5;--accent2:#79b0ff;--accent-d:#3a78cf;--accent-dd:#2a5ca3}
+body[data-accent=blue][data-theme=midnight] .btn.pri{color:#04122a}
+body[data-accent=blue]:not([data-theme=classic]) .applogo{filter:hue-rotate(230deg)}
 
 /* ===================== tab colours (used by the Colors theme) =====================
    Each main tab in one of the clear VMU colours Sega sold: Clear Blue (Home),
    Clear Red (Games), Clear Green (VMU), Clear Yellow (Sylverant), Clear Charcoal
    (Settings). */
-body{--tab:var(--orange);--tabink:#fff;--tint:47,111,200}
+body{--tab:var(--accent);--tabink:#fff;--tint:47,111,200}
 body[data-tab=home]{--vmu:47,111,200}      body[data-tab=games]{--vmu:206,50,44}
 body[data-tab=vmu]{--vmu:52,160,72}        body[data-tab=sylverant]{--vmu:236,186,20}
 body[data-tab=settings]{--vmu:74,79,88}
@@ -601,7 +609,7 @@ body[data-theme=colors] input[type=text],body[data-theme=colors] input[type=emai
 .themes{display:flex;gap:8px;flex-wrap:wrap}
 .th{border:1px solid var(--edge);background:var(--plastic);color:var(--ink);border-radius:10px;padding:6px 10px 6px 6px;cursor:pointer;font:inherit;
   display:flex;align-items:center;gap:8px}
-.th.on{outline:2px solid var(--orange);outline-offset:1px}
+.th.on{outline:2px solid var(--accent);outline-offset:1px}
 .th i{width:30px;height:20px;border-radius:5px;display:block;border:1px solid rgba(0,0,0,.2)}
 /* Settings › Phone adapter */
 #sp-ata .ata-a,#sp-ata .ata-b,#sp-ata .ata-h{display:none}
@@ -614,22 +622,26 @@ body[data-theme=colors] input[type=text],body[data-theme=colors] input[type=emai
 .note{margin-top:10px;font-size:13px}.note a,#sp-ata a{color:var(--blue);cursor:pointer}
 .found{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 .fr{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--edge);border-radius:10px;background:var(--plastic2);cursor:pointer}
-.fr>div{flex:1}.fr.on{border-color:var(--orange);box-shadow:0 0 0 1px var(--orange) inset}
+.fr>div{flex:1}.fr.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
 .tag{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--edge);color:var(--muted);white-space:nowrap}.tag.ok{color:var(--green);border-color:var(--green)}.tag.no{color:var(--red);border-color:var(--red)}
 .chg{margin:6px 0;padding-left:20px;font-size:13px}.chg li{margin:3px 0}
-.steps{padding-left:22px;font-size:13.5px}.steps li{margin:7px 0;color:var(--muted)}
-.steps li.done{color:var(--green)}.steps li.done::marker{content:"✓  "}.steps li.now{color:var(--ink)}.steps li.now::marker{content:"▶  ";color:var(--orange)}
-.steps li.bad{color:var(--red)}.steps li.bad::marker{content:"✗  "}
+.steps{list-style:none;padding:0;margin:6px 0 10px;font-size:13.5px}.steps li{position:relative;margin:9px 0;padding-left:26px;color:var(--muted)}
+.steps li::before{content:"";position:absolute;left:3px;top:3px;width:12px;height:12px;box-sizing:border-box;border-radius:50%;border:2px solid var(--edge)}
+.steps li.now,.steps li.you{color:var(--ink)}.steps li.now::before{border-color:color-mix(in srgb,var(--accent) 25%,transparent);border-top-color:var(--accent);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.steps li.you{font-weight:700}.steps li.you::before{border-color:var(--accent);background:var(--accent)}
+.steps li.done::before,.steps li.bad::before{border:0;width:auto;height:auto;top:0;font-weight:700}
+.steps li.done{color:var(--green)}.steps li.done::before{content:"✓"}.steps li.bad{color:var(--red)}.steps li.bad::before{content:"✗"}
 .adrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.adrow>div:first-child{flex:1;min-width:220px}
 .adst{display:flex;align-items:center;gap:10px}.dot{width:12px;height:12px;border-radius:50%;flex:none;background:var(--muted)}
 .dot.ok{background:var(--green);box-shadow:0 0 0 3px rgba(46,157,79,.2)}.dot.wa{background:var(--yellow)}.dot.bad{background:var(--red)}
 .warn{border-left:4px solid var(--yellow)}
 .hp{font-size:13px;margin:6px 0}ol.hp,ul.hp{padding-left:20px}ol.hp li,ul.hp li{margin:5px 0}
 .cab{display:flex;flex-direction:column;align-items:center;margin:6px 0}.cab .bx{border:2px solid var(--edge);border-radius:10px;padding:6px 14px;text-align:center;background:var(--plastic2);font-weight:600;font-size:13px;min-width:150px}
-.cab .bx span{font-weight:400;color:var(--muted);font-size:11.5px}.cab .bx.or{border-color:var(--orange)}.cab .ln{font-size:11px;color:var(--muted);border-left:2px dashed var(--edge);padding:4px 0 4px 8px;margin:2px 0}
+.cab .bx span{font-weight:400;color:var(--muted);font-size:11.5px}.cab .bx.or{border-color:var(--accent)}.cab .ln{font-size:11px;color:var(--muted);border-left:2px dashed var(--edge);padding:4px 0 4px 8px;margin:2px 0}
 /* the settings guide: name, the field as the adapter shows it, what it does */
 .gst{margin:14px 0 0}.gst:first-child{margin-top:2px}.gst h3{margin:0;font-size:14px;display:flex;gap:8px;align-items:center}
-.gst h3 i{flex:none;width:22px;height:22px;border-radius:50%;background:var(--orange);color:#fff;font-style:normal;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.gst h3 i{flex:none;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font-style:normal;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
 .gst>p{margin:4px 0 4px 30px;font-size:13px}
 .gset{display:grid;grid-template-columns:minmax(120px,210px) minmax(90px,190px) 1fr;gap:4px 12px;align-items:center;margin-left:30px;padding:7px 0;border-top:1px solid var(--edge);font-size:13px}
 .gset b{font-weight:600}.gset .fld{background:var(--plastic);border:1px solid var(--edge);border-radius:6px;padding:3px 8px;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;overflow-wrap:anywhere;user-select:text}
@@ -682,7 +694,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
 </style></head>
 <body><div class="wrap">
 <header>
-  <img class="logo" id="userlogo" src="/logo?t=__TOKEN__" alt="" style="object-fit:contain" onerror="this.style.visibility='hidden'">
+  <img class="logo applogo" id="userlogo" src="/logo?t=__TOKEN__" alt="" style="object-fit:contain" onerror="this.style.visibility='hidden'">
   <div><h1>Dream<span>Dial</span></h1><div class="sub">DreamPi and dial-up ISP for desktop</div></div>
   <nav class="nav"><button class="on" data-v="home">Home</button><button data-v="games">Games &amp; Events</button><button data-v="vmu">VMU Cloud</button><button data-v="sylverant">Sylverant</button><button data-v="settings">Settings</button></nav>
 </header>
@@ -832,10 +844,11 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
   </div></div>
   <div class="spage sgrid on" id="sp-general">
     <div class="panel wide"><h2>Look</h2><div class="themes" id="themes"></div>
+      <div class="vstylerow" id="accentrow">Colour <div class="seg sm" id="accent"><button data-a="orange">Orange</button><button data-a="blue">Blue</button></div></div>
       <div class="vstylerow" title="Also used on the Dreamcast's VMU page. 2D loads faster.">VMU style <div class="seg sm" id="vstyle"><button data-s="flat">2D</button><button data-s="real">Real</button></div></div>
       <div id="legacyrow" style="display:none;margin-top:10px;align-items:center;gap:10px">
-        <button class="btn" id="golegacy">Switch to the legacy app</button>
-        <span class="msg">A simpler window for older PCs. Doesn't interrupt a call.</span>
+        <button class="btn" id="golegacy">Switch to the Retro app</button>
+        <span class="msg">A simple window with an old-school look. Doesn't interrupt a call.</span>
       </div></div>
     <div class="panel">
       <h2>Sound</h2>
@@ -885,7 +898,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
       <div class="row" id="atalogr" style="margin-top:10px"><button class="btn" id="atalogsave" disabled>Save login</button><span class="msg" id="atalogmsg"></span></div>
     </div>
     <div class="panel ata-a" id="ata-portp">
-      <div class="row"><button class="btn pri" id="atago" disabled>Set it up for the Dreamcast…</button><button class="btn" id="atamanual" disabled>Show the steps instead</button></div>
+      <div class="row"><button class="btn pri" id="atago" disabled>Set up…</button><button class="btn" id="atamanual" disabled>Manual setup</button></div>
     </div>
     <!-- set up: everyday view -->
     <div class="panel wide ata-b">
@@ -916,7 +929,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
         <label class="sw"><input type="checkbox" id="atastep"><span></span></label></div>
     </div>
     <div class="panel wide ata-b ata-man">
-      <h2>Set it up by hand</h2>
+      <h2>Manual setup</h2>
       <div class="hint" style="margin-top:0">Press <b>Open its web page</b> above and change these settings.</div>
       <div id="atasteps"></div>
     </div>
@@ -924,10 +937,10 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
     <!-- help -->
     <div class="ata-h panel wide"><div class="adrow"><b style="flex:1">Setting up a phone adapter</b><button class="btn" id="atahelpx">‹ Back</button></div></div>
     <div class="panel ata-h"><h2>What is a phone adapter?</h2>
-      <p class="hp">A small box that turns your home network into a phone line. Internet phone companies hand them out; you'll also see them called an <b>ATA</b> or a <b>VoIP adapter</b>. It has a phone jack (often two) and a network jack.</p>
-      <p class="hp">For the Dreamcast it does what the inducer did, but better: it powers the line, plays the dial tone, and sends the modem sounds to this PC over the network. Nothing to power by hand, no USB modem.</p>
-      <p class="hp"><b>Which ones work?</b> Any adapter that supports <b>SIP</b> (almost all of them do). Some models can be set up automatically by DreamDial (Cisco SPA112 and SPA122; also Cisco ATA 191 and 192 with multiplatform firmware and Grandstream HT801 V2 and HT802 V2, not tried on real ones yet); the rest you set up yourself with written steps.</p>
-      <p class="hp"><b>Use an adapter of your own</b>, not one your phone company gave you for your home phone. Those are usually locked, the company can change their settings remotely at any time, and changing them could break your home phone, including emergency calls. DreamDial won't set up an adapter that is in use by a phone company.</p>
+      <p class="hp">A small box that connects a phone line to your home network, also called an <b>ATA</b> or <b>VoIP adapter</b>.</p>
+      <p class="hp">It powers the line and connects the Dreamcast to this PC. You don't need a line inducer or USB modem.</p>
+      <p class="hp"><b>Supported models:</b> any adapter with <b>SIP</b> support. Automatic setup works with the Cisco SPA112 and SPA122. It's also available, but untested, for the Cisco ATA 191 and 192 (multiplatform firmware) and the Grandstream HT801 V2 and HT802 V2. Other models need manual setup.</p>
+      <p class="hp"><b>Don't use an adapter from your phone company.</b> Changing it could stop your home phone from working, including emergency calls.</p>
     </div>
     <div class="panel ata-h"><h2>Plugging it in</h2>
       <div class="cab">
@@ -936,27 +949,27 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
         <div class="bx">Router<br><span>any port</span></div><div class="ln">network / Wi-Fi</div>
         <div class="bx">This PC<br><span>DreamDial</span></div>
       </div>
-      <p class="hp">The PC and the adapter must be on the same home network. Wi-Fi on the PC is fine; the adapter is best on a cable.</p>
+      <p class="hp">The PC and the adapter must be on the same network. The PC can use Wi-Fi.</p>
     </div>
     <div class="panel ata-h"><h2>Setting it up</h2>
       <ol class="hp">
-        <li>Plug everything in as shown and wait a minute for the adapter to start.</li>
-        <li>Settings › Phone adapter › <b>Find my adapter</b>.</li>
-        <li>If it says <b>Automatic setup</b>: enter its login (often on a sticker underneath) and press <b>Set it up for the Dreamcast</b>.</li>
-        <li>If it says <b>Written steps</b>: pick it, press <b>Show the steps instead</b> and copy the settings into the adapter's web page.</li>
-        <li>Restart the adapter when asked. DreamDial switches its modem to <b>Phone adapter</b> for you (Settings › General). Press Start on Home and dial from the Dreamcast as usual.</li>
+        <li>Connect everything as shown and wait a minute for the adapter to start.</li>
+        <li>In Settings › Phone adapter, press <b>Find my adapter</b> and select it.</li>
+        <li>For automatic setup, enter its login (often on a sticker underneath) and press <b>Set up</b>.</li>
+        <li>For other models, press <b>Manual setup</b> and copy the settings to the adapter's web page.</li>
+        <li>Restart the adapter when asked, then press Start and dial from the Dreamcast.</li>
       </ol>
     </div>
     <div class="panel wide ata-h"><h2>Every setting explained</h2>
-      <p class="hp">What DreamDial sets on an adapter, or what to set yourself. Find the setting's name in the adapter's web page and choose the value shown next to it.</p>
+      <p class="hp">The settings DreamDial uses. For manual setup, enter them on the adapter's web page.</p>
       <div class="row"><label class="f" for="atagm" style="margin:0">Adapter</label><select id="atagm" style="width:auto"><option value="Cisco SPA112">Cisco SPA112, SPA122, ATA 191, ATA 192</option><option value="Grandstream">Grandstream HT8xx</option><option value="other">Another brand</option></select></div>
       <div id="atagb"></div>
     </div>
     <div class="panel ata-h"><h2>If it doesn't work</h2>
       <ul class="hp">
-        <li><b>No dial tone on the Dreamcast:</b> the adapter isn't powered, or the cord is in the wrong jack (use the phone jack, not Line/Internet).</li>
-        <li><b>Dials but nothing answers:</b> DreamDial isn't started, or the adapter's address changed. Press Find my adapter again; reserving its address in your router stops this. A firewall on this PC must let in UDP 5060 and 40000-40001.</li>
-        <li><b>Connects but slow or drops:</b> lower the volume one step, or pick a lower fastest speed.</li>
+        <li><b>No dial tone on the Dreamcast:</b> check the adapter's power, and that the cord is in the phone jack, not Line or Internet.</li>
+        <li><b>Dials but nothing answers:</b> make sure DreamDial is started. If the adapter's address changed, press Find my adapter again. Allow UDP ports 5060 and 40000-40001 in your firewall.</li>
+        <li><b>Connects but slow or drops:</b> try a lower volume or a lower download speed.</li>
       </ul>
     </div>
   </div>
@@ -1012,7 +1025,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
   </div>
   <div class="spage sgrid" id="sp-about">
     <div class="panel">
-      <div class="abhead"><img src="/logo?t=__TOKEN__" alt="" onerror="this.remove()"><div><div class="t">DreamDial</div><div class="v" id="ab-ver">-</div></div></div>
+      <div class="abhead"><img class="applogo" src="/logo?t=__TOKEN__" alt="" onerror="this.remove()"><div><div class="t">DreamDial</div><div class="v" id="ab-ver">-</div></div></div>
       <div class="abup"><button class="btn" id="ab-update">Check for updates</button><span id="ab-upmsg" aria-live="polite"></span></div>
       <dl class="abrow">
         <dt>Made by</dt><dd>Xreel</dd>
@@ -1042,11 +1055,11 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
         <li><b>SoftV90</b> <span>· V.90 56k softmodem core: a dial-up ISP's modem, in software, by Xreel</span></li>
         <li><b>Dreamcast Now</b> <span>· dreamcast.online · who's online, player profiles, events</span></li>
         <li><b>dreamcast-cloud-vmu</b> by Robert Dale Smith and <b>dreamuploader</b> by ticky <span>· MIT licence · the VMU saves page (http://vmu) follows their work</span></li>
-        <li><b>Decy</b> <span>· the 2D VMU drawings</span></li>
+        <li><b>DecyGenus</b> <span>· the 2D VMU drawings</span></li>
         <li><b>Sylverant</b> <span>· Phantasy Star Online server status</span></li>
         <li><b>lwIP</b> <span>· BSD licence · the network stack in the C engine</span></li>
         <li><b>Mbed TLS</b> <span>· Apache 2.0 licence · secure connections in the C engine</span></li>
-        <li><b>IUP</b> <span>· MIT licence · the Legacy app's windows</span></li>
+        <li><b>IUP</b> <span>· MIT licence · the Retro app's windows</span></li>
         <li><b>WebKitGTK</b> <span>· LGPL · the app window (system library)</span></li>
         <li>And everyone keeping the Dreamcast online: the server, game and community volunteers.</li>
       </ul>
@@ -1283,10 +1296,19 @@ const THEMES=[
 function applyTheme(t){if(t==="clear") t="colors";     // its first name
   document.body.dataset.theme=THEMES.some(x=>x[0]===t)?t:"console";
   document.querySelectorAll(".th").forEach(b=>b.classList.toggle("on",b.dataset.t===document.body.dataset.theme))}
+// first start: blue where the Dreamcast swirl was blue (Europe, Australia, New Zealand), from the PC's time zone
+const palZone=()=>{let z=""; try{z=Intl.DateTimeFormat().resolvedOptions().timeZone||""}catch(e){}
+  return /^(Europe|Australia|Arctic)\/|^Atlantic\/(Canary|Madeira|Azores|Faroe|Faeroe|Reykjavik)$|^Pacific\/Auckland$|^(GB|Eire|Portugal|Poland|NZ|Iceland)$/.test(z)};
+function applyAccent(){
+  if(!S.settings) return;
+  if(!S.settings.accent){S.settings.accent=palZone()?"blue":"orange"; api("/api/settings",{accent:S.settings.accent})}      // picked once, then it's the user's
+  const a=document.body.dataset.accent=S.settings.accent;
+  document.querySelectorAll("#accent button").forEach(b=>{b.classList.toggle("on",b.dataset.a===a); b.onclick=()=>setSetting({accent:b.dataset.a})});
+}
 function renderThemes(){
   $("themes").innerHTML=THEMES.map(([k,n,sw])=>`<button class="th" data-t="${k}"><i style="background:${sw}"></i>${n}</button>`).join("");
   document.querySelectorAll(".th").forEach(b=>b.onclick=()=>{applyTheme(b.dataset.t); S.settings.theme=b.dataset.t; api("/api/settings",{theme:b.dataset.t})});
-  applyTheme(S.settings.theme);
+  applyTheme(S.settings.theme); applyAccent();
 }
 function tgRow([k,t,d,parent],s){
   let on=!!s[k], cls="tg";
@@ -1349,11 +1371,11 @@ $("ab-openlogs").onclick=async()=>{
 };
 $("snd").onclick=()=>setSetting({handshake_sound:!S.settings.handshake_sound});
 $("golegacy").onclick=async()=>{
-  if(!await ask("Switch to the legacy app?","This window will close. A call in progress won't be interrupted.","Switch","Cancel")) return;
+  if(!await ask("Switch to the Retro app?","This window will close. A call in progress won't be interrupted.","Switch","Cancel")) return;
   const r=await api("/api/relaunch",{interface:"legacy"}).catch(e=>({error:String(e)}));
-  if(!r.ok){tell("Couldn't switch",r.error||"DreamDial couldn't open the legacy app."); return}
+  if(!r.ok){tell("Couldn't switch",r.error||"DreamDial couldn't open the Retro app."); return}
   window.close();   // browsers may refuse; then say so instead
-  setTimeout(()=>{document.body.innerHTML='<p style="padding:40px;font-size:15px">The legacy app is open. You can close this window.</p>'},400);
+  setTimeout(()=>{document.body.innerHTML='<p style="padding:40px;font-size:15px">The Retro app is open. You can close this window.</p>'},400);
 };
 $("device").onchange=()=>{        // a set port = that hardware modem; empty = find it again
   const d=$("device").value.trim(), m=S.settings.modem||"auto";
@@ -1374,7 +1396,7 @@ $("discordid").onchange=()=>api("/api/settings",{discord_app_id:$("discordid").v
 // ----- Settings › Phone adapter -----
 const AT={view:null,found:[],pick:null,report:null,busy:false,help:false,port:null};
 const ataNew=f=>f.profile==="gs"||/ATA 19/.test(f.model||"");     // not tried on a real one yet
-const ataFar=me=>`This PC (${me}) isn't on the same network as the adapter, so calls can't get here. In a virtual machine, set its network to Bridged; on a guest Wi-Fi, use the main one.`;
+const ataFar=me=>`This PC (${me}) and the adapter must be on the same network. Check that you aren't on guest Wi-Fi or a virtual machine's NAT network.`;
 const ataAuto=p=>p==="spa"||p==="gs";     // models DreamDial can set up by itself
 const fmtUp=sec=>sec==null?"":sec<120?sec+" s":sec<7200?Math.round(sec/60)+" min":sec<172800?Math.round(sec/3600)+" h":Math.round(sec/86400)+" days";
 const ataApi=(cmd,b)=>api("/api/ata/"+cmd,b||{}).catch(e=>({error:"DreamDial didn't answer ("+e+")"}));
@@ -1398,21 +1420,21 @@ function ataView(){
   $("atamodel").textContent=s.ata_model?"(detected: "+s.ata_model+")":"";
   const isAta=(s.modem||"auto")==="ata";
   $("atanote").style.display=isAta?"":"none";
-  $("atanote").innerHTML=s.ata_host?`Adapter: <b>${esc(s.ata_host+portTxt)}</b> · <a data-goata>Phone adapter tab</a>`:`Adapter: <b>not set up yet</b> · <a data-goata>Set it up in the Phone adapter tab</a>`;
+  $("atanote").innerHTML=s.ata_host?`Adapter: <b>${esc(s.ata_host+portTxt)}</b> · <a data-goata>Phone adapter tab</a>`:`Adapter: <b>not set up yet</b> · <a data-goata>Set up in the Phone adapter tab</a>`;
   document.querySelectorAll("[data-goata]").forEach(a=>a.onclick=()=>document.querySelector('#stabs button[data-p=ata]').click());
 }
 function ataFound(){
   $("atafound").innerHTML=AT.found.map((f,i)=>`<label class="fr${AT.pick&&AT.pick.host===f.host?" on":""}" data-i="${i}"><input type="radio" name="atafr" ${AT.pick&&AT.pick.host===f.host?"checked":""}>
-    <div><b>${esc(f.model)}</b> · ${esc(f.host)}${f.mac?` <span class="msg" title="Hardware (MAC) address ${esc(f.mac)}, printed on the sticker underneath">· sticker ends in ${esc(f.mac.slice(-5))}</span>`:""}<br><span class="msg">${f.profile==="gs"?"DreamDial can set up the HT801 V2 and HT802 V2 for you. New: not tried on a real one yet":f.profile&&ataNew(f)?"DreamDial can set it up for you. New: not tried on a real one yet":f.profile?"Known model: DreamDial can set it up for you":"Works for calls; DreamDial shows you what to type in its web page"}</span>${f.far?`<br><span class="msg" style="color:var(--red)">${esc(ataFar(AT.me||"?"))}</span>`:""}</div>
+    <div><b>${esc(f.model)}</b> · ${esc(f.host)}${f.mac?` <span class="msg" title="Hardware (MAC) address ${esc(f.mac)}, printed on the sticker underneath">· sticker ends in ${esc(f.mac.slice(-5))}</span>`:""}<br><span class="msg">${f.profile==="gs"?"Automatic setup for HT801 V2 and HT802 V2 (untested)":f.profile&&ataNew(f)?"Automatic setup (untested)":f.profile?"Automatic setup":"Manual setup"}</span>${f.far?`<br><span class="msg" style="color:var(--red)">${esc(ataFar(AT.me||"?"))}</span>`:""}</div>
     <span class="tag${f.profile?" ok":""}">${f.profile&&ataNew(f)?"Automatic setup (untested)":f.profile?"Automatic setup":"Written steps"}</span></label>`).join("");
   document.querySelectorAll("#atafound .fr").forEach(el=>el.onclick=()=>{AT.pick=AT.found[+el.dataset.i]; ataFound(); ataView()});
 }
 let ataRun=0;       // the search going on (0 = none): Stop, or a typed address, ends it
 function ataIdle(){ ataRun=0; $("atafind").textContent="Find my adapter" }
 async function ataFind(host){
-  if(ataRun&&!host){ ataIdle(); $("atafmsg").textContent="Stopped. You can type its address below."; return }
+  if(ataRun&&!host){ ataIdle(); $("atafmsg").textContent="Search stopped."; return }
   const run=ataRun=Date.now()+Math.random(); $("atafind").textContent="Stop looking";
-  $("atafmsg").textContent=host?"Asking "+host+"…":"Looking on your home network (takes a few seconds)…";
+  $("atafmsg").textContent=host?"Asking "+host+"…":"Searching your network…";
   // an adapter that was just plugged in, reset or restarted answers only after a minute or two:
   // keep looking for up to 2 minutes before saying nothing is there
   let r, where="", t0=Date.now();
@@ -1421,7 +1443,7 @@ async function ataFind(host){
     if(run!==ataRun) return;
     if(r.error||r.found.length||Date.now()-t0>120000) break;
     where=r.nets&&r.nets.length?" Looked on this PC's network ("+r.nets.map(n=>n.replace(/\.0$/,".x")).join(", ")+"). If your adapter's address starts differently, this PC is on another network: in a virtual machine, set its network to Bridged.":"";
-    $("atafmsg").textContent=(host?"No answer yet":"Not found yet")+", still looking: an adapter that was just plugged in or reset takes a minute or two to start ("+Math.round((Date.now()-t0)/1000)+" s)."+(host?"":where);
+    $("atafmsg").textContent=(host?"No answer yet":"Not found yet")+". Still searching ("+Math.round((Date.now()-t0)/1000)+" s). A new adapter can take two minutes to start."+(host?"":where);
     await new Promise(z=>setTimeout(z,4000));
     if(run!==ataRun) return;
   }
@@ -1430,7 +1452,7 @@ async function ataFind(host){
   if(host&&!r.found.length) r.found=[{host,model:"Didn't answer, maybe not a SIP adapter",profile:null}];
   AT.me=r.me; r.found.forEach(f=>{const i=AT.found.findIndex(x=>x.host===f.host); if(i<0) AT.found.push(f); else AT.found[i]=f; if(AT.pick&&AT.pick.host===f.host) AT.pick=f});
   if(!AT.pick&&AT.found.length) AT.pick=AT.found.find(f=>f.profile)||AT.found[0];
-  $("atafmsg").textContent=host?"":(r.found.length?`Found ${r.found.length}`:"Found nothing. Is it plugged in? You can type its address below."+where);
+  $("atafmsg").textContent=host?"":(r.found.length?`Found ${r.found.length}`:"No adapter found. Check that it's plugged in, or enter its address below."+where);
   ataFound(); ataView();
 }
 async function ataSavePick(byHand){       // byHand: they want the written steps, even for a model we know
@@ -1442,15 +1464,15 @@ async function ataSavePick(byHand){       // byHand: they want the written steps
 }
 // Windows' firewall (state 0 = fine or not Windows, 1 = private networks only, 2 = not decided, 3 = blocked)
 const FWT=["",
-  ["Windows Firewall only lets DreamDial in on private networks","If calls from the adapter don't come in, Windows may think your home network is a public one. This allows DreamDial on both."],
-  ["Windows Firewall may block your phone adapter","The adapter has to reach this PC to make calls. Windows will ask for an administrator's OK."],
-  ["Windows Firewall is blocking DreamDial","That happens when its question was cancelled: Windows then never asks again. Calls from the adapter can't come in until you allow it."]];
+  ["Windows Firewall only lets DreamDial in on private networks","Calls from the adapter may be blocked. Allow DreamDial on public networks too."],
+  ["Windows Firewall may block your phone adapter","Allow DreamDial so the adapter can reach this PC. Windows will ask for permission."],
+  ["Windows Firewall is blocking DreamDial","Calls from the adapter can't get through until you allow it."]];
 async function fwCheck(failed){
   const r=await api("/api/firewall",{}).catch(()=>({})), t=FWT[r.state];
   $("fwp").style.display=t?"block":"none"; if(!t) return;
-  $("fwt").textContent=t[0]; $("fwd").textContent=failed?"Windows didn't change anything: its question was refused, or this account isn't allowed to. "+t[1]:t[1];
+  $("fwt").textContent=t[0]; $("fwd").textContent=failed?"The firewall wasn't changed. "+t[1]:t[1];
 }
-$("fwgo").onclick=async()=>{ $("fwgo").disabled=true; $("fwd").textContent="Waiting for Windows… answer Yes if it asks."; const r=await api("/api/firewall",{allow:true}).catch(()=>({})); $("fwgo").disabled=false; fwCheck(!r.allowed) };
+$("fwgo").onclick=async()=>{ $("fwgo").disabled=true; $("fwd").textContent="Waiting for Windows…"; const r=await api("/api/firewall",{allow:true}).catch(()=>({})); $("fwgo").disabled=false; fwCheck(!r.allowed) };
 // the settings guide (from the engine, so it always shows the values DreamDial uses)
 const gRow=x=>`<div class="gset"><b>${esc(x.name)}</b><div class="fld${x.value?"":" nil"}">${x.value?esc(x.value):"leave empty"}</div><span>${esc(x.why)}</span></div>`;
 const guideHtml=steps=>(steps||[]).map((g,i)=>`<div class="gst"><h3><i>${i+1}</i>${esc(g.title)}</h3><p>${esc(g.text)}</p>${(g.set||[]).map(gRow).join("")}</div>`).join("");
@@ -1471,63 +1493,64 @@ function dlg(title,body,buttons){
 function changeList(s,me,n,steps){
   const rows=guideRows(steps), det=rows.length?`<details class="det"><summary>Every setting and what it does</summary><div class="gcomp">${rows.map(gRow).join("")}</div></details>`:"";
   const one=s.ata_ports===1;
-  if(s.ata_profile==="gs") return `<div class="hint" style="margin-top:0"><b>Not tried on a real Grandstream yet.</b> DreamDial saves a copy of its settings first and reads everything back.</div>
+  if(s.ata_profile==="gs") return `<div class="hint" style="margin-top:0"><b>Not tested on a real Grandstream yet.</b></div>
   <div class="hint">On <b>Phone ${n}</b>${one?"":" (the other port keeps its own settings)"}:</div><ul class="chg">
   <li>Calls from Phone ${n} come to this PC (${esc(me||"")}); no phone company account needed. Any number the Dreamcast dials is accepted.</li>
-  <li>Echo cancelling, silence removal and switching to fax mode off (they break modem sounds).</li>
-  <li>Plain phone-quality sound only (G.711 µ-law), 20 ms packets, steadier timing.</li>
+  <li>Echo cancelling, silence removal and fax mode turned off.</li>
+  <li>G.711 µ-law audio, 20 ms packets.</li>
   <li>Volume to the phone <b>${s.ata_gain} dB</b>, line type ${esc(s.ata_impedance)}.</li></ul>
   ${det}
-  <div class="hint">Then the adapter restarts by itself. <b>Undo</b> can put the old settings back.</div>`;
-  const fresh=/ATA 19/.test(s.ata_model||"")?`<div class="hint" style="margin-top:0"><b>Not tried on a real ${esc(s.ata_model)} yet.</b> DreamDial reads everything back.</div>`:"";
+  <div class="hint">The old settings are backed up first. The adapter restarts by itself.</div>`;
+  const fresh=/ATA 19/.test(s.ata_model||"")?`<div class="hint" style="margin-top:0"><b>Not tested on a real ${esc(s.ata_model)} yet.</b></div>`:"";
   return fresh+`<div class="hint" style="margin-top:0">On <b>Phone ${n}</b>${one?"":" (the other ports keep their own settings)"}:</div><ul class="chg">
   <li>Calls from Phone ${n} come to this PC (${esc(me||"")}); no phone company account needed. Any number the Dreamcast dials is accepted.</li>
-  <li>Modem mode on; echo cancelling, silence removal and fax detection off (they break modem sounds).</li>
-  <li>Plain phone-quality sound only (G.711 µ-law), steadier timing.</li></ul>
-  <div class="hint">${one?"For the whole adapter:":"Shared by all ports on this adapter (a phone on another port gets them too):"}</div>
+  <li>Modem mode turned on. Echo cancelling, silence removal and fax detection turned off.</li>
+  <li>G.711 µ-law audio only.</li></ul>
+  <div class="hint">${one?"For the whole adapter:":"For all ports on this adapter:"}</div>
   <ul class="chg"><li>Volume to the phone <b>${s.ata_gain} dB</b>, line type ${esc(s.ata_impedance)}, 20 ms packets.</li></ul>
   ${det}
-  <div class="hint">A copy of the adapter's settings is saved on this PC first, so <b>Undo</b> can put them back.</div>`;
+  <div class="hint">The old settings are backed up first. The adapter needs a restart.</div>`;
 }
 async function ataApply(kind,samePort){
   // kind: "setup" (first time / again) or "undo". Returns true once the adapter took the settings."
   const s=S.settings;
-  if(S.running){tell("Press Stop first","Changing the adapter would cut a call."); return}
+  if(S.running){tell("Press Disconnect first","The adapter can't be changed while DreamDial is running."); return}
   const rep=await ataApi("report");
   if(rep.error){tell("Can't change the adapter",rep.error); return}
-  if(rep.provider){tell("DreamDial won't change this adapter","It is in use by a phone company. "+rep.provider+" Use an adapter of your own for the Dreamcast."); return}
+  if(rep.provider){tell("DreamDial won't change this adapter","It's in use by a phone company. "+rep.provider); return}
   const ok=kind==="undo"
-    ? await dlg("Undo DreamDial's changes?",`<div class="hint" style="margin-top:0">The settings DreamDial changed go back to how they were the first time it set up this adapter (both ports). The adapter will need a restart.</div>`,[{t:"Undo",v:true,pri:true},{t:"Cancel",v:false}])
+    ? await dlg("Undo DreamDial's changes?",`<div class="hint" style="margin-top:0">All ports go back to the settings they had before DreamDial. The adapter needs a restart.</div>`,[{t:"Undo",v:true,pri:true},{t:"Cancel",v:false}])
     : await ataAskSetup(s,rep,samePort);
   if(!ok) return;
   // the player restarts it (a self-restart after loading settings isn't reliable); if it did restart
   // by itself anyway, the uptime check below notices and finishes without waiting
   let auto=false;            // it restarts by itself
-  const steps=(a,b,c,d)=>`<ol class="steps"><li class="${a}">Save a copy of the old settings</li><li class="${b}">Send the new settings and read them back</li><li class="${c}">Restart the adapter${c==="now"&&!auto?": <b>unplug its power for 5 seconds</b>, then plug it back in":""}<br><span class="msg" id="atawait"></span></li><li class="${d}">Check that it answers again</li></ol>`;
+  const name=samePort?"Sending settings":kind==="undo"?"Restoring settings":"Setting up the adapter";
+  // "now" = DreamDial is working (spinner), "you" = the player has to do something
+  const steps=(a,b,c)=>`<ul class="steps"><li class="${a}">${kind==="undo"?"Restoring the old settings":"Saving a backup and sending the settings"}</li><li class="${b}">${b==="you"?"Unplug the adapter's power for 5 seconds, then plug it back in":"Restarting the adapter"}<br><span class="msg" id="atawait"></span></li><li class="${c}">Checking the adapter</li></ul>`;
   const t0=Date.now(), secs=()=>Math.round((Date.now()-t0)/1000)+" s";
-  const busy=()=>`<div class="hint"><b>Please wait, nothing to do yet.</b> This takes a minute or two. If Windows asks about DreamDial, allow it. The adapter's lights may blink. Keep the Dreamcast hung up. <span id="atatick">${secs()}</span></div>`;
-  dlg("Setting up the adapter…",steps("now","now","","")+busy(),[]);
+  dlg(name+"…",steps("now","","")+`<div class="hint">This takes a minute or two. Keep the Dreamcast hung up. <span id="atatick">${secs()}</span></div>`,[]);
   const tick=setInterval(()=>{const e=$("atatick"); if(e) e.textContent=secs()},1000);
   const r=await ataApi(kind,{});
-  if(r.error){ clearInterval(tick); $("atadb").innerHTML=steps("done","bad","","")+`<div class="msg" style="color:var(--red)">${esc(r.error)}</div>`;
+  if(r.error){ clearInterval(tick); $("atadt").textContent=name+" failed"; $("atadb").innerHTML=steps("bad","","")+`<div class="msg" style="color:var(--red)">${esc(r.error)}</div>`;
     $("atadr").innerHTML=`<button class="btn" onclick="document.getElementById('atadlg').classList.remove('on')">Close</button>`; return false }
-  const read=r.bad.length?`<span style="color:var(--red)">read back: ${r.total-r.bad.length} of ${r.total} OK (${esc(r.bad.join(", "))})</span>`:`read back: ${r.total} of ${r.total} OK`;
+  const read=r.bad.length?`<div class="hint" style="color:var(--red)">${r.bad.length} of ${r.total} settings weren't accepted: ${esc(r.bad.join(", "))}</div>`:"";
   let stop=false; auto=!!r.restarting;
-  const body=c=>steps("done","done",c,"")+`<div class="hint">${read}</div><div class="hint">${auto?"The adapter is restarting by itself. This takes a minute or two.</div>":`<b>Your turn:</b> unplug the adapter's power, wait 5 seconds, plug it back in. DreamDial notices when it's back.</div>`}`;
-  clearInterval(tick); $("atadt").textContent="Almost done"; $("atadb").innerHTML=body("now");
-  $("atadr").innerHTML=`<button class="btn" id="ataskip">${auto?"Close":"Skip, I'll do it later"}</button>`;
-  $("ataskip").onclick=()=>{stop=true; clearInterval(tick); $("atadlg").classList.remove("on"); ataReport()};
+  clearInterval(tick); $("atadt").textContent=auto?"Restarting the adapter…":"Restart the adapter"; $("atadb").innerHTML=steps("done",auto?"now":"you","")+read;
+  $("atadr").innerHTML=`<button class="btn" id="ataskip">${auto?"Close":"Do this later"}</button>`;
+  $("ataskip").onclick=()=>{stop=true; $("atadlg").classList.remove("on"); ataReport()};
   let before=r.uptime_before, gone=false;
   while(!stop){
     await new Promise(z=>setTimeout(z,3000)); if(stop) break;
-    const u=await ataApi("uptime");
-    if(u.uptime==null){gone=true; $("atawait").textContent="The adapter is off or restarting…"; continue}
+    const u=await ataApi("uptime"); if(stop) break;
+    if(u.uptime==null){ if(!gone){gone=true; $("atadt").textContent="Restarting the adapter…"; $("atadb").innerHTML=steps("done","now","")+read}
+      $("atawait").textContent="Waiting for the adapter to come back…"; continue}
     if(before==null) before=u.uptime;
     if(gone||u.uptime<before){
-      clearInterval(tick); $("atadt").textContent="Done"; $("atadb").innerHTML=steps("done","done","done","done")+`<div class="hint">${read}. The adapter is back and using the new settings.</div>`;
+      $("atadt").textContent="Done"; $("atadb").innerHTML=steps("done","done","done").replace("Unplug the adapter's power for 5 seconds, then plug it back in","Restarting the adapter")+(read||`<div class="hint">The adapter is using the new settings.</div>`);
       $("atadr").innerHTML=`<button class="btn pri" id="atadone">OK</button>`; $("atadone").onclick=()=>{$("atadlg").classList.remove("on"); ataReport()}; return true;
     }
-    $("atawait").textContent="Waiting for the restart… (on for "+fmtUp(u.uptime)+")"; before=Math.min(before,u.uptime);
+    before=Math.min(before,u.uptime);
   }
   return true;
 }
@@ -1541,13 +1564,13 @@ async function ataReport(){
   const fix=$("atafix"); fix.style.display="none"; $("atasafe").style.display="none";
   if(r.error){ $("atadot").className="dot bad"; $("atastate").textContent=r.error; return }
   if(r.manual){ $("atadot").className="dot "+(r.reachable?"ok":"bad");
-    $("atastate").textContent=r.reachable?"Answers on the network · set up by hand (DreamDial can't check its settings)":"Not answering on the network"; return }
-  if(r.provider){ $("atadot").className="dot bad"; $("atastate").textContent="In use by a phone company: DreamDial won't change it";
-    fix.style.display=""; fix.textContent=r.provider+" Use an adapter of your own for the Dreamcast."; return }
+    $("atastate").textContent=r.reachable?"Online · set up manually":"Not answering on the network"; return }
+  if(r.provider){ $("atadot").className="dot bad"; $("atastate").textContent="In use by a phone company";
+    fix.style.display=""; fix.textContent=r.provider; return }
   if(r.ports&&r.ports!==s.ata_ports){            // the adapter's own count beats the model table
     const sv=await ataApi("save",{ata_ports:r.ports}); if(sv.settings){S.settings=sv.settings; ataView()}
-    if((s.ata_port||1)>r.ports){$("atadot").className="dot bad"; $("atastate").textContent=`This adapter only has ${r.ports} phone port${r.ports>1?"s":""}: press Set it up and pick the one the Dreamcast is plugged into`;
-      fix.style.display=""; fix.innerHTML=`<div class="row"><button class="btn pri" id="atafixgo">Set it up for the Dreamcast…</button></div>`; $("atafixgo").onclick=()=>ataApply("setup"); return}
+    if((s.ata_port||1)>r.ports){$("atadot").className="dot bad"; $("atastate").textContent=`This adapter only has ${r.ports} phone port${r.ports>1?"s":""}. Set it up again and choose the right port`;
+      fix.style.display=""; fix.innerHTML=`<div class="row"><button class="btn pri" id="atafixgo">Set up…</button></div>`; $("atafixgo").onclick=()=>ataApply("setup"); return}
   }
   const ok=!r.bad.length;
   $("atadot").className="dot "+(ok?"ok":"wa");
@@ -1555,13 +1578,13 @@ async function ataReport(){
   const fresh=!ok&&(r.fresh??r.bad.includes(`Proxy_${s.ata_port}_`));
   // only the volume / line type differ: picked here but not sent to the adapter yet
   const sound=!ok&&!fresh&&(r.sound??r.bad.every(k=>k==="FXS_Port_Output_Gain"||k==="FXS_Port_Impedance"));
-  $("atastate").textContent=(ok?"Ready · settings match":fresh?"Not set up for the Dreamcast yet":sound?`The ${r.bad.length>1?"volume and line type aren't":r.bad[0]==="FXS_Port_Output_Gain"||r.bad[0]==="Volume to the phone"?"volume isn't":"line type isn't"} on the adapter yet`:`${r.bad.length} of ${r.total} settings were changed since it was set up`)+(r.uptime!=null?" · on for "+fmtUp(r.uptime):"")+(r.firmware?" · firmware "+r.firmware:"");
+  $("atastate").textContent=(ok?"Ready · settings match":fresh?"Not set up for the Dreamcast yet":sound?`The ${r.bad.length>1?"volume and line type aren't":r.bad[0]==="FXS_Port_Output_Gain"||r.bad[0]==="Volume to the phone"?"volume isn't":"line type isn't"} on the adapter yet`:`${r.bad.length} of ${r.total} settings have changed`)+(r.uptime!=null?" · on for "+fmtUp(r.uptime):"")+(r.firmware?" · firmware "+r.firmware:"");
   if(ok&&ataAuto(s.ata_profile)){ fix.style.display="";
-    fix.innerHTML=`<div class="row"><button class="btn" id="atafixgo">Set it up again…</button></div>`; $("atafixgo").onclick=()=>ataApply("setup") }
+    fix.innerHTML=`<div class="row"><button class="btn" id="atafixgo">Reset to DreamDial's settings…</button></div>`; $("atafixgo").onclick=()=>ataApply("setup") }
   if(!ok){ fix.style.display=""; const steps=await ataGuide();
     const one=k=>{const x=guideFind(steps,k); return x?gRow(x):`<div class="gset"><b>${esc(k.replace(/_\d?_?$/,"").replace(/_/g," "))}</b></div>`};
-    fix.innerHTML=`<div class="row"><button class="btn pri" id="atafixgo">${fresh?"Set it up for the Dreamcast…":sound?"Send to the adapter…":"Put DreamDial's settings back…"}</button></div>`
-      +`<details class="det"><summary>Which settings (${r.bad.length}): what they should be and why</summary><div class="gcomp">${r.bad.map(one).join("")}</div></details>`;
+    fix.innerHTML=`<div class="row"><button class="btn pri" id="atafixgo">${fresh?"Set up…":sound?"Send to the adapter…":"Restore DreamDial's settings…"}</button></div>`
+      +`<details class="det"><summary>Show the settings (${r.bad.length})</summary><div class="gcomp">${r.bad.map(one).join("")}</div></details>`;
     $("atafixgo").onclick=()=>ataApply("setup",sound) }
   $("atasafe").style.display=r.factory_password?"":"none";
 }
@@ -1576,12 +1599,13 @@ $("atacheck").onclick=()=>ataReport();
 // the Set up dialog asks which port first (only when the adapter has more than one); the other
 // ports keep their settings, Undo covers all of them
 async function ataAskSetup(s,rep,samePort){
+  if(samePort) return dlg("Send to the adapter?",`<div class="hint" style="margin-top:0">Volume <b>${s.ata_gain} dB</b>, line type <b>${esc($("ataimp").selectedOptions[0]?$("ataimp").selectedOptions[0].textContent:s.ata_impedance)}</b>. The adapter needs a restart.</div>`,[{t:"Send",v:true,pri:true},{t:"Cancel",v:false}]);
   const ports=rep.ports||s.ata_ports||1; let n=Math.min(s.ata_port||1,ports);
   const ask=ports>1&&!samePort, guide=[];
   for(let i=1;i<=ports;i++) guide.push(await ataGuide({port:i}));
-  const pr=dlg("Set up your phone adapter for the Dreamcast?","",[{t:"Set it up",v:true,pri:true},{t:"Cancel",v:false}]);
+  const pr=dlg("Set up the phone adapter?","",[{t:"Set up",v:true,pri:true},{t:"Cancel",v:false}]);
   const draw=()=>{
-    $("atadb").innerHTML=(ask?`<div class="hint" style="margin-top:0"><b>Which phone port is the Dreamcast plugged into?</b></div>
+    $("atadb").innerHTML=(ask?`<div class="hint" style="margin-top:0"><b>Dreamcast plugged into:</b></div>
       <div class="seg" style="margin:6px 0 12px;width:max-content;flex-wrap:wrap">${Array.from({length:ports},(_,i)=>`<button data-n="${i+1}" class="${i+1===n?"on":""}">Phone ${i+1}</button>`).join("")}</div>`:"")
       +changeList(s,rep.me,n,guide[n-1]);
     $("atadb").querySelectorAll(".seg button").forEach(b=>b.onclick=()=>{n=+b.dataset.n; draw()});
@@ -1595,7 +1619,7 @@ async function ataAskSetup(s,rep,samePort){
   return true;
 }
 $("ataweb").onclick=()=>window.open("http://"+S.settings.ata_host+"/","_blank","noopener");
-$("atachange").onclick=async()=>{ if(!await ask("Change adapter?","You'll pick the adapter again. The current one isn't changed.","Change","Cancel")) return;
+$("atachange").onclick=async()=>{ if(!await ask("Change adapter?","The current adapter keeps its settings.","Change","Cancel")) return;
   const r=await ataApi("save",{ata_host:"",ata_model:"",ata_profile:""}); if(r.settings) S.settings=r.settings; AT.pick=null; AT.found=[]; ataFound(); ataView()};
 $("ataundo").onclick=()=>ataApply("undo");
 const atalog=()=>{$("atalogsave").disabled=!$("atapass").value&&$("atauser").value.trim()===(S.settings.ata_user||"admin")};
@@ -1605,7 +1629,7 @@ $("atalogsave").onclick=async()=>{
   const r=await ataApi("save",b); if(r.error){tell("Couldn't save",r.error); return}
   S.settings=r.settings; $("atapass").value=""; $("atalogsave").disabled=true; ataView();
   $("atalogmsg").textContent="Checking…"; await ataReport();
-  $("atalogmsg").textContent=AT.report&&AT.report.error?"":"Saved, the adapter accepted it."};
+  $("atalogmsg").textContent=AT.report&&AT.report.error?"":"Saved."};
 const atasound=()=>{$("atasound").disabled=($("atagain").value===String(S.settings.ata_gain)&&$("ataimp").value===S.settings.ata_impedance)};
 $("atagain").onchange=atasound; $("ataimp").onchange=atasound;
 $("atasound").onclick=async()=>{const old={ata_gain:S.settings.ata_gain,ata_impedance:S.settings.ata_impedance};
@@ -2581,14 +2605,15 @@ const APPLE_ID="05AC:1401";
 const portKey=p=>String(p||"").replace(/^\\\\\.\\/,"").toLowerCase();   // "\\.\COM3" = "COM3"
 function modemOptions(scanned){
   const s=S.settings, sel=$("modemsel"), ms=MODEMS||[], dev=s.device||"", mode=(s.modem||"auto")==="auto"&&dev?"at":s.modem||"auto";   // Auto with a set port = that port
-  const apple=ms.find(m=>m.id.toUpperCase()===APPLE_ID), ports=ms.filter(m=>m.port&&m.id.toUpperCase()!==APPLE_ID);
-  const nodrv=ms.filter(m=>!m.port&&m.id.toUpperCase()!==APPLE_ID);
+  const soft=S.apple_softmodem!==false, apple=soft&&ms.find(m=>m.id.toUpperCase()===APPLE_ID&&!m.port),   // SoftV90 on it: Linux only; with a port it has its own driver
+    ports=ms.filter(m=>m.port);
+  const nodrv=ms.filter(m=>!m.port&&m!==apple);
   const o=(v,t,dis)=>`<option value="${esc(v)}"${dis?" disabled":""}>${esc(t)}</option>`;
   const hit=mode==="at"&&dev&&ports.find(m=>portKey(m.port)===portKey(dev));
   let found=(apple?o("apple",apple.name+" · softmodem, up to 56k"):"")
-    +ports.map(m=>o("at:"+m.port,m.name+" · "+m.port+" · hardware modem, up to 33.6k")).join("")
+    +ports.map(m=>o("at:"+m.port,m.name+" · "+m.port+" · up to 33.6k")).join("")
     +nodrv.map(m=>o("",m.name+(m.driver?" · winmodem, no modem port (not supported yet)":" · needs a driver first"),1)).join("");
-  let other=(apple?"":o("apple","Apple USB Modem · softmodem, up to 56k (not plugged in)"))   // always offered: the only softmodem USB modem for now
+  let other=(apple||!soft?"":o("apple","Apple USB Modem · softmodem, up to 56k (not plugged in)"))   // always offered: the only softmodem USB modem for now
     +(hit?"":o("at",dev?"Hardware modem on "+dev+" (set below)"   // always offered, like the Apple one
       :(ports.length?"Other hardware modem":"Hardware modem")+" · up to 33.6k"))
     +o("ata","Phone adapter (ATA, experimental)"+(s.ata_host?" · "+s.ata_host:"")+" · softmodem");
