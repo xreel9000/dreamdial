@@ -339,7 +339,8 @@ body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme
 .vbar{display:flex;gap:8px;align-items:center;flex:none;flex-wrap:wrap}
 .vbar .msg{margin-right:auto}
 .vstylerow{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:12.5px;font-weight:650}.vstylerow .seg{margin-left:0;flex:none}
-.vbar #vdead.on{background:var(--orange);border-color:var(--orange);color:#fff}
+#vdead span{display:inline-block;min-width:1.75em;text-align:left}   /* On and Off: same width */
+body[data-theme=classic] #vdead.on{box-shadow:var(--sunken)}
 .vhint{flex:none;font-size:14.5px;line-height:1.55;color:var(--muted);margin:8px 2px}
 .vhint b{color:var(--ink)} .vhint code{font:700 14.5px ui-monospace,monospace;color:var(--ink);background:var(--plastic);border:1px solid var(--edge);border-radius:6px;padding:1px 5px}
 .vtiles{--vw:clamp(56px,11vh,124px);position:relative;flex:1;min-height:0;overflow:auto;display:grid;
@@ -801,7 +802,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
         <button class="btn pri" id="vadd">Add saves…</button>
         <button class="btn" id="vaddvmu" title="A whole VMU file (.bin, .vmu or .dcm, e.g. from an emulator) becomes a new VMU here">Add a whole VMU…</button>
         <button class="btn" id="vfolder">Open folder</button>
-        <button class="btn" id="vdead" title="While this is on, most links in a game's built-in web browser open VMU Cloud on the Dreamcast instead of their website, so you can back up and restore saves from inside the game. Game servers aren't affected. Turns itself off when the call ends.">In-game browser redirect</button>
+        <button class="btn" id="vdead" title="While this is on, most links in a game's built-in web browser open VMU Cloud on the Dreamcast instead of their website, so you can back up and restore saves from inside the game. Game servers aren't affected. Turns itself off when the call ends.">In-game browser redirect: <span>Off</span></button>
         <input type="file" id="vfile" multiple accept=".vms,.vmi,.dci,.VMS,.VMI,.DCI" style="display:none">
         <input type="file" id="vimg" multiple accept=".bin,.vmu,.dcm,.BIN,.VMU,.DCM" style="display:none">
       </div>
@@ -1888,7 +1889,7 @@ const vrow=(s,label,newer)=>`<div class="vcmp"><span class="lb">${label}</span><
 
 // "In-game browser redirect": web links -> VMU Cloud, one call only (the app turns it off at hang-up)
 function vdeadView(){const on=!!(S.settings||{}).vmu_dead_sites, b=$("vdead");
-  b.classList.toggle("on",on); b.textContent=on?"In-game browser redirect: on until hang-up":"In-game browser redirect";}
+  b.classList.toggle("on",on); b.classList.toggle("pri",on); b.setAttribute("aria-pressed",on); b.querySelector("span").textContent=on?"On":"Off";}
 let vdeadBusy=false;     // one change at a time: a second click before the answer would undo the first
 $("vdead").onclick=()=>{
   if(vdeadBusy||!S.settings) return;
