@@ -427,6 +427,23 @@ def test_speaker(g):
 def test_failures(g):
     ev = g.events()
     ev.wait(lambda e: e["type"] == "snapshot")
+
+    # a modem that repeats itself: "(x12)" takes the place of the line before, nothing else does
+    g.mode("repeat")
+    g.request("POST", "/api/start", {})
+    seen = []
+    ev.wait(lambda e: (seen.append(e), e["type"] == "log" and "a line after it" in e["line"])[1], what="repeats")
+    reps = [(x["line"].split("reports: ")[1].strip(), x.get("again", False)) for x in seen
+            if x["type"] == "log" and "Modem reports" in x["line"]]
+    check(reps == [("dial tone detected", False), ("loop current interrupted", False),
+                   ("loop current interrupted (x4)", True), ("loop current interrupted (x12)", True),
+                   ("silence (x2)", False)], "repeats marked: %r" % reps)
+    ev2 = g.events()
+    snap = ev2.wait(lambda e: e["type"] == "snapshot")
+    reps = [l.split("reports: ")[1].strip() for l in snap["log"] if "Modem reports" in l]
+    check(reps[-3:] == ["dial tone detected", "loop current interrupted (x12)", "silence (x2)"], "repeats kept once: %r" % reps)
+    g.request("POST", "/api/stop", {})
+    ev.wait(lambda e: e["type"] == "state" and e["running"] is False, what="end of repeats")
     g.mode("crash")
     g.request("POST", "/api/start", {})
     seen = []

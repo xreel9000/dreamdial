@@ -1262,8 +1262,10 @@ function logLine(line){
     $("log").appendChild(sp);
   }
 }
-function addLog(line){
+// again: the same modem message with a higher "(x5)", in place of the line before
+function addLog(line,again){
   const el=$("log");
+  if(again===true&&LOGRAW.length&&el.lastChild&&el.lastChild!==$("welcome")){ LOGRAW.pop(); el.removeChild(el.lastChild); }
   if(!logInit) logSetup(el);
   if(LS.layout===undefined) logReset();
   LOGRAW.push(line); if(LOGRAW.length>2000) LOGRAW.shift();
@@ -1609,11 +1611,11 @@ function connect(){
     if(m.type==="snapshot"){
       $("legacyrow").style.display=m.legacy_available?"flex":"none";
       S=m; showId(); renderSettings(); renderPlayers();
-      LOGRAW=[]; $("log").textContent=""; showWelcome(); logReset(); m.log.forEach(addLog);
+      LOGRAW=[]; $("log").textContent=""; showWelcome(); logReset(); m.log.forEach(l=>addLog(l));
       ["game","modem","speed","lookup","dcnow","fixes","discord","logfile"].forEach(k=>setInfo(k,m.info[k])); vmuHint();
       setState(m.state,m.detail,m.connected_for,m.running);
     } else if(m.type==="state"){ setState(m.state,m.detail,m.connected_for,m.running); if(m.state==="connected") setTimeout(loadPlayers,20000) }
-    else if(m.type==="log") addLog(m.line);
+    else if(m.type==="log") addLog(m.line,m.again);
     else if(m.type==="info"){ if(m.key==="dead_sites"&&S.settings){S.settings.vmu_dead_sites=false; vdeadView();} setInfo(m.key,m.value); if(m.key==="vmu"){S.info=Object.assign(S.info||{},{vmu:m.value}); vmuHint();} if(m.key==="game"||m.key==="discord"||m.key==="line") S.info=Object.assign(S.info||{},{[m.key]:m.value}); showGame(); }
     else if(m.type==="info_reset") ["game","modem","speed","lookup","dcnow","fixes"].forEach(k=>setInfo(k,""));
     else if(m.type==="need_password") askPassword(m.reason);

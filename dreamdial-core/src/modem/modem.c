@@ -16,7 +16,7 @@
 /* dBm0 -> 8-bit PCM assumes the modem's full scale equals G.711's, where a
  * 0 dBm0 sine peaks at 0.6134 of full scale. */
 #define DBM0_FULL_SCALE 0.6134
-#define TONE_CHUNK 400      /* 50 ms */
+#define TONE_CHUNK_MS 50
 #define TONE_AHEAD_MS 500   /* keep this much audio queued in the modem */
 
 static const char *const FINAL[] = {
@@ -66,20 +66,110 @@ void modem_make_dial_tone(uint8_t *out, size_t n, double dbm0)
     modem_make_tone(out, n, 350.0, 440.0, dbm0);
 }
 
-void modem_set_tone_region(modem_t *m, const modem_tone_region *r, double dbm0)
+/* G.711 */
+static uint8_t to_ulaw(int v)
 {
-    modem_make_tone(m->tone, sizeof m->tone, r->f1, r->f2, dbm0);
+    int sign = 0, seg = 7, mask = 0x4000;
+    if (v < 0) {
+        v = -v;
+        sign = 0x80;
+    }
+    if (v > 32635)
+        v = 32635;
+    v += 132;
+    while (seg > 0 && !(v & mask)) {
+        seg--;
+        mask >>= 1;
+    }
+    return (uint8_t)~(sign | seg << 4 | (v >> (seg + 3) & 15));
+}
+
+static uint8_t to_alaw(int v)
+{
+    int sign = 0x80, seg = 7, mask = 0x4000, r;
+    if (v < 0) {
+        v = -v - 1;
+        sign = 0;
+    }
+    while (seg > 0 && !(v & mask)) {
+        seg--;
+        mask >>= 1;
+    }
+    r = seg ? seg << 4 | (v >> (seg + 3) & 15) : v >> 4 & 15;
+    return (uint8_t)((sign | r) ^ 0x55);
+}
+
+size_t modem_render_tone(uint8_t *out, size_t cap, const modem_sound *snd, double f1, double f2, double dbm0, int on)
+{
+    const double pi = 3.14159265358979323846;
+    double amp = on ? 32767.0 * DBM0_FULL_SCALE * pow(10.0, dbm0 / 20.0) : 0.0;
+    size_t width = snd->enc == MODEM_SND_S16 ? 2 : 1, i;
+    if (cap < snd->rate * width)
+        return 0;
+    if (snd->enc == MODEM_SND_U8 && snd->rate == 8000) {
+        if (on)
+            modem_make_tone(out, 8000, f1, f2, dbm0);
+        else
+            memset(out, 128, 8000);
+        return 8000;
+    }
+    for (i = 0; i < snd->rate; i++) {
+        double t = (double)i / snd->rate;
+        double x = amp * (sin(2 * pi * f1 * t) + (f2 > 0 ? sin(2 * pi * f2 * t) : 0.0));
+        long v = lround(x < -32767 ? -32767 : x > 32767 ? 32767 : x), b;
+        /* no DLE bytes: they would start a voice-mode command */
+        if (snd->enc == MODEM_SND_S16) {
+            if ((v & 0xFF) == DLE)
+                v++;
+            if ((v >> 8 & 0xFF) == DLE)
+                v = (v & 0xFF) < 128 ? DLE * 256 - 1 : (DLE + 1) * 256;
+            out[2 * i] = (uint8_t)(v & 0xFF);
+            out[2 * i + 1] = (uint8_t)(v >> 8 & 0xFF);
+            continue;
+        }
+        if (snd->enc == MODEM_SND_ULAW) {
+            b = to_ulaw((int)v);
+        } else if (snd->enc == MODEM_SND_ALAW) {
+            b = to_alaw((int)v);
+        } else {
+            b = lround((double)v / 256.0);
+            if (b > 127)
+                b = 127;
+            b = snd->enc == MODEM_SND_U8 ? b + 128 : b & 0xFF;
+        }
+        out[i] = (uint8_t)(b == DLE ? DLE + 1 : b);
+    }
+    return snd->rate * width;
+}
+
+static void build_tone(modem_t *m)
+{
+    m->tone_len = modem_render_tone(m->tone, sizeof m->tone, &m->snd, m->tone_f1, m->tone_f2, m->tone_dbm0, m->tone_on);
     m->tone_pos = 0;
 }
+
+void modem_set_tone_region(modem_t *m, const modem_tone_region *r, double dbm0)
+{
+    m->tone_f1 = r->f1;
+    m->tone_f2 = r->f2;
+    m->tone_dbm0 = dbm0;
+    build_tone(m);
+}
+
+/* What DreamPi always asks for: 8-bit unsigned PCM at 8 kHz. */
+static const modem_sound USUAL_SOUND = { 1, MODEM_SND_U8, 8000, 0 };
 
 void modem_init(modem_t *m, const char *path, int dial_tone, double dbm0)
 {
     memset(m, 0, sizeof *m);
     snprintf(m->path, sizeof m->path, "%s", path);
-    if (dial_tone)
-        modem_make_dial_tone(m->tone, sizeof m->tone, dbm0);
-    else
-        memset(m->tone, 128, sizeof m->tone);
+    m->tone_f1 = 350.0;
+    m->tone_f2 = 440.0;
+    m->tone_dbm0 = dbm0;
+    m->tone_on = dial_tone;
+    m->snd = USUAL_SOUND;
+    m->snd_params = 2;
+    build_tone(m);
     m->digit_timeout = 2000;
     m->blind_window_s = 20;
     m->guard = 1200;
@@ -297,17 +387,28 @@ static int escape_to_command_mode(modem_t *m)
     return MODEM_OK;
 }
 
+/* A command some modems only know in a shorter form: that one after an ERROR
+ * (not after silence, when the modem isn't listening at all). */
+static int command_or(modem_t *m, const char *cmd, const char *other, unsigned timeout_ms)
+{
+    char line[32] = "";
+    int r = modem_command(m, cmd, timeout_ms, 0, line, sizeof line);
+    if (r == MODEM_FAIL && !strncmp(line, "ERROR", 5))
+        r = modem_command(m, other, timeout_ms, 0, NULL, 0);
+    return r;
+}
+
 int modem_reset(modem_t *m)
 {
     int attempt, r;
     for (attempt = 0; attempt < 3; attempt++) {
-        r = modem_command(m, "ATZ0", 3000, 0, NULL, 0);
+        r = command_or(m, "ATZ0", "ATZ", 3000);
         if (r == MODEM_OK) {
             if ((r = wait_m(m, m->atz_settle)) != MODEM_OK)
                 return r;
-            r = modem_command(m, "AT&F0", 10000, 0, NULL, 0);
+            r = command_or(m, "AT&F0", "AT&F", 10000);
             if (r == MODEM_OK)
-                r = modem_command(m, "ATE0W2", 10000, 0, NULL, 0);
+                r = command_or(m, "ATE0W2", "ATE0", 10000);
             if (r == MODEM_OK) {
                 /* ask for the "+MCR: V90" line at CONNECT (V.250), to show the
                  * standard; modems without it say ERROR, which is fine */
@@ -353,10 +454,217 @@ int modem_classes_have_voice(const char *s)
             continue;
         if (i > 0 && (isdigit((unsigned char)s[i - 1]) || s[i - 1] == '.'))
             continue;
+        if (i + 2 < n && s[i + 1] == '.' && s[i + 2] == '0')
+            i += 2;             /* "8.0": Motorola's way to write it */
         if (i + 1 < n && (isdigit((unsigned char)s[i + 1]) || s[i + 1] == '.'))
             continue;
         return 1;
     }
+    return 0;
+}
+
+/* does s contain word (s is upper case) */
+static int has(const char *s, const char *word)
+{
+    return strstr(s, word) != NULL;
+}
+
+/* '128,"8-BIT LINEAR",8,0,(7200,8000),(0),(0)', with or without "+VSM:" and
+ * quotes: number, name, bits per sample, timing marks, sample rates ... */
+int modem_parse_sound(const char *line, modem_sound *out)
+{
+    char name[48];
+    const char *p = line;
+    char *end;
+    unsigned long bits = 0, last = 0;
+    size_t n = 0;
+    int quoted, r8000 = 0, r7200 = 0, r11025 = 0, range = 0;
+
+    while (*p == ' ')
+        p++;
+    if (!strncmp(p, "+VSM:", 5))
+        p += 5;
+    while (*p == ' ')
+        p++;
+    if (!isdigit((unsigned char)*p))
+        return 0;
+    out->id = (int)strtoul(p, &end, 10);
+    p = end;
+    while (*p == ' ')
+        p++;
+    if (*p++ != ',')
+        return 0;
+    while (*p == ' ')
+        p++;
+    quoted = *p == '"';
+    if (quoted)
+        p++;
+    while (*p && *p != (quoted ? '"' : ',')) {
+        if (n + 1 < sizeof name)
+            name[n++] = (char)toupper((unsigned char)*p);
+        p++;
+    }
+    name[n] = 0;
+    if (*p == '"')
+        p++;
+    if (*p == ',')
+        p++;
+    while (*p == ' ')
+        p++;
+    if (isdigit((unsigned char)*p)) {
+        bits = strtoul(p, &end, 10);
+        if (bits > 16)
+            bits = 0;      /* no bits given: that was the sample rate */
+        else
+            p = end;
+    }
+    if (!bits)
+        bits = has(name, "16") ? 16 : 8;
+    while (*p) {
+        unsigned long v;
+        if (!isdigit((unsigned char)*p)) {
+            range = *p == '-' || (range && *p == ' ');
+            p++;
+            continue;
+        }
+        v = strtoul(p, &end, 10);
+        p = end;
+#define SUPPORTS(hz) (v == (hz) || (range && last < (hz) && v > (hz)))
+        r8000 |= SUPPORTS(8000);
+        r7200 |= SUPPORTS(7200);
+        r11025 |= SUPPORTS(11025);
+#undef SUPPORTS
+        last = v;
+        range = 0;
+    }
+    if (r8000)
+        out->rate = 8000;
+    else if (r7200)
+        out->rate = 7200;
+    else if (r11025)
+        out->rate = 11025;
+    else
+        return 0;
+
+    if (has(name, "DPCM"))                        /* compressed: ADPCM, DPCM */
+        return 0;
+    if (bits == 8 && (has(name, "ULAW") || has(name, "U-LAW") || has(name, "U-LOG"))) {
+        out->enc = MODEM_SND_ULAW;
+        out->rank = 3;
+    } else if (bits == 8 && (has(name, "ALAW") || has(name, "A-LAW") || has(name, "A-LOG"))) {
+        out->enc = MODEM_SND_ALAW;
+        out->rank = 4;
+    } else if (bits == 8 && has(name, "UNSIGNED")) {
+        out->enc = MODEM_SND_U8;
+        out->rank = out->id == 1 ? 0 : 1;
+    } else if (bits == 8 && has(name, "SIGNED")) {
+        out->enc = MODEM_SND_S8;
+        out->rank = 2;
+    } else if (bits == 16 && !has(name, "UNSIGNED") && (has(name, "SIGNED") || has(name, "LINEAR") || has(name, "PCM"))) {
+        out->enc = MODEM_SND_S16;                 /* twice the data: after the 8-bit ones */
+        out->rank = 5;
+    } else if (bits == 8 && (has(name, "LINEAR") || has(name, "PCM"))) {
+        out->enc = MODEM_SND_S8;                  /* doesn't say signed or not: a guess, so last */
+        out->rank = 6;
+    } else {
+        return 0;
+    }
+    if (out->rate != 8000)
+        out->rank += 10;
+    return 1;
+}
+
+/* AT+VSM=? -> the formats we can send, best first. */
+static int list_sounds(modem_t *m, modem_sound *out, int max)
+{
+    static const char ask[] = "AT+VSM=?\r";
+    char line[1024];
+    uint64_t deadline;
+    int n = 0, seen = 0, r;
+    drain(m);
+    if ((r = write_all(m, ask, sizeof ask - 1)) != MODEM_OK)
+        return r == MODEM_STOPPED ? r : 0;
+    deadline = plat_now_ms() + 3000;
+    while (plat_now_ms() < deadline) {
+        while (take_line(m, line, sizeof line)) {
+            char *part = line;
+            if (!strcmp(line, "OK") || !strcmp(line, "ERROR")) {
+                if (!seen)
+                    dpc_log(LOG_INFO, "Modem sound formats (AT+VSM=?): none reported");
+                return n;
+            }
+            if (!strncmp(line, "AT", 2))
+                continue;
+            while (part) {      /* Motorola's driver keeps its list in one line, with ^ between */
+                char *next = strchr(part, '^');
+                modem_sound s;
+                if (next)
+                    *next++ = 0;
+                if (*part) {
+                    seen = 1;
+                    dpc_log(LOG_INFO, "Modem sound format: %s", part);
+                }
+                if (modem_parse_sound(part, &s)) {
+                    int i = n < max ? n++ : max;
+                    if (i < max || s.rank < out[max - 1].rank) {
+                        if (i == max)
+                            i--;
+                        for (; i > 0 && out[i - 1].rank > s.rank; i--)
+                            out[i] = out[i - 1];
+                        out[i] = s;
+                    }
+                }
+                part = next;
+            }
+        }
+        if (stopped(m))
+            return MODEM_STOPPED;
+        fill(m, 50);
+    }
+    dpc_log(LOG_INFO, "Modem sound formats (AT+VSM=?): no answer");
+    return n;
+}
+
+static int set_sound(modem_t *m, const modem_sound *s, int params)
+{
+    char cmd[48];
+    snprintf(cmd, sizeof cmd, "AT+VSM=%d,%u%s", s->id, s->rate, params == 4 ? ",0,0" : "");
+    return modem_command(m, cmd, 10000, 0, NULL, 0);
+}
+
+/* In voice mode, still on-hook: settle on a format the modem takes. listed:
+ * the modem says it has voice mode; if it doesn't, it must show a format.
+ * 1 = done, 0 = it takes none, MODEM_STOPPED */
+static int pick_sound(modem_t *m, int listed)
+{
+    static const char *const NAMES[] = { "8-bit unsigned", "8-bit signed", "u-law", "A-law", "16-bit" };
+    modem_sound s[MODEM_MAX_SOUNDS + 1];
+    int n, i, r, params, usual = 0;
+    r = modem_command(m, "AT+FCLASS=8", 10000, 0, NULL, 0);
+    if (r != MODEM_OK)
+        return r == MODEM_STOPPED ? r : 0;
+    n = list_sounds(m, s, MODEM_MAX_SOUNDS);
+    if (n < 0 || (!n && !listed))
+        return n;
+    for (i = 0; i < n; i++)
+        usual |= s[i].id == USUAL_SOUND.id;
+    if (!usual)
+        s[n++] = USUAL_SOUND;       /* also when it gave no list we understand */
+    for (i = 0; i < n; i++) {
+        for (params = 2; params <= 4; params += 2) {
+            r = set_sound(m, &s[i], params);
+            if (r == MODEM_STOPPED)
+                return r;
+            if (r == MODEM_OK) {
+                m->snd = s[i];
+                m->snd_params = params;
+                build_tone(m);
+                dpc_log(LOG_INFO, "Dial tone sent as %s, %u Hz (format %d)", NAMES[s[i].enc], s[i].rate, s[i].id);
+                return 1;
+            }
+        }
+    }
+    dpc_log(LOG_WARN, "The modem has voice mode, but took none of the sound formats DreamDial can send");
     return 0;
 }
 
@@ -375,7 +683,7 @@ int modem_supports_voice(modem_t *m)
         while (take_line(m, line, sizeof line)) {
             if (!strcmp(line, "OK") || !strcmp(line, "ERROR")) {
                 dpc_log(LOG_INFO, "Modem classes (AT+FCLASS=?): %s", classes[0] ? classes : "none reported");
-                return modem_classes_have_voice(classes);
+                return pick_sound(m, modem_classes_have_voice(classes));
             }
             if (strncmp(line, "AT", 2) != 0 && strlen(classes) + strlen(line) + 2 < sizeof classes) {
                 if (classes[0])
@@ -395,20 +703,16 @@ int modem_supports_voice(modem_t *m)
 
 static int start_dial_tone(modem_t *m)
 {
-    static const char *const cmds[] = {
-        "AT+FCLASS=8",     /* voice mode */
-        "AT+VLS=1",        /* off-hook, line to the phone jack */
-        "AT+VSM=1,8000",   /* 8-bit unsigned PCM, 8 kHz */
-        "AT+VTX",          /* start sending audio */
-    };
-    size_t i;
     int r = modem_reset(m);
     if (r != MODEM_OK)
         return r;
-    for (i = 0; i < sizeof cmds / sizeof cmds[0]; i++)
-        if ((r = modem_command(m, cmds[i], 10000, 0, NULL, 0)) != MODEM_OK)
-            return r;
+    if ((r = modem_command(m, "AT+FCLASS=8", 10000, 0, NULL, 0)) != MODEM_OK ||      /* voice mode */
+        (r = modem_command(m, "AT+VLS=1", 10000, 0, NULL, 0)) != MODEM_OK ||         /* off-hook, line to the phone jack */
+        (r = set_sound(m, &m->snd, m->snd_params)) != MODEM_OK ||
+        (r = modem_command(m, "AT+VTX", 10000, 0, NULL, 0)) != MODEM_OK)             /* start sending audio */
+        return r;
     m->in_voice_tx = 1;
+    m->voice_worked = 1;
     m->tone_until = plat_now_ms();
     return MODEM_OK;
 }
@@ -416,14 +720,19 @@ static int start_dial_tone(modem_t *m)
 static int feed_dial_tone(modem_t *m)
 {
     uint64_t now = plat_now_ms();
+    size_t chunk = m->tone_len / 20;    /* 50 ms */
+    if (m->snd.enc == MODEM_SND_S16)
+        chunk &= ~(size_t)1;
     if (m->tone_until < now)
         m->tone_until = now;
     while (m->tone_until < now + TONE_AHEAD_MS) {
-        int r = write_all(m, m->tone + m->tone_pos, TONE_CHUNK);
+        size_t left = m->tone_len - m->tone_pos;
+        size_t n = left < 2 * chunk ? left : chunk;     /* the last one takes the odd samples too */
+        int r = write_all(m, m->tone + m->tone_pos, n);
         if (r != MODEM_OK)
             return r;
-        m->tone_pos = (m->tone_pos + TONE_CHUNK) % MODEM_TONE_LEN;
-        m->tone_until += TONE_CHUNK / 8;
+        m->tone_pos = (m->tone_pos + n) % m->tone_len;
+        m->tone_until += TONE_CHUNK_MS;
     }
     return MODEM_OK;
 }
@@ -449,6 +758,41 @@ static const char *dle_event(int c)
     }
 }
 
+/* A modem may report the same thing over and over. The first one is logged at
+ * once; the rest are counted, and the line comes again with "(x12)" now and
+ * then (2 s later, 4 s, 8 s ... at most once a minute). The windows put that
+ * line in place of the one before. */
+typedef struct {
+    unsigned n, shown;
+    uint64_t at, gap;
+} event_count;
+
+static void say_event(event_count *e, int c, uint64_t now)
+{
+    const char *what = dle_event(c);
+    char s[80], times[24] = "";
+    if (what)
+        snprintf(s, sizeof s, "%s", what);
+    else
+        snprintf(s, sizeof s, "event <DLE>0x%02x", c);
+    if (e->n > 1)
+        snprintf(times, sizeof times, " (x%u)", e->n);
+    /* "restored" goes with every "interrupted": no need to say both */
+    dpc_log(c == 'L' ? LOG_DEBUG : LOG_INFO, "Modem reports: %s%s", s, times);
+    e->shown = e->n;
+    e->at = now;
+    e->gap = !e->gap ? 2000 : e->gap >= 30000 ? 60000 : e->gap * 2;
+}
+
+/* repeats that are due, or all that are left */
+static void say_events(event_count *ev, uint64_t now, int all)
+{
+    int c;
+    for (c = 0; c < 256; c++)
+        if (ev[c].n > ev[c].shown && (all || now - ev[c].at >= ev[c].gap))
+            say_event(&ev[c], c, now);
+}
+
 static int is_digit_char(int c)
 {
     return (c >= '0' && c <= '9') || c == '*' || c == '#';
@@ -457,12 +801,14 @@ static int is_digit_char(int c)
 int modem_listen_for_dial(modem_t *m, char *digits, size_t cap)
 {
     size_t nd = 0;
-    int pending_dle = 0, heard_tone = 0, r;
+    int pending_dle = 0, r;
+    event_count ev[256];
     uint64_t last_digit = 0, last_status;
 
     if (cap == 0)
         return MODEM_FAIL;
     digits[0] = 0;
+    memset(ev, 0, sizeof ev);
     if ((r = start_dial_tone(m)) != MODEM_OK)
         return r;
     dpc_log(LOG_INFO, "Waiting for the Dreamcast to dial... (dial tone is playing)");
@@ -484,22 +830,18 @@ int modem_listen_for_dial(modem_t *m, char *digits, size_t cap)
             if (pending_dle) {
                 pending_dle = 0;
                 if (is_digit_char(c)) {
-                    if (!nd)
+                    if (!nd) {
+                        say_events(ev, plat_now_ms(), 1);
                         dpc_log(LOG_INFO, "Hearing digits...");
+                    }
                     if (nd + 1 < cap) {
                         digits[nd++] = (char)c;
                         digits[nd] = 0;
                     }
                     last_digit = plat_now_ms();
                 } else if (c != DLE) {
-                    const char *what = dle_event(c);
-                    /* the modem hears its own dial tone every few seconds; say so once */
-                    int level = (c == 'd' && heard_tone) ? LOG_DEBUG : LOG_INFO;
-                    heard_tone |= c == 'd';
-                    if (what)
-                        dpc_log(level, "Modem reports: %s", what);
-                    else
-                        dpc_log(level, "Modem reports: event <DLE>0x%02x", c);
+                    if (!ev[c].n++)
+                        say_event(&ev[c], c, plat_now_ms());
                 }
             } else if (c == DLE) {
                 pending_dle = 1;
@@ -513,6 +855,8 @@ int modem_listen_for_dial(modem_t *m, char *digits, size_t cap)
             }
         }
         now = plat_now_ms();
+        if (!nd)
+            say_events(ev, now, 0);
         if (now - last_status > 30000) {   /* the display says "Waiting for call": verbose log only */
             last_status = now;
             dpc_log(LOG_DEBUG, "still waiting for the Dreamcast to dial (no digits heard yet)");
@@ -688,36 +1032,62 @@ void modem_log_diagnostics(modem_t *m)
     dpc_log(LOG_INFO, "Modem gave no call diagnostics");
 }
 
-int modem_probe(const char *path)
+int modem_probe_why(const char *path, int tries, char *why, size_t cap, int *gone)
 {
-    char err[160];
-    uint8_t buf[128];
+    /* ATV1: answers in words, in case a program left it on numbers */
+    static const char *const cmds[] = { "AT\r", "ATV1\r", "AT\r" };
+    char err[160] = "";
+    uint8_t buf[256];
     size_t n = 0;
-    uint64_t deadline;
+    int t;
     plat_serial *s = plat_serial_open(path, MODEM_SERIAL_SPEED, err, sizeof err);
-    if (!s)
-        return 0;
-    if (plat_serial_write(s, "AT\r", 3) != 3) {
-        plat_serial_close(s);
+    *gone = 0;
+    if (!s) {
+        *gone = plat_serial_open_why() == PLAT_OPEN_GONE;
+        snprintf(why, cap, "can't open it: %s", err);
         return 0;
     }
-    deadline = plat_now_ms() + 2000;
-    while (plat_now_ms() < deadline && n < sizeof buf - 1) {
-        int got;
-        long r;
-        plat_poll_serial(NULL, 0, s, PLAT_READ, &got, 100);
-        r = plat_serial_read(s, buf + n, sizeof buf - 1 - n);
-        if (r > 0) {
-            n += (size_t)r;
-            buf[n] = 0;
-            if (strstr((char *)buf, "OK")) {
-                plat_serial_close(s);
-                return 1;
+    snprintf(why, cap, "no answer to AT");
+    for (t = 0; t < tries && !plat_stop_requested(); t++) {
+        const char *cmd = cmds[t % 3];
+        uint64_t deadline = plat_now_ms() + 2000;
+        if (plat_serial_write(s, cmd, strlen(cmd)) == PLAT_ERR) {
+            snprintf(why, cap, "it doesn't take data");
+            break;
+        }
+        while (plat_now_ms() < deadline && !plat_stop_requested()) {
+            int got;
+            long r;
+            plat_poll_serial(NULL, 0, s, PLAT_READ, &got, 100);
+            if (n == sizeof buf - 1) {      /* keep the end: "OK" may be cut in two */
+                buf[0] = buf[n - 1];
+                n = 1;
+            }
+            r = plat_serial_read(s, buf + n, sizeof buf - 1 - n);
+            if (r > 0) {
+                size_t i;
+                for (i = n; i < n + (size_t)r; i++)
+                    if (!buf[i])
+                        buf[i] = '?';
+                n += (size_t)r;
+                buf[n] = 0;
+                snprintf(why, cap, "it answers, but not with OK");
+                if (strstr((char *)buf, "OK")) {
+                    plat_serial_close(s);
+                    return 1;
+                }
             }
         }
     }
     plat_serial_close(s);
     return 0;
+}
+
+int modem_probe(const char *path)
+{
+    char why[200];
+    int gone;
+    return modem_probe_why(path, 1, why, sizeof why, &gone);
 }
 
 unsigned modem_connect_rate(const char *line)

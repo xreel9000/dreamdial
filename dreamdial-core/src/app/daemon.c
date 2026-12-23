@@ -51,7 +51,7 @@ int daemon_run(const daemon_config_t *cfg)
     static modem_t m;
     link_config_t lc;
     char line[160], digits[32];
-    unsigned calls = 0;
+    unsigned calls = 0, no_voice = 0;
     int data_only = cfg->data_only, r, ret = 0;
     unsigned answer_delay = cfg->answer_delay_ms ? cfg->answer_delay_ms : 8000;
     unsigned post_connect = cfg->post_connect_ms ? cfg->post_connect_ms : 5000;
@@ -74,7 +74,7 @@ int daemon_run(const daemon_config_t *cfg)
         if (r == MODEM_STOPPED)
             goto out;
         if (!r) {
-            dpc_log(LOG_WARN, "This modem has no voice mode: it can't play a dial tone or hear the number. "
+            dpc_log(LOG_WARN, "This modem has no voice mode DreamDial can use: it can't play a dial tone or hear the number. "
                     "Using data-only mode (set the Dreamcast to blind dial)");
             data_only = 1;
         }
@@ -91,6 +91,11 @@ int daemon_run(const daemon_config_t *cfg)
             r = modem_answer_blind(&m, line, sizeof line);
         } else {
             r = modem_listen_for_dial(&m, digits, sizeof digits);
+            if (r == MODEM_FAIL && !m.voice_worked && ++no_voice >= 2) {
+                dpc_log(LOG_WARN, "This modem lists a voice mode, but the dial tone won't start. "
+                        "Using data-only mode (set the Dreamcast to blind dial)");
+                data_only = 1;
+            }
             if (r != MODEM_OK)
                 goto failed;
             dpc_log(LOG_INFO, "Dreamcast dialled %s", digits);

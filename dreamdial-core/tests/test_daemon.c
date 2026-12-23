@@ -11,6 +11,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
@@ -118,6 +119,10 @@ typedef struct {
     int fd;                 /* pty master */
     int mode;
     int voice_modem;        /* AT+FCLASS=? lists 8 */
+    const struct family *fam;   /* NULL = the simple Conexant-like modem */
+    size_t pcm_n;
+    uint8_t pcm[8192];      /* the start of the dial tone, as sent */
+    int flap;               /* reports loop current changes; counts them */
     int blind_fail_first;   /* first ATA: NO CARRIER */
     int pap_expected;
     char line[256];
@@ -141,6 +146,43 @@ typedef struct {
 } fake_t;
 
 static fake_t F;
+
+/* Softmodem families: what they answer, from their command manuals (the
+ * Motorola list is in Apple's modem driver). "takes" = AT+VSM= values they OK. */
+typedef struct family {
+    const char *name, *classes, *vsm, *takes[4];
+    int plain;              /* 1 = no AT&F0 / ATZ0 / ATE0W2, only the short forms */
+    int no_vtx;
+    const char *used;       /* what we should end up sending; NULL = blind */
+    int enc;
+    unsigned rate;
+} family;
+
+static const family FAMILIES[] = {
+    { "Conexant CX930xx", "0,1,1.0,2,8",
+      "1,\"UNSIGNED PCM\",8,0,8000,0,0\r\n129,\"IMA ADPCM\",4,0,8000,0,0\r\n130,\"UNSIGNED PCM\",8,0,8000,0,00\r\n"
+      "140,\"2 Bit ADPCM\",2,0,8000,0,0", { "1,8000", "130,8000" }, 0, 0, "1,8000", MODEM_SND_U8, 8000 },
+    { "USRobotics 5670", "0,1,2,8",
+      "+VSM: 128,\"8-BIT LINEAR\",8,0,(7200,8000),(0),(0)\r\n+VSM: 129,\"ADPCM\",4,0,(7200,8000),(0),(0)\r\n"
+      "+VSM: 130,\"UNSIGNED PCM\",8,0,(7200,8000),(0),(0)\r\n+VSM: 131,\"ULAW\",8,0,(7200,8000),(0),(0)",
+      { "130,8000", "131,8000" }, 0, 0, "130,8000", MODEM_SND_U8, 8000 },
+    { "Agere/Lucent", "0,1,8",
+      "128,\"8-BIT LINEAR\",8,0,(7200,8000,11025),(0),(0)\r\n129,\"16-BIT LINEAR\",16,0,(7200,8000,11025),(0),(0)\r\n"
+      "130,\"8-BIT ALAW\",8,0,(8000),(0),(0)\r\n131,\"8-BIT ULAW\",8,0,(8000),(0),(0)\r\n132,\"IMA ADPCM\",4,0,(8000),(0),(0)",
+      { "128,8000", "129,8000", "130,8000", "131,8000" }, 1, 0, "131,8000", MODEM_SND_ULAW, 8000 },
+    { "Motorola SM56 (Apple)", "0,1.0,8.0",
+      "0,\"SIGNED PCM\",8,0,(8000),(0),(0)^2,\"IMA ADPCM\",4,0,(8000),(0),(0)^128,\"SIGNED PCM\",8,0,(8000),(0),(0)^"
+      "129,\"IMA ADPCM\",4,0,(8000),(0),(0)", { "128,8000" }, 0, 0, "128,8000", MODEM_SND_S8, 8000 },
+    { "16-bit only, four parameters, voice not listed", "(0,1)", "129,\"SIGNED PCM\",16,0,(7200-11025),(0),(0)", { "129,8000,0,0" },
+      0, 0, "129,8000,0,0", MODEM_SND_S16, 8000 },
+    { "A-law at 11025 Hz only", "0,1,8", "4,\"PCM/A-LAW\",8,0,(11025),(0),(0)", { "4,11025" }, 0, 0, "4,11025",
+      MODEM_SND_ALAW, 11025 },
+    { "Rockwell, 7200 Hz", "0,1,8", "128,ADPCM,2,0,7200,(127-129),(0)\r\n130,UNSIGNED PCM,8,0,(7200,11025),(127-129),(0)",
+      { "130,7200" }, 0, 0, "130,7200", MODEM_SND_U8, 7200 },
+    { "gives no list", "0,1,8", NULL, { "1,8000" }, 0, 0, "1,8000", MODEM_SND_U8, 8000 },
+    { "only compressed sound", "0,1,8", "129,\"IMA ADPCM\",4,0,(8000),(0),(0)", { NULL }, 0, 0, NULL, 0, 0 },
+    { "voice that won't start", "0,1,8", "1,\"UNSIGNED PCM\",8,0,8000,0,0", { "1,8000" }, 0, 1, NULL, 0, 0 },
+};
 
 static void put(const char *s)
 {
@@ -329,6 +371,27 @@ static void fake_command(const char *raw)
         strcat(F.cmds, c);
         strcat(F.cmds, ";");
     }
+    if (F.fam) {
+        const family *f = F.fam;
+        char msg[900];
+        if (!strcmp(c, "AT+FCLASS=?") || (!strcmp(c, "AT+VSM=?") && f->vsm)) {
+            snprintf(msg, sizeof msg, "\r\n%s\r\n\r\nOK\r\n", c[3] == 'F' ? f->classes : f->vsm);
+            put(msg);
+            return;
+        }
+        if (!strncmp(c, "AT+VSM=", 7)) {
+            int i, ok = 0;
+            for (i = 0; i < 4 && f->takes[i]; i++)
+                ok |= !strcmp(c + 7, f->takes[i]);
+            put(ok ? "\r\nOK\r\n" : "\r\nERROR\r\n");
+            return;
+        }
+        if ((f->plain && (!strcmp(c, "ATZ0") || !strcmp(c, "AT&F0") || !strcmp(c, "ATE0W2"))) ||
+            (f->no_vtx && !strcmp(c, "AT+VTX"))) {
+            put("\r\nERROR\r\n");
+            return;
+        }
+    }
     if (!strcmp(c, "AT+FCLASS=?")) {
         put(F.voice_modem ? "\r\n0,1,8\r\n\r\nOK\r\n" : "\r\n0,1\r\n\r\nOK\r\n");
     } else if (!strcmp(c, "AT+VTX")) {
@@ -385,6 +448,8 @@ static void fake_bytes(const uint8_t *p, size_t n)
                 F.dle = 1;
             } else {
                 F.voice_bytes++;
+                if (F.pcm_n < sizeof F.pcm)
+                    F.pcm[F.pcm_n++] = b;
                 if (b < F.tone_min) F.tone_min = b;
                 if (b > F.tone_max) F.tone_max = b;
             }
@@ -411,7 +476,15 @@ static void fake_timers(void)
 {
     uint64_t now = plat_now_ms();
     if (F.mode == M_VOICE) {
-        if (F.dial_step == 0 && now - F.voice_at > 400) {
+        if (F.flap && F.dial_step == 0 && now - F.voice_at < 2700) {
+            /* loop current gone and back, over and over */
+            if (now - F.voice_at >= 200 && now - F.prefix_at >= 100) {
+                static const uint8_t lp[] = { 0x10, 'l', 0x10, 'L' };
+                if (write(F.fd, lp, sizeof lp) == (ssize_t)sizeof lp)
+                    F.flap++;
+                F.prefix_at = now;
+            }
+        } else if (F.dial_step == 0 && now - F.voice_at > 400) {
             static const uint8_t ev[] = { 0x10, 'd', 0x10, '*', 0x10, '7', 0x10, '0' };
             if (write(F.fd, ev, sizeof ev) != (ssize_t)sizeof ev) {
             }
@@ -766,6 +839,60 @@ static void setup_config(int pap)
     DC.link.nat.log = on_log;
 }
 
+/* The sent sound as -1..1, decoded on its own terms (G.711 written out from the
+ * standard's formula, not our encoder). */
+static double sample(const uint8_t *p, size_t i, int enc)
+{
+    int b = p[i], seg, man;
+    double v;
+    switch (enc) {
+    case MODEM_SND_U8: return (b - 128) / 128.0;
+    case MODEM_SND_S8: return (b > 127 ? b - 256 : b) / 128.0;
+    case MODEM_SND_S16: return (int16_t)(p[2 * i] | p[2 * i + 1] << 8) / 32768.0;
+    case MODEM_SND_ULAW:
+        b = ~b & 0xFF;
+        seg = b >> 4 & 7;
+        man = b & 15;
+        v = (((man << 3) + 132) << seg) - 132;
+        return (b & 0x80 ? -v : v) / 32768.0;
+    default:
+        b ^= 0x55;
+        seg = b >> 4 & 7;
+        man = b & 15;
+        v = seg ? ((man << 4) + 264) << (seg - 1) : (man << 4) + 8;
+        return (b & 0x80 ? v : -v) / 32768.0;
+    }
+}
+
+/* amplitude of one frequency, and how much of the power the two tones hold */
+static double tone_amp(const uint8_t *p, size_t n, int enc, unsigned rate, double f)
+{
+    double re = 0, im = 0;
+    size_t i;
+    for (i = 0; i < n; i++) {
+        double x = sample(p, i, enc), a = 2 * 3.14159265358979 * f * (double)i / rate;
+        re += x * cos(a);
+        im += x * sin(a);
+    }
+    return 2 * sqrt(re * re + im * im) / (double)n;
+}
+
+static void check_tone(const char *who, const uint8_t *p, size_t bytes, int enc, unsigned rate)
+{
+    size_t n = enc == MODEM_SND_S16 ? bytes / 2 : bytes, i;
+    double a, b, power = 0;
+    n -= n % (rate / 10 > n ? 1 : rate / 10);       /* whole cycles of both tones */
+    a = tone_amp(p, n, enc, rate, 350);
+    b = tone_amp(p, n, enc, rate, 440);
+    for (i = 0; i < n; i++)
+        power += sample(p, i, enc) * sample(p, i, enc) / (double)n;
+    if (verbose)
+        fprintf(stderr, "%s: 350 Hz %.4f, 440 Hz %.4f, other power %.5f\n", who, a, b, power - (a * a + b * b) / 2);
+    /* -13 dBm0 per tone = 0.6134 * 0.2239 = 0.137 of full scale */
+    CHECK(fabs(a - 0.1373) < 0.006 && fabs(b - 0.1373) < 0.006);
+    CHECK(power - (a * a + b * b) / 2 < 0.0002);
+}
+
 /* ---------------- unit checks ---------------- */
 
 static void unit_checks(void)
@@ -782,6 +909,8 @@ static void unit_checks(void)
 
     CHECK(modem_classes_have_voice("0,1,8"));
     CHECK(modem_classes_have_voice("(0,1,2,8)"));
+    CHECK(modem_classes_have_voice("0,1.0,8.0") && modem_classes_have_voice("(0,8.0)"));
+    CHECK(!modem_classes_have_voice("0,8.01") && !modem_classes_have_voice("0,8.1") && !modem_classes_have_voice("8."));
     CHECK(!modem_classes_have_voice("0,1,2.0"));
     CHECK(!modem_classes_have_voice("0,1,80"));
     CHECK(!modem_classes_have_voice("1.8"));
@@ -798,6 +927,46 @@ static void unit_checks(void)
     CHECK(hi >= 160 && hi <= 166);
     CHECK(lo >= 90 && lo <= 96);
     CHECK(tone[0] == 128);
+
+    /* every sound format: the right tone, no DLE byte, silence is silent */
+    {
+        static const unsigned RATES[] = { 7200, 8000, 11025 };
+        static uint8_t big[MODEM_TONE_MAX];
+        int enc;
+        size_t k;
+        for (enc = MODEM_SND_U8; enc <= MODEM_SND_S16; enc++)
+            for (k = 0; k < 3; k++) {
+                modem_sound snd = { 1, 0, 0, 0 };
+                size_t n;
+                double loudest = 0;
+                snd.enc = enc;
+                snd.rate = RATES[k];
+                n = modem_render_tone(big, sizeof big, &snd, 350, 440, MODEM_DIAL_TONE_DBM0, 1);
+                CHECK(n == RATES[k] * (enc == MODEM_SND_S16 ? 2u : 1u));
+                CHECK(memchr(big, 0x10, n) == NULL);
+                check_tone("render", big, n, enc, RATES[k]);
+                n = modem_render_tone(big, sizeof big, &snd, 350, 440, MODEM_DIAL_TONE_DBM0, 0);
+                CHECK(memchr(big, 0x10, n) == NULL);
+                for (i = 0; i < RATES[k]; i++)
+                    if (fabs(sample(big, i, enc)) > loudest)
+                        loudest = fabs(sample(big, i, enc));
+                CHECK(loudest < 0.001);
+                CHECK(modem_render_tone(big, 100, &snd, 350, 440, 0, 1) == 0);
+            }
+    }
+
+    /* odd AT+VSM=? lines */
+    {
+        modem_sound snd;
+        CHECK(!modem_parse_sound("", &snd) && !modem_parse_sound("OK", &snd) && !modem_parse_sound("128", &snd));
+        CHECK(!modem_parse_sound("128,", &snd) && !modem_parse_sound("128,\"SIGNED PCM", &snd));
+        CHECK(!modem_parse_sound("132,\"ADPCM/AQ\",2,40,(7200),(128),(0-50)", &snd));
+        CHECK(!modem_parse_sound("128,\"SIGNED PCM\",12,0,(7200-8000,11025),(127-129),(0-50)", &snd));
+        CHECK(!modem_parse_sound("99999999999999999999,\"X\",8,0,(8000)", &snd));
+        CHECK(modem_parse_sound("129,\"16-BIT LINEAR\",(7200,8000,11025)", &snd) && snd.enc == MODEM_SND_S16 && snd.rate == 8000);
+        CHECK(modem_parse_sound(" +VSM: 5 , Unsigned PCM , 8, 0, ( 7200 - 11025 ), 0, 0", &snd) && snd.id == 5 &&
+              snd.enc == MODEM_SND_U8 && snd.rate == 8000);
+    }
 
     /* regions: each tone's level and loop; unknown names refused */
     {
@@ -857,6 +1026,8 @@ int main(int argc, char **argv)
     socklen_t sl = sizeof sa;
     uint64_t t0;
 
+    int only = -1;          /* --part N of 4: 0 = everything but the families, 1-3 = a third of them */
+
     verbose = argc > 1 && !strcmp(argv[1], "-v");
     if (verbose) {
         argc--;
@@ -882,6 +1053,8 @@ int main(int argc, char **argv)
                 argv[i] = dnsarg;
         return run_external(argv + 2, argc - 2);
     }
+    if (argc > 2 && !strcmp(argv[1], "--part"))
+        only = atoi(argv[2]);
     unit_checks();
 
     F.fd = open_pty();
@@ -898,6 +1071,8 @@ int main(int argc, char **argv)
     getsockname(dns_fd, (struct sockaddr *)&sa, &sl);
     dns_port = ntohs(sa.sin_port);
     lwip_init();
+    if (only > 0)
+        goto families;
 
     /* --- 1: voice modem, dial tone, digits, PAP, DNS, the Dreamcast hangs up */
     {
@@ -978,6 +1153,56 @@ int main(int argc, char **argv)
     {
         size_t n = strlen(F.cmds);
         CHECK(n >= 5 && !strcmp(F.cmds + n - 5, "ATH0;"));
+    }
+
+    /* --- the modem repeats itself: one line, then a count */
+    {
+        char want[80];
+        const char *p;
+        int lines = 0;
+        reset_fake(1, 0);
+        setup_config(0);
+        F.flap = 1;
+        run_scenario(20000, NULL);
+        CHECK(daemon_done && daemon_ret == 0 && F.dns_reply);
+        CHECK(F.flap > 15);
+        snprintf(want, sizeof want, "Modem reports: loop current interrupted (x%d)\n", F.flap - 1);
+        CHECK(has_log("Modem reports: loop current interrupted\n"));
+        CHECK(has_log(want));                   /* the last count is the whole count */
+        for (p = logtext; (p = strstr(p, "loop current interrupted")) != NULL; p++)
+            lines++;
+        CHECK(lines == 3);                      /* at once, after 2 s, before the number */
+    }
+
+families:
+    /* --- 5: softmodem families: each gets the dial tone in its own format */
+    {
+        size_t k;
+        for (k = 0; k < sizeof FAMILIES / sizeof FAMILIES[0]; k++) {
+            const family *f = &FAMILIES[k];
+            char want[64];
+            int before = failures;
+            if (only == 0 || (only > 0 && (int)(k % 3) != only - 1))
+                continue;
+            reset_fake(1, 0);
+            setup_config(0);
+            F.fam = f;
+            run_scenario(20000, NULL);
+            CHECK(daemon_done && daemon_ret == 0);
+            CHECK(F.dns_reply);                 /* a whole call went through */
+            if (f->used) {
+                snprintf(want, sizeof want, "AT+VLS=1;AT+VSM=%s;AT+VTX;", f->used);
+                CHECK(strstr(F.cmds, want) != NULL);
+                CHECK(has_log("Dreamcast dialled 5551234"));
+                CHECK(!F.voice_bad);
+                check_tone(f->name, F.pcm, F.pcm_n, f->enc, f->rate);
+            } else {
+                CHECK(has_log("Using data-only mode"));
+                CHECK(strstr(F.cmds, "ATS7=1;ATA;") != NULL);
+            }
+            if (failures != before)
+                fprintf(stderr, "--- %s: %s\n%s\n", f->name, F.cmds, logtext);
+        }
     }
 
     close(F.fd);

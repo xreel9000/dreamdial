@@ -504,14 +504,39 @@ json *ctl_snapshot(gui_ctl *c)
     return ev;
 }
 
+/* "12:00:09 INFO    Modem reports: X (x5)" after "12:00:07 INFO    Modem reports: X" (or "(x4)") */
+static int counts_up(const char *old, const char *line)
+{
+    const char *a, *b, *end;
+    size_t n;
+    if (strlen(old) < 9 || strlen(line) < 9 || line[2] != ':' || old[2] != ':' ||
+        !strstr(line, " Modem reports: ") || (end = strstr(line, " (x")) == NULL)
+        return 0;
+    a = old + 9;
+    b = line + 9;
+    n = (size_t)(end - b);
+    return !strncmp(a, b, n) && (!strncmp(a + n, " (x", 3) || a[n] == '\n' || a[n] == '\r' || !a[n]);
+}
+
 void ctl_add_log(gui_ctl *c, const char *line)
 {
     char *copy = malloc(strlen(line) + 1);
     json *ev;
+    int again = 0;
     if (!copy)
         return;
     strcpy(copy, line);
-    if (c->log_count == LOG_KEEP) {
+    if (c->log_count > 0) {
+        size_t last = (size_t)(c->log_start + c->log_count - 1) % LOG_KEEP;
+        again = counts_up(c->log[last], line);
+        if (again) {
+            free(c->log[last]);
+            c->log[last] = copy;
+        }
+    }
+    if (again) {
+        /* took the place of the line before */
+    } else if (c->log_count == LOG_KEEP) {
         free(c->log[c->log_start]);
         c->log[c->log_start] = copy;
         c->log_start = (c->log_start + 1) % LOG_KEEP;
@@ -520,6 +545,8 @@ void ctl_add_log(gui_ctl *c, const char *line)
     }
     ev = event("log");
     json_set_str(ev, "line", line);
+    if (again)
+        json_set_bool(ev, "again", 1);
     emit_json(c, ev);
 }
 

@@ -33,14 +33,31 @@ extern const modem_tone_region MODEM_TONE_REGIONS[];
 const modem_tone_region *modem_find_tone_region(const char *name);
 #define MODEM_SERIAL_SPEED 57600
 
+/* How a modem wants the sound we send in voice mode. Modem families number
+ * their formats differently, so we read their own list (AT+VSM=?). */
+enum { MODEM_SND_U8, MODEM_SND_S8, MODEM_SND_ULAW, MODEM_SND_ALAW, MODEM_SND_S16 };
+typedef struct {
+    int id;               /* the number for AT+VSM= */
+    int enc;              /* MODEM_SND_* */
+    unsigned rate;        /* samples per second */
+    int rank;             /* lower = better */
+} modem_sound;
+#define MODEM_TONE_MAX (11025 * 2)   /* one second at the highest rate, 16-bit */
+#define MODEM_MAX_SOUNDS 8
+
 typedef struct {
     plat_serial *ser;
     char path[256];
-    uint8_t rx[512];
+    uint8_t rx[1024];
     size_t rxn;
 
-    uint8_t tone[MODEM_TONE_LEN];    /* 8-bit unsigned PCM */
-    size_t tone_pos;
+    double tone_f1, tone_f2, tone_dbm0;
+    int tone_on;                     /* 0 = silence */
+    modem_sound snd;                 /* the format the modem took */
+    int snd_params;                  /* parameters its AT+VSM= wants: 2 or 4 */
+    uint8_t tone[MODEM_TONE_MAX];    /* one second in that format */
+    size_t tone_len, tone_pos;
+    int voice_worked;                /* the dial tone has started at least once */
     uint64_t tone_until;             /* audio queued in the modem up to this time */
     int in_voice_tx;
     int ignore_stop;                 /* cleanup: keep going after a stop request */
@@ -71,9 +88,10 @@ int modem_command(modem_t *m, const char *cmd, unsigned timeout_ms, int ignore_o
  * ("V.90", "V.34", "V.32bis" ...), "" if the modem didn't say. */
 const char *modem_standard(const modem_t *m);
 
-int modem_reset(modem_t *m);          /* ATZ0, AT&F0, ATE0W2 */
+int modem_reset(modem_t *m);          /* ATZ0, AT&F0, ATE0W2 (or the short forms) */
 void modem_hang_up(modem_t *m);
-/* 1 if AT+FCLASS=? lists voice (class 8), 0 if not, MODEM_STOPPED */
+/* 1 if the modem has voice mode (class 8) with a sound format we can send
+ * (it is picked here), 0 if not, MODEM_STOPPED */
 int modem_supports_voice(modem_t *m);
 
 /* Plays dial tone until the Dreamcast dials a number; digits gets it.
@@ -87,6 +105,9 @@ void modem_log_diagnostics(modem_t *m);   /* AT#UD / ATI11 after a call */
 
 /* 1 if something at path answers "AT" with OK within 2 s. */
 int modem_probe(const char *path);
+/* The same with more patience (a software modem can miss the first commands
+ * while it starts): tries times 2 s. why: what went wrong; *gone = no such port. */
+int modem_probe_why(const char *path, int tries, char *why, size_t cap, int *gone);
 
 /* Sleep that wakes up for a stop request. */
 int modem_wait(unsigned ms);
@@ -99,5 +120,9 @@ unsigned modem_connect_rate(const char *line);
 void modem_make_dial_tone(uint8_t *out, size_t n, double dbm0);
 void modem_make_tone(uint8_t *out, size_t n, double f1, double f2, double dbm0);
 int modem_classes_have_voice(const char *text);
+/* One line of the AT+VSM=? answer; 1 = a format we can send. */
+int modem_parse_sound(const char *line, modem_sound *out);
+/* One second of the tone in a format; returns the bytes written (0: no room). */
+size_t modem_render_tone(uint8_t *out, size_t cap, const modem_sound *snd, double f1, double f2, double dbm0, int on);
 
 #endif

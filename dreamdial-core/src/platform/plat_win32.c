@@ -622,9 +622,20 @@ plat_serial *plat_serial_open(const char *path, unsigned baud, char *err, size_t
     dcb.fDtrControl = DTR_CONTROL_ENABLE;
     dcb.fRtsControl = RTS_CONTROL_ENABLE;
     if (!SetCommState(h, &dcb)) {
-        win_error(err, errlen, GetLastError());
-        CloseHandle(h);
-        return NULL;
+        /* some software modems refuse a setting that means nothing to them:
+         * then only the speed, or else the port as it is */
+        DWORD e = GetLastError();
+        memset(&dcb, 0, sizeof dcb);
+        dcb.DCBlength = sizeof dcb;
+        if (!GetCommState(h, &dcb)) {
+            win_error(err, errlen, e);
+            CloseHandle(h);
+            return NULL;
+        }
+        dcb.BaudRate = baud;
+        SetCommState(h, &dcb);
+        EscapeCommFunction(h, SETDTR);
+        EscapeCommFunction(h, SETRTS);
     }
     /* reads return at once with what is there; writes have no time limit
      * (they are overlapped, see struct plat_serial) */
@@ -751,6 +762,15 @@ long plat_serial_write_wait(plat_serial *s, const void *p, size_t n)
 static const GUID PORTS_CLASS = {0x4D36E978, 0xE325, 0x11CE, {0xBF, 0xC1, 0x08, 0x00, 0x2B, 0xE1, 0x03, 0x18}};
 static const GUID MODEM_CLASS = {0x4D36E96D, 0xE325, 0x11CE, {0xBF, 0xC1, 0x08, 0x00, 0x2B, 0xE1, 0x03, 0x18}};
 
+/* Hardware IDs come as VID_05AC or (Windows XP) Vid_05ac: compare in capitals. */
+static void capitals(char *s, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++)
+        if (s[i] >= 'a' && s[i] <= 'z')
+            s[i] = (char)(s[i] - 'a' + 'A');
+}
+
 static void reg_str(HKEY k, const char *name, char *out, size_t cap)
 {
     DWORD type = 0, len = (DWORD)cap - 1;
@@ -770,6 +790,7 @@ static int dev_ids_have(HDEVINFO set, SP_DEVINFO_DATA *dd, const char *needle)
         memset(ids, 0, sizeof ids);
         if (!SetupDiGetDeviceRegistryPropertyA(set, dd, props[k], NULL, (BYTE *)ids, sizeof ids - 2, NULL))
             continue;
+        capitals(ids, sizeof ids);
         for (p = ids; *p; p += strlen(p) + 1)
             if (strstr(p, needle))
                 return 1;
@@ -802,6 +823,7 @@ static int other_modems(plat_usb_modem *out, int max)
             memset(&m, 0, sizeof m);
             memset(hw, 0, sizeof hw);
             SetupDiGetDeviceRegistryPropertyA(set, &dd, SPDRP_HARDWAREID, NULL, (BYTE *)hw, sizeof hw - 2, NULL);
+            capitals(hw, sizeof hw);
             SetupDiGetDeviceRegistryPropertyA(set, &dd, SPDRP_ENUMERATOR_NAME, NULL, (BYTE *)en, sizeof en - 1, NULL);
             m.has_driver = SetupDiGetDeviceRegistryPropertyA(set, &dd, SPDRP_DRIVER, NULL, (BYTE *)drv, sizeof drv, NULL);
             if (!_stricmp(en, "USB") || strstr(hw, "USB\\"))
@@ -863,6 +885,7 @@ int plat_usb_modems(plat_usb_modem *out, int max)
         memset(hw, 0, sizeof hw);
         if (!SetupDiGetDeviceRegistryPropertyA(set, &dd, SPDRP_HARDWAREID, NULL, (BYTE *)hw, sizeof hw - 2, NULL))
             continue;
+        capitals(hw, sizeof hw);
         if (!(p = strstr(hw, "VID_")) || sscanf(p + 4, "%4x", &m.vid) != 1 || !(p = strstr(hw, "PID_")) ||
             sscanf(p + 4, "%4x", &m.pid) != 1)
             continue;

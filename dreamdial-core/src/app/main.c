@@ -471,7 +471,7 @@ static void describe_modems(const char *device, char *label, size_t cap)
             dpc_log(LOG_WARN, "%s device without a driver: %s (%s ID %04X:%04X). If it is the modem, install its "
                     "driver%s", m[i].bus[0] ? m[i].bus : "A", m[i].name, m[i].bus[0] ? m[i].bus : "device", m[i].vid,
                     m[i].pid, strcmp(m[i].bus, "USB") ? "" : " (Windows XP: drivers\\conexant-usb-modem.inf for Conexant modems)");
-        else if (!m[i].port[0] && m[i].vid != 0x05ac)
+        else if (!m[i].port[0])
             dpc_log(LOG_INFO, "%s modem %s has a driver but no modem port (a winmodem): DreamDial can't use it yet",
                     m[i].bus[0] ? m[i].bus : "The", m[i].name);
         else if (m[i].port[0])
@@ -483,11 +483,37 @@ static void describe_modems(const char *device, char *label, size_t cap)
 static const char *find_modem(char *buf, size_t cap)
 {
 #ifdef _WIN32
-    int i;
+    plat_usb_modem m[16];
+    char why[200];
+    int n = plat_usb_modems(m, 16), i, k, gone, silent = -1;
+    /* the modems Windows knows first, whatever their port number, with patience */
+    for (i = 0; i < n; i++) {
+        if (!m[i].port[0])
+            continue;
+        snprintf(buf, cap, "%s", m[i].port);
+        dpc_log(LOG_INFO, "Trying %s (%s)...", buf, m[i].name);
+        if (modem_probe_why(buf, 3, why, sizeof why, &gone))
+            return buf;
+        dpc_log(LOG_WARN, "%s (%s): %s", buf, m[i].name, why);
+        if (silent < 0 && !strncmp(why, "no answer", 9))
+            silent = i;
+    }
     for (i = 1; i <= 32; i++) {
         snprintf(buf, cap, "COM%d", i);     /* plat_serial_open adds the \\\\.\\ prefix */
-        if (modem_probe(buf))
+        for (k = 0; k < n && !(m[k].port[0] && plat_same_port(buf, m[k].port)); k++)
+            ;
+        if (k < n)
+            continue;                       /* tried above */
+        if (modem_probe_why(buf, 1, why, sizeof why, &gone))
             return buf;
+        if (!gone)
+            dpc_log(LOG_INFO, "%s: %s", buf, why);
+    }
+    if (silent >= 0) {
+        /* Windows says it's a modem and it opens: the real start resets it more thoroughly */
+        snprintf(buf, cap, "%s", m[silent].port);
+        dpc_log(LOG_INFO, "Using %s (%s) anyway: Windows lists it as a modem", buf, m[silent].name);
+        return buf;
     }
 #else
     static const char *const kinds[] = { "/dev/ttyACM", "/dev/ttyUSB" };

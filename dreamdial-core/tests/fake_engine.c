@@ -12,6 +12,7 @@
  *   error  report an error, then "stopped", exit 0 (like "No modem found")
  *   linger the same, but it only exits once told to stop (an engine slow to end)
  *   wait   start and listen; nobody calls
+ *   repeat the same, and the modem reports one thing over and over
  *   speaker  like call, and writes call audio to --listen: 1 s of 1000s
  *          before the speed line, 2 s of 2000s after it (in real time)
  * Its command line goes to FAKE_ENGINE_ARGS (one argument per line), and
@@ -122,7 +123,17 @@ int main(int argc, char **argv)
     say("@@modem Fake Modem 56k");
     say("@@state listening");
     say("21:00:00 INFO    waiting for a call");
-    if (!strcmp(mode, "wait")) {
+    if (!strcmp(mode, "repeat")) {
+        say("21:00:01 INFO    Modem reports: dial tone detected");
+        say("21:00:02 INFO    Modem reports: loop current interrupted");
+        nap();
+        say("21:00:04 INFO    Modem reports: loop current interrupted (x4)");
+        nap();
+        say("21:00:08 INFO    Modem reports: loop current interrupted (x12)");
+        say("21:00:09 INFO    Modem reports: silence (x2)");
+        say("21:00:10 INFO    a line after it");
+    }
+    if (!strcmp(mode, "wait") || !strcmp(mode, "repeat")) {
         char l[64];
         while (fgets(l, sizeof l, stdin) && strncmp(l, "stop", 4)) {
         }

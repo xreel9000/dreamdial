@@ -320,6 +320,8 @@ static int utf8_len(const char *s)
 }
 
 /* one line in the box, in its colour */
+static int g_log_last;      /* where the newest line starts */
+
 static void log_put(const char *line, int cls)
 {
     int start = IupGetInt(txt_log, "COUNT");
@@ -327,6 +329,7 @@ static void log_put(const char *line, int cls)
                     cls == LC_CMD || cls == LC_FIX ? col(C_CMD) : cls == LC_DIM ? col(C_GREY) : NULL;
     if (start > 0)
         start++;                                         /* APPEND adds a newline first */
+    g_log_last = start;
     IupSetStrAttribute(txt_log, "APPEND", line);
     if (c) {
         Ihandle *tag = IupUser();
@@ -496,10 +499,18 @@ static void log_refill(int n)
 
 void refill_log(void) { log_refill(LOG_KEEP); }
 
-static void log_add(const char *raw)
+static void log_add(const char *raw, int again)
 {
     char line[2048], *keep;
     size_t n;
+    if (again && g_logring_n > 0 && g_logring_lines > 0) {
+        /* the same modem message with a higher "(x5)": take the line before away */
+        g_logring_n--;
+        free(g_logring[(g_logring_head + g_logring_n) % LOG_KEEP]);
+        IupSetStrf(txt_log, "SELECTIONPOS", "%d:%d", g_log_last > 0 ? g_log_last - 1 : 0, IupGetInt(txt_log, "COUNT"));
+        IupSetAttribute(txt_log, "SELECTEDTEXT", "");
+        g_logring_lines--;
+    }
     copystr(line, sizeof line, raw);
     n = strlen(line);
     while (n && (line[n - 1] == '\n' || line[n - 1] == '\r'))
@@ -1176,7 +1187,7 @@ static void handle(const char *msg)
         }
         show_state(jstr(m, "state"), jstr(m, "detail"), cJSON_GetObjectItem(m, "connected_for"), jbool(m, "running"));
         log_clear();
-        cJSON_ArrayForEach(v, cJSON_GetObjectItem(m, "log")) if (cJSON_IsString(v)) log_add(v->valuestring);
+        cJSON_ArrayForEach(v, cJSON_GetObjectItem(m, "log")) if (cJSON_IsString(v)) log_add(v->valuestring, 0);
         sync_settings();
     } else if (!strcmp(type, "state")) {
         show_state(jstr(m, "state"), jstr(m, "detail"), cJSON_GetObjectItem(m, "connected_for"), jbool(m, "running"));
@@ -1185,7 +1196,7 @@ static void handle(const char *msg)
         else if (!strcmp(g_state, "ended") || !strcmp(g_state, "stopped"))
             fetch("GET", "/api/playtime", "_play", NULL);
     } else if (!strcmp(type, "log")) {
-        log_add(jstr(m, "line"));
+        log_add(jstr(m, "line"), cJSON_IsTrue(cJSON_GetObjectItem(m, "again")));
     } else if (!strcmp(type, "info")) {
         show_info(jstr(m, "key"), jstr(m, "value"));
     } else if (!strcmp(type, "info_reset")) {
