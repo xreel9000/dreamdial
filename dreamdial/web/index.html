@@ -340,8 +340,8 @@ body[data-theme=classic] .gc .cov,body[data-theme=classic] .cell,body[data-theme
 .vbar .msg{margin-right:auto}
 .vstylerow{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:12.5px;font-weight:650}.vstylerow .seg{margin-left:0;flex:none}
 .vbar #vdead.on{background:var(--orange);border-color:var(--orange);color:#fff}
-.vhint{flex:none;font-size:12px;color:var(--muted);margin:8px 2px}
-.vhint b{color:var(--ink)} .vhint code{font:12px ui-monospace,monospace;background:var(--plastic);border:1px solid var(--edge);border-radius:6px;padding:1px 5px}
+.vhint{flex:none;font-size:14.5px;line-height:1.55;color:var(--muted);margin:8px 2px}
+.vhint b{color:var(--ink)} .vhint code{font:700 14.5px ui-monospace,monospace;color:var(--ink);background:var(--plastic);border:1px solid var(--edge);border-radius:6px;padding:1px 5px}
 .vtiles{--vw:clamp(56px,11vh,124px);position:relative;flex:1;min-height:0;overflow:auto;display:grid;
   grid-template-columns:repeat(auto-fill,minmax(calc(var(--vw) + 58px),1fr));grid-auto-rows:max-content;
   gap:12px;align-content:start;padding:4px 4px 12px;border-radius:12px;outline:2px dashed transparent;outline-offset:-2px;transition:outline-color .15s}
@@ -680,7 +680,7 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
   .topband{padding:7px 9px 5px;margin-bottom:9px}.toprow{gap:9px}
   .nwbar{margin-bottom:6px}.nbf{grid-template-columns:minmax(0,270px) minmax(0,1fr);gap:11px;margin-bottom:8px}
   .nbf .t{font-size:15px;margin:3px 0}.nbf .x{font-size:12px}.na{padding:7px 4px}.na .t{font-size:13px}
-  .vbar{gap:6px}.vhint{margin:5px 2px;font-size:11px}.vtiles{gap:8px}
+  .vbar{gap:6px}.vhint{margin:5px 2px;font-size:13px}.vhint code{font-size:13px}.vtiles{gap:8px}
 }
 @media (max-width:560px){.nav button{padding:4px 7px}.main,#gp-me.on,.nbf{grid-template-columns:minmax(0,1fr)}}
 </style></head>
@@ -1897,9 +1897,9 @@ $("vdead").onclick=()=>{
 };
 function vmuHint(){
   const url=S.running&&(S.info||{}).vmu;
-  const name=vesc(String(url||"vmu").replace(/^https?:\/\//,"").replace(/\/$/,""));
-  $("vhint").innerHTML=(url?`Ready: open <code>${name}</code> in your Dreamcast's web browser to back up or restore saves.`
-    :`To back up or restore saves, go online with your Dreamcast and open <code>${name}</code> in its web browser.`)
+  const name=vesc(String(url||"vmu").replace(/^https?:\/\//,"").replace(/\/$/,"")), link=`<code>http://${name}</code> (or just <code>${name}</code>)`;
+  $("vhint").innerHTML=(url?`Ready: open ${link} in your Dreamcast's web browser to back up or restore saves.`
+    :`To back up or restore saves, go online with your Dreamcast and open ${link} in its web browser.`)
     +' Saves go into the VMU you pick there, or <b>Unsorted</b>. Click a VMU here to open it.';
 }
 async function loadVmu(){

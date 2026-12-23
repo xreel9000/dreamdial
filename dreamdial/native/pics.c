@@ -2,9 +2,15 @@
 /* pics.c - the server's pictures (VMUs, save icons, covers) in the legacy window.
  * One thread at a time fetches, decodes and shrinks them; the GUI thread makes the IUP
  * images, so a slow or missing picture never holds the window up. */
+#ifndef _WIN32
+#  define _POSIX_C_SOURCE 200809L
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#  include <windows.h>
+#endif
 #include "legacy.h"
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -23,11 +29,15 @@
 #  pragma GCC diagnostic pop
 #endif
 
+#define MAX_FRAMES 16
 enum { P_WANTED, P_LOADED, P_SHOWN, P_LATER, P_NONE };
 typedef struct Pic {
     char path[200], name[24];
     int w, h, iw, ih, state, tries;
-    unsigned char *rgba;
+    int frames, frame, delay[MAX_FRAMES];   /* an animated save icon: ms per frame */
+    long long turn;                 /* when the next frame is due */
+    Ihandle *cv;                    /* where it was last drawn; NULL = not since its last turn */
+    unsigned char *rgba;            /* all frames, one after the other */
     time_t again;
     struct Pic *next;
 } Pic;
@@ -35,6 +45,23 @@ typedef struct Pic {
 static Pic *g_pics;                 /* list and states under net_lock */
 static int g_busy, g_npics, g_ncanvas;
 static Ihandle *g_canvas[16];
+
+static long long now_ms(void)
+{
+#ifdef _WIN32
+    static DWORD last;
+    static long long high;
+    DWORD t = GetTickCount();           /* only the GUI thread asks */
+    if (t < last)
+        high += 1LL << 32;
+    last = t;
+    return high + t;
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+#endif
+}
 
 /* average the source pixels under each new one; clear pixels don't tint the edges */
 static unsigned char *shrink(const unsigned char *src, int sw, int sh, int dw, int dh)
@@ -70,11 +97,15 @@ static unsigned char *shrink(const unsigned char *src, int sw, int sh, int dw, i
 static void load_one(Pic *p)        /* path, w and h never change once it's in the list */
 {
     size_t len = 0;
-    int status = 0, sw, sh, comp, dw = 0, dh = 0;
+    int status = 0, sw, sh, comp, dw = 0, dh = 0, n = 1, i, *delays = NULL;
     char *data = http_get(p->path, &len, &status, NULL, 0);
     unsigned char *px = NULL, *small = NULL;
-    if (data && status == 200 && len < (8u << 20))
-        px = stbi_load_from_memory((unsigned char *)data, (int)len, &sw, &sh, &comp, 4);
+    if (data && status == 200 && len < (8u << 20)) {
+        if (len > 4 && !memcmp(data, "GIF8", 4))
+            px = stbi_load_gif_from_memory((unsigned char *)data, (int)len, &delays, &sw, &sh, &n, &comp, 4);
+        else
+            px = stbi_load_from_memory((unsigned char *)data, (int)len, &sw, &sh, &comp, 4);
+    }
     free(data);
     if (px) {
         dw = p->w;
@@ -87,14 +118,30 @@ static void load_one(Pic *p)        /* path, w and h never change once it's in t
             dw = sw;
             dh = sh;
         }
-        small = shrink(px, sw, sh, dw < 1 ? 1 : dw, dh < 1 ? 1 : dh);
+        dw = dw < 1 ? 1 : dw;
+        dh = dh < 1 ? 1 : dh;
+        n = n < 1 ? 1 : n > MAX_FRAMES ? MAX_FRAMES : n;
+        small = malloc((size_t)dw * (size_t)dh * 4 * (size_t)n);
+        for (i = 0; small && i < n; i++) {
+            unsigned char *one = shrink(px + (size_t)sw * (size_t)sh * 4 * (size_t)i, sw, sh, dw, dh);
+            if (one) {
+                memcpy(small + (size_t)dw * (size_t)dh * 4 * (size_t)i, one, (size_t)dw * (size_t)dh * 4);
+                free(one);
+            } else {
+                free(small);
+                small = NULL;
+            }
+            p->delay[i] = delays && delays[i] >= 20 ? delays[i] : 100;      /* like browsers */
+        }
         stbi_image_free(px);
     }
+    stbi_image_free(delays);
     net_lock();
     if (small) {
         p->rgba = small;
-        p->iw = dw < 1 ? 1 : dw;
-        p->ih = dh < 1 ? 1 : dh;
+        p->iw = dw;
+        p->ih = dh;
+        p->frames = n;
         p->state = P_LOADED;
     } else if ((status == 302 || !status) && ++p->tries < 8) {
         p->state = P_LATER;             /* a cover the server is still fetching */
@@ -136,6 +183,7 @@ static void wake(void)
 int pic_draw(Ihandle *cv, const char *path, int x, int y, int w, int h)
 {
     Pic *p;                             /* only this thread changes the list */
+    char name[40];
     int state;
     for (p = g_pics; p; p = p->next)
         if (p->w == w && p->h == h && !strcmp(p->path, path))
@@ -159,7 +207,13 @@ int pic_draw(Ihandle *cv, const char *path, int x, int y, int w, int h)
     net_unlock();
     if (state != P_SHOWN)
         return 0;
-    IupDrawImage(cv, p->name, x + (w - p->iw) / 2, y + (h - p->ih) / 2, p->iw, p->ih);
+    if (p->frames > 1) {
+        p->cv = cv;
+        snprintf(name, sizeof name, "%s_%d", p->name, p->frame);
+    } else {
+        copystr(name, sizeof name, p->name);
+    }
+    IupDrawImage(cv, name, x + (w - p->iw) / 2, y + (h - p->ih) / 2, p->iw, p->ih);
     return 1;
 }
 
@@ -171,17 +225,23 @@ void pics_canvas(Ihandle *cv)
 
 void pics_canvas_gone(Ihandle *cv)
 {
+    Pic *p;
     int i;
     for (i = 0; i < g_ncanvas; i++)
         if (g_canvas[i] == cv)
             g_canvas[i--] = g_canvas[--g_ncanvas];
+    for (p = g_pics; p; p = p->next)
+        if (p->cv == cv)
+            p->cv = NULL;
 }
 
 void pics_pump(void)
 {
     Pic *p;
-    int fresh = 0, want = 0, i;
+    Ihandle *moved[16];
+    int fresh = 0, want = 0, nmoved = 0, i;
     time_t now = time(NULL);
+    long long ms = now_ms();
     for (p = g_pics; p; p = p->next) {
         unsigned char *px = NULL;
         net_lock();
@@ -195,15 +255,35 @@ void pics_pump(void)
         }
         net_unlock();
         if (px) {
-            IupSetHandle(p->name, IupImageRGBA(p->iw, p->ih, px));
+            char name[40];
+            for (i = 0; i < p->frames; i++) {
+                if (p->frames > 1)
+                    snprintf(name, sizeof name, "%s_%d", p->name, i);
+                else
+                    copystr(name, sizeof name, p->name);
+                IupSetHandle(name, IupImageRGBA(p->iw, p->ih, px + (size_t)p->iw * (size_t)p->ih * 4 * (size_t)i));
+            }
             free(px);
+            p->turn = ms + p->delay[0];
             fresh = 1;
+        }
+        /* the next frame, only for icons on screen: one drawn since its last turn */
+        if (p->cv && ms >= p->turn) {
+            p->frame = (p->frame + 1) % p->frames;
+            p->turn = ms + p->delay[p->frame];
+            for (i = 0; i < nmoved && moved[i] != p->cv; i++)
+                ;
+            if (i == nmoved && i < (int)(sizeof moved / sizeof moved[0]))
+                moved[nmoved++] = p->cv;
+            p->cv = NULL;
         }
     }
     if (want)
         wake();
     for (i = 0; fresh && i < g_ncanvas; i++)
         IupUpdate(g_canvas[i]);
+    for (i = 0; !fresh && i < nmoved; i++)
+        IupUpdate(moved[i]);
 }
 
 /* dreamcast.online's ".../covers/US/ID.jpg" and Dreamcast Live's "2020/07/name.jpg",

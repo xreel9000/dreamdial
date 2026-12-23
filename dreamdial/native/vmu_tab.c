@@ -730,7 +730,7 @@ static int do_more(Ihandle *ih)
 void vmu_tidy(void)
 {
     const char *url = g_running ? jstr(g_info, "vmu") : "";
-    char t[300], name[120];
+    char t[400], name[120];
     size_t l;
     if (!strncmp(url, "http://", 7))
         url += 7;
@@ -741,8 +741,8 @@ void vmu_tidy(void)
     if (jbool(g_settings, "vmu_dead_sites"))
         copystr(t, sizeof t, "In-game browser redirect is on until hang-up: links in a game's browser open VMU Cloud.");
     else
-        snprintf(t, sizeof t, "To back up or restore saves, open %s in the Dreamcast's web browser%s.", name,
-                 g_running ? "" : " while DreamDial is started");
+        snprintf(t, sizeof t, "%s http://%s (or just %s) in your Dreamcast's browser.",
+                 g_running ? "Ready: open" : "Press Start, then open", name, name);
     IupSetStrAttribute(lbl_hint, "TITLE", t);
 }
 
@@ -776,6 +776,8 @@ Ihandle *build_vmu_tab(void)
     lbl_hint = IupLabel("");
     IupSetAttribute(lbl_hint, "EXPAND", "HORIZONTAL");
     IupSetAttribute(lbl_hint, "ELLIPSIS", "YES");
+    IupSetAttribute(lbl_hint, "FONTSTYLE", "Bold");
+    IupSetInt(lbl_hint, "FONTSIZE", IupGetInt(lbl_hint, "FONTSIZE") * 6 / 5);
     lbl_title = IupLabel("Loading saves...");
     IupSetAttribute(lbl_title, "EXPAND", "HORIZONTAL");
     IupSetAttribute(lbl_title, "ELLIPSIS", "YES");
