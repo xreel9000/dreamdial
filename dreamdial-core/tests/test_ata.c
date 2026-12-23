@@ -56,6 +56,18 @@ static void test_profile(void)
     CHECK(ata_profile_of("Linksys/SPA122-1.1", m, sizeof m) && !strcmp(m, "Cisco SPA122"));
     CHECK(ata_profile_of("cisco/spa112", m, sizeof m) && !strcmp(m, "Cisco SPA112"));
     CHECK(!ata_profile_of("Cisco/SPA1122", m, sizeof m));
+    CHECK(ata_profile_of("Cisco/ATA192-MPP-11-1-0MPP-16", m, sizeof m) && !strcmp(m, "Cisco ATA 192"));
+    CHECK(!ata_profile_of("Cisco/ATA191-12.0.1", m, sizeof m));     /* not the multiplatform one */
+    CHECK(!ata_profile_of("Cisco/ATA192-MP", m, sizeof m));
+    {   /* empty settings written short */
+        static const char f[] = "<Proxy_1_ ua=\"na\"/>\n<A ua=\"na\">x</A>", p[] = "<P47/>\n  <P48>y</P48>";
+        json *c = ata_parse_flat(f, sizeof f - 1);
+        CHECK(json_get(c, "Proxy_1_") && !*json_get_str(c, "Proxy_1_", "?") && !strcmp(json_get_str(c, "A", ""), "x"));
+        json_free(c);
+        c = ata_parse_status(p, sizeof p - 1);
+        CHECK(json_get(c, "P47") && !*json_get_str(c, "P47", "?") && !strcmp(json_get_str(c, "P48", ""), "y"));
+        json_free(c);
+    }
     CHECK(!ata_profile_of("xCisco/SPA112", m, sizeof m));
     CHECK(!ata_profile_of("Grandstream HT802", m, sizeof m));
     CHECK(!ata_profile_of("", m, sizeof m));
@@ -218,6 +230,45 @@ static void test_gs(void)
     CHECK(!strcmp(ata_gs_label("P283"), "Volume to the phone") && !strcmp(ata_gs_label("P1"), "P1"));
 }
 
+/* The guide must say what the automatic setup sends: same settings, same values. */
+static void test_guide(void)
+{
+    json *w = ata_wanted(2, "10.0.0.5", -6, "900"), *g = ata_guide("Cisco SPA112", 2, "10.0.0.5", -6, "900");
+    size_t k, i, j, seen = 0, total = 0;
+    CHECK(w && g && g->len > 3);
+    for (i = 0; g && i < g->len; i++) {
+        const json *set = json_get(&g->items[i], "set");
+        CHECK(!strchr(json_get_str(&g->items[i], "text", "{"), '{'));
+        total += set ? set->len : 0;
+        for (j = 0; set && j < set->len; j++) {
+            const char *name = json_get_str(&set->items[j], "name", ""), *v = json_get_str(&set->items[j], "value", "");
+            CHECK(json_get_str(&set->items[j], "why", "")[0]);
+            for (k = 0; k < w->len; k++) {
+                size_t n = strlen(name), c;
+                int same = !strncmp(w->keys[k], name, 0) && strlen(w->keys[k]) >= n;
+                for (c = 0; same && c < n; c++)
+                    same = w->keys[k][c] == (name[c] == ' ' ? '_' : name[c]);
+                if (same && (!w->keys[k][n] || !strcmp(w->keys[k] + n, "_2_"))) {
+                    char low[64];
+                    seen++;
+                    snprintf(low, sizeof low, "%s", json_get_str(w, w->keys[k], ""));
+                    if (low[0] == 'Y' || (low[0] == 'N' && low[2] == 0))
+                        low[0] = (char)(low[0] + 32);   /* the page says yes / no */
+                    CHECK(!strcmp(low, v));
+                }
+            }
+        }
+    }
+    CHECK(seen == w->len && total == w->len + 1);       /* + Line Enable */
+    json_free(w);
+    json_free(g);
+    for (i = 0; i < 2; i++) {
+        g = ata_guide(i ? "Grandstream HT802" : "", 0, "10.0.0.5", -3, "600");
+        CHECK(g && g->len >= 4);
+        json_free(g);
+    }
+}
+
 int main(void)
 {
     test_hash();
@@ -227,6 +278,7 @@ int main(void)
     test_parse();
     test_provider();
     test_gs();
+    test_guide();
     printf("test_ata: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

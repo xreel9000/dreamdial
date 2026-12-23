@@ -147,7 +147,7 @@ $(BUILD)/libdpcore.a: $(OBJS) $(APPLE_OBJS)
 
 # dreamdial-gui: the app's backend (serves dreamdial/web/index.html, runs dreamdial-core)
 FEEDS_SRCS := src/services/feeds.c src/services/feeds_util.c src/services/feeds_sites.c src/services/feeds_games.c src/services/feeds_events.c src/services/feeds_play.c src/services/feeds_news.c
-GUI_SRCS := src/util/json.c src/util/file.c src/util/logs.c src/modem/ata.c src/modem/ata_gs.c $(FEEDS_SRCS) src/services/playlog.c src/services/dcnow_site.c src/util/md5.c src/gui/speaker.c src/gui/gui_ctl.c src/gui/gui_http.c src/gui/gui_main.c
+GUI_SRCS := src/util/json.c src/util/file.c src/util/logs.c src/modem/ata.c src/modem/ata_gs.c src/modem/ata_guide.c $(FEEDS_SRCS) src/services/playlog.c src/services/dcnow_site.c src/util/md5.c src/gui/speaker.c src/gui/gui_ctl.c src/gui/gui_http.c src/gui/gui_main.c
 GUI_INFO := $(shell git log -1 --format='%h %cd' --date=short 2>/dev/null)
 GUI_DEFS := -DGUI_BUILD_INFO='"$(GUI_INFO)"'
 
@@ -167,7 +167,7 @@ $(BUILD)/fake_engine: tests/fake_engine.c
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/fake_engine.c
 
-ATA_TEST_SRCS := src/modem/ata.c src/modem/ata_gs.c src/util/file.c src/util/md5.c src/util/json.c src/net/http.c src/platform/plat_posix.c
+ATA_TEST_SRCS := src/modem/ata.c src/modem/ata_gs.c src/modem/ata_guide.c src/util/file.c src/util/md5.c src/util/json.c src/net/http.c src/platform/plat_posix.c
 
 $(BUILD)/test_ata: tests/test_ata.c $(ATA_TEST_SRCS) $(HDRS)
 	@mkdir -p $(BUILD)

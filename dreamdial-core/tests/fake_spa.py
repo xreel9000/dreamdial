@@ -54,6 +54,7 @@ class FakeSpa:
         self.booted = time.time() - (2 * 86400 + 3600)
         self.resyncs = 0
         self.fetch_ok = True        # False: never fetch (a firewall on the PC)
+        self.in_url = False         # an ATA 192 without the login page: ...&xuser=..&xpassword=..
         self.lock = threading.Lock()
         spa = self
 
@@ -74,7 +75,7 @@ class FakeSpa:
             def do_POST(self):
                 n = int(self.headers.get("Content-Length") or 0)
                 form = urllib.parse.parse_qs(self.rfile.read(n).decode())
-                if self.path != "/login.cgi":
+                if self.path != "/login.cgi" or spa.in_url:
                     return self._send(404, "no")
                 good = (form.get("user", [""])[0] == spa.user and
                         form.get("pwd", [""])[0] == login_hash(spa.password) and form.get("enc") == ["1"])
@@ -85,18 +86,25 @@ class FakeSpa:
                 return self._send(200, LOGIN_PAGE)
 
             def do_GET(self):
-                path, _, query = self.path.partition("?")
+                url, asked = self.path, False
+                if spa.in_url:
+                    url, _, who = url.partition("&xuser=")
+                    asked = who == "%s&xpassword=%s" % (spa.user, urllib.parse.quote(spa.password, safe=""))
+                    if not asked:
+                        return self._send(401, "no")
+                path, _, query = url.partition("?")
                 if path == "/Status_Router.asp":
                     return self._send(200, "<html><title>Router Status</title></html>")
                 with spa.lock:
-                    logged = spa.logged_in
+                    logged = spa.logged_in or asked
                 if not path.startswith("/admin/"):
                     return self._send(404, "no")
                 if not logged:
                     return self._send(200, LOGIN_PAGE)
                 if path == "/admin/config.xml":
                     with spa.lock:
-                        rows = "".join('<%s ua="na">%s</%s>\n' % (k, html.escape(v, quote=False), k)
+                        rows = "".join('<%s ua="na">%s</%s>\n' % (k, html.escape(v, quote=False), k) if v or not spa.in_url
+                                       else '<%s ua="na"/>\n' % k
                                        for k, v in spa.cfg.items())
                     return self._send(200, "<flat-profile>\n" + rows + "</flat-profile>\n", "text/xml")
                 if path == "/admin/status.xml":

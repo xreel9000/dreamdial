@@ -34,6 +34,11 @@ char *ata_backup_read(const char *dir, const char *mac, size_t *n, err_t *e);
 /* {"total", "bad", "uptime_before"} (takes bad). */
 json *ata_result(const json *params, json *bad, long uptime_before);
 
+/* The impedance as this Cisco spells it (mpp = ATA 191/192). */
+const char *ata_spa_impedance(const char *imp, int mpp);
+/* The impedance as Grandstream's "SLIC Setting" names it. */
+const char *ata_gs_line_name(const char *impedance);
+
 /* ---- Grandstream HT801 V2 / HT802 V2 (ata_gs.c) ---- */
 
 typedef struct {

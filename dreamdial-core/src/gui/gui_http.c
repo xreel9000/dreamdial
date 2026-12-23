@@ -112,6 +112,7 @@ struct gui_server {
     void *mail_ctx;
     /* slow requests (the phone adapter) run on helper threads */
     unsigned next_job;
+    uint64_t find_logged;       /* when a search for adapters was last logged */
     unsigned changing_ata;      /* the setup/undo job running, 0 = none */
     struct job_thread { unsigned id; plat_thread *t; int kind; } jobs[8];
 };
@@ -1097,6 +1098,11 @@ static void ata_route(gui_server *s, conn *c, const char *cmd, const json *body)
     snprintf(j->args.model, sizeof j->args.model, "%s", json_get_str(set, "ata_model", ""));
     snprintf(j->args.impedance, sizeof j->args.impedance, "%s", json_get_str(set, "ata_impedance", "600"));
     j->args.port = (int)json_get_int(set, "ata_port", 1);
+    if (!strcmp(cmd, "steps")) {        /* the guide can be read for any model */
+        if (json_get(body, "model"))
+            snprintf(j->args.model, sizeof j->args.model, "%s", json_get_str(body, "model", ""));
+        j->args.port = (int)json_get_int(body, "port", j->args.port);
+    }
     j->args.gain = (int)json_get_int(set, "ata_gain", -6);
     snprintf(j->args.backup_dir, sizeof j->args.backup_dir, "%s%cata", ctl_paths(ctl)->config_dir, PLAT_DIRSEP);
 
@@ -1120,6 +1126,27 @@ static void ata_route(gui_server *s, conn *c, const char *cmd, const json *body)
         s->changing_ata = j->id;
 }
 
+/* Leaves what a search for adapters saw in the log, to tell why it found
+ * nothing. The page searches again for 2 minutes: once is enough. */
+static void log_find(gui_server *s, const char *reply)
+{
+    char err[100];
+    json *r = strstr(reply, "\"how\"") ? json_parse(reply, strlen(reply), err, sizeof err) : NULL;
+    const json *found = json_get(r, "found"), *nets = json_get(r, "nets");
+    uint64_t now = plat_now_ms();
+    char t[600];
+    size_t k, o;
+    if (r && json_get_str(r, "how", "")[0] && ((found && found->len) || !s->find_logged || now - s->find_logged > 110000)) {
+        o = (size_t)snprintf(t, sizeof t, "phone adapter search: found %u, %s; this PC %s, networks",
+                             found ? (unsigned)found->len : 0u, json_get_str(r, "how", ""), json_get_str(r, "me", "?"));
+        for (k = 0; nets && k < nets->len && o + 20 < sizeof t; k++)
+            o += (size_t)snprintf(t + o, sizeof t - o, " %.15s", nets->items[k].str ? nets->items[k].str : "?");
+        ctl_log_details(s->cfg.ctl, t);
+        s->find_logged = now;
+    }
+    json_free(r);
+}
+
 /* A slow request finished: answer the page that asked (if it's still there). */
 static void job_done(gui_server *s, unsigned id, const char *reply)
 {
@@ -1137,6 +1164,7 @@ static void job_done(gui_server *s, unsigned id, const char *reply)
         reply = changed;
     if (s->changing_ata == id)
         s->changing_ata = 0;
+    log_find(s, reply);
     for (c = s->conns; c; c = c->next)
         if (c->job == id) {
             c->job = 0;

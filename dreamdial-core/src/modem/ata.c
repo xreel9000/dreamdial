@@ -185,6 +185,14 @@ json *ata_parse_flat(const char *t, size_t n)
         j += 4;
         while (j < n && t[j] != '"')
             j++;
+        if (n - j >= 3 && t[j + 1] == '/' && t[j + 2] == '>') {     /* <Name ua="na"/> = empty */
+            if (set_kv(obj, t + ns, nl, "", 0) < 0) {
+                json_free(obj);
+                return NULL;
+            }
+            i = j + 3;
+            continue;
+        }
         if (n - j < 2 || t[j + 1] != '>') {
             i++;
             continue;
@@ -229,6 +237,14 @@ json *ata_parse_status(const char *t, size_t n)
                 j++;
             if (j >= n) {
                 i++;
+                continue;
+            }
+            if (t[j - 1] == '/') {      /* <P47/> = empty, not the line break after it */
+                if (set_kv(obj, t + ns, nl, "", 0) < 0) {
+                    json_free(obj);
+                    return NULL;
+                }
+                i = j + 1;
                 continue;
             }
             vs = ++j;
@@ -530,6 +546,15 @@ int ata_profile_of(const char *agent, char *model, size_t cap)
                 snprintf(model, cap, "Cisco SPA1%c2", m[4]);
                 return 1;
             }
+            /* ATA19[12]-MPP: only the multiplatform firmware (the other one is
+             * for Cisco's own phone system) */
+            if (n - (i + l) >= 10 && tolower((unsigned char)m[0]) == 'a' && tolower((unsigned char)m[1]) == 't' &&
+                tolower((unsigned char)m[2]) == 'a' && m[3] == '1' && m[4] == '9' && (m[5] == '1' || m[5] == '2') &&
+                m[6] == '-' && tolower((unsigned char)m[7]) == 'm' && tolower((unsigned char)m[8]) == 'p' &&
+                tolower((unsigned char)m[9]) == 'p') {
+                snprintf(model, cap, "Cisco ATA 19%c", m[5]);
+                return 1;
+            }
         }
     }
     return 0;
@@ -710,6 +735,8 @@ static int http_req(const char *host, const char *method, const char *path, cons
 
 typedef struct {
     const char *host, *user, *pass;
+    int mpp;            /* ATA 191/192: same settings; NOT TRIED ON A REAL ONE */
+    int in_url;         /* it wants the login in the address (its guide's way) */
 } spa_t;
 
 void ata_form_add(jbuf *b, const char *key, const char *v)
@@ -761,10 +788,88 @@ static int spa_login(const spa_t *s, err_t *e)
     return 0;
 }
 
+/* First login of a request, so a wrong password is reported as one. The ATA
+ * 191/192 may not have this login page: spa_admin finds out. */
+static int spa_enter(spa_t *s, err_t *e)
+{
+    return s->mpp ? 0 : spa_login(s, e);
+}
+
+/* path + "&xuser=..&xpassword=..", as in Cisco's ATA 191/192 guide. */
+static int login_url(const spa_t *s, const char *path, char *out, size_t cap)
+{
+    jbuf b;
+    size_t k, o = 0;
+    jb_init(&b);
+    jb_puts(&b, path);
+    ata_form_add(&b, "xuser", s->user);
+    ata_form_add(&b, "xpassword", s->pass);
+    if (b.err || b.len * 3 >= cap) {
+        jb_free(&b);
+        return -1;
+    }
+    for (k = 0; k < b.len; k++) {
+        if (b.p[k] == '+') {        /* a space, in an address */
+            memcpy(out + o, "%20", 3);
+            o += 3;
+        } else {
+            out[o++] = b.p[k];
+        }
+    }
+    out[o] = 0;
+    jb_free(&b);
+    return 0;
+}
+
+/* The same page on an ATA 191/192: like the SPA112, else with the login in the
+ * address. */
+static char *mpp_admin(spa_t *s, const char *path, const char *marker, err_t *e)
+{
+    char *t = NULL, url[3 * HTTP_PATH_MAX];
+    err_t refused;
+    int no = 0;
+    memset(&refused, 0, sizeof refused);
+    if (!s->in_url) {
+        if (http_req(s->host, "GET", path, NULL, NULL, 10000, &t, e) == 0 && strstr(t, marker))
+            return t;
+        free(t);
+        t = NULL;
+        no = spa_login(s, &refused) < 0 && refused.kind == E_MSG;
+        if (!no && http_req(s->host, "GET", path, NULL, NULL, 10000, &t, e) == 0 && strstr(t, marker))
+            return t;
+        free(t);
+        t = NULL;
+    }
+    if (login_url(s, path, url, sizeof url) < 0) {
+        ata_fail(e, E_NET, "out of memory", NULL);
+        return NULL;
+    }
+    if (http_req(s->host, "GET", url, NULL, NULL, 10000, &t, e) < 0) {
+        if (no)
+            *e = refused;
+        else if (strstr(e->text, "HTTP Error 40"))
+            ata_fail(e, E_MSG, "The adapter didn't let DreamDial in. Check the user name and password.", NULL);
+        return NULL;
+    }
+    if (strstr(t, marker)) {
+        s->in_url = 1;
+        return t;
+    }
+    free(t);
+    if (no)
+        *e = refused;
+    else
+        ata_fail(e, E_MSG, "The adapter didn't send its settings. Check the user name and password. If they are right, press "
+                       "Change adapter, pick it again and choose \"Show the steps instead\".", NULL);
+    return NULL;
+}
+
 /* GET an admin page; the login page instead: log in and read again. */
-static char *spa_admin(const spa_t *s, const char *path, const char *marker, err_t *e)
+static char *spa_admin(spa_t *s, const char *path, const char *marker, err_t *e)
 {
     char *t;
+    if (s->mpp)
+        return mpp_admin(s, path, marker, e);
     if (http_req(s->host, "GET", path, NULL, NULL, 10000, &t, e) < 0)
         return NULL;
     if (strstr(t, marker))
@@ -780,7 +885,7 @@ static char *spa_admin(const spa_t *s, const char *path, const char *marker, err
 }
 
 /* config.xml: raw text (*raw, may be NULL) + parsed. */
-static json *spa_config(const spa_t *s, char **raw, err_t *e)
+static json *spa_config(spa_t *s, char **raw, err_t *e)
 {
     char *t = spa_admin(s, "/admin/config.xml", "<flat-profile>", e);
     json *cfg;
@@ -799,7 +904,7 @@ static json *spa_config(const spa_t *s, char **raw, err_t *e)
     return cfg;
 }
 
-static json *spa_status(const spa_t *s, err_t *e)
+static json *spa_status(spa_t *s, err_t *e)
 {
     char *t = spa_admin(s, "/admin/status.xml", "Elapsed_Time", e);
     json *st;
@@ -812,13 +917,62 @@ static json *spa_status(const spa_t *s, err_t *e)
     return st;
 }
 
-static long spa_uptime(const spa_t *s)
+static long spa_uptime(spa_t *s)
 {
     err_t e;
     json *st = spa_status(s, &e);
     long up = st ? ata_parse_uptime(json_get_str(st, "Elapsed_Time", "")) : -1;
     json_free(st);
     return up;
+}
+
+/* The networks to look on: the one towards the internet first (0 = none),
+ * then the others: a second network card, or no internet at all. */
+#define MAX_LANS 4
+static int my_lans(plat_lan out[MAX_LANS])
+{
+    plat_lan all[16];
+    uint32_t me = plat_local_ip_towards(0xc0000201u);   /* 192.0.2.1: just "the network" */
+    int na = plat_lans(all, 16), n = 0, k, j;
+    if (me) {
+        out[n].ip = me;
+        out[n].mask = 0xffffff00u;
+        for (k = 0; k < na; k++)
+            if (all[k].ip == me)
+                out[n].mask = all[k].mask;
+        n++;
+    }
+    for (k = 0; k < na && n < MAX_LANS; k++) {
+        for (j = 0; j < n && ((all[k].ip ^ out[j].ip) & out[j].mask); j++)
+            ;
+        if (j == n)
+            out[n++] = all[k];
+    }
+    return n;
+}
+
+/* Can this device call us? Not if it's behind a router from us (this PC in a
+ * virtual machine with its own network, a guest Wi-Fi). */
+static int on_a_lan_with(const char *host)
+{
+    plat_lan all[16];
+    uint32_t ip = 0;
+    int n = plat_lans(all, 16), k;
+    if (ata_parse_ip(host, &ip) < 0 || (ip >> 24) == 127 || !n)
+        return 1;
+    for (k = 0; k < n; k++)
+        if (!((all[k].ip ^ ip) & all[k].mask))
+            return 1;
+    return 0;
+}
+
+/* First and last address to ask: the whole network up to 1022 addresses, of a
+ * bigger one the 254 around us. */
+static void lan_range(const plat_lan *l, uint32_t *first, uint32_t *last)
+{
+    uint32_t mask = l->mask == 0xfffffc00u || l->mask == 0xfffffe00u ? l->mask : 0xffffff00u;
+    *first = (l->ip & mask) + 1;
+    *last = (l->ip | ~mask) - 1;
 }
 
 /* ---- the one-shot web server the adapter fetches our profile from ---- */
@@ -906,11 +1060,11 @@ static int oneshot_fetched(oneshot *o)
 
 /* Hand the adapter a profile to load, wait for it to come back, read back.
  * -> the names that didn't take. */
-static json *spa_resync(const spa_t *s, const json *params, const char *server_ip, err_t *e)
+static json *spa_resync(spa_t *s, const json *params, const char *server_ip, err_t *e)
 {
     oneshot o;
     plat_thread *th;
-    char path[64], target[256], *xml, *reply = NULL;
+    char path[64], target[3 * HTTP_PATH_MAX], *xml, *reply = NULL;
     uint16_t port = 0;
     uint32_t me;
     int ok, tries;
@@ -942,18 +1096,34 @@ static json *spa_resync(const spa_t *s, const json *params, const char *server_i
     {
         char *t = spa_admin(s, "/admin/config.xml", "<flat-profile>", e);      /* make sure we're logged in */
         if (t) {
+            char url[3 * HTTP_PATH_MAX];
+            int ask;
             free(t);
-            if (http_req(s->host, "GET", target, NULL, NULL, 15000, &reply, e) == 0) {
-                uint64_t until = plat_now_ms() + 30000;
-                free(reply);
+            if (s->in_url && login_url(s, target, url, sizeof url) == 0)
+                snprintf(target, sizeof target, "%s", url);
+            /* Ask up to 3 times: Windows' firewall question may still be open
+             * the first time, and the adapter doesn't try again by itself. */
+            for (ask = 0; ask < 3 && !ok; ask++) {
+                uint64_t until;
+                err_t e2;
+                if (http_req(s->host, "GET", target, NULL, NULL, 15000, &reply, ask ? &e2 : e) < 0) {
+                    if (!ask)
+                        break;
+                } else {
+                    free(reply);
+                }
+                until = plat_now_ms() + (uint64_t)ata_test_port("DREAMDIAL_TEST_ATA_FETCH_MS", 20000);
                 while (!(ok = oneshot_fetched(&o)) && plat_now_ms() < until)
                     plat_sleep_ms(100);
                 if (!ok)
-                    ata_fail(e, E_MSG, "The adapter never picked up the new settings. A firewall on this PC may be "
-                                   "blocking it. Nothing was changed.", NULL);
-                else
-                    plat_sleep_ms(1000);
+                    ata_fail(e, E_MSG, on_a_lan_with(s->host)
+                             ? "The adapter never picked up the new settings. A firewall on this PC may be blocking it: "
+                               "if Windows asks about DreamDial, allow it, then try again. Nothing was changed."
+                             : "The adapter never picked up the new settings: this PC isn't on the same network as the "
+                               "adapter. In a virtual machine, set its network to Bridged. Nothing was changed.", NULL);
             }
+            if (ok)
+                plat_sleep_ms(1000);
         }
     }
     plat_mutex_lock(o.mu);
@@ -983,7 +1153,7 @@ static json *spa_resync(const spa_t *s, const json *params, const char *server_i
 }
 
 /* The adapter's MAC without separators (for backup names), else its address. */
-static int spa_mac(const spa_t *s, char *out, size_t cap, err_t *e)
+static int spa_mac(spa_t *s, char *out, size_t cap, err_t *e)
 {
     json *st = spa_status(s, e);
     const char *m;
@@ -1029,14 +1199,35 @@ char *ata_backup_read(const char *dir, const char *mac, size_t *n, err_t *e)
     return text;
 }
 
-static json *spa_report(const spa_t *s, int port, const char *me, int gain, const char *imp, err_t *e)
+const char *ata_spa_impedance(const char *imp, int mpp)
+{
+    if (mpp && !strcmp(imp, "370+620||310nF"))          /* its guide: use this one for New Zealand */
+        return "270+750||150nF";
+    if (mpp && !strcmp(imp, "220+820||120nF"))
+        return "220+850||120nF";
+    return imp;
+}
+
+/* What we want from this adapter as it is now (cfg). */
+static json *spa_wanted(const spa_t *s, int port, const char *me, int gain, const char *imp, const json *cfg)
+{
+    json *w;
+    char le[32];
+    w = ata_wanted(port, me, gain, ata_spa_impedance(imp, s->mpp));
+    snprintf(le, sizeof le, "Line_Enable_%d_", port);
+    if (w && json_get(cfg, le) && !ieq(json_get_str(cfg, le, ""), "yes"))      /* the port is turned off */
+        json_set_str(w, le, "Yes");
+    return w;
+}
+
+static json *spa_report(spa_t *s, int port, const char *me, int gain, const char *imp, err_t *e)
 {
     json *cfg, *want, *bad, *st, *out;
     char why[300];
     long up;
-    if (spa_login(s, e) < 0 || !(cfg = spa_config(s, NULL, e)))
+    if (spa_enter(s, e) < 0 || !(cfg = spa_config(s, NULL, e)))
         return NULL;
-    want = ata_wanted(port, me, gain, imp);
+    want = spa_wanted(s, port, me, gain, imp, cfg);
     bad = want ? ata_check(want, cfg) : NULL;
     {
         err_t e2;
@@ -1098,13 +1289,13 @@ json *ata_result(const json *params, json *bad, long uptime_before)
     return out;
 }
 
-static json *spa_setup(const spa_t *s, int port, const char *me, int gain, const char *imp, const char *dir,
+static json *spa_setup(spa_t *s, int port, const char *me, int gain, const char *imp, const char *dir,
                        err_t *e)
 {
     char *before = NULL, why[300], mac[64];
     json *cfg, *want, *bad, *out;
     long up;
-    if (spa_login(s, e) < 0 || !(cfg = spa_config(s, &before, e)))
+    if (spa_enter(s, e) < 0 || !(cfg = spa_config(s, &before, e)))
         return NULL;
     if (ata_provider_use(cfg, me, why, sizeof why)) {
         json_free(cfg);
@@ -1112,18 +1303,16 @@ static json *spa_setup(const spa_t *s, int port, const char *me, int gain, const
         ata_fail(e, E_MSG, "DreamDial won't change this adapter: it is in use by a phone company. %s", why);
         return NULL;
     }
+    want = spa_wanted(s, port, me, gain, imp, cfg);
     json_free(cfg);
-    if (spa_mac(s, mac, sizeof mac, e) < 0) {
+    if (spa_mac(s, mac, sizeof mac, e) < 0 || ata_backup(dir, mac, before, e) < 0) {
         free(before);
-        return NULL;
-    }
-    if (ata_backup(dir, mac, before, e) < 0) {
-        free(before);
+        json_free(want);
         return NULL;
     }
     free(before);
     up = spa_uptime(s);
-    if (!(want = ata_wanted(port, me, gain, imp))) {
+    if (!want) {
         ata_fail(e, E_NET, "out of memory", NULL);
         return NULL;
     }
@@ -1133,7 +1322,7 @@ static json *spa_setup(const spa_t *s, int port, const char *me, int gain, const
     return out;
 }
 
-static json *spa_undo(const spa_t *s, const char *me, const char *dir, err_t *e)
+static json *spa_undo(spa_t *s, const char *me, const char *dir, err_t *e)
 {
     char mac[64], *text;
     size_t n;
@@ -1160,6 +1349,12 @@ static json *spa_undo(const spa_t *s, const char *me, const char *dir, err_t *e)
         for (k = 0; k < w->len; k++)
             json_set_bool(keys, w->keys[k], 1);
         json_free(w);
+        {   /* only turned on by us if it was off */
+            char le[32];
+            snprintf(le, sizeof le, "Line_Enable_%d_", p);
+            if (json_get(old, le) && !ieq(json_get_str(old, le, ""), "yes"))
+                json_set_bool(keys, le, 1);
+        }
     }
     params = json_new(JSON_OBJ);
     if (!keys || !params) {
@@ -1269,12 +1464,15 @@ static void sip_agent(const char *t, char *out, size_t cap)
     }
 }
 
-/* [{host, agent, model, profile, ports, mac}] of everything that answered a SIP
- * OPTIONS. only = one address, "" = every address of this PC's /24. */
-static json *find(const char *only, unsigned timeout_ms, const char *user, const char *pass, err_t *e)
+/* [{host, agent, model, profile, ports, far, mac}] of everything that answered a SIP
+ * OPTIONS. only = one address, "" = every address of this PC's networks. */
+static json *find(const char *only, unsigned timeout_ms, const char *user, const char *pass, char *how, size_t how_cap,
+                  err_t *e)
 {
-    uint32_t me = lan_ip(only), hosts_one = 0;
-    char me_s[16];
+    unsigned asked = 0, unsent = 0, there = 0, replies = 0;
+    uint32_t hosts_one = 0;
+    plat_lan lans[MAX_LANS];
+    int nlans, l, round;
     uint16_t lport = 0;
     plat_sock s;
     json *found = json_new(JSON_ARR);
@@ -1289,27 +1487,43 @@ static json *find(const char *only, unsigned timeout_ms, const char *user, const
         ata_fail(e, E_MSG, "Type the adapter's address as numbers, like 192.168.1.50 (not \"%s\").", only);
         return NULL;
     }
-    if (!me) {
+    if (*only) {
+        lans[0].ip = lan_ip(only);
+        nlans = lans[0].ip != 0;
+    } else {
+        nlans = my_lans(lans);
+    }
+    if (!nlans) {
         json_free(found);
         ata_fail(e, E_MSG, "This PC isn't connected to a network.", NULL);
         return NULL;
     }
-    ip_text(me, me_s);
     s = plat_udp_open(0, &lport);
     if (s == PLAT_BADSOCK) {
         json_free(found);
         ata_fail(e, E_NET, "can't open a network port", NULL);
         return NULL;
     }
-    {
-        uint32_t first = *only ? hosts_one : (me & 0xffffff00u) + 1;
-        uint32_t last = *only ? hosts_one : (me & 0xffffff00u) + 254;
-        uint32_t h;
-        uint64_t send_until = plat_now_ms() + 8000;
+    /* Twice, for what gets lost; then port 5061, where the
+     * Ciscos' second phone port answers (the first one may be turned off).
+     * After the first round only the addresses where something is: the others
+     * would each make us wait for nothing. */
+    for (round = 0; round < 3; round++)
+    for (l = 0; l < nlans; l++) {
+        uint32_t first = hosts_one, last = hosts_one, h, me = lans[l].ip;
+        uint16_t to = (uint16_t)(sip_port() + (round == 2));
+        char me_s[16];
+        uint64_t send_until = plat_now_ms() + (l ? 3000 : 8000);     /* the others are rarely it */
+        if (round == 1 && !l)
+            plat_sleep_ms(500);
+        ip_text(me, me_s);
+        if (!*only)
+            lan_range(&lans[l], &first, &last);
         for (h = first; h <= last && h >= first; h++) {
             char msg[700], hs[16], cid[33];
             int n;
-            if (!*only && h == me)
+            uint8_t card[6];
+            if (!*only && (h == me || (round && ata_card(h, card) < 0)))
                 continue;
             ip_text(h, hs);
             snprintf(cid, sizeof cid, "%08x%08x%08x%08x", (unsigned)plat_random32(), (unsigned)plat_random32(),
@@ -1321,9 +1535,18 @@ static json *find(const char *only, unsigned timeout_ms, const char *user, const
                          hs, me_s, (unsigned)lport, cid, me_s, cid, hs, cid, me_s);
             /* Probes to empty addresses wait for ARP and fill the send buffer:
              * wait for room like a blocking socket would (Python's does). */
-            while (n > 0 && (size_t)n < sizeof msg &&
-                   plat_sendto(s, msg, (size_t)n, h, sip_port()) == PLAT_AGAIN &&
-                   wait_for(s, PLAT_WRITE, send_until) == 0) {
+            if (n > 0 && (size_t)n < sizeof msg) {
+                int again = 0;
+                long r;
+                while ((r = plat_sendto(s, msg, (size_t)n, h, to)) < 0) {
+                    if (r == PLAT_AGAIN ? wait_for(s, PLAT_WRITE, send_until) < 0 : again++ > 0)
+                        break;
+                    if (r != PLAT_AGAIN)
+                        plat_sleep_ms(2);       /* Windows can be out of buffers for a moment */
+                }
+                asked += !round;
+                unsent += !round && r < 0;
+                there += round == 1;
             }
         }
     }
@@ -1341,6 +1564,7 @@ static json *find(const char *only, unsigned timeout_ms, const char *user, const
             continue;
         }
         buf[n] = 0;
+        replies++;
         if (strncmp(buf, "SIP/2.0", 7))
             continue;
         ip_text(from, hs);
@@ -1358,7 +1582,7 @@ static json *find(const char *only, unsigned timeout_ms, const char *user, const
         if (ata_profile_of(agent, model, sizeof model)) {
             json_set_str(d, "model", model);
             json_set_str(d, "profile", "spa");
-            json_set_int(d, "ports", 2);        /* SPA112/SPA122, until it tells us */
+            json_set_int(d, "ports", 2);        /* all of these, until it tells us */
         } else {
             int gs = ata_gs_model_of(agent, model, sizeof model);
             json_set_str(d, "model", gs >= 0 ? model : agent[0] ? agent : "SIP device");
@@ -1376,12 +1600,15 @@ static json *find(const char *only, unsigned timeout_ms, const char *user, const
             break;
     }
     plat_close(s);
+    if (how)
+        snprintf(how, how_cap, "asked %u address%s (%u not sent), %u on the network, %u repl%s", asked,
+                 asked == 1 ? "" : "es", unsent, there, replies, replies == 1 ? "y" : "ies");
     /* A new Grandstream doesn't answer SIP until a phone account is turned on.
      * Our probes made the PC learn everybody's network card: look for theirs. */
-    {
-        uint32_t first = *only ? hosts_one : (me & 0xffffff00u) + 1;
-        uint32_t last = *only ? hosts_one : (me & 0xffffff00u) + 254;
-        uint32_t h;
+    for (l = 0; l < nlans; l++) {
+        uint32_t first = hosts_one, last = hosts_one, h, me = lans[l].ip;
+        if (!*only)
+            lan_range(&lans[l], &first, &last);
         for (h = first; h <= last && h >= first && found->len < 254; h++) {
             char hs[16], model[64];
             int known = 0, kind;
@@ -1411,6 +1638,7 @@ static json *find(const char *only, unsigned timeout_ms, const char *user, const
         uint8_t m[6];
         char t[18];
         ata_parse_ip(json_get_str(&found->items[k], "host", ""), &ip);
+        json_set_bool(&found->items[k], "far", !on_a_lan_with(json_get_str(&found->items[k], "host", "")));
         if (ata_card(ip, m) == 0) {
             snprintf(t, sizeof t, "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
             json_set_str(&found->items[k], "mac", t);
@@ -1425,9 +1653,12 @@ static json *find(const char *only, unsigned timeout_ms, const char *user, const
             spa_t sp;
             err_t e2;
             json *cfg;
+            memset(&sp, 0, sizeof sp);
             sp.host = json_get_str(d, "host", "");
             sp.user = user;
             sp.pass = pass;
+            if (strstr(json_get_str(d, "model", ""), "ATA 19"))
+                continue;   /* both have 2; don't use up a login try */
             if ((cfg = spa_config(&sp, NULL, &e2)) != NULL) {
                 if (ata_ports_in(cfg))
                     json_set_int(d, "ports", ata_ports_in(cfg));
@@ -1438,34 +1669,6 @@ static json *find(const char *only, unsigned timeout_ms, const char *user, const
     if (found->len > 1)
         qsort(found->items, found->len, sizeof(json), cmp_host);
     return found;
-}
-
-/* ------------------------------------------------------------------ */
-/* manual steps                                                        */
-/* ------------------------------------------------------------------ */
-
-static json *manual_steps(const char *me, int gain, const char *imp)
-{
-    json *a = json_new(JSON_ARR);
-    char t[600];
-    if (!a)
-        return NULL;
-    json_push(a, json_new_str("Open the adapter's web page (type its address in a browser) and log in as the "
-                              "administrator."));
-    snprintf(t, sizeof t,
-             "Find the settings of the phone port the Dreamcast is plugged into (often called Line, Phone, Tel or "
-             "FXS, with the number printed next to the port): turn off sign-in/registration, and set the proxy or "
-             "SIP server to %s, port 5060. Allow calls without registration.", me);
-    json_push(a, json_new_str(t));
-    json_push(a, json_new_str("Dial plan for that port: accept any digits, e.g. (xx.) or x.T"));
-    json_push(a, json_new_str("Audio: G.711 \xc2\xb5-law (PCMU) only. Turn off echo cancelling, silence suppression / "
-                              "VAD, comfort noise, and fax detection, T.38 and fax pass-through. If there's a 'modem "
-                              "line' or 'modem mode' option, turn it on."));
-    json_push(a, json_new_str("Jitter buffer: fixed and large (or 'very high'), not adaptive. RTP packet size 20 ms."));
-    snprintf(t, sizeof t, "Volume to the phone (output gain): %d dB is a good start. Line impedance: %s.", gain, imp);
-    json_push(a, json_new_str(t));
-    json_push(a, json_new_str("Save, then restart the adapter."));
-    return a;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1505,7 +1708,8 @@ json *ata_command(const char *cmd, const ata_args *a)
     memset(&e, 0, sizeof e);
 
     if (!strcmp(cmd, "find")) {
-        json *found = find(a->find_host, 2500, user, pass, &e);
+        char how[160] = "";
+        json *found = find(a->find_host, 2500, user, pass, how, sizeof how, &e);
         if (!found)
             return err_reply(&e, a->find_host);
         ip_text(lan_ip(found->len ? json_get_str(&found->items[0], "host", "") : NULL), me);
@@ -1516,16 +1720,32 @@ json *ata_command(const char *cmd, const ata_args *a)
         }
         json_set(v, "found", found);
         json_set_str(v, "me", me);
+        json_set_str(v, "how", how);            /* for the log */
+        {   /* where we looked, to say so when nothing was there */
+            plat_lan lans[MAX_LANS];
+            json *nets = json_new(JSON_ARR);
+            int n = my_lans(lans), k;
+            for (k = 0; nets && k < n; k++) {
+                char t[16];
+                uint32_t first, last;
+                lan_range(&lans[k], &first, &last);
+                ip_text(first - 1, t);
+                json_push(nets, json_new_str(t));
+            }
+            if (nets)
+                json_set(v, "nets", nets);
+        }
         return v;
     }
-    if (!a->host[0])
+    if (!a->host[0] && strcmp(cmd, "steps"))        /* the guide can be read before */
         return msg_reply("No phone adapter set up yet.");
     ip_text(lan_ip(a->host), me);
     if (!strcmp(cmd, "steps")) {
+        if (!strcmp(me, "0.0.0.0"))
+            snprintf(me, sizeof me, "this PC's IP");
         v = json_new(JSON_OBJ);
         if (v) {
-            json_set(v, "steps", strstr(a->model, "Grandstream") ? ata_gs_steps(me, a->gain, a->impedance)
-                                                                 : manual_steps(me, a->gain, a->impedance));
+            json_set(v, "steps", ata_guide(a->model, a->port, me, a->gain, a->impedance));
             json_set_str(v, "me", me);
         }
         return v;
@@ -1557,7 +1777,7 @@ json *ata_command(const char *cmd, const ata_args *a)
         return r ? r : err_reply(&e, a->host);
     }
     if (!strcmp(cmd, "report") && strcmp(a->profile, "spa")) {
-        json *found = find(a->host, 2000, user, pass, &e);
+        json *found = find(a->host, 2000, user, pass, NULL, 0, &e);
         if (!found)
             return err_reply(&e, a->host);
         v = json_new(JSON_OBJ);
@@ -1570,9 +1790,11 @@ json *ata_command(const char *cmd, const ata_args *a)
         json_free(found);
         return v;
     }
+    memset(&s, 0, sizeof s);
     s.host = a->host;
-    s.user = a->user;
+    s.user = user;
     s.pass = pass;
+    s.mpp = strstr(a->model, "ATA 19") != NULL;
     if (!strcmp(cmd, "report")) {
         r = spa_report(&s, a->port, me, a->gain, a->impedance, &e);
         if (r)

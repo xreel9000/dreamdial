@@ -111,6 +111,7 @@ class Gui:
         if spa:             # the phone adapter tests talk to tests/fake_spa.py
             self.env["DREAMDIAL_TEST_ATA_HTTP_PORT"] = str(spa.http_port)
             self.env["DREAMDIAL_TEST_ATA_SIP_PORT"] = str(spa.sip_port)
+            self.env["DREAMDIAL_TEST_ATA_FETCH_MS"] = "4000"
             if hasattr(spa, "https_port"):      # tests/fake_gs.py
                 self.env["DREAMDIAL_TEST_ATA_HTTPS_PORT"] = str(spa.https_port)
                 self.env["DREAMDIAL_TEST_ATA_MAC"] = "ec:74:d7:00:00:01"
@@ -577,6 +578,9 @@ def test_ata(g, spa):
     r = ata(g, "save", {"ata_host": ""})
     check(ata(g, "report").get("error") == "No phone adapter set up yet.", "report without an adapter")
 
+    r = ata(g, "steps", {"model": "Grandstream", "port": 2})
+    check("FXS Port 2" in json.dumps(r), "guide: before an adapter is set up")
+
     # find it (only this address: the test mustn't scan the real network)
     r = ata(g, "find", {"host": " 127.0.0.1 "})
     f = r.get("found") or [{}]
@@ -591,8 +595,11 @@ def test_ata(g, spa):
                         "modem": "ata"})
     check(r.get("settings", {}).get("ata_host") == "127.0.0.1", "save the adapter")
     r = ata(g, "steps")
-    check(len(r.get("steps", [])) == 7 and "127.0.0.1" in r["steps"][1] and "-3 dB" in r["steps"][5],
-          "manual steps")
+    sets = {x["name"]: x for st in r.get("steps", []) for x in st["set"]}
+    check(sets.get("Proxy", {}).get("value") == "127.0.0.1" and sets["FXS Port Output Gain"]["value"] == "-3" and
+          all(x["why"] for x in sets.values()) and all(st["title"] and st["text"] for st in r["steps"]), "guide: Cisco")
+    sets = {x["name"]: x["value"] for st in ata(g, "steps", {"model": "Other"})["steps"] for x in st["set"]}
+    check(sets.get("SIP server (or Proxy)") == "127.0.0.1", "guide: another brand")
 
     # report, same as the Python version's
     r = ata(g, "report")
@@ -683,6 +690,33 @@ def test_ata(g, spa):
     ata(g, "save", {"ata_profile": "spa", "modem": "at"})
 
 
+def test_ata_19x(g, spa):
+    """Cisco ATA 192 (multiplatform firmware): the SPA112's settings; both ways to log in."""
+    first = os.path.join(CONFIG, "ata", "34dbfd000001-original.xml")
+    for in_url in (False, True):
+        spa.in_url = in_url
+        spa.cfg = fake_spa.factory_config()
+        spa.cfg["Line_Enable_2_"] = "No"
+        spa.logged_in = False
+        if os.path.exists(first):
+            os.remove(first)
+        before = dict(spa.cfg)
+        f = (ata(g, "find", {"host": "127.0.0.1"}, timeout=30).get("found") or [{}])[0]
+        check(f.get("model") == "Cisco ATA 192" and f.get("profile") == "spa" and f.get("far") is False, "192 find: %s" % f)
+        ata(g, "save", {"ata_host": "127.0.0.1", "ata_model": f.get("model"), "ata_profile": "spa", "ata_port": 2,
+                        "ata_gain": -3, "ata_impedance": "370+620||310nF", "ata_pass": "s&c =t", "modem": "ata"})
+        r = ata(g, "report", timeout=30)
+        check(r.get("total") == 21 and "Line_Enable_2_" in r.get("bad", []), "192 report: port 2 is off, %s" % r)
+        r = ata(g, "setup", timeout=90)
+        check(r.get("bad") == [] and spa.cfg["Proxy_2_"] == "127.0.0.1" and spa.cfg["Line_Enable_2_"] == "Yes" and
+              spa.cfg["FXS_Port_Impedance"] == "270+750||150nF" and spa.cfg["Proxy_1_"] == "", "192 setup: %s" % r)
+        r = ata(g, "undo", timeout=90)
+        check(r.get("bad") == [] and spa.cfg == before, "192 undo: as before, %s" % r)
+        spa.logged_in = False
+        ata(g, "save", {"ata_pass": "wrong"})
+        check("password" in ata(g, "report", timeout=30).get("error", ""), "192: wrong password")
+
+
 def test_ata_gs(g, gs):
     """The Grandstream profile (src/modem/ata_gs.c) against tests/fake_gs.py."""
     r = ata(g, "find", {"host": "127.0.0.1"}, timeout=30)
@@ -712,7 +746,7 @@ def test_ata_gs(g, gs):
     time.sleep(2.2)
     check(ata(g, "uptime", timeout=30).get("uptime") == 0 and gs.logins == 2, "gs: back, asked without a login")
     first = os.path.join(CONFIG, "ata", "ec74d7000001-original.xml")
-    check(os.path.exists(first) and "<P47></P47>" in open(first).read(), "gs setup: first backup")
+    check(os.path.exists(first) and re.search("<P47(></P47|/)>", open(first).read()), "gs setup: first backup")
     r = ata(g, "report", timeout=30)
     check(r.get("bad") == [] and r.get("fresh") is False and r.get("sound") is False, "gs report: ready, %s" % r)
     ata(g, "save", {"ata_gain": -9, "ata_impedance": "270+750||150nF"})
@@ -774,7 +808,8 @@ def test_ata_gs(g, gs):
     # written steps with Grandstream's names
     ata(g, "save", {"ata_profile": ""})
     s = ata(g, "steps").get("steps", [])
-    check(len(s) == 8 and "Primary SIP Server: 127.0.0.1" in s[2] and "RX -6 dB" in s[6], "gs: written steps")
+    s = {x["name"]: x["value"] for st in s for x in st["set"]}
+    check(s.get("Primary SIP Server") == "127.0.0.1" and s.get("RX Gain") == "-6 dB", "gs: guide")
 
 
 # ---------------------------------------------------------------- VMU tab
@@ -1339,6 +1374,14 @@ def main():
             if g.proc.poll() is None:
                 g.proc.kill()
                 g.proc.wait()
+        ata19 = fake_spa.FakeSpa(password="s&c =t", agent="Cisco/ATA192-MPP-11-1-0MPP-16")
+        g = Gui(exe, fake, tmp, wine, ata19)
+        try:
+            test_ata_19x(g, ata19)
+        finally:
+            ata19.close()
+            g.proc.kill()
+            g.proc.wait()
         gs = fake_gs.FakeGs()
         g = Gui(exe, fake, tmp, wine, gs)
         try:

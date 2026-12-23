@@ -738,39 +738,15 @@ int gs_probe(const char *host, char *model, size_t cap)
 /* written steps                                                       */
 /* ------------------------------------------------------------------ */
 
-json *ata_gs_steps(const char *me, int gain, const char *imp)
+const char *ata_gs_line_name(const char *impedance)
 {
-    json *a = json_new(JSON_ARR);
-    char t[600];
-    static const char *const line_names[][2] = {
+    static const char *const names[][2] = {
         {"0", "USA (Bellcore 600 ohms)"}, {"1", "Standard 900 ohms"}, {"3", "USA 2 (Bellcore 600 ohms + 2.16uF)"},
         {"4", "European CTR21"}, {"8", "India/New Zealand"}, {"9", "Germany"}, {"11", "Australia"}};
-    const char *code = line_code(imp), *line = line_names[0][1];
+    const char *code = line_code(impedance);
     size_t k;
-    if (!a)
-        return NULL;
-    for (k = 0; k < sizeof line_names / sizeof line_names[0]; k++)
-        if (!strcmp(line_names[k][0], code))
-            line = line_names[k][1];
-    json_push(a, json_new_str("Open the adapter's web page and log in as admin. First save a copy of its settings: look "
-                              "for Download Device Configuration (or Export Backup Configuration)."));
-    json_push(a, json_new_str("Open the page of the port the Dreamcast is plugged into: FXS Port 1 or 2. On an HT812, "
-                              "HT814 or HT818 most of these are under Profile 1 instead; under FXS Ports, make sure "
-                              "your port uses Profile 1."));
-    snprintf(t, sizeof t,
-             "Account Active: Yes. Primary SIP Server: %s. Outbound Proxy: empty. SIP User ID: dreamcast. SIP "
-             "Registration: No. Outgoing Call without Registration: Yes. SIP Transport: UDP. Use Random SIP Port: No.",
-             me);
-    json_push(a, json_new_str(t));
-    json_push(a, json_new_str("Preferred Vocoder: PCMU for every choice. Voice Frames per TX: 2. VAD: No. SRTP Mode: "
-                              "Disabled."));
-    json_push(a, json_new_str("Fax Mode: Pass-Through. Re-INVITE After Fax Tone Detected: Disabled. Jitter Buffer Type: "
-                              "Fixed. Jitter Buffer Length: High."));
-    json_push(a, json_new_str("Turn off the echo canceller: Disable Line Echo Canceller (LEC): Yes, and Disable Network "
-                              "Echo Suppressor: Yes. If your page says Enable Line Echo Canceller, set it to No."));
-    snprintf(t, sizeof t, "Gain: TX 0 dB, RX %d dB%s. SLIC Setting: %s.", gain,
-             gain < -6 || gain % 2 ? " (or the closest it offers)" : "", line);
-    json_push(a, json_new_str(t));
-    json_push(a, json_new_str("Press Apply (or Update), then Reboot."));
-    return a;
+    for (k = 0; k < sizeof names / sizeof names[0]; k++)
+        if (!strcmp(names[k][0], code))
+            return names[k][1];
+    return names[0][1];
 }

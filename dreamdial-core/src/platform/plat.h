@@ -38,6 +38,13 @@ uint32_t plat_sock_local_ip(plat_sock s);
  * is sent). 0 if there is no route. */
 uint32_t plat_local_ip_towards(uint32_t ip);
 
+/* The networks this PC is plugged into (its address + mask on each; no
+ * loopback, nothing that is down). How many. */
+typedef struct {
+    uint32_t ip, mask;
+} plat_lan;
+int plat_lans(plat_lan *out, int max);
+
 /* The network card address of a device on this network the PC has just talked
  * to (the OS's ARP table). 0 = ok, -1 = not known. */
 int plat_arp_mac(uint32_t ip, uint8_t mac[6]);

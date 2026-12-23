@@ -5,14 +5,14 @@
  * Calls through an adapter are plain SIP + RTP (sip.c), so any SIP adapter
  * works once it sends its calls to this PC. Only the automatic setup is per
  * model: the Cisco/Linksys "Sipura" family (SPA112/SPA122; parameter names
- * from src/hw/ataprov.py) and the Grandstream HT801 V2 / HT802 V2 (ata_gs.c).
+ * from src/hw/ataprov.py; ATA 191/192 with multiplatform firmware) and the Grandstream HT801 V2 / HT802 V2 (ata_gs.c).
  *
  *   find     ask every address of the home network "who are you" (SIP OPTIONS)
  *   report   log in, read the settings + status, compare with what we want
  *   setup    back up, refuse phone-company adapters, send our profile, read back
  *   undo     put back the values DreamDial changes, from the first backup
  *
- * Everything here blocks (network waits of up to ~90 s for setup), so
+ * Everything here blocks (network waits of up to ~2.5 min for setup), so
  * dreamdial-gui runs it on a helper thread. Whatever the adapter sends is
  * untrusted: replies are size-capped and parsed with bounds checks.
  * Safety: an adapter registered with a phone company (or managed remotely by
@@ -73,7 +73,7 @@ json *ata_check(const json *want, const json *cfg);
 int ata_provider_use(const json *cfg, const char *server_ip, char *why, size_t cap);
 /* The login page's password hash (32 hex digits + NUL); "" for no password. */
 void ata_login_hash(const char *pw, char out[33]);
-/* SIP Server/User-Agent -> "spa" + "Cisco SPA112", or 0. */
+/* SIP Server/User-Agent -> "spa" + "Cisco SPA112" / "Cisco ATA 191", or 0. */
 int ata_profile_of(const char *agent, char *model, size_t cap);
 /* Grandstream: SIP User-Agent -> "Grandstream HT802V2" and its number of ports
  * if we can set it up, 0 = a Grandstream we can't, -1 = something else. */
@@ -87,8 +87,9 @@ const char *ata_gs_label(const char *key);
 int ata_gs_provider_use(const json *cfg, const char *server_ip, char *why, size_t cap);
 /* "21:06:47 up 22 days, 3:04" -> seconds, -1 if unknown. */
 long ata_gs_uptime(const char *text);
-/* Written steps with the names its web page uses. */
-json *ata_gs_steps(const char *me, int gain_db, const char *impedance);
+/* Setting it up by hand: [{title, text, set: [{name, value, why}]}], with the
+ * names this model's web page uses (ata_guide.c). */
+json *ata_guide(const char *model, int port, const char *me, int gain_db, const char *impedance);
 /* The profile XML we hand the adapter (malloc'd). */
 char *ata_profile_xml(const json *params);
 

@@ -1303,6 +1303,37 @@ int plat_mac(uint8_t out[6])
     }
 }
 
+int plat_lans(plat_lan *out, int max)
+{
+    ULONG len = 0;
+    IP_ADAPTER_INFO *list, *a;
+    int n = 0;
+    if (GetAdaptersInfo(NULL, &len) != ERROR_BUFFER_OVERFLOW || !len || !(list = malloc(len)))
+        return 0;
+    if (GetAdaptersInfo(list, &len) == NO_ERROR)
+        for (a = list; a; a = a->Next) {
+            const IP_ADDR_STRING *s;
+            if (a->Type != MIB_IF_TYPE_ETHERNET && a->Type != 71)      /* 71 = Wi-Fi (Vista+) */
+                continue;
+            {
+                MIB_IFROW row;
+                memset(&row, 0, sizeof row);
+                row.dwIndex = a->Index;
+                if (GetIfEntry(&row) == NO_ERROR && row.dwOperStatus <= MIB_IF_OPER_STATUS_DISCONNECTED)
+                    continue;       /* cable out, turned off */
+            }
+            for (s = &a->IpAddressList; s && n < max; s = s->Next) {
+                unsigned long ip = inet_addr(s->IpAddress.String), mask = inet_addr(s->IpMask.String);
+                if (ip == INADDR_NONE || !ip)       /* 0.0.0.0 = not connected */
+                    continue;
+                out[n].ip = ntohl(ip);
+                out[n++].mask = ntohl(mask);        /* 255.255.255.255 is INADDR_NONE: fine */
+            }
+        }
+    free(list);
+    return n;
+}
+
 int plat_arp_mac(uint32_t ip, uint8_t mac[6])
 {
     ULONG len = 0;

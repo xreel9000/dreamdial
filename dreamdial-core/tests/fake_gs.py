@@ -88,7 +88,8 @@ class FakeGs:
                 if path == "/cgi-bin/download_cfg_xml":
                     if not self._session(urllib.parse.parse_qs(query).get("session_token", [""])[0]):
                         return self._json(False, {"reason": "invalid session"})
-                    rows = "".join("    <%s>%s</%s>\n" % (k, escape(v), k) for k, v in gs.cfg.items())
+                    rows = "".join("    <%s>%s</%s>\n" % (k, escape(v), k) if v or gs.count % 2 else "    <%s/>\n" % k
+                                   for k, v in gs.cfg.items())
                     return self._send(200, '<?xml version="1.0" encoding="UTF-8"?>\n<gs_provision version="1">\n  '
                                            '<mac>ec74d7000001</mac>\n  <config version="1">\n%s  </config>\n'
                                            '</gs_provision>\n' % rows, "application/octet-stream")

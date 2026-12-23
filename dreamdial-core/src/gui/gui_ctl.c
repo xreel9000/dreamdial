@@ -558,6 +558,11 @@ static void ctl_logf(gui_ctl *c, const char *level, const char *fmt, ...)
     ctl_add_log(c, line);
 }
 
+void ctl_log_details(gui_ctl *c, const char *text)
+{
+    ctl_logf(c, "INFO", "details: %s", text);
+}
+
 static void set_state(gui_ctl *c, const char *state, const char *detail)
 {
     static const char *const CLEARS_DROP[] = {"answering", "connected", "stopped"};

@@ -9,7 +9,9 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
 #include <limits.h>
+#include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -152,6 +154,26 @@ uint32_t plat_local_ip_towards(uint32_t ip)
         me = ntohl(sa.sin_addr.s_addr);
     close(s);
     return me;
+}
+
+int plat_lans(plat_lan *out, int max)
+{
+    struct ifaddrs *list, *a;
+    int n = 0;
+    if (getifaddrs(&list) != 0)
+        return 0;
+    for (a = list; a && n < max; a = a->ifa_next) {
+        struct sockaddr_in ip, mask;
+        if (!a->ifa_addr || !a->ifa_netmask || a->ifa_addr->sa_family != AF_INET || !(a->ifa_flags & IFF_RUNNING) ||
+            !(a->ifa_flags & IFF_UP) || (a->ifa_flags & (IFF_LOOPBACK | IFF_POINTOPOINT)))
+            continue;
+        memcpy(&ip, a->ifa_addr, sizeof ip);
+        memcpy(&mask, a->ifa_netmask, sizeof mask);
+        out[n].ip = ntohl(ip.sin_addr.s_addr);
+        out[n++].mask = ntohl(mask.sin_addr.s_addr);
+    }
+    freeifaddrs(list);
+    return n;
 }
 
 int plat_arp_mac(uint32_t ip, uint8_t mac[6])
