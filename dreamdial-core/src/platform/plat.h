@@ -133,6 +133,10 @@ int plat_stop_requested(void);
  * GUI's "dead-sites 0/1" stdin lines during a run) */
 void plat_set_dead_sites(int on);
 int plat_dead_sites(void);
+/* the VMU page's pictures: 1 = 2D drawings, 0 = photos (--vmu-photos, or the GUI's
+ * "vmu-2d 0/1" stdin lines during a run) */
+void plat_set_vmu_2d(int on);
+int plat_vmu_2d(void);
 /* a line test asked for during a call: "line-test reneg" / "line-test retrain" on stdin (the GUI),
  * or SIGUSR1 / SIGUSR2 (POSIX). Returns 1 = rate renegotiation, 2 = full retrain, 0 = none,
  * and clears it. */
@@ -195,6 +199,16 @@ int plat_exe_dir(char *out, size_t cap);
  * 0 = asked the desktop to do it. */
 int plat_open_folder(const char *path);
 int plat_open_url(const char *url);
+
+/* Windows: the folder for our settings, saves and logs: data\ next to the
+ * program when it's there and can be written (portable), else
+ * %LOCALAPPDATA%\DreamDial (XP: %APPDATA%). -1 = none (always on Linux). */
+int plat_user_dir(char *out, size_t cap);
+
+/* Room for a burst of small messages to many addresses. Windows' default is
+ * 8 KB, and a message to an address where nobody answers stays in there until
+ * the PC gives up on it. */
+void plat_udp_burst(plat_sock s);
 
 /* ---- Windows' own firewall ----
  * Calls from a phone adapter come in from the network, and the adapter fetches

@@ -67,6 +67,30 @@ static void test_clock(void)
     CHECK(plat_random32() != plat_random32() || plat_random32() != plat_random32());
 }
 
+/* several threads asking the time at once: it never jumps, forwards or back */
+static void clock_reader(void *ctx)
+{
+    uint64_t first = plat_now_ms(), last = first, now;
+    int *bad = ctx;
+    do {
+        now = plat_now_ms();
+        if (now + 5 < last || now > last + 5000)
+            ++*bad;
+        last = now;
+    } while (now < first + 1500);
+}
+
+static void test_clock_threads(void)
+{
+    plat_thread *t[4];
+    int bad[4] = {0, 0, 0, 0}, i;
+    for (i = 0; i < 4; i++)
+        t[i] = plat_thread_start(clock_reader, &bad[i]);
+    for (i = 0; i < 4; i++)
+        plat_thread_join(t[i]);
+    CHECK(bad[0] + bad[1] + bad[2] + bad[3] == 0);
+}
+
 static void test_udp(void)
 {
     uint16_t pa = 0, pb = 0, fport = 0;
@@ -338,6 +362,7 @@ int main(void)
 {
     CHECK(plat_init() == 0);
     test_clock();
+    test_clock_threads();
     test_udp();
     test_tcp();
     test_tcp_listen();

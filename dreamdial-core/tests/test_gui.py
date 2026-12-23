@@ -327,6 +327,13 @@ def test_call(g):
             break
         time.sleep(0.05)
     check("dead-sites 1" in g.engine_args(), "engine told dead-sites 1 mid-call")
+    for style, line in (("real", "vmu-2d 0"), ("flat", "vmu-2d 1")):
+        g.request("POST", "/api/settings", {"vmu_style": style})
+        for _ in range(50):
+            if line in g.engine_args():
+                break
+            time.sleep(0.05)
+        check(line in g.engine_args(), "engine told the VMU style mid-call: " + style)
 
     st, r = g.request("POST", "/api/start", {})
     check(st == 200, "start while running is harmless")
@@ -476,7 +483,7 @@ def test_failures(g):
     path = ntpath if g.wine else os.path         # the GUI passes Windows paths under Wine
     check(args[args.index("--captures-dir") + 1] ==
           path.dirname(path.dirname(args[args.index("--log-file") + 1])), "recorded calls in the logs folder")
-    check("--ata-host" not in args and "--device" not in args, "Apple USB Modem: no adapter or port options")
+    check("--ata-host" not in args and "--device" not in args and "--up-max" not in args, "Apple USB Modem: no adapter or port options")
     g.request("POST", "/api/settings", {"dial_tone": "north-america", "record_calls": False})
 
     g.request("POST", "/api/settings", {"modem": "ata", "ata_host": ""})
@@ -492,12 +499,18 @@ def test_failures(g):
     check(args[args.index("--modem") + 1] == "ata" and args[args.index("--ata-host") + 1] == "10.0.0.241",
           "ATA options")
     check(args[args.index("--down-max") + 1] == "44000", "download cap")
+    check(args[args.index("--up-max") + 1] == "26400", "ATA: upload cap by default")
+    check(ata(g, "save", {"ata_up_max": 27000}).get("error") == "unknown upload speed", "save refuses an odd upload speed")
+    r = ata(g, "save", {"ata_up_max": 0})
+    check(r.get("settings", {}).get("ata_up_max") == 0, "upload cap off")
     check("--step-down-retrain" not in args, "ATA: no retrain on a speed step-down by default")
     r = ata(g, "save", {"ata_step_retrain": True})
     check(r.get("settings", {}).get("ata_step_retrain") is True, "ATA: step-down retrain saved on")
     g.request("POST", "/api/start", {})
     ev.wait(lambda e: e["type"] == "state" and e["running"] is False, what="ata run 2")
     check("--step-down-retrain" in g.engine_args(), "ATA: step-down retrain on")
+    check("--up-max" not in g.engine_args(), "ATA: no upload cap when set to the highest")
+    ata(g, "save", {"ata_up_max": 24000})
     check(ata(g, "save", {"ata_step_retrain": "yes"}).get("error") == "ata_step_retrain: true or false",
           "save refuses a non-bool step-down setting")
     ata(g, "save", {"ata_step_retrain": False})
@@ -611,6 +624,21 @@ def test_ata(g, spa):
     check(r.get("me") == "127.0.0.1" and r.get("host") == "127.0.0.1", "report me/host")
     check(isinstance(ata(g, "uptime").get("uptime"), int), "uptime")
 
+    # Start before it's set up: it runs, with a warning
+    def start_waiting():
+        ev = g.events()
+        g.mode("wait")
+        g.request("POST", "/api/start", {})
+        return ev
+    n = spa.resyncs
+    ev = start_waiting()
+    ev.wait(lambda e: e.get("type") == "state" and e.get("state") == "listening" and
+            e.get("detail", "").startswith("Adapter not set up: "), 15, "the warning after Start")
+    check(spa.resyncs == n, "the check after Start changes nothing")
+    g.request("POST", "/api/stop", {})
+    ev.state("stopped")
+    ev.close()
+
     # set it up
     t0 = time.time()
     r = ata(g, "setup", timeout=90)
@@ -652,6 +680,8 @@ def test_ata(g, spa):
     g.request("POST", "/api/start", {})
     ev.state("connected")
     check(ata(g, "setup").get("error") == "Press Disconnect first: changing the adapter would cut a call.", "not in a call")
+    check("A call is on" in ata(g, "report").get("error", ""), "the adapter is left alone during a call")
+    check("A call is on" in ata(g, "find", {"host": "127.0.0.1"}).get("error", ""), "no search during a call")
     g.request("POST", "/api/stop", {})
     ev.state("stopped", 10)
     ev.close()
@@ -912,7 +942,20 @@ def test_vmu(g):
         check(st == 200 and vmu_norm(c) == vmu_norm(p), "%s: C %s, Python %s" % (what, c, p))
         return c
 
+    def same_times():
+        """Each side stamps its own files "now": a run crossing a second would sort and
+        date them differently. Give both the C side's time, in whole seconds."""
+        for d, _, names in os.walk(cdir):
+            for n in names:
+                a = os.path.join(d, n)
+                b = os.path.join(pdir, os.path.relpath(a, cdir))
+                t = int(os.stat(a).st_mtime)
+                os.utime(a, (t, t))
+                if os.path.exists(b):
+                    os.utime(b, (t, t))
+
     def same_overview(what):
+        same_times()
         st, c = g.request("GET", "/api/vmu")
         p = json.loads(json.dumps(py.overview()))
         check(st == 200 and vmu_norm(c) == vmu_norm(p), "overview after %s:\n C %s\n P %s" % (what, c, p))
@@ -1016,6 +1059,7 @@ def test_vmu(g):
         vmu, stem = V.split_id(sid)
         return py.export(stem, fmt, vmu)
 
+    same_times()
     for s in ov["saves"]:
         for fmt in ("vms", "vmi", "dci"):
             st, ctype, disp, data = vmu_get_raw(g, "/vmu/file/%s.%s" % (s["id"], fmt))
@@ -1208,6 +1252,14 @@ def test_dcnow(g, feeds):
           "gravatar: registered, %r" % (r,))
     st, r = g.request("POST", "/api/gravatar", {"email": "nobody@example.com"})
     check(r == {"registered": False}, "gravatar: none -> 404 -> not registered")
+    # a player's picture for the legacy window: 302 while it's fetched, then the picture
+    for hsh, want in ((h, 200), ("0" * 32, 404), ("../x", 404)):
+        for _ in range(50):
+            got = vmu_get_raw(g, "/avatar/" + hsh)
+            if got[0] != 302:
+                break
+            time.sleep(0.1)
+        check(got[0] == want and (want != 200 or got[3] == b"img"), "avatar %s: %r" % (hsh, got))
 
     st, r = g.request("POST", "/api/dcnow/profile", {})
     check(st == 200 and r.get("username", "").startswith("Unnamed_") and r.get("email_hash") == "",

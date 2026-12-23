@@ -38,6 +38,13 @@ done
 cp "$here/tools/xp-browser/cacert.pem" "$pkg/"
 cp -r "$here/tools/xp-browser/drivers" "$pkg/"
 "$here/tools/xp-browser/make-lite.sh" "$zip_in" "$pkg"
+# the legacy window (Settings > Look), also used when the browser one can't start
+make -s -C "$here/dreamdial/native" dreamdial-legacy.exe
+mkdir -p "$pkg/native"
+cp "$here/dreamdial/native/dreamdial-legacy.exe" "$pkg/native/"
+# portable: with this folder there, everything DreamDial keeps goes in it
+mkdir "$pkg/data"
+printf 'DreamDial keeps your settings, VMU saves, play history and logs in this\r\nfolder. Copy it into a newer version to keep them. Without this folder they\r\ngo in your Windows user folder instead.\r\n' > "$pkg/data/README.txt"
 sh "$here/tools/package/licences.sh" "$pkg"
 cat > "$pkg/README.txt" <<'TXT'
 DreamDial - DreamPi and dial-up ISP for desktop          (beta)
@@ -54,8 +61,10 @@ trimmed Supermium browser in browser\, which needs SSE2).
 2. Start DreamDial.exe and press Start. The dial tone plays.
 3. Dial from the Dreamcast.
 
-Your settings and VMU saves are kept in your Application Data folder, so you
-can replace this folder with a newer one without losing them.
+Portable: keep all these files and folders together. Your settings, VMU
+saves and play history are in the data folder; copy it into a newer version
+to keep them. (An earlier DreamDial kept them in the DreamDial folder of
+%APPDATA% or %LOCALAPPDATA%: copy what's in there into data to bring them.)
 TXT
 (cd "$out" && rm -f DreamDial-xp.zip && python3 -c "import shutil; shutil.make_archive(\"DreamDial-xp\", \"zip\", \".\", \"DreamDial-xp\")")
 echo "$out/DreamDial-xp.zip: $(du -h "$out/DreamDial-xp.zip" | cut -f1)"

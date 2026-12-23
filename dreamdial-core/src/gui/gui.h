@@ -68,9 +68,12 @@ const char *ctl_dcnow_id(const gui_ctl *c);
 int ctl_own_id(const gui_ctl *c);
 
 int ctl_running(const gui_ctl *c);
+int ctl_in_call(const gui_ctl *c);                  /* answering or connected */
 int ctl_firewall(const gui_ctl *c);                 /* a PLAT_FW_* */
 void ctl_start(gui_ctl *c);
 void ctl_stop(gui_ctl *c);
+/* After Start: what the phone adapter's settings say ("report"); warns if calls can't come in. */
+void ctl_ata_checked(gui_ctl *c, const json *report);
 /* From the mailbox. Lines/exits of an older engine run (gen) are ignored. */
 void ctl_engine_line(gui_ctl *c, unsigned gen, const char *line);
 void ctl_engine_exit(gui_ctl *c, unsigned gen, int code);

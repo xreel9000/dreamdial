@@ -329,6 +329,39 @@ int feeds_save_cover(const char *dir, const char *id)
     return st;
 }
 
+int feeds_avatar_ok(const char *hash)
+{
+    return strlen(hash) == 32 && strspn(hash, "0123456789abcdef") == 32;
+}
+
+int feeds_avatar(const char *hash, char **pic, size_t *len)
+{
+    https_opts o;
+    char url[120], test[60], u[512], err[200];
+    int st;
+    *pic = NULL;
+    *len = 0;
+    if (!feeds_avatar_ok(hash))
+        return 1;
+    snprintf(url, sizeof url, "https://www.gravatar.com/avatar/%s?s=80&d=404", hash);
+    snprintf(test, sizeof test, "gravatar/%s", hash);
+    feed_url(url, test, u, sizeof u);
+    memset(&o, 0, sizeof o);
+    o.url = u;
+    o.user_agent = UA;
+    o.max_body = 1u << 20;
+    o.timeout_ms = 8000;
+    o.max_redirects = 5;
+    plat_mutex_lock(g_lock);
+    st = roots_ready(u, err, sizeof err) ? https_fetch(&o, pic, len, err, sizeof err) : -1;
+    plat_mutex_unlock(g_lock);
+    if (st == 200 && *len)
+        return 0;
+    free(*pic);
+    *pic = NULL;
+    return st == 404 ? 1 : -1;
+}
+
 static char *fetch(const char *url, const char *test_name, unsigned timeout_ms, char *err, size_t errcap)
 {
     char u[512];

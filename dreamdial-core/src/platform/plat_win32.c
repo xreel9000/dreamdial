@@ -50,14 +50,18 @@ int plat_init(void)
 
 uint64_t plat_now_ms(void)
 {
-    /* timeGetTime wraps every 49.7 days; count the wraps */
-    static DWORD last;
-    static uint64_t high;
+    /* timeGetTime wraps every 49.7 days: count its half turns (odd = its top bit is set).
+     * Several threads ask at once, so: no lock (the sound thread must never wait), and the
+     * count is read before the time. A time read first could look older than another
+     * thread's, like a wrap, and the clock would jump 49.7 days ahead. */
+    static volatile LONG halves;
+    LONG n = InterlockedCompareExchange(&halves, 0, 0);
     DWORD now = timeGetTime();
-    if (now < last)
-        high += (uint64_t)1 << 32;
-    last = now;
-    return high | now;
+    if ((DWORD)(n & 1) != now >> 31) {
+        InterlockedCompareExchange(&halves, n + 1, n);
+        n++;
+    }
+    return ((uint64_t)(uint32_t)n << 31) | (now & 0x7FFFFFFFu);
 }
 
 typedef BOOLEAN(WINAPI *rtlgenrandom_fn)(PVOID, ULONG);
@@ -966,7 +970,7 @@ static int serial_ready(plat_serial *ser, int want)
 /* select() on the sockets; returns ready count, fills e[].got */
 static int select_socks(plat_pollent *e, size_t n, int timeout_ms)
 {
-    static fd_set rd, wr, ex;
+    fd_set rd, wr, ex;          /* not static: two threads wait at the same time (26 KB) */
     struct timeval tv;
     size_t i;
     int r, any = 0, ready = 0;
@@ -1068,6 +1072,7 @@ static BOOL WINAPI on_console(DWORD ev)
 }
 
 static volatile LONG g_dead_sites;
+static volatile LONG g_vmu_2d;
 static volatile LONG g_line_test;
 
 void plat_set_line_test(int kind)
@@ -1091,6 +1096,16 @@ int plat_dead_sites(void)
     return InterlockedCompareExchange(&g_dead_sites, 0, 0) != 0;
 }
 
+void plat_set_vmu_2d(int on)
+{
+    InterlockedExchange(&g_vmu_2d, on);
+}
+
+int plat_vmu_2d(void)
+{
+    return InterlockedCompareExchange(&g_vmu_2d, 0, 0) != 0;
+}
+
 static DWORD WINAPI stdin_reader(LPVOID arg)
 {
     char line[256];
@@ -1100,6 +1115,8 @@ static DWORD WINAPI stdin_reader(LPVOID arg)
             break;
         if (strncmp(line, "dead-sites ", 11) == 0)
             plat_set_dead_sites(line[11] == '1');
+        if (strncmp(line, "vmu-2d ", 7) == 0)
+            plat_set_vmu_2d(line[7] == '1');
         if (strncmp(line, "line-test ", 10) == 0)
             plat_set_line_test(strncmp(line + 10, "retrain", 7) == 0 ? 2 : 1);
     }
@@ -1334,22 +1351,39 @@ int plat_lans(plat_lan *out, int max)
     return n;
 }
 
+/* The search asks this about up to 1000 addresses in a row: keep the table for
+ * a moment. Several threads can ask. */
 int plat_arp_mac(uint32_t ip, uint8_t mac[6])
 {
-    ULONG len = 0;
-    MIB_IPNETTABLE *t;
+    static volatile LONG busy;
+    static MIB_IPNETTABLE *t;
+    static uint64_t t_at;
+    uint64_t now = plat_now_ms();
     DWORD k;
     int ok = -1;
-    if (GetIpNetTable(NULL, &len, FALSE) != ERROR_INSUFFICIENT_BUFFER || !len || !(t = malloc(len)))
-        return -1;
-    if (GetIpNetTable(t, &len, FALSE) == NO_ERROR)
-        for (k = 0; k < t->dwNumEntries && ok != 0; k++)
-            if (t->table[k].dwAddr == htonl(ip) && t->table[k].dwPhysAddrLen == 6 &&
-                t->table[k].dwType != MIB_IPNET_TYPE_INVALID) {
-                memcpy(mac, t->table[k].bPhysAddr, 6);
-                ok = 0;
-            }
-    free(t);
+    while (InterlockedExchange(&busy, 1))
+        Sleep(1);
+    if (!t || now - t_at > 300) {
+        ULONG len = 0;
+        free(t);
+        t = NULL;
+        if (GetIpNetTable(NULL, &len, FALSE) == ERROR_INSUFFICIENT_BUFFER && len && (t = malloc(len += 4096)) != NULL &&
+            GetIpNetTable(t, &len, FALSE) != NO_ERROR) {
+            free(t);
+            t = NULL;
+        }
+        t_at = plat_now_ms();
+    }
+    for (k = 0; t && k < t->dwNumEntries && ok != 0; k++)
+        if (t->table[k].dwAddr == htonl(ip) && t->table[k].dwPhysAddrLen == 6 &&
+            t->table[k].dwType != MIB_IPNET_TYPE_INVALID) {
+            const BYTE *m = t->table[k].bPhysAddr;
+            if (!(m[0] | m[1] | m[2] | m[3] | m[4] | m[5]))
+                continue;       /* asked, nobody answered */
+            memcpy(mac, m, 6);
+            ok = 0;
+        }
+    InterlockedExchange(&busy, 0);
     return ok;
 }
 
@@ -1773,7 +1807,25 @@ int plat_exe_dir(char *out, size_t cap)
 
 int plat_open_folder(const char *path)
 {
-    return (INT_PTR)ShellExecuteA(NULL, "open", path, NULL, NULL, SW_SHOWNORMAL) > 32 ? 0 : -1;
+    /* Explorer itself, not ShellExecute: for a folder that asks every open window first (DDE)
+     * and waits for the ones that are busy, which took many seconds on XP */
+    char dir[MAX_PATH], exe[MAX_PATH], cmd[2 * MAX_PATH + 8];
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    DWORD a, n = GetFullPathNameA(path, sizeof dir, dir, NULL);
+    UINT w = GetWindowsDirectoryA(exe, sizeof exe - 16);
+    if (!n || n >= sizeof dir || !w || w >= sizeof exe - 16 || (a = GetFileAttributesA(dir)) == INVALID_FILE_ATTRIBUTES ||
+        !(a & FILE_ATTRIBUTE_DIRECTORY))
+        return -1;
+    strcat(exe, "\\explorer.exe");
+    snprintf(cmd, sizeof cmd, "\"%s\" \"%s\"", exe, dir);
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    if (!CreateProcessA(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        return -1;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return 0;
 }
 
 int plat_open_url(const char *url)
@@ -1988,4 +2040,39 @@ int plat_firewall_allow(void)
         GetExitCodeProcess(se.hProcess, &code);
     CloseHandle(se.hProcess);
     return code == 0 ? 0 : -1;
+}
+
+/* ------------------------------------------------------------ our files */
+
+int plat_user_dir(char *out, size_t cap)
+{
+    char exe[MAX_PATH], probe[MAX_PATH + 40];
+    const char *base;
+    DWORD at;
+    int n;
+    if (plat_exe_dir(exe, sizeof exe) == 0) {
+        n = snprintf(out, cap, "%s\\data", exe);
+        if (n > 0 && (size_t)n < cap && (at = GetFileAttributesA(out)) != INVALID_FILE_ATTRIBUTES &&
+            (at & FILE_ATTRIBUTE_DIRECTORY)) {
+            HANDLE h;       /* a CD or Program Files: can't keep anything there */
+            snprintf(probe, sizeof probe, "%s\\data\\write-test-%lu.tmp", exe, (unsigned long)GetCurrentProcessId());
+            h = CreateFileA(probe, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE,
+                            NULL);
+            if (h != INVALID_HANDLE_VALUE) {
+                CloseHandle(h);
+                return 0;
+            }
+        }
+    }
+    if (!(base = getenv("LOCALAPPDATA")) && !(base = getenv("APPDATA")))
+        return -1;
+    n = snprintf(out, cap, "%s\\DreamDial", base);
+    return n < 0 || (size_t)n >= cap ? -1 : 0;
+}
+
+void plat_udp_burst(plat_sock s)
+{
+    int n = 1024 * 1024;
+    setsockopt((SOCKET)s, SOL_SOCKET, SO_SNDBUF, (const char *)&n, sizeof n);
+    setsockopt((SOCKET)s, SOL_SOCKET, SO_RCVBUF, (const char *)&n, sizeof n);
 }

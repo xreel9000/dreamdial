@@ -83,18 +83,19 @@ static int put(char *out, size_t cap, const char *s)
 }
 
 /* Base folder for our files: Linux $XDG_<kind>_HOME or ~/<fallback>; Windows
- * %LOCALAPPDATA%\DreamDial (XP: %APPDATA%), like dreamdial-core's own files. */
+ * plat_user_dir(), like dreamdial-core's own files. */
 static int user_dir(char *out, size_t cap, const char *xdg, const char *fallback, const char *sub)
 {
-    const char *base;
     int n;
 #ifdef _WIN32
+    char base[GUI_PATH];
     (void)xdg;
     (void)fallback;
-    if (!(base = getenv("LOCALAPPDATA")) && !(base = getenv("APPDATA")))
+    if (plat_user_dir(base, sizeof base) != 0)
         return -1;
-    n = snprintf(out, cap, "%s\\DreamDial%s%s", base, sub[0] ? "\\" : "", sub);
+    n = snprintf(out, cap, "%s%s%s", base, sub[0] ? "\\" : "", sub);
 #else
+    const char *base;
     if ((base = getenv(xdg)) && base[0] == '/')
         n = snprintf(out, cap, "%s/dreamdial%s%s", base, sub[0] ? "/" : "", sub);
     else if ((base = getenv("HOME")) && base[0] == '/')
@@ -518,11 +519,17 @@ static void on_mail(void *ctx, int kind, unsigned gen, int code)
         a->last_client_seen = plat_now_ms() + START_GRACE_MS;
         return;
     }
-    if ((int)gen == a->bundled_gen && code != 0 && plat_now_ms() - a->bundled_at < 30000) {
-        /* the bundled browser failed to start on this PC: the user's own browser */
-        printf("The built-in window didn't start (exit code %d): opening a web browser instead.\n", code);
+    if ((int)gen == a->bundled_gen && (code == 5 || (code != 0 && plat_now_ms() - a->bundled_at < 30000))) {
+        /* the bundled browser failed to start on this PC (5: twice, see win_window.c): the legacy window, else the
+         * user's own browser (XP's Internet Explorer can't show our page) */
+        int legacy = open_legacy(a) == 0;
+        printf("The built-in window didn't start (exit code %d): opening %s instead.\n", code,
+               legacy ? "the legacy window" : "a web browser");
+        if (legacy)
+            ctl_log_info(a->ctl, "The modern window didn't start on this PC, so this is the legacy one.");
         a->bundled_gen = 0;
-        open_browser(a);
+        if (!legacy)
+            open_browser(a);
         a->last_client_seen = plat_now_ms() + START_GRACE_MS;
         return;
     }

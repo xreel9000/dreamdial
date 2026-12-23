@@ -361,7 +361,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     h = MulDiv(700, dpi, 96);
     if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0)) {
         if (w > (wa.right - wa.left) * 9 / 10)
-            w = (wa.right - wa.left) * 9 / 10;
+            w = (wa.right - wa.left) * 86 / 100;    /* 800x600: leave some desktop around it */
         if (h > (wa.bottom - wa.top) * 9 / 10)
             h = (wa.bottom - wa.top) * 9 / 10;
     }

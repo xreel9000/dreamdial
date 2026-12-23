@@ -11,6 +11,7 @@
  *          the engine didn't explain to the display)
  *   error  report an error, then "stopped", exit 0 (like "No modem found")
  *   linger the same, but it only exits once told to stop (an engine slow to end)
+ *   wait   start and listen; nobody calls
  *   speaker  like call, and writes call audio to --listen: 1 s of 1000s
  *          before the speed line, 2 s of 2000s after it (in real time)
  * Its command line goes to FAKE_ENGINE_ARGS (one argument per line), and
@@ -121,6 +122,13 @@ int main(int argc, char **argv)
     say("@@modem Fake Modem 56k");
     say("@@state listening");
     say("21:00:00 INFO    waiting for a call");
+    if (!strcmp(mode, "wait")) {
+        char l[64];
+        while (fgets(l, sizeof l, stdin) && strncmp(l, "stop", 4)) {
+        }
+        say("@@state stopped");
+        return 0;
+    }
     if (!strcmp(mode, "crash")) {
         volatile int *volatile nowhere = NULL;
         nap();
@@ -171,7 +179,7 @@ int main(int argc, char **argv)
     while (fgets(line, sizeof line, stdin)) {
         if (!strncmp(line, "stop", 4))
             break;
-        if (!strncmp(line, "dead-sites ", 11)) {   /* the live VMU Cloud switch */
+        if (!strncmp(line, "dead-sites ", 11) || !strncmp(line, "vmu-2d ", 7)) {   /* the live VMU Cloud switch */
             line[strcspn(line, "\r\n")] = 0;
             note(line);
         }

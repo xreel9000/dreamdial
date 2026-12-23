@@ -97,14 +97,17 @@ static void make_dir(const char *path)
 static int default_logs_dir(char *out, size_t cap)
 {
     char dir[400];
-    const char *base;
 #ifdef _WIN32
-    if (!(base = getenv("LOCALAPPDATA")) && !(base = getenv("APPDATA")) && !(base = getenv("TEMP")))
-        return -1;
-    snprintf(dir, sizeof dir, "%s\\DreamDial", base);
+    if (plat_user_dir(dir, sizeof dir) != 0) {
+        const char *tmp = getenv("TEMP");
+        if (!tmp)
+            return -1;
+        snprintf(dir, sizeof dir, "%s\\DreamDial", tmp);
+    }
     make_dir(dir);
     snprintf(out, cap, "%s\\logs", dir);
 #else
+    const char *base;
     if ((base = getenv("XDG_STATE_HOME")) && base[0] == '/') {
         snprintf(dir, sizeof dir, "%s", base);
     } else if ((base = getenv("HOME")) && base[0] == '/') {
@@ -155,12 +158,13 @@ static void on_vmu_change(void *ctx, const char *what)
  * Windows: %LOCALAPPDATA%\DreamDial\vmu (XP: %APPDATA%). */
 static int default_vmu_dir(char *out, size_t cap)
 {
-    const char *base;
 #ifdef _WIN32
-    if (!(base = getenv("LOCALAPPDATA")) && !(base = getenv("APPDATA")))
+    char dir[400];
+    if (plat_user_dir(dir, sizeof dir) != 0)
         return -1;
-    snprintf(out, cap, "%s\\DreamDial\\vmu", base);
+    snprintf(out, cap, "%s\\vmu", dir);
 #else
+    const char *base;
     if ((base = getenv("XDG_DATA_HOME")) && base[0] == '/')
         snprintf(out, cap, "%s/dreamdial/vmu", base);
     else if ((base = getenv("HOME")) && base[0] == '/')
@@ -262,14 +266,13 @@ static char *read_file(const char *path, size_t *len)
 static int redirect_cache_path(char *out, size_t cap)
 {
     char dir[400];
-    const char *base;
 #ifdef _WIN32
-    if (!(base = getenv("LOCALAPPDATA")) && !(base = getenv("APPDATA")))
+    if (plat_user_dir(dir, sizeof dir) != 0)
         return -1;
-    snprintf(dir, sizeof dir, "%s\\DreamDial", base);
     plat_mkdir(dir);
     snprintf(out, cap, "%s\\dcnat.txt", dir);
 #else
+    const char *base;
     if ((base = getenv("XDG_DATA_HOME")) && base[0] == '/') {
         snprintf(dir, sizeof dir, "%s/dreamdial", base);
     } else if ((base = getenv("HOME")) && base[0] == '/') {
@@ -541,7 +544,7 @@ static void usage(void)
            "  --modem apple        the Apple USB Modem: the PC's softmodem (SoftV90) answers,\n"
            "                       with our dial tone (--dial-tone, --no-dial-tone)\n"
            "  --down-max BPS       cap the downstream (33600 or less = V.34 only)\n"
-           "  --up-max BPS         experiment: cap the upstream the client may pick\n"
+           "  --up-max BPS         cap the upstream the client may pick\n"
            "                       (4800-33600, steps of 2400; default 33600)\n"
            "  --info1-add-pwr-red DB  experiment: let the client transmit up to DB (0-7) dB quieter\n"
            "  --reneg-trn2d MS     experiment: TRN2d before our MP in a rate renegotiation, ms\n"
@@ -581,6 +584,7 @@ static void usage(void)
            "  --vmu-dir DIR        folder for VMU saves (default: shared with the DreamDial app)\n"
            "  --no-vmu             no VMU saves page (http://vmu) for the Dreamcast\n"
            "  --dead-sites-to-vmu  in-game browser redirect: web pages (and dead sites) open the VMU page\n"
+           "  --vmu-photos         photos of VMUs on that page instead of the 2D drawings\n"
            "  --log-file PATH      full debug log of this run (default: a new file per run\n"
            "                       in the per-user logs folder, one folder per day)\n"
            "  --no-log-file        don't write one\n"
@@ -596,7 +600,7 @@ typedef struct {
     int use_ata, use_apple;
     const char *redirect_file, *log_file, *vmu_dir, *dcnow_id_opt;
     int use_dcnow, use_redirects, fixes, port_fwd, use_upnp;
-    int no_log_file, no_vmu, dead_to_vmu, level_set, ndns;
+    int no_log_file, no_vmu, dead_to_vmu, vmu_photos, level_set, ndns;
 } options;
 
 static void set_defaults(options *o)
@@ -666,6 +670,7 @@ static int parse_options(int argc, char **argv, options *o)
         { "--data-only", &o->dc.data_only, 1 },
         { "--no-vmu", &o->no_vmu, 1 },
         { "--dead-sites-to-vmu", &o->dead_to_vmu, 1 },
+        { "--vmu-photos", &o->vmu_photos, 1 },
         { "--no-log-file", &o->no_log_file, 1 },
         { "--pap", &o->dc.link.require_pap, 1 },
         { "--port-forwarding", &o->port_fwd, 1 },
@@ -1017,6 +1022,7 @@ static void setup_vmu(options *o)
             dpc_short_path(o->vmu_dir, sp, sizeof sp));
     status(NULL, "vmu_url", "http://vmu/");
     nc->dead_names_local = plat_dead_sites;
+    plat_set_vmu_2d(!o->vmu_photos);
     if (o->dead_to_vmu) {
         plat_set_dead_sites(1);
         dpc_log(LOG_INFO, "In-game browser redirect on: web pages open the VMU page");

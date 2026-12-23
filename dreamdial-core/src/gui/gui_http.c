@@ -113,6 +113,7 @@ struct gui_server {
     /* slow requests (the phone adapter) run on helper threads */
     unsigned next_job;
     uint64_t find_logged;       /* when a search for adapters was last logged */
+    unsigned check_job;         /* the check after Start, 0 = none */
     unsigned changing_ata;      /* the setup/undo job running, 0 = none */
     struct job_thread { unsigned id; plat_thread *t; int kind; } jobs[8];
 };
@@ -566,6 +567,29 @@ static size_t g_cover_n, g_cover_ntried;
 static int g_cover_busy;
 static plat_thread *g_cover_thr;
 
+/* players' pictures: the same queue ("avatar/HASH"), kept in memory until we quit */
+#define AVATARS 512
+static struct { char hash[33]; char *pic; size_t len; } g_avatars[AVATARS];     /* no pic: has none */
+static size_t g_navatars;
+
+static void avatar_load(const char *hash)
+{
+    char *pic;
+    size_t len;
+    int r = feeds_avatar(hash, &pic, &len);
+    if (r < 0)
+        return;
+    plat_mutex_lock(g_cover_lock);
+    if (g_navatars < AVATARS) {
+        snprintf(g_avatars[g_navatars].hash, sizeof g_avatars[0].hash, "%.32s", hash);
+        g_avatars[g_navatars].pic = pic;
+        g_avatars[g_navatars++].len = len;
+        pic = NULL;
+    }
+    plat_mutex_unlock(g_cover_lock);
+    free(pic);
+}
+
 static void cover_main(void *ctx)
 {
     char id[COVER_ID], dir[GUI_PATH];
@@ -580,7 +604,10 @@ static void cover_main(void *ctx)
         memcpy(id, g_cover_q[--g_cover_n], sizeof id);
         memcpy(dir, g_cover_dir, sizeof dir);
         plat_mutex_unlock(g_cover_lock);
-        feeds_save_cover(dir, id);
+        if (starts_with(id, "avatar/"))
+            avatar_load(id + 7);
+        else
+            feeds_save_cover(dir, id);
     }
 }
 
@@ -649,6 +676,36 @@ static void cover_get(gui_server *s, conn *c, const char *path)
     c->done = 1;
 }
 
+/* for the legacy window, which has no web access of its own; 302 = being fetched, ask again */
+static void avatar_get(conn *c, const char *hash)
+{
+    char id[COVER_ID];
+    size_t i;
+    int found = 0;
+    if (!feeds_avatar_ok(hash) || !g_cover_lock) {
+        respond_error(c, 404, "not found");
+        return;
+    }
+    plat_mutex_lock(g_cover_lock);
+    for (i = 0; i < g_navatars && !found; i++)
+        if (!strcmp(g_avatars[i].hash, hash)) {
+            found = 1;
+            if (g_avatars[i].pic)
+                respond_full(c, 200, (unsigned char)g_avatars[i].pic[0] == 0xFF ? "image/jpeg" : "image/png",
+                             g_avatars[i].pic, g_avatars[i].len, NULL, 1);
+            else
+                respond_error(c, 404, "no picture");
+        }
+    plat_mutex_unlock(g_cover_lock);
+    if (found)
+        return;
+    snprintf(id, sizeof id, "avatar/%s", hash);
+    cover_queue("", id);
+    jb_printf(&c->out, "HTTP/1.0 302 Found\r\nServer: dreamdial\r\nLocation: https://www.gravatar.com/avatar/%s?s=80\r\n"
+                       "Content-Length: 0\r\nCache-Control: no-store\r\n\r\n", hash);
+    c->done = 1;
+}
+
 static void get_route(gui_server *s, conn *c, const request *r)
 {
     gui_ctl *ctl = s->cfg.ctl;
@@ -666,6 +723,8 @@ static void get_route(gui_server *s, conn *c, const request *r)
         vmu_get(s, c, r->path);
     } else if (starts_with(r->path, "/cover/")) {
         cover_get(s, c, r->path);
+    } else if (starts_with(r->path, "/avatar/")) {
+        avatar_get(c, r->path + 8);
     } else if (!strcmp(r->path, "/api/sylverant")) {
         feed_route(s, c, FEED_SYLVERANT, r);
     } else if (!strcmp(r->path, "/api/games")) {
@@ -699,7 +758,7 @@ static void open_folder_reply(conn *c, const char *dir)
 }
 
 /* Run fn(ctx) on a helper thread; it answers with gui_mail_post(MAIL_JOB_DONE, id, ...).
- * 0 = started (*id set, c waits for it), -1 = no free slot / no thread (ctx not freed). */
+ * 0 = started (*id set, c waits for it; NULL = nobody does), -1 = no free slot / no thread (ctx not freed). */
 static int start_job(gui_server *s, conn *c, void (*fn)(void *), void *ctx, unsigned *id)
 {
     size_t slot;
@@ -713,9 +772,11 @@ static int start_job(gui_server *s, conn *c, void (*fn)(void *), void *ctx, unsi
     *id = s->next_job;
     s->jobs[slot].id = *id;
     s->jobs[slot].kind = 0;
-    c->job = *id;
+    if (c)
+        c->job = *id;
     if (!(s->jobs[slot].t = plat_thread_start(fn, ctx))) {
-        c->job = 0;
+        if (c)
+            c->job = 0;
         return -1;
     }
     return 0;
@@ -1013,7 +1074,8 @@ static int is_whole(const json *v, int64_t lo, int64_t hi)
 static void ata_save(gui_ctl *ctl, conn *c, const json *body)
 {
     static const char *const keys[] = {"ata_host", "ata_model", "ata_profile", "ata_user", "ata_port", "ata_ports",
-                                       "ata_gain", "ata_impedance", "ata_down_max", "ata_step_retrain", "modem"};
+                                       "ata_gain", "ata_impedance", "ata_down_max", "ata_up_max",
+                                       "ata_step_retrain", "modem"};
     json *ch = json_new(JSON_OBJ), *v;
     const json *x;
     size_t k;
@@ -1051,6 +1113,11 @@ static void ata_save(gui_ctl *ctl, conn *c, const json *body)
         respond_error(c, 200, "ata_step_retrain: true or false");
         return;
     }
+    if ((x = json_get(ch, "ata_up_max")) != NULL && !(is_whole(x, 0, 0) || (is_whole(x, 4800, 33600) && x->i % 2400 == 0))) {
+        json_free(ch);
+        respond_error(c, 200, "unknown upload speed");
+        return;
+    }
     if ((x = json_get(ch, "ata_port")) != NULL && !is_whole(x, 1, ATA_MAX_PORTS)) {
         json_free(ch);
         respond_error(c, 200, "unknown phone port");
@@ -1066,6 +1133,37 @@ static void ata_save(gui_ctl *ctl, conn *c, const json *body)
     v = json_new(JSON_OBJ);
     json_set(v, "settings", ctl_public_settings(ctl));
     respond_json(c, 200, v);
+}
+
+/* the saved login, port and sound */
+static void ata_job_settings(ata_job *j, const gui_ctl *ctl)
+{
+    const json *set = ctl_settings(ctl);
+    snprintf(j->args.user, sizeof j->args.user, "%s", json_get_str(set, "ata_user", "admin"));
+    snprintf(j->args.pass, sizeof j->args.pass, "%s", json_get_str(set, "ata_pass", ""));
+    snprintf(j->args.profile, sizeof j->args.profile, "%s", json_get_str(set, "ata_profile", ""));
+    snprintf(j->args.model, sizeof j->args.model, "%s", json_get_str(set, "ata_model", ""));
+    snprintf(j->args.impedance, sizeof j->args.impedance, "%s", json_get_str(set, "ata_impedance", "600"));
+    j->args.port = (int)json_get_int(set, "ata_port", 1);
+    j->args.gain = (int)json_get_int(set, "ata_gain", -6);
+    snprintf(j->args.backup_dir, sizeof j->args.backup_dir, "%s%cata", ctl_paths(ctl)->config_dir, PLAT_DIRSEP);
+}
+
+/* Start with a phone adapter: do its calls come to this PC? Checked on the side; see ctl_ata_checked. */
+static void check_ata(gui_server *s)
+{
+    const json *set = ctl_settings(s->cfg.ctl);
+    ata_job *j;
+    if (!ctl_running(s->cfg.ctl) || strcmp(json_get_str(set, "modem", ""), "ata") || !(j = calloc(1, sizeof *j)))
+        return;
+    snprintf(j->cmd, sizeof j->cmd, "report");
+    copy_trim(j->args.host, sizeof j->args.host, json_get_str(set, "ata_host", ""));
+    ata_job_settings(j, s->cfg.ctl);
+    if (start_job(s, NULL, ata_job_run, j, &j->id) < 0) {
+        free(j);
+        return;
+    }
+    s->check_job = s->next_job;
 }
 
 static void ata_route(gui_server *s, conn *c, const char *cmd, const json *body)
@@ -1084,6 +1182,13 @@ static void ata_route(gui_server *s, conn *c, const char *cmd, const json *body)
         respond_error(c, 200, "unknown request");
         return;
     }
+    /* a small adapter stops its sound for up to 150 ms while it serves its web pages:
+     * enough for the Dreamcast to slow down or hang up (seen on an SPA112) */
+    if (ctl_in_call(ctl) && !strcmp(json_get_str(set, "modem", ""), "ata") &&
+        (!strcmp(cmd, "find") || !strcmp(cmd, "report") || !strcmp(cmd, "uptime"))) {
+        respond_error(c, 200, "A call is on. Check again after it: reading the adapter now would disturb the call.");
+        return;
+    }
     if (!(j = calloc(1, sizeof *j))) {
         respond_error(c, 200, "out of memory");
         return;
@@ -1092,19 +1197,12 @@ static void ata_route(gui_server *s, conn *c, const char *cmd, const json *body)
     copy_trim(j->args.host, sizeof j->args.host, bh[0] ? bh : json_get_str(set, "ata_host", ""));
     if (!strcmp(cmd, "find"))
         copy_trim(j->args.find_host, sizeof j->args.find_host, bh);
-    snprintf(j->args.user, sizeof j->args.user, "%s", json_get_str(set, "ata_user", "admin"));
-    snprintf(j->args.pass, sizeof j->args.pass, "%s", json_get_str(set, "ata_pass", ""));
-    snprintf(j->args.profile, sizeof j->args.profile, "%s", json_get_str(set, "ata_profile", ""));
-    snprintf(j->args.model, sizeof j->args.model, "%s", json_get_str(set, "ata_model", ""));
-    snprintf(j->args.impedance, sizeof j->args.impedance, "%s", json_get_str(set, "ata_impedance", "600"));
-    j->args.port = (int)json_get_int(set, "ata_port", 1);
+    ata_job_settings(j, ctl);
     if (!strcmp(cmd, "steps")) {        /* the guide can be read for any model */
         if (json_get(body, "model"))
             snprintf(j->args.model, sizeof j->args.model, "%s", json_get_str(body, "model", ""));
         j->args.port = (int)json_get_int(body, "port", j->args.port);
     }
-    j->args.gain = (int)json_get_int(set, "ata_gain", -6);
-    snprintf(j->args.backup_dir, sizeof j->args.backup_dir, "%s%cata", ctl_paths(ctl)->config_dir, PLAT_DIRSEP);
 
     changing = j->args.host[0] && (!strcmp(cmd, "setup") || !strcmp(cmd, "undo"));
     if (changing && ctl_running(ctl)) {
@@ -1191,6 +1289,13 @@ static void job_done(gui_server *s, unsigned id, const char *reply)
         reply = changed;
     if (s->changing_ata == id)
         s->changing_ata = 0;
+    if (s->check_job == id) {
+        json *rep = json_parse(reply, strlen(reply), NULL, 0);
+        s->check_job = 0;
+        if (rep)
+            ctl_ata_checked(s->cfg.ctl, rep);
+        json_free(rep);
+    }
     log_find(s, reply);
     for (c = s->conns; c; c = c->next)
         if (c->job == id) {
@@ -1212,6 +1317,7 @@ static void post_route(gui_server *s, conn *c, const request *r)
     }
     if (!strcmp(r->path, "/api/start")) {
         ctl_start(ctl);
+        check_ata(s);
         v = json_new(JSON_OBJ);
         json_set_bool(v, "need_password", 0);       /* the C engine needs no password */
         respond_json(c, 200, v);

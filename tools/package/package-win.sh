@@ -26,6 +26,9 @@ for f in logo.png dcnat.txt; do         # not in git (dreamdial/.gitignore)
         echo "warning: dreamdial/$f is missing, the package goes without it" >&2
     fi
 done
+# portable: with this folder there, everything DreamDial keeps goes in it
+mkdir "$pkg/data"
+printf 'DreamDial keeps your settings, VMU saves, play history and logs in this\r\nfolder. Copy it into a newer version to keep them. Without this folder they\r\ngo in your Windows user folder instead.\r\n' > "$pkg/data/README.txt"
 sh "$here/tools/package/licences.sh" "$pkg"
 cat > "$pkg/README.txt" <<'TXT'
 DreamDial - DreamPi and dial-up ISP for desktop          (beta)
@@ -43,8 +46,10 @@ For Windows 10 and 11 (64-bit).
 The window uses Microsoft WebView2, which Windows 11 and nearly every
 Windows 10 already have. Without it, DreamDial opens in your web browser.
 
-Your settings and VMU saves are kept in %LOCALAPPDATA%\DreamDial, so you can
-replace this folder with a newer one without losing them.
+Portable: keep all these files and folders together. Your settings, VMU
+saves and play history are in the data folder; copy it into a newer version
+to keep them. (An earlier DreamDial kept them in the DreamDial folder of
+%APPDATA% or %LOCALAPPDATA%: copy what's in there into data to bring them.)
 TXT
 sed -i 's/$/\r/' "$pkg/README.txt"
 (cd "$out" && rm -f DreamDial-win64.zip && python3 -c 'import shutil; shutil.make_archive("DreamDial-win64", "zip", ".", "DreamDial")')

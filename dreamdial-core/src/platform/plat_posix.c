@@ -714,6 +714,7 @@ static void on_signal(int sig)
 }
 
 static volatile sig_atomic_t g_dead_sites;
+static volatile sig_atomic_t g_vmu_2d;
 static volatile sig_atomic_t g_line_test;
 
 #ifdef SIGUSR1
@@ -747,6 +748,16 @@ int plat_dead_sites(void)
     return g_dead_sites != 0;
 }
 
+void plat_set_vmu_2d(int on)
+{
+    g_vmu_2d = on;
+}
+
+int plat_vmu_2d(void)
+{
+    return g_vmu_2d != 0;
+}
+
 static void *stdin_reader(void *arg)
 {
     char line[256];
@@ -756,6 +767,8 @@ static void *stdin_reader(void *arg)
             break;
         if (strncmp(line, "dead-sites ", 11) == 0)
             plat_set_dead_sites(line[11] == '1');
+        if (strncmp(line, "vmu-2d ", 7) == 0)
+            plat_set_vmu_2d(line[7] == '1');
         if (strncmp(line, "line-test ", 10) == 0)
             plat_set_line_test(strncmp(line + 10, "retrain", 7) == 0 ? 2 : 1);
     }
@@ -1522,4 +1535,18 @@ int plat_firewall_apply(const char *gui, const char *engine)
     (void)gui;
     (void)engine;
     return -1;
+}
+
+int plat_user_dir(char *out, size_t cap)
+{
+    (void)out;
+    (void)cap;
+    return -1;
+}
+
+void plat_udp_burst(plat_sock s)
+{
+    int n = 1024 * 1024;        /* the system trims it to its own limit */
+    setsockopt((int)s, SOL_SOCKET, SO_SNDBUF, &n, sizeof n);
+    setsockopt((int)s, SOL_SOCKET, SO_RCVBUF, &n, sizeof n);
 }

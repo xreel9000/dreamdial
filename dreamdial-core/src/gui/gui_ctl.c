@@ -75,6 +75,7 @@ static const sdef DEFAULTS[] = {
     {"ata_gain", S_INT, NULL, -6},
     {"ata_impedance", S_STR, "600", 0},
     {"ata_down_max", S_INT, NULL, 0},
+    {"ata_up_max", S_INT, NULL, 26400},      /* 28,800 renegotiates and drops more through an adapter */
     {"ata_step_retrain", S_BOOL, NULL, 0},
     {"hear_retrains", S_BOOL, NULL, 0},      /* the speaker plays a retrain's training, like an old modem */
     {"log_layout", S_STR, "list", 0},        /* list, under (tech lines under their event), grouped (per call) */   /* speed step-down -> full retrain (test; off: 14 s gaps, no gain) */
@@ -198,6 +199,7 @@ struct gui_ctl {
     char state[24];
     char *detail;
     char *last_drop;
+    char ata_warn[200];         /* on the LCD while waiting: the adapter won't call this PC */
     char last_error[300];       /* the engine's last ERROR line this run ("" = none) */
     char session_log[GUI_PATH]; /* this session's log file ("" = none yet) */
     int stop_asked;
@@ -417,6 +419,11 @@ const char *ctl_dcnow_id(const gui_ctl *c) { return c->id; }
 int ctl_own_id(const gui_ctl *c) { return strcmp(c->id, c->own_id) == 0; }
 int ctl_running(const gui_ctl *c) { return c->proc != NULL; }
 
+int ctl_in_call(const gui_ctl *c)
+{
+    return c->proc && (!strcmp(c->state, "answering") || !strcmp(c->state, "connected"));
+}
+
 json *ctl_public_settings(const gui_ctl *c)
 {
     json *out = json_copy(c->settings);
@@ -436,10 +443,16 @@ static void tell_dead_sites(gui_ctl *c)
     }
 }
 
+/* and the VMU style: the Dreamcast's VMU page shows the same pictures as the app */
+static int vmu_photos(const gui_ctl *c)
+{
+    return !strcmp(S(c, "vmu_style"), "real");
+}
+
 void ctl_update_settings(gui_ctl *c, const json *changes)
 {
     size_t i;
-    int was_dead = B(c, "vmu_dead_sites");
+    int was_dead = B(c, "vmu_dead_sites"), was_photos = vmu_photos(c);
     if (!changes || changes->type != JSON_OBJ)
         return;
     for (i = 0; i < changes->len; i++) {
@@ -451,6 +464,10 @@ void ctl_update_settings(gui_ctl *c, const json *changes)
     save_settings(c);
     update_id(c);
     speaker_set(c->spk, B(c, "handshake_sound"), B(c, "listen_always"));   /* live, mid-call too */
+    if (vmu_photos(c) != was_photos && c->proc) {
+        const char *line = was_photos ? "vmu-2d 1\n" : "vmu-2d 0\n";
+        plat_proc_write(c->proc, line, strlen(line));
+    }
     if (B(c, "vmu_dead_sites") != was_dead) {
         tell_dead_sites(c);
         ctl_add_log(c, B(c, "vmu_dead_sites") ? "$ in-game browser redirect on (until hang-up)\n"
@@ -594,6 +611,10 @@ static void set_state(gui_ctl *c, const char *state, const char *detail)
     }
     else if (!strcmp(state, "listening") && !det[0] && c->last_drop[0])
         snprintf(det, sizeof det, "%s Connect again from the Dreamcast.", c->last_drop);
+    else if (!strcmp(state, "listening") && !det[0])
+        snprintf(det, sizeof det, "%s", c->ata_warn);
+    if (!strcmp(state, "answering"))
+        c->ata_warn[0] = 0;         /* a call came in: it does work */
     if (strcmp(state, "connected") && json_get_str(c->info, "line", "")[0])
         set_info(c, "line", "");    /* a retrain ends with the call */
     snprintf(c->state, sizeof c->state, "%s", state);
@@ -995,6 +1016,7 @@ char **ctl_core_args(gui_ctl *c)
 {
     argv_t a = {NULL, 0, 0};
     char num[32];
+    long long up;
     arg(&a, c->paths.core);
     arg(&a, "--gui");
     if (c->session_log[0]) {
@@ -1025,6 +1047,12 @@ char **ctl_core_args(gui_ctl *c)
         arg(&a, "ata");
         arg(&a, "--ata-host");
         arg(&a, S(c, "ata_host"));
+        up = (long long)json_get_int(c->settings, "ata_up_max", 0);
+        if (up >= 4800 && up <= 33600 && up % 2400 == 0) {      /* 0 = no cap */
+            snprintf(num, sizeof num, "%lld", up);
+            arg(&a, "--up-max");
+            arg(&a, num);
+        }
         if (json_get_int(c->settings, "ata_down_max", 0)) {
             snprintf(num, sizeof num, "%lld", (long long)json_get_int(c->settings, "ata_down_max", 0));
             arg(&a, "--down-max");
@@ -1049,6 +1077,8 @@ char **ctl_core_args(gui_ctl *c)
     }
     if (B(c, "vmu_dead_sites"))
         arg(&a, "--dead-sites-to-vmu");
+    if (vmu_photos(c))
+        arg(&a, "--vmu-photos");
     plat_mkdirs(c->paths.vmu_dir);
     arg(&a, "--vmu-dir");
     arg(&a, c->paths.vmu_dir);
@@ -1089,12 +1119,41 @@ int ctl_firewall(const gui_ctl *c)
     return PLAT_FW_FINE;
 }
 
+void ctl_ata_checked(gui_ctl *c, const json *report)
+{
+    const json *bad = json_get(report, "bad"), *fresh = json_get(report, "fresh");
+    const char *err = json_get_str(report, "error", "");
+    int away = fresh && fresh->type == JSON_BOOL && fresh->b;
+    size_t k;
+    if (!ctl_running(c) || strcmp(S(c, "modem"), "ata") ||
+        (strcmp(c->state, "starting") && strcmp(c->state, "listening")))
+        return;                             /* stopped meanwhile, or a call is here already */
+    if (err[0]) {                           /* the calls may still work: only in the log */
+        ctl_logf(c, "WARNING", "Couldn't check the phone adapter's settings.");
+        ctl_logf(c, "INFO", "-> If the Dreamcast can't connect, look in Settings \xE2\x80\xBA Phone adapter.");
+        ctl_logf(c, "INFO", "details: %s", err);
+        return;
+    }
+    for (k = 0; bad && bad->type == JSON_ARR && k < bad->len; k++)
+        away |= bad->items[k].str && (!strncmp(bad->items[k].str, "Proxy_", 6) ||
+                                      !strncmp(bad->items[k].str, "Line_Enable_", 12));
+    if (!away)
+        return;
+    ctl_logf(c, "WARNING", "The phone adapter isn't set up to call this PC, so the Dreamcast can't connect.");
+    ctl_logf(c, "INFO", "-> Press Disconnect, then Set it up in Settings \xE2\x80\xBA Phone adapter.");
+    snprintf(c->ata_warn, sizeof c->ata_warn, "Adapter not set up: Press Disconnect, then see "
+                                              "Settings \xE2\x80\xBA Phone adapter.");
+    if (!strcmp(c->state, "listening"))
+        set_state(c, "listening", "");
+}
+
 void ctl_start(gui_ctl *c)
 {
     char **args, err[300];
     reader_arg *ra;
     if (ctl_running(c))
         return;
+    c->ata_warn[0] = 0;
     if (!strcmp(S(c, "modem"), "ata") && !S(c, "ata_host")[0]) {
         ctl_logf(c, "ERROR", "The modem is set to a phone adapter, but no adapter is set up yet.");
         ctl_logf(c, "INFO", "-> Set it up in Settings \xE2\x80\xBA Phone adapter, then press Start.");

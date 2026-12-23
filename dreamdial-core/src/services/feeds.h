@@ -110,6 +110,10 @@ int feeds_cover_is_png(const char *id);
 int feeds_cover_url(const char *id, char *out, size_t cap);
 int feeds_cover_file(const char *dir, const char *id, int none, char *out, size_t cap);
 int feeds_save_cover(const char *dir, const char *id);
+/* A player's picture: gravatar.com's for that hash (32 hex digits), 80x80.
+ * 0 = *pic (free it), 1 = has none, -1 = failed. Blocking. */
+int feeds_avatar_ok(const char *hash);
+int feeds_avatar(const char *hash, char **pic, size_t *len);
 /* ---- News: The Dreamcast Junkyard and Dreamcast Live ---- */
 /* one RSS feed's articles: [{src, title, link, date, img, text, video?}] */
 json *feeds_news_parse(const char *xml, const char *src);

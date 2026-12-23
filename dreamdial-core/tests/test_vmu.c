@@ -90,6 +90,13 @@ static int http(vmu_store *st, const char *req, size_t n, char **out, size_t *ou
 {
     uint8_t *r = NULL;
     int k = vmu_http(st, (const uint8_t *)req, n, 0, &r, outlen);
+    if (k == 1 && r) {          /* an end mark, for strstr */
+        uint8_t *z = realloc(r, *outlen + 1);
+        if (z) {
+            z[*outlen] = 0;
+            r = z;
+        }
+    }
     *out = (char *)r;
     return k;
 }
@@ -114,6 +121,36 @@ static int unit(void)
     CHECK(http(&st, "GET / HTTP/1.0\r\n\r\n", 18, &rep, &rl) == 1);
     CHECK(strstr(rep, "HTTP/1.0 200 OK\r\n") == rep && strstr(rep, "No saves yet") && strstr(rep, "Saves kept on your PC: 0 saves."));
     free(rep);
+    /* the page's pictures follow the VMU style, each style at its own address */
+    {
+        static const char *const get[] = {"GET /pic/red.gif HTTP/1.0\r\n\r\n", "GET /pic/2d/red.gif HTTP/1.0\r\n\r\n",
+                                          "GET /pic/unsorted.gif HTTP/1.0\r\n\r\n"};
+        static const char *const bad[] = {"GET /pic/2d/.gif HTTP/1.0\r\n\r\n", "GET /pic/2d/nope.gif HTTP/1.0\r\n\r\n",
+                                          "GET /pic/.gif HTTP/1.0\r\n\r\n", "GET /pic/2d/../red.gif HTTP/1.0\r\n\r\n",
+                                          "GET /pic/2d/aaaaaaaaaaaaaaaaaaaaaaaaaaa.gif HTTP/1.0\r\n\r\n"};
+        size_t len[3];
+        const char *whole = "GET /whole HTTP/1.0\r\n\r\n";
+        for (k = 0; k < 3; k++) {
+            CHECK(http(&st, get[k], strlen(get[k]), &rep, &len[k]) == 1);
+            CHECK(!strncmp(rep, "HTTP/1.0 200", 12) && strstr(rep, "\r\n\r\nGIF8"));
+            free(rep);
+        }
+        CHECK(len[1] < len[0]);
+        for (k = 0; k < 5; k++) {
+            CHECK(http(&st, bad[k], strlen(bad[k]), &rep, &rl) == 1);
+            CHECK(!strstr(rep, "\r\n\r\nGIF8"));
+            free(rep);
+        }
+        CHECK(http(&st, whole, strlen(whole), &rep, &rl) == 1);
+        CHECK(strstr(rep, "'/pic/crystal.gif'") && strstr(rep, ">Smoke<") && !strstr(rep, "/pic/2d/"));
+        free(rep);
+        plat_set_vmu_2d(1);
+        CHECK(http(&st, whole, strlen(whole), &rep, &rl) == 1);
+        CHECK(strstr(rep, "'/pic/2d/crystal.gif'") && strstr(rep, ">Orange<") && strstr(rep, ">Purple<") &&
+              !strstr(rep, ">Smoke<"));
+        free(rep);
+        plat_set_vmu_2d(0);
+    }
     /* header not complete yet */
     CHECK(http(&st, "GET / HTTP/1.0\r\n", 16, &rep, &rl) == 0);
 

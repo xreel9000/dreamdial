@@ -13,3 +13,10 @@ cp "$t/mbedtls/LICENSE" "$1/licences/MbedTLS.txt"
 if [ -f "$1/WebView2Loader.dll" ]; then
     cp "$t/webview2/LICENSE.txt" "$1/licences/WebView2.txt"
 fi
+if [ -f "$1/native/dreamdial-legacy.exe" ]; then
+    n=$here/dreamdial/native/third_party
+    cp "$n/iup/COPYRIGHT" "$1/licences/IUP.txt"
+    cp "$n/iup/COPYRIGHT-windrawlib" "$1/licences/WinDrawLib.txt"
+    cp "$n/cjson/LICENSE" "$1/licences/cJSON.txt"
+    sed -n '/^This software is available under 2 licenses/,/^\*\//p' "$n/stb/stb_image.h" | sed '$d' > "$1/licences/stb_image.txt"
+fi

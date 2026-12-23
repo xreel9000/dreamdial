@@ -14,6 +14,7 @@
 
 #include "../app/log.h"
 #include "vmu_pics.h"
+#include "../platform/plat.h"
 
 #define MAX_HEADER 16384
 #define MAX_BODY (1024 * 1024)
@@ -164,6 +165,23 @@ static void dc_message(const char *code, const char *save_in, const char *vmu_na
 }
 
 
+/* The two styles have their own addresses: the Dreamcast keeps pictures for a
+ * day, and a switch in the app must show on the next page. */
+static const char *pic_dir(void)
+{
+    return plat_vmu_2d() ? "/pic/2d/" : "/pic/";
+}
+
+/* 2D has no clear ones: orange and purple take their two places, as in the app */
+static const char *colour_label(int c)
+{
+    if (plat_vmu_2d() && !strcmp(COLOURS[c], "crystal"))
+        return "Orange";
+    if (plat_vmu_2d() && !strcmp(COLOURS[c], "smoke"))
+        return "Purple";
+    return COLOUR_LABELS[c];
+}
+
 /* the home page: VMU pictures (or, with no VMUs yet, the saves themselves) */
 static void dc_page(const vmu_store *st, const char *message, sb_t *b)
 {
@@ -198,8 +216,8 @@ static void dc_page(const vmu_store *st, const char *message, sb_t *b)
         total += n;
         if (cell % 4 == 0)
             vmu_sb_puts(cells, "<tr align='center' valign='top'>");
-        vmu_sb_printf(cells, "<td width='25%%'><a href='/v/%s'><img src='/pic/%s.gif' width='40' height='58' border='0' alt=''><br>",
-                  vmus[i].id, vmus[i].colour);
+        vmu_sb_printf(cells, "<td width='25%%'><a href='/v/%s'><img src='%s%s.gif' width='40' height='58' border='0' alt=''><br>",
+                  vmus[i].id, pic_dir(), vmus[i].colour);
         vmu_sb_esc(cells, vmus[i].name);
         vmu_sb_puts(cells, "</a><center>");
         dc_meter(cells, used, vmus[i].size, 100, 6);
@@ -272,7 +290,8 @@ static int dc_vmu_page(const vmu_store *st, const char *vmu, const char *code, c
     vmu_sb_puts(b, DC_HEAD);
     vmu_sb_puts(b, "<table width='598' cellpadding='4' cellspacing='0'><tr>");
     if (vmu[0]) {
-        vmu_sb_printf(b, "<td width='52'><img src='/pic/%s.gif' width='40' height='58' alt=''></td><td><font size='5'><b>", meta.colour);
+        vmu_sb_printf(b, "<td width='52'><img src='%s%s.gif' width='40' height='58' alt=''></td><td><font size='5'><b>",
+                      pic_dir(), meta.colour);
         vmu_sb_esc(b, meta.name);
         vmu_sb_puts(b, "</b></font><br>");
         dc_meter(b, used, meta.size, 260, 8);
@@ -358,9 +377,10 @@ static void dc_whole_start(const vmu_store *st, const char *message, const char 
             "<tr><td><b>Its colour</b> <font size='2'>(click one):</font>"
             "<table cellspacing='2' cellpadding='3'><tr align='center'>");
     for (c = 0; c < N_COLOURS; c++)
-        vmu_sb_printf(b, "<td%s><a href='/whole?c=%s'><img src='/pic/%s.gif' width='28' height='41' border='0' alt=''></a>"
+        vmu_sb_printf(b, "<td%s><a href='/whole?c=%s'><img src='%s%s.gif' width='28' height='41' border='0' alt=''></a>"
                   "<br><font size='1'>%s</font></td>",
-                  COLOURS[c] == pick ? " bgcolor='#f0661c'" : "", COLOURS[c], COLOURS[c], COLOUR_LABELS[c]);
+                  COLOURS[c] == pick ? " bgcolor='#f0661c'" : "", COLOURS[c], pic_dir(), COLOURS[c],
+                  colour_label(c));
     vmu_sb_printf(b, "</tr></table><form method='post' action='/whole'><input type='hidden' name='mode' value='new'>"
               "<input type='hidden' name='colour' value='%s'>"
               "Name: <input type='text' name='name' value='%s' size='20' maxlength='24'> "
@@ -697,12 +717,17 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
             return respond_page(200, &p, head_only, reply, reply_len);
         }
         if (!strncmp(path, "/pic/", 5) && strlen(path) < 40 && vmu_iends(path, ".gif") && !strcmp(path + strlen(path) - 4, ".gif")) {
-            char name[40];
-            size_t k, nl = strlen(path) - 9;
-            int ok = nl > 0;
-            memcpy(name, path + 5, nl);
+            char name[44];
+            int flat = !strncmp(path, "/pic/2d/", 8);
+            size_t k, at = flat ? 8 : 5, nl = strlen(path) - at - 4, pre = flat ? 3 : 0;
+            int ok = strlen(path) > at + 4;
+            if (!ok)
+                nl = 0;
+            memcpy(name, "2d_", 3);
+            memcpy(name + pre, path + at, nl);
+            nl += pre;
             name[nl] = 0;
-            for (k = 0; k < nl; k++)
+            for (k = pre; k < nl; k++)
                 ok = ok && name[k] >= 'a' && name[k] <= 'z';
             for (k = 0; ok && k < sizeof VMU_PICS / sizeof VMU_PICS[0]; k++)
                 if (!strcmp(VMU_PICS[k].name, name))

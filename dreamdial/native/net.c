@@ -101,18 +101,15 @@ static int send_request(sock_t s, const char *method, const char *path, const ch
     return 0;
 }
 
-char *http_request(const char *method, const char *path, const char *json_body)
+/* the whole reply, headers too; NULL if the server couldn't be reached */
+static char *exchange(const char *method, const char *path, const char *json_body, size_t *out_len)
 {
     sock_t s = connect_local();
     size_t cap = 65536, len = 0;
-    char *buf, *body, *out;
+    char *buf;
     if (s == BADSOCK)
         return NULL;
-    if (send_request(s, method, path, json_body)) {
-        CLOSESOCK(s);
-        return NULL;
-    }
-    if (!(buf = malloc(cap))) {
+    if (send_request(s, method, path, json_body) || !(buf = malloc(cap))) {
         CLOSESOCK(s);
         return NULL;
     }
@@ -135,17 +132,47 @@ char *http_request(const char *method, const char *path, const char *json_body)
     }
     CLOSESOCK(s);
     buf[len] = 0;
-    body = strstr(buf, "\r\n\r\n");
+    *out_len = len;
+    return buf;
+}
+
+char *http_request(const char *method, const char *path, const char *json_body)
+{
+    size_t len = 0;
+    char *buf = exchange(method, path, json_body, &len), *body = buf ? strstr(buf, "\r\n\r\n") : NULL;
     if (!body) {
         free(buf);
         return NULL;
     }
-    out = malloc(len - (size_t)(body + 4 - buf) + 1);
-    if (out)
-        strcpy(out, body + 4);
-    free(buf);
-    return out;
+    memmove(buf, body + 4, len - (size_t)(body + 4 - buf) + 1);
+    return buf;
 }
+
+char *http_get(const char *path, size_t *len, int *status, char *name, size_t name_cap)
+{
+    size_t total = 0;
+    char *buf = exchange("GET", path, NULL, &total), *body = buf ? strstr(buf, "\r\n\r\n") : NULL, *p, *e;
+    *status = 0;
+    *len = 0;
+    if (!body) {
+        free(buf);
+        return NULL;
+    }
+    *body = 0;
+    if ((p = strchr(buf, ' ')) != NULL)
+        *status = atoi(p + 1);
+    if (name && name_cap) {
+        name[0] = 0;
+        if ((p = strstr(buf, "filename=\"")) != NULL && (e = strchr(p + 10, '"')) != NULL)
+            snprintf(name, name_cap, "%.*s", (int)(e - p - 10), p + 10);
+    }
+    *len = total - (size_t)(body + 4 - buf);
+    memmove(buf, body + 4, *len + 1);
+    return buf;
+}
+
+void net_lock(void) { LOCK(); }
+void net_unlock(void) { UNLOCK(); }
 
 /* ----- message queue ----- */
 typedef struct qnode { char *msg; struct qnode *next; } qnode;

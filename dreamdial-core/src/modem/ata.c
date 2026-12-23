@@ -1466,10 +1466,88 @@ static void sip_agent(const char *t, char *out, size_t cap)
 
 /* [{host, agent, model, profile, ports, far, mac}] of everything that answered a SIP
  * OPTIONS. only = one address, "" = every address of this PC's networks. */
+/* The Cisco SPA112/122 and Linksys login page, for one whose phone line is
+ * turned off or whose SIP answers don't reach us (a firewall on this PC). */
+static void find_by_web(json *found, const char *only, const plat_lan *lans, int nlans, unsigned *opened)
+{
+    enum { MAX = 64 };
+    plat_pollent pe[MAX];
+    uint32_t ip[MAX];
+    uint8_t card[6];
+    int n = 0, left, k, l;
+    uint64_t end;
+    for (l = 0; l < nlans; l++) {
+        uint32_t first = 0, last = 0, h;
+        if (*only) {
+            ata_parse_ip(only, &first);
+            last = first;
+        } else {
+            lan_range(&lans[l], &first, &last);
+        }
+        for (h = first; h <= last && h >= first && n < MAX; h++) {
+            char hs[16];
+            size_t f;
+            ip_text(h, hs);
+            for (f = 0; f < found->len && strcmp(json_get_str(&found->items[f], "host", ""), hs); f++)
+                ;
+            if (f < found->len || (!*only && (h == lans[l].ip || ata_card(h, card) < 0)))
+                continue;
+            if ((pe[n].s = plat_tcp_connect(h, http_port())) == PLAT_BADSOCK)
+                continue;
+            ip[n++] = h;
+        }
+    }
+    /* all at once; only the ones that open get asked for their page */
+    end = plat_now_ms() + 2000;
+    for (left = n; left > 0 && plat_now_ms() < end;) {
+        plat_pollent w[MAX];
+        int at[MAX], m = 0;
+        for (k = 0; k < n; k++)
+            if (pe[k].s != PLAT_BADSOCK) {
+                w[m] = pe[k];
+                w[m].want = PLAT_WRITE;
+                w[m].got = 0;
+                at[m++] = k;
+            }
+        plat_poll(w, (size_t)m, (int)(end - plat_now_ms()) > 0 ? (int)(end - plat_now_ms()) : 0);
+        for (k = 0; k < m; k++) {
+            char hs[16], *page = NULL;
+            err_t e;
+            json *d;
+            int open;
+            if (!w[k].got)
+                continue;
+            open = plat_connect_error(w[k].s) == 0;
+            plat_close(w[k].s);
+            pe[at[k]].s = PLAT_BADSOCK;
+            left--;
+            if (!open)
+                continue;
+            ++*opened;
+            ip_text(ip[at[k]], hs);
+            if (http_req(hs, "GET", "/", NULL, NULL, 2000, &page, &e) == 0 &&
+                strstr(page, "Phone Adapter Configuration Utility") && (d = json_new(JSON_OBJ)) != NULL) {
+                json_set_str(d, "host", hs);
+                json_set_str(d, "agent", "");
+                json_set_str(d, "model", "Cisco SPA112 or SPA122");
+                json_set_str(d, "profile", "spa");
+                json_set_int(d, "ports", 2);
+                json_push(found, d);
+            }
+            free(page);
+            end = plat_now_ms() + 2000;     /* reading a page isn't the others' waiting time */
+        }
+    }
+    for (k = 0; k < n; k++)
+        if (pe[k].s != PLAT_BADSOCK)
+            plat_close(pe[k].s);
+}
+
 static json *find(const char *only, unsigned timeout_ms, const char *user, const char *pass, char *how, size_t how_cap,
                   err_t *e)
 {
-    unsigned asked = 0, unsent = 0, there = 0, replies = 0;
+    unsigned asked = 0, unsent = 0, there = 0, replies = 0, web = 0;
+    uint64_t t0 = plat_now_ms();
     uint32_t hosts_one = 0;
     plat_lan lans[MAX_LANS];
     int nlans, l, round;
@@ -1504,6 +1582,7 @@ static json *find(const char *only, unsigned timeout_ms, const char *user, const
         ata_fail(e, E_NET, "can't open a network port", NULL);
         return NULL;
     }
+    plat_udp_burst(s);
     /* Twice, for what gets lost; then port 5061, where the
      * Ciscos' second phone port answers (the first one may be turned off).
      * After the first round only the addresses where something is: the others
@@ -1544,6 +1623,8 @@ static json *find(const char *only, unsigned timeout_ms, const char *user, const
                     if (r != PLAT_AGAIN)
                         plat_sleep_ms(2);       /* Windows can be out of buffers for a moment */
                 }
+                if (!round && !(asked & 15))
+                    plat_sleep_ms(10);          /* not all in one gulp: small routers drop them */
                 asked += !round;
                 unsent += !round && r < 0;
                 there += round == 1;
@@ -1600,9 +1681,14 @@ static json *find(const char *only, unsigned timeout_ms, const char *user, const
             break;
     }
     plat_close(s);
+    for (k = 0; k < found->len && json_get_str(&found->items[k], "profile", "")[0] == 0; k++)
+        ;
+    if (k == found->len)
+        find_by_web(found, only, lans, nlans, &web);
     if (how)
-        snprintf(how, how_cap, "asked %u address%s (%u not sent), %u on the network, %u repl%s", asked,
-                 asked == 1 ? "" : "es", unsent, there, replies, replies == 1 ? "y" : "ies");
+        snprintf(how, how_cap, "asked %u address%s (%u not sent), %u on the network, %u repl%s, %u web page%s, %.1f s", asked,
+                 asked == 1 ? "" : "es", unsent, there, replies, replies == 1 ? "y" : "ies", web, web == 1 ? "" : "s",
+                 (double)(plat_now_ms() - t0) / 1000);
     /* A new Grandstream doesn't answer SIP until a phone account is turned on.
      * Our probes made the PC learn everybody's network card: look for theirs. */
     for (l = 0; l < nlans; l++) {
