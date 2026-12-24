@@ -194,3 +194,5 @@ in any project, open or closed; changes to DreamDial's own files must stay open.
 
 DreamDial builds on DreamPi (MIT, © Luke Benstead), lwIP, mbedTLS and others; their
 licences are listed in [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
+
+Made by Xreel. The code was written with Claude (Anthropic's AI).
