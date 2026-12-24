@@ -1,5 +1,7 @@
 # DreamDial
 
+**The Ultimate PC-DC Setup.**
+
 DreamDial is [DreamPi](https://github.com/Kazade/dreampi) for desktop. It gets your Dreamcast
 online through a dial-up modem, like DreamPi does, but on a Windows or Linux PC instead of a
 Raspberry Pi.
@@ -48,18 +50,40 @@ your firewall.
 
 ## Features
 
+**Playing online**
+
+- **DreamPi's game fixes and server redirects**: GameSpy games, NBA 2K2, Planet Ring and its voice
+  chat, and replacement servers
+- **DCNet**: a switch for games on DCNet, such as Marvel vs. Capcom 2 and Power Stone 2
+- **Port forwarding** for peer-to-peer games, automatic if your router supports UPnP
+- **Sega Saturn NetLink**: player to player or on a game server (no XBAND)
+- **Download shaper** (experimental): less lag when something is downloading
+
+**In the app**
+
 - **First-time setup** with photos and a modem check
-- **Home** screen with call status, speed, current game, live log and Dreamcast Now
-- **My play**: play time per game, by month or as a list
+- **Home**: call status, speed, current game, live log and who's on Dreamcast Now
+- **Dreamcast Now**: show up while you play, with your own name and picture. You can keep the ID
+  of your DreamPi, or use the same one on several PCs.
+- **My play**: play time per game, by month or as a list, and your friends
 - **Games**: online Dreamcast games and who's playing
-- **Events**: community game nights on a calendar
+- **Events**: game nights from Dreamcast Live and Dreamcast Junkyard, in your time zone
 - **News** from Dreamcast sites
-- **VMU Cloud**: back up and restore VMU saves in the app, or at **`http://vmu`** on the Dreamcast
-- **Sylverant**: Phantasy Star Online server status
-- **Sega Saturn NetLink** games, player to player or on a game server (new, not tested on a real Saturn yet; no XBAND)
-- **Dreamcast Now** status
-- **Game fixes, server redirects and port forwarding**
+- **Sylverant**: Phantasy Star Online server status, quests, commands and account
+- **VMU Cloud**: back up and restore saves from the Dreamcast's browser at **`http://vmu`**. In
+  the app, add saves or whole VMUs, move saves between VMUs and download them.
+
+**Modem and sound**
+
+- **Modem sounds** through the PC speakers, for the handshake or the whole call
+- **Dial tones** for North America, the UK, Europe, France and Japan, or none (blind dial)
+- **Phone adapter setup**: finds the adapter, sets it up, and can undo its changes
+- **Logs** of every call, with optional line recordings for troubleshooting
+
+**Look**
+
 - **Themes**: Console, 98, System Menu, Night and Colors, in orange or PAL blue
+- **VMU pictures**: 2D drawings or real photos
 - **Lite**: a lighter version of the app that doesn't use a browser, ideal for older PCs
 
 | VMU Cloud | Inside a VMU |
@@ -132,13 +156,13 @@ Also planned:
 - More phone adapters with automatic setup
 - A DIY phone adapter
 - A faster, more stable SoftV90
-- Speaker and volume settings for hardware modems
+- Discord status: show the game you're playing
 - Updates from inside the app
 - Event reminders
 
 ### Not tested on real hardware yet
 
-- The Sega Saturn, and Dreamcasts with a 33.6k (V.34) modem, such as Japanese ones
+- DCNet and the Sega Saturn, and Dreamcasts with a 33.6k (V.34) modem, such as Japanese ones
 - The phone adapters marked "not tested yet" above
 
 Testers are welcome, especially with these or with hardware that isn't listed. If something
