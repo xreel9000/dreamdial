@@ -42,8 +42,9 @@ Other SIP adapters can be set up by hand with the guide in the app.
 
 ## SoftV90
 
-SoftV90 is DreamDial's own V.90 (56k) softmodem. It replaces the softmodem's original driver
-and answers calls like a real internet provider.
+SoftV90 is DreamDial's own softmodem driver. Calls between two regular modems are limited to
+V.34 speeds, up to 33.6k. By replacing the original driver, SoftV90 lets a softmodem answer
+like a real dial-up ISP, with true V.90 (56k) support.
 
 It currently supports:
 
