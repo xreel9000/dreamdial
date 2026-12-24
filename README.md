@@ -41,6 +41,16 @@ automatic setup too, but nobody has tried it on a real one yet: Cisco ATA 191 an
 Linksys PAP2T, SPA2102 and SPA3102, Grandstream HT801 V2 and HT802 V2. For the rest, the app
 shows the steps.
 
+## SoftV90, the built-in softmodem
+
+A USB modem on each end of the line stops around 33.6k. Real internet providers got past that
+by answering calls digitally, and **SoftV90** does the same in software: your PC becomes the
+provider's end of a V.90 (56k) call. It's DreamDial's own code, and it answers the calls that
+come through a phone adapter or the Apple USB Modem.
+
+It's still in progress. Dreamcast calls usually connect around 40k, but some slow down or
+retrain along the way. On Windows it works with a phone adapter only.
+
 ## DreamDial for all
 
 The goal is to run on whatever PC, or console, you have next to the Dreamcast.
@@ -61,7 +71,7 @@ Also planned:
 - More modems, including older 28.8k ones and more softmodems
 - More phone adapters with automatic setup
 - A DIY phone adapter: build your own from a cheap phone line (SLIC) board and a USB sound card
-- More stable calls through phone adapters and the Apple USB Modem
+- A faster, more stable SoftV90
 - Speaker and volume settings for hardware modems
 - Updates from inside the app
 - Reminders for events
