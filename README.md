@@ -30,7 +30,8 @@ have a dial-up modem.
 |---|---|---|---|
 | **USB or serial voice modem** | 9 V for most modems | Up to 33.6k | Linux, Windows |
 | **Phone adapter (ATA)** with SIP (experimental) | Not needed | Around 40k | Linux, Windows |
-| **Apple USB Modem** (experimental) | 22-23 V | Around 40k | Linux |
+| **Apple USB Modem** with SoftV90 (experimental) | 22-23 V | Around 40k | Linux |
+| **Apple USB Modem** with its original driver (experimental) | 22-23 V | Up to 33.6k | Windows XP |
 
 Automatic setup for phone adapters:
 
@@ -49,7 +50,11 @@ like a real dial-up ISP, with true V.90 (56k) support.
 It currently supports:
 
 - Phone adapters (ATA) on Linux and Windows
-- The Apple USB Modem on Linux
+- The Apple USB Modem on Linux. On Windows, it uses its original driver for now, up to 33.6k.
+
+More softmodems will be added over time. Each chip works differently and has to be tested on
+real hardware. A DIY phone adapter made with a SLIC chip and a USB sound card should also be
+possible.
 
 SoftV90 is still in development. Some calls may slow down or retrain.
 
@@ -70,7 +75,7 @@ Also planned:
 
 - More modems, including 28.8k models and other softmodems
 - More phone adapters with automatic setup
-- A DIY phone adapter made from a SLIC board and a USB sound card
+- A DIY phone adapter
 - A faster, more stable SoftV90
 - Speaker and volume settings for hardware modems
 - Updates from inside the app
