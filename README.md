@@ -1,41 +1,72 @@
 # DreamDial
 
-**A V.90 dial-up ISP for your Dreamcast and retro PCs. DreamPi for the desktop, and more.**
+**The Ultimate PC-DC Setup.** Get your Dreamcast online with the PC you already have.
 
-DreamDial turns a normal Linux or Windows PC into the internet provider at the other end of
-the phone line. Your Dreamcast (or an old PC with a dial-up modem) calls it, DreamDial
-answers, and shares your PC's internet connection with it. Your PC keeps working normally
-while it runs, and it needs no admin rights.
+Connecting a Dreamcast through a PC used to mean dial-up server settings, scripts and luck.
+DreamDial does it in one app. Plug the Dreamcast into a modem or a phone adapter, press
+**Start**, and dial. DreamDial answers the call and shares your PC's internet connection.
 
-Where DreamPi uses a USB modem, so both ends of the call are analog and speeds stop around
-33.6k, DreamDial can also answer as the *digital* end of the call, like the modem banks of
-real ISPs did. That is what makes true 56k-class (V.90) downstream possible. The softmodem
-that does it, **SoftV90**, is built into DreamDial.
+It grew out of [DreamPi](https://github.com/Kazade/dreampi), so the servers, game fixes and
+modems you know from it work here too, without the Raspberry Pi. Your PC keeps working
+normally while it runs. Old PCs with a dial-up modem can call it as well.
+
+## What's in the app
+
+- **First-time setup**: pick your hardware, see how to wire it, check that it's found, dial.
+- **Home**: a little LCD with the call's status, speed and the game being played, a live log,
+  and who's on Dreamcast Now.
+- **My play**: your play time per game, by month or as a list, with cover art.
+- **Games**: the Dreamcast games that work online, and who's playing right now.
+- **Events**: the community's game nights on a calendar.
+- **News**: the latest from Dreamcast sites.
+- **VMU Cloud**: back up your VMU saves to the PC and put them back. Open **`http://vmu`** in
+  the Dreamcast's web browser, or manage the same saves in the app.
+- **Sylverant**: Phantasy Star Online server status.
+- **Dreamcast Now and Discord**: show your friends what you're playing.
+- **Game fixes and server redirects**: the ones DreamPi users rely on, built in, plus port
+  forwarding for games that need it.
+- **Themes**: Console, Classic, System Menu, Midnight and Colors, in orange or PAL blue.
+- **Retro**: a second, lighter app with most of the same features, for older PCs.
 
 ## What you can connect with
 
-- **A SIP phone adapter (ATA)**, like the Cisco SPA112. It powers the phone line on its
-  own (no line voltage inducer needed) and DreamDial's softmodem answers the call, so it
-  replaces the modem *and* the inducer. DreamDial can set up a Cisco SPA112 for you.
-- **The Apple USB Modem**, with the softmodem answering through it.
-- **A USB voice modem**, the same ones DreamPi supports.
+| | Line voltage inducer | Speed | Works on |
+|---|---|---|---|
+| **USB or serial voice modem**, like DreamPi uses | needed (9 V is usually enough) | up to 33.6k | Linux, Windows |
+| **Phone adapter (ATA)** with SIP, like the Cisco SPA112 (experimental) | not needed | usually around 40k | Linux, Windows |
+| **Apple USB Modem** (experimental) | needed (about 22-23 V) | usually around 40k | Linux |
 
-## Features
+DreamDial can set up the Cisco SPA112 and SPA122 for you. Several other adapters have
+automatic setup too, but nobody has tried it on a real one yet: Cisco ATA 191 and 192,
+Linksys PAP2T, SPA2102 and SPA3102, Grandstream HT801 V2 and HT802 V2. For the rest, the app
+shows the steps.
 
-- **Home**: the call at a glance on a little LCD: status, connection speed, the game being
-  played, and a live log of what's happening.
-- **Games & Events**
-  - **My play**: your own play time per game, by month or as a list, with cover art.
-  - **Games**: the Dreamcast online games list, with who's playing right now (Dreamcast Now).
-  - **Events**: the community's game nights, so you know when people are online.
-- **VMU Cloud**: back up your saves to the PC. On the Dreamcast, open **`http://vmu`** in
-  the web browser (Planetweb or Dream Passport) to upload a save or put one back on a VMU;
-  the app's VMU tab manages the same saves.
-- **Sylverant**: Phantasy Star Online server status.
-- **Settings**: phone adapter setup, call options, log styles and themes (Console, Classic,
-  System Menu, Midnight, Colors).
-- **DreamPi's extras**, built in: the server redirects and game fixes that keep games
-  working, port forwarding for games that need it, and Dreamcast Now.
+## DreamDial for all
+
+The goal is to run on whatever PC, or console, you have next to the Dreamcast.
+
+| System | Status |
+|---|---|
+| Linux | ✅ Supported |
+| Windows 10 and 11 | 🧪 Works, needs more testing |
+| Windows 7 | 🧪 Not tested yet |
+| Windows XP | 🧪 Experimental |
+| Windows 98 | 🗓️ Planned |
+| MS-DOS | 🗓️ Planned |
+| PlayStation 2 | 🗓️ Planned |
+| Android | 💭 Maybe |
+
+Also planned:
+
+- More modems, including older 28.8k ones and more softmodems
+- More phone adapters with automatic setup
+- A DIY phone adapter: build your own from a cheap phone line (SLIC) board and a USB sound card
+- More stable calls through phone adapters and the Apple USB Modem
+- Speaker and volume settings for hardware modems
+- Updates from inside the app
+- Reminders for events
+
+Have a modem, phone adapter or old PC that isn't listed? Testers are welcome.
 
 ## Install
 
@@ -53,9 +84,9 @@ Apple USB Modem. Run it as your normal user.
   use the modem", the log tells you which group to join, or install
   [`dreamdial/60-dreampi-modems.rules`](dreamdial/60-dreampi-modems.rules) into
   `/etc/udev/rules.d/`.
-- **Phone adapter**: your PC's firewall must let in UDP 5060 and 40000-40001.
+- **Phone adapter (ATA)**: your PC's firewall must let in UDP 5060 and 40000-40001.
 
-Windows builds (7, 10, 11; XP experimental) are on the way.
+Windows packages come with the beta too.
 
 ## For developers
 
