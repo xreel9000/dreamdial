@@ -11,21 +11,17 @@ have a dial-up modem.
 
 ![DreamDial's Home screen during a call](docs/screenshots/home.png)
 
+*Player names, avatars and the Sylverant count were changed for this picture.*
+
 ## Features
 
 **Playing online**
 
-- **DreamPi's game fixes and server redirects**: GameSpy games, NBA 2K2, Planet Ring and its voice
-  chat, and replacement servers
-- **DCNet**: a switch for games on DCNet, such as Marvel vs. Capcom 2 and Power Stone 2
-- **Port forwarding** for peer-to-peer games, automatic if your router supports UPnP
-- **Sega Saturn NetLink**: player to player or on a game server (no XBAND)
-- **Download shaper** (experimental): less lag when something is downloading
+- The same game fixes, server redirects and port forwarding as DreamPi
+- DCNet and Sega Saturn NetLink games (no XBAND)
 
 **In the app**
 
-- **First-time setup** with photos and a modem check
-- **Home**: call status, speed, current game, live log and who's on Dreamcast Now
 - **Dreamcast Now**: show up while you play, with your own name and picture. You can keep the ID
   of your DreamPi, or use the same one on several PCs.
 - **My play**: play time per game, by month or as a list, and your friends
@@ -43,12 +39,6 @@ have a dial-up modem.
 - **Phone adapter setup**: finds the adapter, sets it up, and can undo its changes
 - **Logs** of every call, with optional line recordings for troubleshooting
 
-**Look**
-
-- **Themes**: Console, 98, System Menu, Night and Colors, in orange or PAL blue
-- **VMU pictures**: 2D drawings or real photos
-- **Lite**: a lighter version of the app that doesn't use a browser, ideal for older PCs
-
 | VMU Cloud | Inside a VMU |
 |---|---|
 | ![VMU Cloud](docs/screenshots/vmu-cloud.png) | ![The saves on a VMU](docs/screenshots/vmu-saves.png) |
@@ -59,8 +49,9 @@ have a dial-up modem.
 
 ![The Lite app](docs/screenshots/lite.png)
 
-*Lite, on Windows.* Names and avatars were changed in these pictures. 2D VMU drawings by
-**DecyGenus**.
+*Lite: a lighter version of the app that doesn't use a browser, for older PCs.*
+
+2D VMU drawings by **DecyGenus**.
 
 ## Install
 
@@ -140,13 +131,15 @@ SoftV90 is still in development. Some calls may slow down or retrain.
 | System | Status |
 |---|---|
 | Linux | ✅ Supported |
-| Windows 10 and 11 | 🧪 Needs more testing |
+| Windows 10 | ✅ Supported |
+| Windows 11 | 🧪 Not tested yet |
 | Windows 7 | 🧪 Not tested yet |
 | Windows XP | 🧪 Experimental |
 | Windows 98 | 🗓️ Planned |
 | MS-DOS | 🗓️ Planned |
 | PlayStation 2 | 🗓️ Planned |
 | Android | 💭 Maybe |
+| And more | 💭 Maybe |
 
 Also planned:
 
