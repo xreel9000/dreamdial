@@ -11,10 +11,10 @@ set -eu
 here=$(cd "$(dirname "$0")/../.." && pwd)
 if [ "$1" = --lite ]; then
     zip_in=
-    name=DreamDial-xp-lite
+    name=DreamDial-winxp-lite
 else
     zip_in=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-    name=DreamDial-xp
+    name=DreamDial-winxp
 fi
 out=${2:-$here/dist}
 make -s -C "$here/dreamdial-core" build/win32/dreamdial-gui.exe build/win32/dreamdial-core.exe build/win32/dreamdial-window.exe

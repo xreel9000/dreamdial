@@ -62,7 +62,8 @@ DreamDial is in **beta**. Get it from the
 |---|---|
 | **Windows 10 and 11** | `DreamDial-win64.zip` |
 | **Linux** (64-bit) | `DreamDial-linux-x86_64.AppImage`, or the `.tar.gz` if it doesn't start |
-| **Windows XP** (experimental) | `DreamDial-xp.zip`, or the smaller `DreamDial-xp-lite.zip` with only the Lite app |
+| **Windows XP** (experimental) | `DreamDial-winxp.zip`: the full app. Includes [Supermium](https://github.com/win32ss/supermium), a browser that still works on XP, to show it |
+| **Windows XP Lite** (experimental) | `DreamDial-winxp-lite.zip`: only the Lite app, a much smaller download without Supermium |
 
 **Windows**: extract the whole zip, then open `DreamDial.exe`. Windows may say it protected your
 PC, because the program isn't signed: choose **More info**, then **Run anyway**. If the firewall
