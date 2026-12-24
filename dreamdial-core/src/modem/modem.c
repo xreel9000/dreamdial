@@ -608,7 +608,7 @@ static int list_sounds(modem_t *m, modem_sound *out, int max)
             char *part = line;
             if (!strcmp(line, "OK") || !strcmp(line, "ERROR")) {
                 if (!seen)
-                    dpc_log(LOG_INFO, "Modem sound formats (AT+VSM=?): none reported");
+                    dpc_log(LOG_INFO, "Dial tone formats (AT+VSM=?): none reported");
                 return n;
             }
             if (!strncmp(line, "AT", 2))
@@ -622,7 +622,7 @@ static int list_sounds(modem_t *m, modem_sound *out, int max)
                 }
                 if (*part) {
                     seen = 1;
-                    dpc_log(LOG_INFO, "Modem sound format: %s", part);
+                    dpc_log(LOG_DEBUG, "Dial tone format the modem accepts: %s", part);
                 }
                 if (modem_parse_sound(part, &s)) {
                     int i = n < max ? n++ : max;
@@ -641,7 +641,7 @@ static int list_sounds(modem_t *m, modem_sound *out, int max)
             return MODEM_STOPPED;
         fill(m, 50);
     }
-    dpc_log(LOG_INFO, "Modem sound formats (AT+VSM=?): no answer");
+    dpc_log(LOG_INFO, "Dial tone formats (AT+VSM=?): no answer");
     return n;
 }
 
@@ -679,7 +679,7 @@ static int pick_sound(modem_t *m, int listed)
                 m->snd = s[i];
                 m->snd_params = params;
                 build_tone(m);
-                dpc_log(LOG_INFO, "Dial tone sent as %s, %u Hz (format %d)", NAMES[s[i].enc], s[i].rate, s[i].id);
+                dpc_log(LOG_TECH, "Dial tone sent as %s, %u Hz (format %d)", NAMES[s[i].enc], s[i].rate, s[i].id);
                 return 1;
             }
         }
@@ -702,7 +702,7 @@ int modem_supports_voice(modem_t *m)
     while (plat_now_ms() < deadline) {
         while (take_line(m, line, sizeof line)) {
             if (!strcmp(line, "OK") || !strcmp(line, "ERROR")) {
-                dpc_log(LOG_INFO, "Modem classes (AT+FCLASS=?): %s", classes[0] ? classes : "none reported");
+                dpc_log(classes[0] ? LOG_DEBUG : LOG_INFO, "Modem classes (AT+FCLASS=?): %s", classes[0] ? classes : "none reported");
                 return pick_sound(m, modem_classes_have_voice(classes));
             }
             if (strncmp(line, "AT", 2) != 0 && strlen(classes) + strlen(line) + 2 < sizeof classes) {
