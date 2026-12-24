@@ -21,13 +21,29 @@ typedef enum {
     LINK_END_NO_PPP,    /* PPP never came up */
     LINK_END_STOP,      /* we were asked to stop */
     LINK_END_ERROR,     /* serial port or lwIP error */
+    LINK_END_NO_DCNET,  /* DCNet could not be reached */
+    LINK_END_DCNET,     /* DCNet ended the call */
+    LINK_END_DCNET_LOGIN,   /* DCNet refused the Dreamcast's login */
+    /* Saturn calls (saturn.h) */
+    LINK_END_NO_SERVER, /* the game's server could not be reached */
+    LINK_END_SERVER,    /* it ended the call */
+    LINK_END_NO_PLAYER, /* no other player found */
+    LINK_END_PLAYER,    /* the other player is gone */
 } link_end_t;
+
+typedef struct saturn_call saturn_call;
 
 typedef struct {
     nat_config_t nat;           /* addresses, DNS, fixes, redirects ... */
     int require_pap;            /* ask for a PAP login (any name and password work) */
     unsigned up_timeout_ms;     /* PPP must come up within this; 0 = 60 s */
     unsigned shape_bps;         /* download shaper towards the Dreamcast (shaper.h); 0 = off */
+    /* DCNet (dcnet.h): pass the call on to it instead of serving PPP here */
+    int dcnet;
+    const saturn_call *saturn;  /* a Saturn is calling (saturn.h): no PPP at all; NULL = a Dreamcast */
+    const char *dialled;        /* the number, "" / NULL = unknown */
+    const char *dcnet_host;     /* tests; NULL = the real one, and 0 = its ports */
+    uint16_t dcnet_info_port, dcnet_ppp_port;
     void *ctx;
     void (*on_up)(void *ctx);   /* PPP is up: the Dreamcast is online */
     void (*on_down)(void *ctx); /* the call that was up has ended */
@@ -54,5 +70,7 @@ void link_shaper_stop(unsigned long *sent, unsigned long *dropped);
 /* new rate while it runs (the line speed changed); ignored when the shaper is off */
 void link_shaper_set_rate(unsigned bps);
 const char *link_end_text(link_end_t why);
+int link_end_is_drop(link_end_t why);      /* 1 = tell the user: nobody simply hung up */
+void link_log_end(link_end_t why, uint64_t up_at);     /* "Disconnected after ..."; up_at 0 = never came up */
 
 #endif

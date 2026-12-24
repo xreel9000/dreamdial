@@ -34,9 +34,11 @@
 #include "../net/dnsq.h"
 #include "../net/https.h"
 #include "log.h"
+#include "../modem/callsound.h"
 #include "../modem/modem.h"
 #include "../platform/plat.h"
 #include "../net/shaper.h"
+#include "../net/saturn.h"
 #include "../net/upnp.h"
 #include "../services/vmu.h"
 #include "../util/logs.h"
@@ -50,6 +52,8 @@ static FILE *g_logf;   /* full debug log of this run (always DEBUG level) */
 static void status(void *ctx, const char *key, const char *value)
 {
     (void)ctx;
+    if (!strcmp(key, "state") && value && !strcmp(value, "listening"))
+        callsound_new_call();
     if (g_gui) {
         printf("@@%s %s\n", key, value ? value : "");
         fflush(stdout);
@@ -263,14 +267,14 @@ static char *read_file(const char *path, size_t *len)
 /* Where the downloaded list is kept for when the server is down: next to the
  * VMU saves (Linux ~/.local/share/dreamdial/dcnat.txt, Windows
  * %LOCALAPPDATA%\DreamDial\dcnat.txt). */
-static int redirect_cache_path(char *out, size_t cap)
+static int cache_path(char *out, size_t cap, const char *name)
 {
     char dir[400];
 #ifdef _WIN32
     if (plat_user_dir(dir, sizeof dir) != 0)
         return -1;
     plat_mkdir(dir);
-    snprintf(out, cap, "%s\\dcnat.txt", dir);
+    snprintf(out, cap, "%s\\%s", dir, name);
 #else
     const char *base;
     if ((base = getenv("XDG_DATA_HOME")) && base[0] == '/') {
@@ -285,7 +289,7 @@ static int redirect_cache_path(char *out, size_t cap)
         return -1;
     }
     plat_mkdir(dir);
-    snprintf(out, cap, "%s/dcnat.txt", dir);
+    snprintf(out, cap, "%s/%s", dir, name);
 #endif
     return 0;
 }
@@ -316,7 +320,7 @@ static size_t load_redirects(const char *file, int have_https, nat_redirect_t *o
     char cache[520], err[200];
     char *text = NULL;
     size_t len = 0, n = 0;
-    int have_cache = redirect_cache_path(cache, sizeof cache) == 0;
+    int have_cache = cache_path(cache, sizeof cache, "dcnat.txt") == 0;
 
     if (file) {
         if (!(text = read_file(file, &len))) {
@@ -360,6 +364,40 @@ static size_t load_redirects(const char *file, int have_https, nat_redirect_t *o
         dpc_log(LOG_INFO, "No server redirect list: games whose servers moved may not connect");
     }
     return n;
+}
+
+/* The Saturn game servers and the numbers that reach them: the list DreamPi
+ * downloads too, else the copy from the last good download. */
+#define SATURN_LIST_URL "https://raw.githubusercontent.com/eaudunord/Netlink/main/tunnel/netlink_config.ini"
+static void load_saturn_servers(int have_https)
+{
+    static sat_server list[SAT_MAX_SERVERS];
+    char cache[520], err[200] = "no HTTPS";
+    char *text = NULL;
+    size_t len = 0;
+    int n = 0, have_cache = cache_path(cache, sizeof cache, "saturn-servers.ini") == 0;
+    if (have_https) {
+        https_opts o;
+        memset(&o, 0, sizeof o);
+        o.url = SATURN_LIST_URL;
+        o.max_body = REDIRECTS_MAX_BYTES;
+        o.timeout_ms = 5000;
+        o.max_redirects = 3;
+        if (https_fetch(&o, &text, &len, err, sizeof err) == 200 &&
+            (n = saturn_parse_servers(text, len, list, SAT_MAX_SERVERS)) > 0 && have_cache)
+            save_cache(cache, text, len);
+        free(text);
+        text = NULL;
+    }
+    if (!n && have_cache && (text = read_file(cache, &len))) {
+        n = saturn_parse_servers(text, len, list, SAT_MAX_SERVERS);
+        free(text);
+    }
+    if (n)
+        dpc_log(LOG_DEBUG, "Saturn game servers: %d", n);
+    else
+        dpc_log(LOG_DEBUG, "No list of Saturn game servers (%s)", err);
+    saturn_set_servers(list, n);
 }
 
 /* Inbound game ports (DreamPi's list). */
@@ -414,6 +452,13 @@ static int upnp_setup(upnp_t *u)
             else
                 refused++;
         }
+    }
+    for (i = 0; i < 3 && !plat_stop_requested(); i++) {     /* Saturn players reach this PC itself */
+        static const uint16_t port[3] = { 20001, 20002, 65432 };
+        if (upnp_add(u, port[i], i < 2 ? 17 : 6, "DreamDial: Saturn NetLink") == 0)
+            ok++;
+        else
+            refused++;
     }
     snprintf(a, sizeof a, "%u.%u.%u.%u", (unsigned)(u->lan_ip >> 24), (unsigned)(u->lan_ip >> 16 & 255),
              (unsigned)(u->lan_ip >> 8 & 255), (unsigned)(u->lan_ip & 255));
@@ -491,6 +536,10 @@ static const char *find_modem(char *buf, size_t cap)
         if (!m[i].port[0])
             continue;
         snprintf(buf, cap, "%s", m[i].port);
+        /* the Apple USB Modem: Motorola's driver often freezes when its port is opened
+         * twice in a row (seen on Windows XP), and we know what it is */
+        if (m[i].vid == 0x05ac && m[i].pid == 0x1401)
+            return buf;
         dpc_log(LOG_INFO, "Trying %s (%s)...", buf, m[i].name);
         if (modem_probe_why(buf, 3, why, sizeof why, &gone))
             return buf;
@@ -564,6 +613,9 @@ static void usage(void)
            "  --device PATH        modem (default: find one)\n"
            "  --no-dial-tone       play silence instead (Dreamcast set to blind dial)\n"
            "  --data-only          modem without voice mode: answer blind\n"
+           "  --modem-speaker WHEN hardware modem's speaker: off, connect (until connected,\n"
+           "                       default) or always\n"
+           "  --modem-volume N     its volume, 1 (low) to 3 (high); default 2\n"
            "  --modem ata          the Dreamcast is on a phone adapter (SIP ATA); the PC's\n"
            "                       softmodem answers its call\n"
            "  --ata-host IP        the adapter's address (for the log)\n"
@@ -595,6 +647,8 @@ static void usage(void)
            "  --local-ip IP        PC end of the link (default 10.250.250.1)\n"
            "  --dc-ip IP           Dreamcast end (default 10.250.250.2)\n"
            "  --pap                ask the Dreamcast for a login (any name works)\n"
+           "  --dcnet              pass calls on to DCNet (flyinghead's service) instead of\n"
+           "                       serving them here; dialling *69 first does it for one call\n"
            "  --shape FRACTION     shape downloads to FRACTION x the line speed so game packets\n"
            "                       don't wait behind a download (experimental; default 0 = off,\n"
            "                       0.85 suggested)\n"
@@ -643,6 +697,8 @@ static void set_defaults(options *o)
     o->sd.call.gain = 8031.0 / 4000.0;
     o->sd.call.v42 = o->sd.call.v42bis = 1;
     o->dc.dial_tone = 1;
+    o->dc.speaker = MODEM_SPK_CONNECT;
+    o->dc.speaker_volume = 2;
     o->dc.tone_dbm0 = MODEM_DIAL_TONE_DBM0;
     o->dc.shape = 0;                            /* shaper off unless asked (experimental) */
     nc->local_ip = 0x0AFAFA01;   /* 10.250.250.1 */
@@ -699,6 +755,7 @@ static int parse_options(int argc, char **argv, options *o)
         { "--vmu-photos", &o->vmu_photos, 1 },
         { "--no-log-file", &o->no_log_file, 1 },
         { "--pap", &o->dc.link.require_pap, 1 },
+        { "--dcnet", &o->dc.link.dcnet, 1 },
         { "--port-forwarding", &o->port_fwd, 1 },
         { "--no-upnp", &o->use_upnp, 0 },
         { "--no-fixes", &o->fixes, 0 },
@@ -789,6 +846,21 @@ static int parse_options(int argc, char **argv, options *o)
                 o->use_apple = 1;
             else if (strcmp(v, "at") && strcmp(v, "auto"))
                 BAD("--modem %s: use at (hardware modem), apple (Apple USB Modem) or ata (phone adapter)\n", v);
+        } else if (!strcmp(a, "--modem-speaker")) {
+            NEED_VALUE();
+            if (!strcmp(v, "off"))
+                o->dc.speaker = MODEM_SPK_OFF;
+            else if (!strcmp(v, "connect"))
+                o->dc.speaker = MODEM_SPK_CONNECT;
+            else if (!strcmp(v, "always"))
+                o->dc.speaker = MODEM_SPK_ALWAYS;
+            else
+                BAD("--modem-speaker: off, connect or always\n");
+        } else if (!strcmp(a, "--modem-volume")) {
+            NEED_VALUE();
+            if (whole_number(v, 1, 3, &n) < 0)
+                BAD("--modem-volume: 1 to 3\n");
+            o->dc.speaker_volume = (int)n;
         } else if (!strcmp(a, "--down-max")) {
             NEED_VALUE();
             if (whole_number(v, 0, 56000, &n) < 0)
@@ -967,6 +1039,7 @@ static void setup_redirects(options *o, int have_https)
     nat_config_t *nc = &o->dc.link.nat;
     if (!o->use_redirects)
         return;
+    load_saturn_servers(o->redirect_file ? 0 : have_https);
     nc->redirects = redirects;
     nc->nredirects = load_redirects(o->redirect_file, have_https, redirects, MAX_REDIRECTS);
 }
@@ -1055,6 +1128,31 @@ static void setup_vmu(options *o)
     }
 }
 
+/* a hardware modem's own sound, for the GUI's speaker (Linux; Windows drivers play it themselves) */
+static void start_callsound(options *o)
+{
+    static char port[300], capbuf[512];
+    char err[200];
+    const char *dir = o->sd.captures_dir;
+    if (!o->sd.call.listen && !o->sd.record_all)
+        return;
+    if (!o->sd.record_all)
+        dir = NULL;
+    else if (!dir)
+        dir = default_logs_dir(capbuf, sizeof capbuf) == 0 ? capbuf : NULL;
+    if (dir)
+        plat_mkdirs(dir);
+    if (callsound_start(o->dc.device, o->dc.speaker_volume ? o->dc.speaker_volume : 2, o->sd.call.listen, dir, port, sizeof port, err, sizeof err) == 0) {
+        dpc_log(LOG_INFO, "Modem sound: on");
+        o->dc.speaker = MODEM_SPK_ALWAYS;       /* all of it; the GUI decides what is heard */
+        if (!o->dc.speaker_volume)
+            o->dc.speaker_volume = 2;
+    } else {
+        dpc_log(LOG_DEBUG, "No modem sound: %s", err);
+    }
+    o->dc.device = port;
+}
+
 /* the softmodem's call loop (phone adapter or Apple modem) */
 static int run_softmodem(options *o)
 {
@@ -1124,7 +1222,9 @@ int main(int argc, char **argv)
     } else {
         o.dc.status = status;
         o.dc.gui = g_gui;
+        start_callsound(&o);
         ret = daemon_run(&o.dc);
+        callsound_stop();
     }
 
     if (have_upnp && upnp.nadded) {

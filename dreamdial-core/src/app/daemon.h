@@ -15,6 +15,7 @@ typedef struct {
     double tone_dbm0;
     const modem_tone_region *tone_region;   /* NULL = North America */
     int data_only;              /* force data-only (no voice mode) */
+    int speaker, speaker_volume;    /* the modem's speaker: MODEM_SPK_*, 1 to 3; volume 0 = modem_init's defaults */
     link_config_t link;
     unsigned answer_delay_ms;   /* 0 = 8000 */
     unsigned post_connect_ms;   /* 0 = 5000 */

@@ -58,6 +58,7 @@ typedef struct {
 
 static const sdef DEFAULTS[] = {
     {"dcnow", S_BOOL, NULL, 1}, {"fixes", S_BOOL, NULL, 1}, {"download_shaper", S_BOOL, NULL, 0},
+    {"dcnet", S_BOOL, NULL, 0},              /* calls go to DCNet (net/dcnet.h) */
     {"port_forwarding", S_BOOL, NULL, 0}, {"pap", S_BOOL, NULL, 0}, {"verbose", S_BOOL, NULL, 0},
     {"theme", S_STR, "console", 0},
     {"accent", S_STR, "", 0},                /* orange, blue (PAL Dreamcasts); "" = the page picks at the first start */
@@ -66,6 +67,8 @@ static const sdef DEFAULTS[] = {
     {"modem", S_STR, "auto", 0}, {"handshake_sound", S_BOOL, NULL, 1},
     {"listen_always", S_BOOL, NULL, 0}, {"record_calls", S_BOOL, NULL, 0}, {"data_only", S_BOOL, NULL, 0},
     {"dial_tone", S_STR, "north-america", 0},
+    {"hw_modem_sound", S_BOOL, NULL, 0},     /* hear a hardware modem too (experimental: poor sound) */
+    {"modem_volume", S_STR, "medium", 0},    /* a hardware modem's speaker: low, medium, high */
     {"friends", S_LIST, NULL, 0},
     {"dcnow_id", S_STR, "", 0},
     {"interface", S_STR, "modern", 0},
@@ -75,7 +78,7 @@ static const sdef DEFAULTS[] = {
     {"ata_ports", S_INT_OR_NULL, NULL, 0},
     {"ata_gain", S_INT, NULL, -6},
     {"ata_impedance", S_STR, "600", 0},
-    {"ata_down_max", S_INT, NULL, 0},
+    {"ata_down_max", S_INT, NULL, 33600},    /* V.34: steadier than V.90 through an adapter; 0 = no cap */
     {"ata_up_max", S_INT, NULL, 26400},      /* 28,800 renegotiates and drops more through an adapter */
     {"ata_step_retrain", S_BOOL, NULL, 0},
     {"hear_retrains", S_BOOL, NULL, 0},      /* the speaker plays a retrain's training, like an old modem */
@@ -314,6 +317,11 @@ static void load_settings(gui_ctl *c)
     json_free(file);
     /* one call only: never carried over from an app that closed in the middle of a call */
     json_set_bool(c->settings, "vmu_dead_sites", 0);
+#ifndef __linux__
+    /* settings brought over from Linux: the Apple softmodem isn't offered here */
+    if (!strcmp(json_get_str(c->settings, "modem", ""), "softv90"))
+        json_set_str(c->settings, "modem", "auto");
+#endif
 }
 
 static const char *S(const gui_ctl *c, const char *key)
@@ -324,6 +332,12 @@ static const char *S(const gui_ctl *c, const char *key)
 static int B(const gui_ctl *c, const char *key)
 {
     return json_get_bool(c->settings, key, 0);
+}
+
+static int modem_volume(const gui_ctl *c)
+{
+    const char *v = S(c, "modem_volume");
+    return !strcmp(v, "low") ? 1 : !strcmp(v, "high") ? 3 : 2;
 }
 
 static void update_id(gui_ctl *c)
@@ -1095,6 +1109,8 @@ char **ctl_core_args(gui_ctl *c)
     arg(&a, B(c, "download_shaper") ? "0.85" : "0");
     if (B(c, "port_forwarding"))
         arg(&a, "--port-forwarding");
+    if (B(c, "dcnet"))
+        arg(&a, "--dcnet");
     if (B(c, "pap"))
         arg(&a, "--pap");
     if (B(c, "verbose"))
@@ -1124,8 +1140,23 @@ char **ctl_core_args(gui_ctl *c)
         dial_tone_arg(c, &a);
         softmodem_args(c, &a);
     } else {
+        int sound = B(c, "hw_modem_sound");
         if (B(c, "data_only"))
             arg(&a, "--data-only");
+        arg(&a, "--modem-speaker");
+        arg(&a, !sound || !B(c, "handshake_sound") ? "off" : B(c, "listen_always") ? "always" : "connect");
+        arg(&a, "--modem-volume");
+        arg(&a, modem_volume(c) == 1 ? "1" : modem_volume(c) == 3 ? "3" : "2");
+#ifndef _WIN32
+        if (sound && c->spk) {      /* Windows: the modem's own driver plays it */
+            arg(&a, "--listen");
+            arg(&a, speaker_where(c->spk));
+        }
+        if (sound && B(c, "record_calls"))
+            arg(&a, "--record-calls");
+        arg(&a, "--captures-dir");
+        arg(&a, c->paths.logs_dir);
+#endif
         dial_tone_arg(c, &a);
         if (S(c, "device")[0]) {
             arg(&a, "--device");

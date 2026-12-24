@@ -15,10 +15,10 @@ static const char *IMPS[NIMPS] = {"600", "900", "600+2.16uF", "900+2.16uF", "270
 static const char *IMP_NAMES[NIMPS] = {
     "600 \xce\xa9 (N. America)", "900 \xce\xa9", "600 \xce\xa9 + 2.16 \xc2\xb5" "F", "900 \xce\xa9 + 2.16 \xc2\xb5" "F",
     "270+750 || 150n (Europe)", "220+820 || 120n", "220+820 || 115n", "370+620 || 310n"};
-#define NSPEEDS 7
-static const int SPEEDS[NSPEEDS] = {0, 52000, 48000, 44000, 42667, 40000, 33600};
-static const char *SPEED_NAMES[NSPEEDS] = {"Highest (default)", "52k (V.90)", "48k (V.90)",
-                                           "44k (V.90)", "42.7k (V.90)", "40k (V.90)", "33.6k (V.34)"};
+#define NSPEEDS 8
+static const int SPEEDS[NSPEEDS] = {33600, 0, 52000, 48000, 46667, 44000, 42667, 40000};
+static const char *SPEED_NAMES[NSPEEDS] = {"33.6k (V.34, recommended)", "Highest (V.90)", "52k (V.90)", "48k (V.90)",
+                                           "46.7k (V.90)", "44k (V.90)", "42.7k (V.90)", "40k (V.90)"};
 #define NUPS 7
 static const int UPS[NUPS] = {0, 31200, 28800, 26400, 24000, 21600, 19200};
 static const char *UP_NAMES[NUPS] = {"Highest", "31.2k", "28.8k", "26.4k (recommended)", "24k", "21.6k", "19.2k"};
@@ -887,10 +887,10 @@ Ihandle *build_ata_tab(void)
     IupSetAttribute(btn_sound, "TIP", "Every phone port on this adapter shares them. Lower the volume if calls "
                                       "keep slowing down.");
     lst_speed = droplist(SPEED_NAMES, NSPEEDS, (Icallback)speed_pick);
-    IupSetAttribute(lst_speed, "TIP", "Leave it on the highest unless calls drop or slow down after a minute. Many "
-                                      "adapters hold 42.7k steadily. Applies after Disconnect, then Start.");
+    IupSetAttribute(lst_speed, "TIP", "V.34 is the most stable. V.90 downloads faster but can retrain more: if it does, try a "
+                                      "lower speed or another line type. Applies after Disconnect, then Start.");
     lst_up = droplist(UP_NAMES, NUPS, (Icallback)up_pick);
-    IupSetAttribute(lst_up, "TIP", "26.4k held up better than 28.8k in our tests. Applies after Disconnect, then Start.");
+    IupSetAttribute(lst_up, "TIP", "Only for V.90 calls. 26.4k held up better than 28.8k in our tests. Applies after Disconnect, then Start.");
     g3 = grid2(IupGridBox(IupLabel("Volume:"), lst_gain, IupLabel("Line type:"), lst_imp,
                           IupFill(), btn_sound, IupLabel("Top download:"), lst_speed,
                           IupLabel("Top upload:"), lst_up, NULL));

@@ -12,6 +12,8 @@
 #include "netif/ppp/pppos.h"
 
 #include "../app/log.h"
+#include "dcnet.h"
+#include "saturn.h"
 #include "shaper.h"
 
 #define TX_RING (64 * 1024)
@@ -26,6 +28,8 @@ typedef struct {
     int up, ended, err;
     uint64_t up_at;                 /* when PPP came up (plat_now_ms), for the call's length */
     const link_config_t *cfg;
+    uint64_t echo_at;               /* when the echo request still unanswered was sent; 0 = none */
+    unsigned long pings, ping_sum, ping_min, ping_max;      /* ms */
 } link_t;
 
 static link_t L;
@@ -160,8 +164,58 @@ const char *link_end_text(link_end_t why)
     case LINK_END_SILENT: return "the Dreamcast stopped answering";
     case LINK_END_NO_PPP: return "the Dreamcast never started PPP";
     case LINK_END_STOP: return "stopped";
+    case LINK_END_NO_DCNET: return "couldn't reach DCNet";
+    case LINK_END_DCNET: return "DCNet ended the call";
+    case LINK_END_DCNET_LOGIN: return "DCNet refused the login";
+    case LINK_END_NO_SERVER: return "couldn't reach the game's server";
+    case LINK_END_SERVER: return "the game's server ended the call";
+    case LINK_END_NO_PLAYER: return "no other player found";
+    case LINK_END_PLAYER: return "the other player is gone";
     default: return "error";
     }
+}
+
+int link_end_is_drop(link_end_t why)
+{
+    return why != LINK_END_HANGUP && why != LINK_END_CARRIER && why != LINK_END_NO_PPP && why != LINK_END_STOP;
+}
+
+void link_log_end(link_end_t why, uint64_t up_at)
+{
+    if (up_at) {
+        unsigned long s = (unsigned long)((plat_now_ms() - up_at) / 1000);
+        if (s >= 3600)
+            dpc_log(LOG_INFO, "Disconnected after %lu:%02lu:%02lu: %s", s / 3600, s / 60 % 60, s % 60, link_end_text(why));
+        else
+            dpc_log(LOG_INFO, "Disconnected after %lu:%02lu: %s", s / 60, s % 60, link_end_text(why));
+    } else {
+        dpc_log(LOG_INFO, "Disconnected: %s", link_end_text(why));
+    }
+}
+
+/* Times lwIP's own echo requests (one every LCP_ECHOINTERVAL seconds): the round
+ * trip to the Dreamcast over the line, with no extra traffic. */
+static void ping_watch(const ppp_pcb *pcb, uint64_t now)
+{
+    unsigned long ms;
+    if (pcb->lcp_echos_pending) {
+        if (!L.echo_at)
+            L.echo_at = now;
+        else if (pcb->lcp_echos_pending > 1)
+            L.echo_at = UINT64_MAX;     /* one got lost: don't time its successor */
+        return;
+    }
+    if (L.echo_at && L.echo_at != UINT64_MAX) {
+        ms = (unsigned long)(now - L.echo_at);
+        if (!L.pings || ms < L.ping_min)
+            L.ping_min = ms;
+        if (ms > L.ping_max)
+            L.ping_max = ms;
+        L.ping_sum += ms;
+        L.pings++;
+        dpc_log(LOG_DEBUG, "Ping to the Dreamcast: %lu ms", ms);
+    }
+    L.echo_at = 0;
 }
 
 /* One pass of the event loop. */
@@ -210,6 +264,10 @@ link_end_t link_run(plat_serial *ser, const link_config_t *cfg)
     nat_stats_t st;
     unsigned long sh_sent, sh_dropped;
 
+    if (cfg->saturn)
+        return saturn_run(ser, cfg);
+    if (cfg->dcnet)
+        return dcnet_run(ser, cfg);
     memset(&L, 0, sizeof L);
     L.ser = ser;
     L.cfg = cfg;
@@ -246,8 +304,11 @@ link_end_t link_run(plat_serial *ser, const link_config_t *cfg)
         now = plat_now_ms();
         /* a retrain can stop the line for 30 s and more: echo replies can't come
          * through then, so they don't count as the Dreamcast going silent */
-        if (cfg->line_stopped && cfg->line_stopped(cfg->ctx))
+        if (cfg->line_stopped && cfg->line_stopped(cfg->ctx)) {
             pcb->lcp_echos_pending = 0;
+            L.echo_at = 0;
+        }
+        ping_watch(pcb, now);
         if (closing) {
             /* lwIP sends Terminate-Requests for a few seconds unless the link
              * was running; don't wait forever */
@@ -291,16 +352,11 @@ link_end_t link_run(plat_serial *ser, const link_config_t *cfg)
     tx_flush();
     if (ppp_free(pcb) != ERR_OK)
         dpc_log(LOG_WARN, "PPP did not shut down cleanly");
-    if (L.up) {
-        unsigned long s = (unsigned long)((plat_now_ms() - L.up_at) / 1000);
-        if (s >= 3600)
-            dpc_log(LOG_INFO, "Disconnected after %lu:%02lu:%02lu: %s", s / 3600, s / 60 % 60, s % 60, link_end_text(why));
-        else
-            dpc_log(LOG_INFO, "Disconnected after %lu:%02lu: %s", s / 60, s % 60, link_end_text(why));
-    } else {
-        dpc_log(LOG_INFO, "Disconnected: %s", link_end_text(why));
-    }
+    link_log_end(why, L.up ? L.up_at : 0);
     dpc_log(LOG_TECH, "Call: %lu TCP connections, %lu UDP packets out, %lu in", st.tcp_total, st.udp_tx, st.udp_rx);
+    if (L.pings)
+        dpc_log(LOG_DEBUG, "Ping to the Dreamcast: average %lu ms, %lu to %lu (%lu replies)",
+                L.ping_sum / L.pings, L.ping_min, L.ping_max, L.pings);
     if (L.tx_dropped)
         dpc_log(LOG_DEBUG, "Dropped %lu bytes the modem could not take", L.tx_dropped);
     if (cfg->shape_bps)

@@ -246,6 +246,7 @@ def test_settings(g):
     check(len(snap["id"]) == 64 and snap["own_id"] is True, "Dreamcast Now ID")
     check(isinstance(snap["log"], list) and snap["connected_for"] is None, "snapshot fields")
     check(s["hear_retrains"] is False and s["log_layout"] == "list", "new settings' defaults")
+    check(s["ata_down_max"] == 33600 and s["modem_volume"] == "medium", "ATA: V.34 by default; USB modem volume")
 
     st, r = g.request("POST", "/api/settings", {
         "verbose": True, "friends": ["  Alice ", 3, "", "x" * 80], "ata_port": "2", "ata_ports": 2,
@@ -314,6 +315,9 @@ def test_call(g):
     check("--shape" in args and args[args.index("--shape") + 1] == "0", "shaper off by default")
     check("-v" in args, "verbose setting -> -v")
     check("--dial-tone" in args and args[args.index("--dial-tone") + 1] == "north-america", "dial tone region")
+    check("--dcnet" not in args, "DCNet off by default")
+    check(args[args.index("--modem-speaker") + 1] == "off" and args[args.index("--modem-volume") + 1] == "2",
+          "hardware modem's speaker: off by default")
     vmu = os.path.join(CONFIG, "vmu") if g.wine else os.path.join(g.tmp, "data", "dreamdial", "vmu")
     got = args[args.index("--vmu-dir") + 1] if "--vmu-dir" in args else ""
     check(got.endswith("DreamDial\\vmu") if g.wine else got == vmu, "VMU folder: " + got)
@@ -423,6 +427,29 @@ def test_speaker(g):
     check(n[1000] >= 7500 and n[3000] == 0 and n[4000] == 0, "retrains not heard by default: %s" % n)
     g.request("POST", "/api/settings", {"modem": "at", "handshake_sound": True, "listen_always": False,
                                         "hear_retrains": False, "dcnow": dcnow})
+    # a hardware modem's own speaker: the same two switches and its volume
+    # (experimental, off by default: silent and no sound channel until it's turned on)
+    check(g.request("POST", "/api/settings", {})[1]["settings"]["hw_modem_sound"] is False, "hardware modem sounds off by default")
+    for ch, want in (({"record_calls": True}, ("off", "2")),
+                     ({"record_calls": False, "hw_modem_sound": True, "handshake_sound": False, "listen_always": True,
+                       "modem_volume": "low"}, ("off", "1")),
+                     ({"handshake_sound": True, "listen_always": True, "modem_volume": "high"}, ("always", "3")),
+                     ({"handshake_sound": True, "listen_always": False, "modem_volume": "loud"}, ("connect", "2")),
+                     ({"modem_volume": "medium"}, ("connect", "2"))):
+        g.request("POST", "/api/settings", ch)
+        g.mode("call")
+        ev = g.events()
+        ev.wait(lambda e: e["type"] == "snapshot")
+        g.request("POST", "/api/start", {})
+        ev.state("connected")
+        a = g.engine_args()
+        got = (a[a.index("--modem-speaker") + 1], a[a.index("--modem-volume") + 1])
+        check(got == want, "hardware modem's speaker for %s: %s" % (ch, got))
+        if "record_calls" in ch and ch["record_calls"]:
+            check("--listen" not in a and "--record-calls" not in a, "hardware modem sounds off: its sound channel isn't used")
+        g.request("POST", "/api/stop", {})
+        ev.wait(lambda e: e["type"] == "state" and e["running"] is False, what="stopped")
+        ev.close()
 
 
 def test_failures(g):
@@ -490,7 +517,7 @@ def test_failures(g):
     check(e and e["state"] == "stopped" and "Stopping" not in (e.get("detail") or ""),
           "Disconnect after an error ends in Offline, not 'Stopping and cleaning up'")
 
-    g.request("POST", "/api/settings", {"modem": "softv90", "dial_tone": "uk", "record_calls": True})
+    g.request("POST", "/api/settings", {"modem": "softv90", "dial_tone": "uk", "record_calls": True, "dcnet": True})
     g.mode("crash")
     g.request("POST", "/api/start", {})
     ev.wait(lambda e: e["type"] == "state" and e["running"] is False, what="apple run")
@@ -498,23 +525,24 @@ def test_failures(g):
     check(args[args.index("--modem") + 1] == "apple", "Apple USB Modem: the C engine's softmodem")
     check(args[args.index("--dial-tone") + 1] == "uk", "Apple USB Modem: our dial tone, the chosen region")
     check("--record-calls" in args and "--captures-dir" in args, "Apple USB Modem: call recordings")
+    check("--dcnet" in args, "Play on DCNet")
     path = ntpath if g.wine else os.path         # the GUI passes Windows paths under Wine
     check(args[args.index("--captures-dir") + 1] ==
           path.dirname(path.dirname(args[args.index("--log-file") + 1])), "recorded calls in the logs folder")
     check("--ata-host" not in args and "--device" not in args and "--up-max" not in args, "Apple USB Modem: no adapter or port options")
-    g.request("POST", "/api/settings", {"dial_tone": "north-america", "record_calls": False})
+    g.request("POST", "/api/settings", {"dial_tone": "north-america", "record_calls": False, "dcnet": False})
 
     g.request("POST", "/api/settings", {"modem": "ata", "ata_host": ""})
     g.request("POST", "/api/start", {})
     e = ev.state("error")
     check(e and "phone adapter (ATA) in Settings first" in e["detail"], "ATA without an address")
 
-    g.request("POST", "/api/settings", {"modem": "ata", "ata_host": "10.0.0.241", "ata_down_max": 44000})
+    g.request("POST", "/api/settings", {"modem": "ata", "ata_host": "192.0.2.241", "ata_down_max": 44000})
     g.mode("crash")
     g.request("POST", "/api/start", {})
     ev.wait(lambda e: e["type"] == "state" and e["running"] is False, what="ata run")
     args = g.engine_args()
-    check(args[args.index("--modem") + 1] == "ata" and args[args.index("--ata-host") + 1] == "10.0.0.241",
+    check(args[args.index("--modem") + 1] == "ata" and args[args.index("--ata-host") + 1] == "192.0.2.241",
           "ATA options")
     check(args[args.index("--down-max") + 1] == "44000", "download cap")
     check(args[args.index("--up-max") + 1] == "26400", "ATA: upload cap by default")
@@ -549,7 +577,7 @@ def test_other_routes(g):
     st, r = g.request("GET", "/api/modems")
     check(st == 200 and isinstance(r.get("modems"), list), "modems: a list")
     for m in r.get("modems", []):
-        check(set(m) == {"name", "id", "port", "driver", "bus"} and len(m["id"]) == 9, "modems: entry " + str(m))
+        check(set(m) - {"access"} == {"name", "id", "port", "driver", "bus"} and len(m["id"]) == 9, "modems: entry " + str(m))
     st, r = g.request("POST", "/api/relaunch", {"interface": "fancy"})
     check(r.get("error") == "unknown interface", "relaunch checks the name")
     st, r = g.request("POST", "/api/about/folder", {"which": "elsewhere"})

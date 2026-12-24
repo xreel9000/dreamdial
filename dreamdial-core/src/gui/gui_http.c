@@ -576,9 +576,14 @@ static json *modems_json(void)
     int n = plat_usb_modems(m, 16), i;
     json *v = json_new(JSON_OBJ), *list = json_new(JSON_ARR);
     for (i = 0; v && list && i < n; i++) {
-        json *o = json_new(JSON_OBJ);
+        json *o;
         char id[16];
-        if (!o)
+#ifdef _WIN32
+        /* no SoftV90 on the Apple modem here: only listed when a driver makes it a hardware modem */
+        if (m[i].vid == 0x05ac && m[i].pid == 0x1401 && !m[i].port[0])
+            continue;
+#endif
+        if (!(o = json_new(JSON_OBJ)))
             break;
         snprintf(id, sizeof id, "%04X:%04X", m[i].vid, m[i].pid);
         json_set_str(o, "name", m[i].name);

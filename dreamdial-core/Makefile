@@ -9,7 +9,7 @@
 CC      ?= cc
 BUILD   := build
 VMU_SRCS := src/services/vmu.c src/services/vmu_util.c src/services/vmu_format.c src/services/vmu_page.c src/services/vmu_app.c
-SRCS    := src/net/hdlc.c src/net/nat.c src/platform/plat_posix.c src/app/log.c src/modem/modem.c src/net/link.c src/app/daemon.c src/net/dnsq.c $(VMU_SRCS) src/util/json.c src/net/upnp.c src/net/shaper.c src/net/dcnat.c src/modem/sip.c src/modem/softcall.c src/app/softdaemon.c src/modem/apple.c src/app/advice.c src/util/logs.c
+SRCS    := src/net/hdlc.c src/net/nat.c src/platform/plat_posix.c src/app/log.c src/modem/modem.c src/modem/callsound.c src/net/link.c src/net/dcnet.c src/net/saturn.c src/app/daemon.c src/net/dnsq.c $(VMU_SRCS) src/util/json.c src/net/upnp.c src/net/shaper.c src/net/dcnat.c src/modem/sip.c src/modem/softcall.c src/app/softdaemon.c src/modem/apple.c src/app/advice.c src/util/logs.c
 LIBS    := -lpthread -lm
 OBJS    := $(SRCS:src/%.c=$(BUILD)/%.o)
 # without the softmodem (tests that build the core from source and don't need SoftV90)
@@ -88,12 +88,12 @@ $(BUILD)/test_https_san: tests/test_https.c $(HTTPS_SRCS) src/net/dnsq.c src/app
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/test_https.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
 
-$(BUILD)/test_lwip_ppp: tests/test_lwip_ppp.c $(BUILD)/liblwip.a $(BUILD)/libdpcore.a
-	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ $< $(BUILD)/liblwip.a $(BUILD)/libdpcore.a $(LIBS)
+$(BUILD)/test_lwip_ppp: tests/test_lwip_ppp.c $(BUILD)/liblwip.a $(BUILD)/libdpcore.a $(HTTPS_LIBS)
+	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ $< $(BUILD)/liblwip.a $(BUILD)/libdpcore.a $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(LIBS)
 
-$(BUILD)/test_lwip_ppp_san: tests/test_lwip_ppp.c $(LWIP_SRCS) $(NOSV_SRCS)
+$(BUILD)/test_lwip_ppp_san: tests/test_lwip_ppp.c $(LWIP_SRCS) $(NOSV_SRCS) src/net/http.c src/net/https.c $(BUILD)/libmbedtls.a
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_lwip_ppp.c $(LWIP_SRCS) $(NOSV_SRCS) $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) $(MBEDTLS_INC) -Wno-address -o $@ tests/test_lwip_ppp.c $(LWIP_SRCS) $(NOSV_SRCS) src/net/http.c src/net/https.c $(BUILD)/libmbedtls.a $(LIBS)
 
 all: $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(BUILD)/libsoftv90.a $(BUILD)/dreamdial-core $(BUILD)/dreamdial-gui
 
@@ -134,6 +134,10 @@ APPLE_LIBS := $(USB_LIBS)
 $(BUILD)/modem/apple.o: src/modem/apple.c $(HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDPC_APPLE -c -o $@ $<
+# callsound.c: a Conexant modem's own sound; POSIX + libusb
+$(BUILD)/modem/callsound.o: src/modem/callsound.c $(HDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(USB_CFLAGS) -D_DEFAULT_SOURCE -DDPC_CALLSOUND -c -o $@ $<
 # rtline.c / applemodem.c are C11 + GNU (pthreads, libusb), shared with src/hw/rtline.py's librtline.so
 $(BUILD)/modem/rtline.o: src/modem/rtline.c src/modem/applemodem.c src/modem/softv90.h
 	@mkdir -p $(dir $@)
@@ -185,19 +189,19 @@ $(BUILD)/test_json_san: tests/test_json.c src/util/json.c src/util/json.h src/ut
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_json.c src/util/json.c -lm
 
-$(BUILD)/test_nat: tests/test_nat.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a
-	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ $< $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(LIBS)
+$(BUILD)/test_nat: tests/test_nat.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(HTTPS_LIBS)
+	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ $< $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(LIBS)
 
-$(BUILD)/test_nat_san: tests/test_nat.c $(LWIP_SRCS) $(NOSV_SRCS) $(HDRS)
+$(BUILD)/test_nat_san: tests/test_nat.c $(LWIP_SRCS) $(NOSV_SRCS) $(HDRS) src/net/http.c src/net/https.c $(BUILD)/libmbedtls.a
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_nat.c $(LWIP_SRCS) $(NOSV_SRCS) $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) $(MBEDTLS_INC) -Wno-address -o $@ tests/test_nat.c $(LWIP_SRCS) $(NOSV_SRCS) src/net/http.c src/net/https.c $(BUILD)/libmbedtls.a $(LIBS)
 
-$(BUILD)/test_daemon: tests/test_daemon.c src/net/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a
-	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ tests/test_daemon.c src/net/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(LIBS)
+$(BUILD)/test_daemon: tests/test_daemon.c src/net/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(HTTPS_LIBS)
+	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ tests/test_daemon.c src/net/glue.c $(BUILD)/libdpcore.a $(BUILD)/liblwip.a $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(LIBS)
 
-$(BUILD)/test_daemon_san: tests/test_daemon.c src/net/glue.c $(LWIP_SRCS) $(NOSV_SRCS) $(HDRS)
+$(BUILD)/test_daemon_san: tests/test_daemon.c src/net/glue.c $(LWIP_SRCS) $(NOSV_SRCS) $(HDRS) src/net/http.c src/net/https.c $(BUILD)/libmbedtls.a
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -Wno-address -o $@ tests/test_daemon.c src/net/glue.c $(LWIP_SRCS) $(NOSV_SRCS) $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) $(MBEDTLS_INC) -Wno-address -o $@ tests/test_daemon.c src/net/glue.c $(LWIP_SRCS) $(NOSV_SRCS) src/net/http.c src/net/https.c $(BUILD)/libmbedtls.a $(LIBS)
 
 $(BUILD)/test_vmu: tests/test_vmu.c $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(BUILD)/libdpcore.a $(LIBS)
@@ -220,6 +224,28 @@ $(BUILD)/test_shaper: tests/test_shaper.c src/net/shaper.c src/net/shaper.h
 $(BUILD)/test_shaper_san: tests/test_shaper.c src/net/shaper.c src/net/shaper.h
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_shaper.c src/net/shaper.c
+
+DCNET_TEST := tests/test_dcnet.c src/net/dcnet.c src/net/hdlc.c src/platform/plat_posix.c
+$(BUILD)/test_dcnet: $(DCNET_TEST)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(LWIP_INC) $(LDFLAGS) -o $@ $(DCNET_TEST) -lpthread
+
+$(BUILD)/test_dcnet_san: $(DCNET_TEST)
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) -o $@ $(DCNET_TEST) -lpthread
+
+$(BUILD)/test_callsound: tests/test_callsound.c src/modem/callsound.c
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) -Wall -Wextra -o $@ tests/test_callsound.c src/modem/callsound.c -lm
+
+SATURN_TEST := tests/test_saturn.c src/net/saturn.c src/net/http.c src/net/https.c src/net/dnsq.c src/util/json.c src/app/log.c src/platform/plat_posix.c
+$(BUILD)/test_saturn: $(SATURN_TEST) $(BUILD)/libmbedtls.a
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(LWIP_INC) $(MBEDTLS_INC) $(LDFLAGS) -o $@ $(SATURN_TEST) $(BUILD)/libmbedtls.a $(LIBS)
+
+$(BUILD)/test_saturn_san: $(SATURN_TEST) $(BUILD)/libmbedtls.a
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) $(LWIP_INC) $(MBEDTLS_INC) -o $@ $(SATURN_TEST) $(BUILD)/libmbedtls.a $(LIBS)
 
 $(BUILD)/test_dcnat: tests/test_dcnat.c src/net/dcnat.c src/net/dcnat.h
 	@mkdir -p $(BUILD)
@@ -280,7 +306,7 @@ $(BUILD)/test_plat: tests/test_plat.c src/platform/plat_posix.c src/platform/pla
 # list only some headers, which let a stale test pass).
 TEST_BINS := $(addprefix $(BUILD)/,test_logs test_logs_san test_lwip_ppp test_lwip_ppp_san test_nat test_nat_san \
       test_daemon test_daemon_san test_plat test_vmu test_vmu_san test_upnp test_upnp_san test_shaper test_shaper_san \
-      test_http test_http_san test_https test_https_san test_dcnat test_dcnat_san test_dcnow test_dcnow_san \
+      test_http test_http_san test_https test_https_san test_dcnat test_dcnat_san test_dcnet test_dcnet_san test_saturn test_saturn_san test_callsound test_dcnow test_dcnow_san \
       test_softv90_loop test_sip test_sip_san test_softcall test_softcall_san test_softcall_tsan test_apple \
       test_apple_san test_json test_json_san fake_engine test_ata test_ata_san feeds_tool)
 $(TEST_BINS): $(HDRS) $(SV_HDRS)
@@ -289,7 +315,8 @@ test: $(BUILD)/test_logs $(BUILD)/test_logs_san $(BUILD)/test_lwip_ppp $(BUILD)/
       $(BUILD)/test_daemon $(BUILD)/test_daemon_san $(BUILD)/test_plat $(BUILD)/dreamdial-core \
       $(BUILD)/test_vmu $(BUILD)/test_vmu_san $(BUILD)/test_upnp $(BUILD)/test_upnp_san \
       $(BUILD)/test_shaper $(BUILD)/test_shaper_san $(BUILD)/test_http $(BUILD)/test_http_san \
-      $(BUILD)/test_https $(BUILD)/test_https_san $(BUILD)/test_dcnat $(BUILD)/test_dcnat_san \
+      $(BUILD)/test_https $(BUILD)/test_https_san $(BUILD)/test_dcnat $(BUILD)/test_dcnat_san $(BUILD)/test_dcnet $(BUILD)/test_dcnet_san \
+      $(BUILD)/test_saturn $(BUILD)/test_saturn_san $(BUILD)/test_callsound \
       $(BUILD)/test_dcnow $(BUILD)/test_dcnow_san $(BUILD)/test_softv90_loop \
       $(BUILD)/test_sip $(BUILD)/test_sip_san $(BUILD)/test_softcall $(BUILD)/test_softcall_san $(BUILD)/test_softcall_tsan \
       $(BUILD)/test_apple $(BUILD)/test_apple_san \
@@ -314,6 +341,11 @@ test: $(BUILD)/test_logs $(BUILD)/test_logs_san $(BUILD)/test_lwip_ppp $(BUILD)/
 	$(BUILD)/test_apple_san
 	$(BUILD)/test_dcnat
 	$(BUILD)/test_dcnat_san
+	$(BUILD)/test_dcnet
+	$(BUILD)/test_dcnet_san
+	$(BUILD)/test_saturn
+	$(BUILD)/test_saturn_san
+	$(BUILD)/test_callsound
 	$(BUILD)/test_dcnow
 	$(BUILD)/test_dcnow_san
 	$(BUILD)/test_http

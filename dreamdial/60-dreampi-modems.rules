@@ -28,3 +28,6 @@ SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="05ac", ATTR{idPro
 # Lenovo USB Modem (Conexant)
 SUBSYSTEM=="tty", ATTRS{idVendor}=="17ef", ATTRS{idProduct}=="7000", ENV{ID_MM_DEVICE_IGNORE}="1"
 SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="17ef", ATTR{idProduct}=="7000", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+# The same Conexant modem from Dell, Zoom and others: raw USB too, for the sound of the call
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0572", ATTR{idProduct}=="132[0-4]|132[89]|134[089]", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="0803", ATTR{idProduct}=="3095", MODE="0660", GROUP="plugdev", TAG+="uaccess"

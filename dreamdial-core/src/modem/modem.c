@@ -18,6 +18,10 @@
 #define DBM0_FULL_SCALE 0.6134
 #define TONE_CHUNK_MS 50
 #define TONE_AHEAD_MS 500   /* keep this much audio queued in the modem */
+/* Motorola's SM56 driver (the Apple USB Modem on Windows) freezes in the next voice
+ * command or write when it was closed with sound still queued: 3 of 3 times, against
+ * none with a short queue (tone-test on Windows XP, 2026-12-24) */
+#define TONE_AHEAD_SM56_MS 150
 
 static const char *const FINAL[] = {
     "OK", "ERROR", "CONNECT", "VCON", "NO CARRIER", "BUSY", "NO DIALTONE", "NO DIAL TONE", "NO ANSWER",
@@ -174,6 +178,9 @@ void modem_init(modem_t *m, const char *path, int dial_tone, double dbm0)
     m->blind_window_s = 20;
     m->guard = 1200;
     m->atz_settle = 1000;
+    m->tone_ahead = TONE_AHEAD_MS;
+    m->speaker = MODEM_SPK_CONNECT;
+    m->speaker_volume = 2;
 }
 
 int modem_open(modem_t *m)
@@ -398,6 +405,16 @@ static int command_or(modem_t *m, const char *cmd, const char *other, unsigned t
     return r;
 }
 
+/* After a reset, which puts the modem's own defaults back. Modems without a
+ * speaker accept these or say ERROR: both are fine. */
+static int set_speaker(modem_t *m)
+{
+    char cmd[16], other[8];
+    snprintf(cmd, sizeof cmd, "ATM%dL%d", m->speaker, m->speaker_volume);
+    snprintf(other, sizeof other, "ATM%d", m->speaker);
+    return command_or(m, cmd, other, 2000);
+}
+
 int modem_reset(modem_t *m)
 {
     int attempt, r;
@@ -412,7 +429,8 @@ int modem_reset(modem_t *m)
             if (r == MODEM_OK) {
                 /* ask for the "+MCR: V90" line at CONNECT (V.250), to show the
                  * standard; modems without it say ERROR, which is fine */
-                if (modem_command(m, "AT+MR=2", 2000, 0, NULL, 0) == MODEM_STOPPED)
+                if (modem_command(m, "AT+MR=2", 2000, 0, NULL, 0) == MODEM_STOPPED ||
+                    set_speaker(m) == MODEM_STOPPED)
                     return MODEM_STOPPED;
                 return MODEM_OK;
             }
@@ -431,7 +449,7 @@ int modem_reset(modem_t *m)
         if (modem_command(m, "ATH0", 3000, 0, NULL, 0) == MODEM_STOPPED)
             return MODEM_STOPPED;
     }
-    dpc_log(LOG_ERROR, "The modem is not responding to AT commands");
+    dpc_log(LOG_WARN, "The modem is not responding to AT commands");
     return MODEM_FAIL;
 }
 
@@ -598,8 +616,10 @@ static int list_sounds(modem_t *m, modem_sound *out, int max)
             while (part) {      /* Motorola's driver keeps its list in one line, with ^ between */
                 char *next = strchr(part, '^');
                 modem_sound s;
-                if (next)
+                if (next) {
                     *next++ = 0;
+                    m->tone_ahead = TONE_AHEAD_SM56_MS;
+                }
                 if (*part) {
                     seen = 1;
                     dpc_log(LOG_INFO, "Modem sound format: %s", part);
@@ -674,7 +694,7 @@ int modem_supports_voice(modem_t *m)
     uint64_t deadline;
     int r = modem_reset(m);
     if (r != MODEM_OK)
-        return r == MODEM_STOPPED ? r : 0;
+        return r == MODEM_STOPPED ? r : MODEM_FAIL;
     drain(m);
     if ((r = write_all(m, "AT+FCLASS=?\r", 12)) != MODEM_OK)
         return r == MODEM_STOPPED ? r : 0;
@@ -725,7 +745,7 @@ static int feed_dial_tone(modem_t *m)
         chunk &= ~(size_t)1;
     if (m->tone_until < now)
         m->tone_until = now;
-    while (m->tone_until < now + TONE_AHEAD_MS) {
+    while (m->tone_until < now + m->tone_ahead) {
         size_t left = m->tone_len - m->tone_pos;
         size_t n = left < 2 * chunk ? left : chunk;     /* the last one takes the odd samples too */
         int r = write_all(m, m->tone + m->tone_pos, n);
@@ -808,6 +828,7 @@ int modem_listen_for_dial(modem_t *m, char *digits, size_t cap)
     if (cap == 0)
         return MODEM_FAIL;
     digits[0] = 0;
+    m->star69 = 0;
     memset(ev, 0, sizeof ev);
     if ((r = start_dial_tone(m)) != MODEM_OK)
         return r;
@@ -863,6 +884,7 @@ int modem_listen_for_dial(modem_t *m, char *digits, size_t cap)
         }
         if (nd && now - last_digit > m->digit_timeout) {
             if (!strcmp(digits, "*70") || !strcmp(digits, "*69")) {
+                m->star69 |= digits[2] == '9';
                 dpc_log(LOG_INFO, "Heard prefix %s, still listening", digits);
                 nd = 0;
                 digits[0] = 0;
@@ -894,6 +916,15 @@ int modem_answer(modem_t *m, char *line, size_t cap)
     int r = modem_reset(m);
     if (r != MODEM_OK)
         return r;
+    if (m->plain_line) {
+        /* no compression, no retraining on its own: delay is what hurts these games.
+         * As DreamPi does; a modem without one of them says ERROR, which is fine */
+        static const char *const PLAIN[] = { "AT%E0\\V1", "AT%C0\\N3", "AT&C1&D2" };
+        size_t i;
+        for (i = 0; i < sizeof PLAIN / sizeof PLAIN[0]; i++)
+            if (modem_command(m, PLAIN[i], 3000, 0, NULL, 0) == MODEM_STOPPED)
+                return MODEM_STOPPED;
+    }
     /* some modems say OK before CONNECT; only CONNECT means success */
     m->carrier[0] = 0;
     r = modem_command(m, "ATA", 60000, 1, line, cap);

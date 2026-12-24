@@ -17,6 +17,8 @@
 #define MODEM_FAIL (-1)
 #define MODEM_STOPPED (-3)
 
+enum { MODEM_SPK_OFF, MODEM_SPK_CONNECT, MODEM_SPK_ALWAYS };   /* ATM0; ATM1 = until connected; ATM2 */
+
 #define MODEM_TONE_LEN 8000          /* one second of 8 kHz audio; loops cleanly */
 #define MODEM_DIAL_TONE_DBM0 (-13.0) /* North American dial tone level, per tone */
 
@@ -60,6 +62,7 @@ typedef struct {
     int voice_worked;                /* the dial tone has started at least once */
     uint64_t tone_until;             /* audio queued in the modem up to this time */
     int in_voice_tx;
+    unsigned tone_ahead;             /* ms of dial tone kept queued in the modem */
     int ignore_stop;                 /* cleanup: keep going after a stop request */
 
     /* timings, in ms (tests shorten them) */
@@ -67,6 +70,11 @@ typedef struct {
     unsigned blind_window_s;         /* data-only: each ATA waits this long: 20 */
     unsigned guard;                  /* +++ guard time: 1200 */
     unsigned atz_settle;             /* after ATZ: 1000 */
+    /* the modem's own speaker, or the maker's driver playing it on the PC (ATM / ATL) */
+    int speaker;                     /* MODEM_SPK_* */
+    int speaker_volume;              /* 1 to 3 */
+    int plain_line;                  /* answer without data compression (Saturn games) */
+    int star69;                      /* *69 was dialled before the number (DCNet, as on DreamPi) */
     char carrier[16];                /* last "+MCR: V90" (AT+MR=2), "" if none */
     char open_err[160];              /* why the last modem_open failed (the system's words) */
     int open_why;                    /* ... as PLAT_OPEN_* */
@@ -92,6 +100,7 @@ int modem_reset(modem_t *m);          /* ATZ0, AT&F0, ATE0W2 (or the short forms
 void modem_hang_up(modem_t *m);
 /* 1 if the modem has voice mode (class 8) with a sound format we can send
  * (it is picked here), 0 if not, MODEM_STOPPED */
+/* 1 = yes, 0 = no, MODEM_FAIL = it doesn't answer at all, MODEM_STOPPED */
 int modem_supports_voice(modem_t *m);
 
 /* Plays dial tone until the Dreamcast dials a number; digits gets it.

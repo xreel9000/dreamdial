@@ -143,6 +143,8 @@ typedef struct {
     int dns_sent, dns_reply, term_sent, saw_term_req, carrier;
     uint64_t up_at, lcp_sent_at;
     int stop_in_call;
+    const char *saturn;     /* a Saturn dials this instead */
+    char heard[64];         /* what a Saturn gets from us */
 } fake_t;
 
 static fake_t F;
@@ -406,6 +408,11 @@ static void fake_command(const char *raw)
             return;
         }
         put(F.voice_modem ? "\r\nCONNECT 33600/ARQ/V34/LAPM\r\n" : "\r\nCONNECT 115200\r\n");
+        if (F.saturn) {
+            F.mode = M_DATA;
+            F.carrier = 1;
+            return;
+        }
         F.mode = M_DATA;
         F.carrier = 1;
         hdlc_rx_init(&F.rx);
@@ -484,6 +491,16 @@ static void fake_timers(void)
                     F.flap++;
                 F.prefix_at = now;
             }
+        } else if (F.saturn) {
+            if (F.dial_step == 0 && now - F.voice_at > 400) {
+                const char *p;
+                for (p = F.saturn; *p; p++) {
+                    uint8_t ev[2] = { 0x10, (uint8_t)*p };
+                    if (write(F.fd, ev, 2) != 2) {
+                    }
+                }
+                F.dial_step = 1;
+            }
         } else if (F.dial_step == 0 && now - F.voice_at > 400) {
             static const uint8_t ev[] = { 0x10, 'd', 0x10, '*', 0x10, '7', 0x10, '0' };
             if (write(F.fd, ev, sizeof ev) != (ssize_t)sizeof ev) {
@@ -498,7 +515,7 @@ static void fake_timers(void)
         }
     }
     /* like a real Dreamcast: repeat the LCP request until it is answered */
-    if (F.mode == M_DATA && !F.lcp_acked && now - F.lcp_sent_at > 1000) {
+    if (F.mode == M_DATA && !F.saturn && !F.lcp_acked && now - F.lcp_sent_at > 1000) {
         dc_lcp_request();
         F.lcp_sent_at = now;
     }
@@ -1103,6 +1120,7 @@ int main(int argc, char **argv)
         CHECK(has_log("Disconnected after 0:0") && has_log(": the Dreamcast hung up"));
         CHECK(has_log("Receive level: -26 dBm"));
         CHECK(has_log("Final TX rate: 28800 bps"));
+        CHECK(strstr(F.cmds, "AT+MR=2;ATM1L2;") != NULL);    /* default: on until connected */
         CHECK(has_log("Termination cause: 0x4"));
         CHECK(strstr(F.cmds, "ATA;") != NULL && strstr(F.cmds, "AT#UD;ATH0;") != NULL);
     }
@@ -1112,16 +1130,37 @@ int main(int argc, char **argv)
         static const char *const order[] = { "state=listening\n", "state=connected\n", "state=ended\n" };
         reset_fake(0, 1);
         setup_config(0);
+        DC.speaker = MODEM_SPK_ALWAYS;
+        DC.speaker_volume = 3;
         run_scenario(20000, NULL);
         CHECK(daemon_done && daemon_ret == 0);
         CHECK(has_log("no voice mode"));
         CHECK(F.ata_count == 2);
+        CHECK(strstr(F.cmds, "AT+MR=2;ATM2L3;") != NULL);    /* the speaker, after the reset */
         CHECK(strstr(F.cmds, "ATS7=1;ATA;") != NULL);
         CHECK(strstr(F.cmds, "AT+VTX") == NULL);
         CHECK(!F.need_pap);
         CHECK(F.dns_reply);
         CHECK(status_order(order, 3));
         CHECK(!has_status("speed="));            /* CONNECT 115200 is the port speed */
+    }
+
+    /* --- a Saturn calls another player's address, where nobody is */
+    {
+        static const char *const order[] = { "state=listening\n", "state=answering\n", "speed=33600 bit/s",
+                                             "dropped=Call ended: no other player found.\n" };
+        reset_fake(1, 0);
+        setup_config(0);
+        DC.answer_delay_ms = DC.post_connect_ms = 30000;    /* the Dreamcast's delays: not for a Saturn */
+        DC.link.on_up = hk_up;
+        F.saturn = "#127*0*0*1#";
+        t0 = plat_now_ms();
+        run_scenario(15000, NULL);
+        CHECK(daemon_done && daemon_ret == 0 && plat_now_ms() - t0 < 12000);
+        CHECK(status_order(order, 4) && !hook_up);
+        CHECK(has_log("Saturn dialled #127*0*0*1#") && has_log("The other player doesn't answer"));
+        CHECK(strstr(F.cmds, "AT%E0\\V1;AT%C0\\N3;AT&C1&D2;ATA;") != NULL);
+        CHECK(!has_log("PPP"));
     }
 
     /* --- 3: stop while the dial tone plays (Japan's tone at -10 dBm0) */

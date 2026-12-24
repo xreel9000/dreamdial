@@ -19,10 +19,11 @@ have a dial-up modem.
 - **News** from Dreamcast sites
 - **VMU Cloud**: back up and restore VMU saves in the app, or at **`http://vmu`** on the Dreamcast
 - **Sylverant**: Phantasy Star Online server status
+- **Sega Saturn NetLink** games, player to player or on a game server (new, not tested on a real Saturn yet; no XBAND)
 - **Dreamcast Now and Discord** status
 - **Game fixes, server redirects and port forwarding**
 - **Themes**: Console, Classic, System Menu, Midnight and Colors, in orange or PAL blue
-- **Retro**: a lighter version of the app for older PCs
+- **Retro**: a lighter version of the app that doesn't use a browser, ideal for older PCs
 
 ## Supported hardware
 
@@ -30,7 +31,7 @@ have a dial-up modem.
 |---|---|---|---|
 | **USB or serial voice modem** | 9 V for most modems | Up to 33.6k | Linux, Windows |
 | **Phone adapter (ATA)** with SIP (experimental) | Not needed | Around 40k | Linux, Windows |
-| **Apple USB Modem** with SoftV90 (experimental) | 22-23 V | Around 40k | Linux |
+| **Apple USB Modem** with SoftV90 | 22-23 V | Around 40k | Linux |
 | **Apple USB Modem** with its original driver (experimental) | 22-23 V | Up to 33.6k | Windows XP |
 
 Automatic setup for phone adapters:
@@ -52,9 +53,10 @@ It currently supports:
 - Phone adapters (ATA) on Linux and Windows
 - The Apple USB Modem on Linux. On Windows, it uses its original driver for now, up to 33.6k.
 
-More softmodems will be added over time. Each chip works differently and has to be tested on
-real hardware. A DIY phone adapter made with a SLIC chip and a USB sound card should also be
-possible.
+On Windows, softmodems that use their own driver are experimental, since each driver can behave
+differently. More softmodems will be added over time. Each chip works differently and has to be
+tested on real hardware. A DIY phone
+adapter made with a SLIC chip and a USB sound card should also be possible.
 
 SoftV90 is still in development. Some calls may slow down or retrain.
 

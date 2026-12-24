@@ -11,6 +11,7 @@
 
 #include "advice.h"
 #include "log.h"
+#include "../net/saturn.h"
 #include "../net/shaper.h"
 #include "../modem/sip.h"
 
@@ -145,13 +146,16 @@ static void save_call(softcall *sc, long log_from, int dropped)
     }
 }
 
+static saturn_call sat;             /* this call's, when a Saturn is calling */
+
 static void on_up(void *ctx)
 {
     if (C->apple)
         apple_connected();
-    dpc_log(LOG_INFO, "Dreamcast connected - have fun!");
+    if (sat.kind == SAT_NONE || saturn_is_dreamcast(&sat))
+        dpc_log(LOG_INFO, "Dreamcast connected - have fun!");
     status("state", "connected");
-    if (C->link.on_up)
+    if ((sat.kind == SAT_NONE || saturn_is_dreamcast(&sat)) && C->link.on_up)
         C->link.on_up(ctx);
 }
 
@@ -276,6 +280,8 @@ int softdaemon_run(const softdaemon_config_t *cfg)
         dpc_log(LOG_INFO, "SoftV90 on a phone adapter (ATA)%s%s: waiting for its call on SIP port %u",
                 cfg->ata_host ? " at " : "", cfg->ata_host ? cfg->ata_host : "", sport);
     }
+    if (cfg->link.dcnet)
+        dpc_log(LOG_INFO, "DCNet is on: all calls go to DCNet.");
     if (!cfg->gui)
         dpc_log(LOG_INFO, "Press Ctrl+C to stop.");
 
@@ -301,7 +307,9 @@ int softdaemon_run(const softdaemon_config_t *cfg)
             snprintf(number, sizeof number, "%s", sip.number);
         }
         log_from = log_size();
-        dpc_log(LOG_INFO, "Dreamcast dialled %s", number[0] ? number : "(no number)");
+        saturn_parse_number(number, &sat);
+        dpc_log(LOG_INFO, "%s dialled %s", sat.kind == SAT_NONE || saturn_is_dreamcast(&sat) ? "Dreamcast" : "Saturn",
+                number[0] ? number : "(no number)");
         status("state", "answering");
         if (plat_sockpair(sp) != 0) {
             dpc_log(LOG_ERROR, "Could not make the softmodem's data channel");
@@ -345,7 +353,11 @@ int softdaemon_run(const softdaemon_config_t *cfg)
                 if (lc.shape_bps)
                     dpc_log(LOG_INFO, "Download shaper: %u bit/s (%.2f x line %u)", lc.shape_bps, cfg->shape,
                             g_rate ? g_rate : SHAPER_FALLBACK_RATE);
-                dpc_log(LOG_DEBUG, "Starting PPP");
+                lc.dialled = !strncmp(number, "*69", 3) ? number + 3 : number;
+                lc.dcnet = cfg->link.dcnet || lc.dialled != number;     /* *69 first: DCNet, as on DreamPi */
+                lc.saturn = sat.kind == SAT_NONE ? NULL : &sat;
+                lc.require_pap = cfg->link.require_pap || !strcmp(lc.dialled, "0642542154");    /* Capcom's number */
+                dpc_log(LOG_DEBUG, "%s", lc.saturn ? "Starting the Saturn call" : "Starting PPP");
                 ran_ppp = 1;
                 g_in_link = 1;
                 why = link_run(ser, &lc);
@@ -373,7 +385,7 @@ int softdaemon_run(const softdaemon_config_t *cfg)
          * phone adapter the on-hook itself reaches us later, if at all) */
         normal = (!strncmp(end, "Dreamcast hung up", 17) || !strcmp(end, "stopped") || disc ||
                   (ran_ppp && why == LINK_END_HANGUP) || why == LINK_END_STOP || plat_stop_requested()) &&
-                 !(ran_ppp && (why == LINK_END_SILENT || why == LINK_END_ERROR));
+                 !(ran_ppp && link_end_is_drop(why));
         if (softcall_answered(g_sc) && (!normal || C->record_all))
             save_call(g_sc, log_from, !normal);
         softcall_finish(g_sc, end, sizeof end);
@@ -391,8 +403,8 @@ int softdaemon_run(const softdaemon_config_t *cfg)
             status("state", "ended");
         } else {
             /* "PPP ended": we hung up because PPP did - the link knows why */
-            const char *hint = ran_ppp && (!end[0] || !strcmp(end, "PPP ended") || why == LINK_END_SILENT ||
-                                           why == LINK_END_ERROR) ? link_end_text(why) : drop_hint(end);
+            const char *hint = ran_ppp && (!end[0] || !strcmp(end, "PPP ended") || (link_end_is_drop(why) &&
+                                           why != LINK_END_DCNET)) ? link_end_text(why) : drop_hint(end);
             char msg[240];
             snprintf(msg, sizeof msg, "%s: %s.", ran_ppp ? "Call dropped" : "Couldn't connect", hint);
             dpc_log(LOG_WARN, "%s (%s)", msg, end);

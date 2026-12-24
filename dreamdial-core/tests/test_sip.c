@@ -349,13 +349,13 @@ static void test_parsers(void)
     uint32_t ip;
     uint16_t port;
     int pcmu;
-    CHECK(sip_parse_ipv4("10.0.0.241", 10, &ip) == 0 && ip == 0x0A0000F1u);
+    CHECK(sip_parse_ipv4("192.0.2.241", 11, &ip) == 0 && ip == 0xC00002F1u);
     CHECK(sip_parse_ipv4("10.0.0.256", 10, &ip) < 0);
     CHECK(sip_parse_ipv4("10.0.0", 6, &ip) < 0);
     CHECK(sip_parse_ipv4("1.2.3.4.5", 9, &ip) < 0);
     CHECK(sip_parse_ipv4("0001.2.3.4", 10, &ip) < 0);
-    CHECK(sip_parse_sdp("v=0\r\nc=IN IP4 10.0.0.241\r\nm=audio 16384 RTP/AVP 18 0 101\r\n", &ip, &port, &pcmu) == 0 &&
-          ip == 0x0A0000F1u && port == 16384 && pcmu);
+    CHECK(sip_parse_sdp("v=0\r\nc=IN IP4 192.0.2.241\r\nm=audio 16384 RTP/AVP 18 0 101\r\n", &ip, &port, &pcmu) == 0 &&
+          ip == 0xC00002F1u && port == 16384 && pcmu);
     CHECK(sip_parse_sdp("c=IN IP4 1.1.1.1\nm=audio 4000 RTP/AVP 8 100\n", &ip, &port, &pcmu) == 0 && !pcmu);
     /* media-level c= overrides; a second stream is ignored */
     CHECK(sip_parse_sdp("c=IN IP4 1.1.1.1\r\nm=audio 4000 RTP/AVP 0\r\nc=IN IP4 2.2.2.2\r\n"

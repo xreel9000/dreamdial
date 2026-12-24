@@ -9,12 +9,18 @@ typedef struct { const char *key, *label, *tip, *needs; } Toggle;
 
 static const Toggle SOUND[] = {
     {"handshake_sound", "Hear modem sounds",
-     "Play the dial tone and modem sounds through the PC speakers (softmodem or ATA only).", NULL},
+     "Play the modem sounds through the PC speakers. For a hardware modem, also turn on its sounds under Modem.", NULL},
     {"listen_always", "Keep listening during the call",
-     "Keep the modem sound on for the whole call (softmodem or ATA only).", "handshake_sound"},
+     "Keep the modem sound on for the whole call.", "handshake_sound"},
     {"hear_retrains", "Hear retrains",
      "Play the modem sound when the line retrains during a call (softmodem or ATA only).", "handshake_sound"},
+}, HWSOUND[] = {
+    {"hw_modem_sound", "Hardware modem sounds (experimental)",
+     "The sound quality is poor. Doesn't work with every modem.", NULL},
 }, CONNECTION[] = {
+    {"dcnet", "Play on DCNet",
+     "For games on DCNet, such as Marvel vs. Capcom 2 and Power Stone 2. Turn it off for other games. "
+     "The Dreamcast's internet password must be: password. Applies the next time you press Start.", NULL},
     {"fixes", "DreamPi game fixes",
      "Fixes for GameSpy games, NBA 2K2 and Planet Ring, and redirects to replacement servers. Leave "
      "on for the Dreamcast.", NULL},
@@ -54,14 +60,17 @@ static const char *MODEM_NAMES[NMODEMS] = {"Auto-detect", "Phone adapter (ATA, s
 #define NTONES 5
 static const char *TONES[NTONES] = {"north-america", "uk", "europe", "france", "japan"};
 static const char *TONE_NAMES[NTONES] = {"North America", "United Kingdom", "Europe", "France", "Japan"};
+#define NVOLUMES 3
+static const char *VOLUMES[NVOLUMES] = {"low", "medium", "high"};
+static const char *VOLUME_NAMES[NVOLUMES] = {"Low", "Medium", "High"};
 #define NLAYOUTS 3
 static const char *LAYOUTS[NLAYOUTS] = {"list", "under", "grouped"};
 static const char *LAYOUT_NAMES[NLAYOUTS] = {"List", "Tech underneath", "Grouped by call"};
 
-static Ihandle *g_toggles[COUNT(SOUND) + COUNT(CONNECTION) + COUNT(DIAGNOSIS) + COUNT(UPDATE)];
+static Ihandle *g_toggles[COUNT(SOUND) + COUNT(HWSOUND) + COUNT(CONNECTION) + COUNT(DIAGNOSIS) + COUNT(UPDATE)];
 static const Toggle *g_tinfo[COUNT(g_toggles)];
 static int g_ntoggles;
-static Ihandle *lst_modem, *lst_tone, *lst_style, *lst_layout, *lst_iface, *txt_device, *lbl_modems, *txt_name,
+static Ihandle *lst_modem, *lst_tone, *lst_volume, *lst_style, *lst_layout, *lst_iface, *txt_device, *lbl_modems, *txt_name,
                *txt_email, *lbl_profile, *lbl_id, *lbl_idname, *btn_show, *btn_restore, *btn_logs, *btn_conf, *tg_dcnow, *g_tabs;
 static int g_id_shown;
 static Ihandle *lbl_apple;               /* the inducer note, shown with the Apple USB Modem */
@@ -169,6 +178,17 @@ static void apple_note(void)
     IupRefresh(lbl_apple);
 }
 
+/* Windows: a modem its own driver does the work for; each driver behaves differently */
+static int driver_softmodem(const cJSON *m)
+{
+#ifdef _WIN32
+    return *jstr(m, "port") && (!strcmp(jstr(m, "bus"), "PCI") || !strcmp(jstr(m, "id"), "05AC:1401"));
+#else
+    (void)m;
+    return 0;
+#endif
+}
+
 static void show_modems(const cJSON *d)
 {
     const cJSON *m;
@@ -176,7 +196,8 @@ static void show_modems(const cJSON *d)
     size_t o = 0;
     cJSON_ArrayForEach(m, cJSON_GetObjectItem(d, "modems"))
         if (o < sizeof t)
-            o += (size_t)snprintf(t + o, sizeof t - o, "%s%s%s%s%s", o ? "\n" : "Found: ", jstr(m, "name"),
+            o += (size_t)snprintf(t + o, sizeof t - o, "%s%s%s%s%s%s", o ? "\n" : "Found: ", jstr(m, "name"),
+                                  driver_softmodem(m) ? " (softmodem, experimental)" : "",
                                   *jstr(m, "port") ? " on " : "", jstr(m, "port"),
                                   cJSON_IsFalse(cJSON_GetObjectItem(m, "driver")) ? " (no driver)" : "");
     IupSetStrAttribute(lbl_modems, "TITLE", !d ? "DreamDial didn't answer." : *t ? t : "No modem plugged into this PC.");
@@ -213,7 +234,11 @@ static Ihandle *general_page(void)
 
     lst_modem = choice("modem", MODEMS, MODEM_NAMES, NMODEMS);
     IupSetAttribute(lst_modem, "TIP", "Auto-detect picks the best modem found on this PC. Hardware modem = any modem like "
-                                      "DreamPi uses (up to 33.6k). Phone adapter (ATA): see its tab.");
+                                      "DreamPi uses (up to 33.6k). "
+#ifdef _WIN32
+                                      "Softmodems with a Windows driver are experimental. "
+#endif
+                                      "Phone adapter (ATA): see its tab.");
     row = IupHbox(lst_modem, button("Detect", (Icallback)do_detect), NULL);
     IupSetAttribute(row, "NGAP", "4");
     IupSetAttribute(row, "ALIGNMENT", "ACENTER");
@@ -229,17 +254,21 @@ static Ihandle *general_page(void)
     IupSetCallback(txt_device, "KILLFOCUS_CB", (Icallback)device_done);
     lst_tone = choice("dial_tone", TONES, TONE_NAMES, NTONES);
     IupSetAttribute(lst_tone, "TIP", "Pick the dial tone of the Dreamcast's region if it won't dial.");
+    lst_volume = choice("modem_volume", VOLUMES, VOLUME_NAMES, NVOLUMES);
+    IupSetAttribute(lst_volume, "TIP", "For hardware modem sounds. For the softmodem and the ATA, use the PC's volume.");
     lbl_modems = note("Detect lists the modems plugged into this PC.", 2);
     lbl_apple = note("The Apple USB Modem needs an inducer of about 22-23 V. 9 V isn't enough.", 2);
     IupSetAttribute(lbl_apple, "FLOATING", "IGNORE");
     IupSetAttribute(lbl_apple, "VISIBLE", "NO");
-    modem = IupVbox(row, lbl_modems, lbl_apple, grid2(IupGridBox(IupLabel("Port:"), txt_device, IupLabel("Dial tone:"), lst_tone, NULL)), NULL);
+    modem = IupVbox(row, lbl_modems, lbl_apple, grid2(IupGridBox(IupLabel("Port:"), txt_device, IupLabel("Dial tone:"), lst_tone,
+                                                                  IupLabel("Modem volume:"), lst_volume, NULL)),
+                    toggles(HWSOUND, COUNT(HWSOUND)), NULL);
     IupSetAttribute(IupGetChild(modem, 3), "NMARGIN", "0x0");
     IupSetAttribute(modem, "NMARGIN", "6x3");
     IupSetAttribute(modem, "NGAP", "5");
-    return page(IupVbox(columns(IupVbox(frame("Look", look), frame("Sound (softmodem or ATA only)", toggles(SOUND, COUNT(SOUND))), NULL),
+    return page(IupVbox(columns(IupVbox(frame("Look", look), frame("Sound", toggles(SOUND, COUNT(SOUND))), NULL),
                                 IupVbox(frame("Modem", modem), NULL)),
-                        IupLabel("Modem changes apply the next time you press Start."), NULL));
+                        IupLabel("Modem changes, and sound changes for hardware modems, apply the next time you press Start."), NULL));
 }
 
 static Ihandle *advanced_page(void)
@@ -602,6 +631,8 @@ void settings_sync(void)
     IupSetAttribute(tg_dcnow, "VALUE", jbool(g_settings, "dcnow") ? "ON" : "OFF");
     show_choice(lst_modem);
     show_choice(lst_tone);
+    show_choice(lst_volume);
+    IupSetAttribute(lst_volume, "ACTIVE", jbool(g_settings, "hw_modem_sound") ? "YES" : "NO");
     show_choice(lst_style);
     show_choice(lst_layout);
     apple_note();

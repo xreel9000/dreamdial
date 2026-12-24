@@ -4,19 +4,26 @@
 # bundled lite browser in one folder, zipped.
 #
 #   tools/xp-browser/package-xp.sh supermium_NNN_32_nonsetup.zip [OUTDIR]
+#   tools/xp-browser/package-xp.sh --retro [OUTDIR]     no browser: a small zip that opens the Retro app
 #
 # Run DreamDial.exe from the folder. Builds dreamdial-core first.
 set -eu
 here=$(cd "$(dirname "$0")/../.." && pwd)
-zip_in=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+if [ "$1" = --retro ]; then
+    zip_in=
+    name=DreamDial-xp-retro
+else
+    zip_in=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+    name=DreamDial-xp
+fi
 out=${2:-$here/dist}
 make -s -C "$here/dreamdial-core" build/win32/dreamdial-gui.exe build/win32/dreamdial-core.exe build/win32/dreamdial-window.exe
-pkg="$out/DreamDial-xp"
+pkg="$out/$name"
 rm -rf "$pkg"
 mkdir -p "$pkg"
 # the one to run gets the plain name
 cp "$here/dreamdial-core/build/win32/dreamdial-gui.exe" "$pkg/DreamDial.exe"
-cp "$here/dreamdial-core/build/win32/dreamdial-core.exe" "$here/dreamdial-core/build/win32/dreamdial-window.exe" "$pkg/"
+cp "$here/dreamdial-core/build/win32/dreamdial-core.exe" "$pkg/"
 # a windowed program, not a console one: no command window when double-clicked
 # (PE optional header Subsystem 3 -> 2; the build itself stays a console
 # program for the tests)
@@ -37,7 +44,15 @@ done
 # today's sites. Refresh: cp <python>/site-packages/pip/_vendor/certifi/cacert.pem tools/xp-browser/
 cp "$here/tools/xp-browser/cacert.pem" "$pkg/"
 cp -r "$here/tools/xp-browser/drivers" "$pkg/"
-"$here/tools/xp-browser/make-lite.sh" "$zip_in" "$pkg"
+if [ "$zip_in" ]; then
+    cp "$here/dreamdial-core/build/win32/dreamdial-window.exe" "$pkg/"
+    "$here/tools/xp-browser/make-lite.sh" "$zip_in" "$pkg"
+    needs='Windows XP SP3 or newer and a Pentium 4 or newer CPU (the window is a
+trimmed Supermium browser in browser\, which needs SSE2).'
+else
+    needs='Windows XP SP3 or newer. This is the Retro version: a lighter window
+that does not use a browser.'
+fi
 # the legacy window (Settings > Look), also used when the browser one can't start
 make -s -C "$here/dreamdial/native" dreamdial-legacy.exe
 mkdir -p "$pkg/native"
@@ -46,18 +61,19 @@ cp "$here/dreamdial/native/dreamdial-legacy.exe" "$pkg/native/"
 mkdir "$pkg/data"
 printf 'DreamDial keeps your settings, VMU saves, play history and logs in this\r\nfolder. Copy it into a newer version to keep them. Without this folder they\r\ngo in your Windows user folder instead.\r\n' > "$pkg/data/README.txt"
 sh "$here/tools/package/licences.sh" "$pkg"
-cat > "$pkg/README.txt" <<'TXT'
+cat > "$pkg/README.txt" <<TXT
 DreamDial - DreamPi and dial-up ISP for desktop          (beta)
 
-Needs Windows XP SP3 or newer and a Pentium 4 or newer CPU (the window is a
-trimmed Supermium browser in browser\, which needs SSE2).
+Needs $needs
 
 1. Plug in the USB modem. Conexant-based USB modems (Lenovo USB Modem and
    other RD02-D400 / CX93010 ones) need this driver on XP first:
    Device Manager -> the "USB Modem" with a yellow mark -> Update Driver ->
    "No, not this time" -> "Install from a list or specific location" ->
-   "Don't search. I will choose" -> Have Disk -> this folder's drivers\
+   "Don't search. I will choose" -> Have Disk -> this folder's drivers\\
    -> conexant-usb-modem.inf -> Continue Anyway. It shows up as a COM port.
+   To hear the modem through the PC speakers, use the driver from the
+   modem's maker (Dell, Lenovo...) instead.
 2. Start DreamDial.exe and press Start. The dial tone plays.
 3. Dial from the Dreamcast.
 
@@ -66,5 +82,5 @@ saves and play history are in the data folder; copy it into a newer version
 to keep them. (An earlier DreamDial kept them in the DreamDial folder of
 %APPDATA% or %LOCALAPPDATA%: copy what's in there into data to bring them.)
 TXT
-(cd "$out" && rm -f DreamDial-xp.zip && python3 -c "import shutil; shutil.make_archive(\"DreamDial-xp\", \"zip\", \".\", \"DreamDial-xp\")")
-echo "$out/DreamDial-xp.zip: $(du -h "$out/DreamDial-xp.zip" | cut -f1)"
+(cd "$out" && rm -f "$name.zip" && python3 -c "import shutil, sys; n = sys.argv[1]; shutil.make_archive(n, 'zip', '.', n)" "$name")
+echo "$out/$name.zip: $(du -h "$out/$name.zip" | cut -f1)"
