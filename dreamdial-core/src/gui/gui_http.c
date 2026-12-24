@@ -1568,7 +1568,7 @@ static void post_route(gui_server *s, conn *c, const request *r)
         if (strcmp(iface, "modern") && strcmp(iface, "legacy")) {
             respond_error(c, 200, "unknown interface");
         } else if (!strcmp(iface, "legacy") && !ctl_legacy_available(ctl)) {
-            respond_error(c, 200, "The Retro app isn't built yet (run: make -C dreamdial/native).");
+            respond_error(c, 200, "The Lite app isn't built yet (run: make -C dreamdial/native).");
         } else {
             json *ch = json_new(JSON_OBJ);
             json_set_str(ch, "interface", iface);

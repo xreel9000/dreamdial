@@ -1,7 +1,7 @@
 # DreamDial
 
-**A V.90 dial-up ISP for your Dreamcast and retro PCs.** DreamPi for the desktop: no
-Raspberry Pi or VM, it runs on a normal PC. Your PC keeps working normally while it runs.
+[DreamPi](https://github.com/Kazade/dreampi) for desktop: it gets a Dreamcast online from a normal
+PC instead of a Raspberry Pi.
 
 Based on [DreamPi](https://github.com/Kazade/dreampi) (MIT, © Luke Benstead) and
 the packet-fix helpers by Jonas Karlsson (MIT), re-implemented in C.

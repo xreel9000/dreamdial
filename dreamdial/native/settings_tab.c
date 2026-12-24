@@ -224,7 +224,7 @@ static Ihandle *columns(Ihandle *a, Ihandle *b)
 static Ihandle *general_page(void)
 {
     static const char *STYLES[] = {"flat", "real"}, *STYLE_NAMES[] = {"2D", "Real"};
-    static const char *IFACES[] = {"Retro (this window)", "Modern"};
+    static const char *IFACES[] = {"Lite (this window)", "Modern"};
     Ihandle *look, *modem, *row;
     lst_iface = droplist(IFACES, 2, (Icallback)iface_pick);
     IupSetAttribute(lst_iface, "VALUE", "1");

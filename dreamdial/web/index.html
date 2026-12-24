@@ -896,7 +896,7 @@ body[data-theme=classic] .sucard,body[data-theme=classic] .suph,body[data-theme=
       <div class="vstylerow" id="accentrow">Colour <div class="seg sm" id="accent"><button data-a="orange">Orange</button><button data-a="blue">Blue</button></div></div>
       <div class="lookrow"><div class="vstylerow" title="Also used on the Dreamcast's VMU page. 2D loads faster.">VMU style <div class="seg sm" id="vstyle"><button data-s="flat">2D</button><button data-s="real">Real</button></div></div>
       <div id="legacyrow" style="display:none;align-items:center;gap:10px">
-        <button class="btn" id="golegacy" title="Doesn't interrupt a call.">Switch to the Retro app</button>
+        <button class="btn" id="golegacy" title="Doesn't interrupt a call.">Switch to the Lite app</button>
         <span class="msg">A lighter window that doesn't use a browser, ideal for older PCs.</span>
       </div></div></div>
     <div class="scol">
@@ -1114,7 +1114,7 @@ body[data-theme=classic] .sucard,body[data-theme=classic] .suph,body[data-theme=
         <li><b>Sylverant</b> <span>· Phantasy Star Online server status</span></li>
         <li><b>lwIP</b> <span>· BSD licence · the network stack in the C engine</span></li>
         <li><b>Mbed TLS</b> <span>· Apache 2.0 licence · secure connections in the C engine</span></li>
-        <li><b>IUP</b> <span>· MIT licence · the Retro app's windows</span></li>
+        <li><b>IUP</b> <span>· MIT licence · the Lite app's windows</span></li>
         <li><b>WebKitGTK</b> <span>· LGPL · the app window (system library)</span></li>
         <li>And everyone keeping the Dreamcast online: the server, game and community volunteers.</li>
       </ul>
@@ -1447,11 +1447,11 @@ function hardModem(){const m=S.settings.modem||"auto"; return m==="at"||(m==="au
 $("modemvol").onchange=()=>setSetting({modem_volume:$("modemvol").value});
 $("snd").onclick=()=>setSetting({handshake_sound:!S.settings.handshake_sound});
 $("golegacy").onclick=async()=>{
-  if(!await ask("Switch to the Retro app?","This window will close. A call in progress won't be interrupted.","Switch","Cancel")) return;
+  if(!await ask("Switch to the Lite app?","This window will close. A call in progress won't be interrupted.","Switch","Cancel")) return;
   const r=await api("/api/relaunch",{interface:"legacy"}).catch(e=>({error:String(e)}));
-  if(!r.ok){tell("Couldn't switch",r.error||"DreamDial couldn't open the Retro app."); return}
+  if(!r.ok){tell("Couldn't switch",r.error||"DreamDial couldn't open the Lite app."); return}
   window.close();   // browsers may refuse; then say so instead
-  setTimeout(()=>{document.body.innerHTML='<p style="padding:40px;font-size:15px">The Retro app is open. You can close this window.</p>'},400);
+  setTimeout(()=>{document.body.innerHTML='<p style="padding:40px;font-size:15px">The Lite app is open. You can close this window.</p>'},400);
 };
 $("device").onchange=()=>{        // a set port = that hardware modem; empty = find it again
   const d=$("device").value.trim(), m=S.settings.modem||"auto";

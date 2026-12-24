@@ -1,13 +1,13 @@
 # DreamDial
 
-**The Ultimate PC-DC Setup.** Get your Dreamcast online with the PC you already have.
+DreamDial is [DreamPi](https://github.com/Kazade/dreampi) for desktop. It gets your Dreamcast
+online through a dial-up modem, like DreamPi does, but on a Windows or Linux PC instead of a
+Raspberry Pi.
 
-Plug the Dreamcast into a modem or a phone adapter, press **Start**, and dial. DreamDial
-answers the call and shares your PC's internet connection.
-
-DreamDial is based on [DreamPi](https://github.com/Kazade/dreampi) and supports the same
-servers, game fixes and modems, without the Raspberry Pi. It also works with old PCs that
-have a dial-up modem.
+The idea, the game fixes and the server redirects come from DreamPi, by Kazade and its
+contributors. DreamDial puts them in a desktop app, and adds support for phone adapters (ATA) and
+the Apple USB Modem. It's a separate project: please report DreamDial problems here, not to
+DreamPi.
 
 ![DreamDial's Home screen during a call](docs/screenshots/home.png)
 
@@ -20,7 +20,7 @@ DreamDial is in **beta**. Get it from the
 |---|---|
 | **Windows 10 and 11** | `DreamDial-win64.zip` |
 | **Linux** (64-bit) | `DreamDial-linux-x86_64.AppImage`, or the `.tar.gz` if it doesn't start |
-| **Windows XP** (experimental) | `DreamDial-xp.zip`, or the smaller `DreamDial-xp-retro.zip` with only the Retro app |
+| **Windows XP** (experimental) | `DreamDial-xp.zip`, or the smaller `DreamDial-xp-lite.zip` with only the Lite app |
 
 **Windows**: extract the whole zip, then open `DreamDial.exe`. Windows may say it protected your
 PC, because the program isn't signed: choose **More info**, then **Run anyway**. If the firewall
@@ -34,7 +34,7 @@ the modem back in:
 ```
 
 It needs glibc 2.29 or later (such as Ubuntu 20.04), GTK 3 and WebKitGTK. Without WebKitGTK,
-DreamDial opens as the Retro app. For a phone adapter, allow UDP ports 5060 and 40000-40001 in
+DreamDial opens as the Lite app. For a phone adapter, allow UDP ports 5060 and 40000-40001 in
 your firewall.
 
 ## Your first call
@@ -57,23 +57,23 @@ your firewall.
 - **VMU Cloud**: back up and restore VMU saves in the app, or at **`http://vmu`** on the Dreamcast
 - **Sylverant**: Phantasy Star Online server status
 - **Sega Saturn NetLink** games, player to player or on a game server (new, not tested on a real Saturn yet; no XBAND)
-- **Dreamcast Now and Discord** status
+- **Dreamcast Now** status
 - **Game fixes, server redirects and port forwarding**
 - **Themes**: Console, 98, System Menu, Night and Colors, in orange or PAL blue
-- **Retro**: a lighter version of the app that doesn't use a browser, ideal for older PCs
+- **Lite**: a lighter version of the app that doesn't use a browser, ideal for older PCs
 
 | VMU Cloud | Inside a VMU |
 |---|---|
 | ![VMU Cloud](docs/screenshots/vmu-cloud.png) | ![The saves on a VMU](docs/screenshots/vmu-saves.png) |
 
-| My play | Phone adapter setup |
+| My play | Phone adapter |
 |---|---|
-| ![My play](docs/screenshots/my-play.png) | ![DreamDial finds the phone adapter](docs/screenshots/phone-adapter.png) |
+| ![My play](docs/screenshots/my-play.png) | ![Phone adapter settings](docs/screenshots/phone-adapter.png) |
 
-![The Retro app](docs/screenshots/retro.png)
+![The Lite app](docs/screenshots/lite.png)
 
-*Retro, on Windows.* Player names and play times in these pictures are made up. 2D VMU drawings
-by **DecyGenus**.
+*Lite, on Windows.* Names and avatars were changed in these pictures. 2D VMU drawings by
+**DecyGenus**.
 
 ## Supported hardware
 

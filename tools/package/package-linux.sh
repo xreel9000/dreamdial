@@ -128,7 +128,7 @@ for f in web games.json logo.png dcnat.txt; do
 done
 
 sh "$here/tools/package/licences.sh" "$pkg"
-n=$w/native/third_party                 # licences.sh only adds these for the Windows Retro app
+n=$w/native/third_party                 # licences.sh only adds these for the Windows Lite app
 cp "$n/iup/COPYRIGHT" "$pkg/licences/IUP.txt"
 cp "$n/cjson/LICENSE" "$pkg/licences/cJSON.txt"
 sed -n '/^This software is available under 2 licenses/,/^\*\//p' "$n/stb/stb_image.h" | sed '$d' > "$pkg/licences/stb_image.txt"
@@ -199,7 +199,7 @@ For 64-bit Linux (x86_64) with glibc $(cat "$w/glibc") or later.
 4. Press Start, then dial from the Dreamcast.
 
 The window uses GTK 3 and WebKitGTK from your system (libwebkit2gtk-4.1).
-Without WebKitGTK, DreamDial opens as the Retro app, a lighter window you
+Without WebKitGTK, DreamDial opens as the Lite app, a lighter window you
 can also pick in Settings. Without GTK 3, it opens in your web browser.
 
 If the AppImage says it needs FUSE, install the fuse3 package, start it with

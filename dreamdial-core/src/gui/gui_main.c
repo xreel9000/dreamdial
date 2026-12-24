@@ -42,7 +42,7 @@ typedef struct {
     int windows;                /* our own window programs still open */
     unsigned window_gen;
     int modern_gen;             /* number of the modern window (exit 3 or 4: fall back) */
-    int legacy_gen;             /* number of the Retro window (can't load: the browser) */
+    int legacy_gen;             /* number of the Lite window (can't load: the browser) */
     int bundled_gen;            /* number of the bundled browser window (Windows) */
     uint64_t bundled_at;        /* when it started */
     struct {
@@ -510,7 +510,7 @@ static void on_mail(void *ctx, int kind, unsigned gen, int code)
         a->windows--;
     if ((int)gen == a->legacy_gen && cant_load(code)) {
         a->legacy_gen = 0;
-        printf("The Retro app can't start (a library is missing): opening a web browser instead.\n");
+        printf("The Lite app can't start (a library is missing): opening a web browser instead.\n");
         open_browser(a);
         a->last_client_seen = plat_now_ms() + START_GRACE_MS;
         return;
@@ -525,7 +525,7 @@ static void on_mail(void *ctx, int kind, unsigned gen, int code)
             snprintf(msg, sizeof msg, "%s, so %s. Everything works the same.",
                      code == 3 ? "DreamDial's own window needs Microsoft WebView2, which isn't on this PC"
                                : "DreamDial's own window didn't start",
-                     legacy ? "this is the Retro app" : "it's open in your web browser");
+                     legacy ? "this is the Lite app" : "it's open in your web browser");
             ctl_log_info(a->ctl, msg);
             if (code == 3)
                 ctl_log_info(a->ctl, "-> To get the window: install WebView2 from Microsoft (search for \"WebView2 Runtime\"), "
@@ -542,9 +542,9 @@ static void on_mail(void *ctx, int kind, unsigned gen, int code)
          * user's own browser (XP's Internet Explorer can't show our page) */
         int legacy = open_legacy(a) == 0;
         printf("The built-in window didn't start (exit code %d): opening %s instead.\n", code,
-               legacy ? "the Retro app" : "a web browser");
+               legacy ? "the Lite app" : "a web browser");
         if (legacy)
-            ctl_log_info(a->ctl, "The modern window didn't start on this PC, so this is the Retro app.");
+            ctl_log_info(a->ctl, "The modern window didn't start on this PC, so this is the Lite app.");
         a->bundled_gen = 0;
         if (!legacy)
             open_browser(a);

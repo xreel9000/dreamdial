@@ -15,8 +15,8 @@ fetched at build time, in their own packages).
 | **lwIP** (PPP server and TCP/IP for the C core) | BSD 3-clause | `dreamdial-core/third_party/lwip/COPYING` (patched: `dreamdial-core/third_party/patches/`) |
 | **Mbed TLS** 4.1 (HTTPS client) | Apache 2.0 or GPL 2.0-or-later, used under Apache 2.0 | `dreamdial-core/third_party/mbedtls/LICENSE` |
 | **Microsoft WebView2 SDK** (Windows 10/11 window: WebView2Loader.dll and its header, unmodified) | BSD 3-clause style | `dreamdial-core/third_party/webview2/LICENSE.txt` |
-| **cJSON** (Retro app) | MIT | `dreamdial/native/third_party/cjson/LICENSE` |
-| **stb_image** (Retro app) | MIT or public domain | end of `dreamdial/native/third_party/stb/stb_image.h` |
+| **cJSON** (Lite app) | MIT | `dreamdial/native/third_party/cjson/LICENSE` |
+| **stb_image** (Lite app) | MIT or public domain | end of `dreamdial/native/third_party/stb/stb_image.h` |
 | **certifi / Mozilla CA list** (`tools/xp-browser/cacert.pem`, shipped with the XP package) | MPL 2.0 | header of the file; https://mozilla.org/MPL/2.0/ |
 | **DejaVu Sans Mono** font, fewer characters (`dreamdial/web/font/`) | Bitstream Vera / DejaVu licence | `dreamdial/web/font/LICENSE.txt` |
 
@@ -24,7 +24,7 @@ fetched at build time, in their own packages).
 
 | Part | Licence | Notes |
 |---|---|---|
-| **IUP** (Tecgraf/PUC-Rio), the Retro app's toolkit | MIT | downloaded by `dreamdial/native/build-iup.sh`, linked into `dreamdial-legacy` |
+| **IUP** (Tecgraf/PUC-Rio), the Lite app's toolkit | MIT | downloaded by `dreamdial/native/build-iup.sh`, linked into `dreamdial-legacy` |
 | **Supermium** (Chromium-based browser), the window of the Windows XP package | BSD 3-clause (Chromium and its own third-party parts) | repackaged unmodified by `tools/xp-browser/make-lite.sh`; its licence and credits files stay in its folder |
 | **libusb** 1.0 (Linux packages) | LGPL 2.1 or later | Ubuntu 20.04's unmodified library, in `lib/`; can be replaced with another build. Source: https://packages.ubuntu.com/source/focal/libusb-1.0 |
 | **Noto Emoji** font (XP package) | SIL Open Font License 1.1 | shipped as `browser/NotoEmoji.ttf` |

@@ -4,14 +4,14 @@
 # bundled lite browser in one folder, zipped.
 #
 #   tools/xp-browser/package-xp.sh supermium_NNN_32_nonsetup.zip [OUTDIR]
-#   tools/xp-browser/package-xp.sh --retro [OUTDIR]     no browser: a small zip that opens the Retro app
+#   tools/xp-browser/package-xp.sh --lite [OUTDIR]     no browser: a small zip that opens the Lite app
 #
 # Run DreamDial.exe from the folder. Builds dreamdial-core first.
 set -eu
 here=$(cd "$(dirname "$0")/../.." && pwd)
-if [ "$1" = --retro ]; then
+if [ "$1" = --lite ]; then
     zip_in=
-    name=DreamDial-xp-retro
+    name=DreamDial-xp-lite
 else
     zip_in=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
     name=DreamDial-xp
@@ -50,7 +50,7 @@ if [ "$zip_in" ]; then
     needs='Windows XP SP3 or newer and a Pentium 4 or newer CPU (the window is a
 trimmed Supermium browser in browser\, which needs SSE2).'
 else
-    needs='Windows XP SP3 or newer. This is the Retro version: a lighter window
+    needs='Windows XP SP3 or newer. This is the Lite version: a lighter window
 that does not use a browser.'
 fi
 # the legacy window (Settings > Look), also used when the browser one can't start
