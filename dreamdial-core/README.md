@@ -1,7 +1,7 @@
 # dreamdial-core
 
 DreamDial's app, in C. It answers the Dreamcast's call and shares the PC's internet
-connection with it, without pppd, iptables or admin rights. One code base for Linux and
+connection with it (or passes the call on to DCNet or a Saturn NetLink game), without pppd, iptables or admin rights. One code base for Linux and
 Windows (7/10/11; XP as experimental).
 
 Two programs:
@@ -54,10 +54,13 @@ Headers are included by relative path (`"../util/json.h"`), so no `-I` is needed
 | `softcall.c` | one softmodem call: the line, SoftV90 on its own DSP thread, data bytes handed to `link.c` |
 | `softv90.h` | the part of SoftV90's session API the core uses |
 | `apple.c`, `applemodem.c` | the Apple USB Modem (05ac:1401) through raw libusb: off-hook, dial tone, digits, then audio for softcall |
+| `callsound.c` | the sound of a call from a Conexant USB modem, on Linux (experimental) |
 | `rtline.c` | the live Apple modem + SoftV90 loop, also built as `librtline.so` for the Python research tools (`make rtline` at the top) |
 | `sip.c` | the phone adapter as the line: a small SIP server and one G.711 µ-law RTP stream |
-| `ata.c` | phone adapter setup (Cisco/Linksys SPA112/SPA122 profile): find it, back up and change its settings |
+| `ata.c` | phone adapter setup (Cisco SPA112 / SPA122 / ATA 191 / ATA 192): find it, back up and change its settings |
 | `ata_sipura.c` | the same setup for Linksys PAP2T / SPA2102 / SPA3102 (settings read off their web page) |
+| `ata_gs.c` | the same setup for Grandstream HT801 V2 / HT802 V2 |
+| `ata_guide.c` | every setting explained, for setting up any other adapter by hand |
 
 ### `src/net/`: PPP and the internet connection
 
@@ -65,7 +68,9 @@ Headers are included by relative path (`"../util/json.h"`), so no `-I` is needed
 |---|---|
 | `link.c` | one call: lwIP's PPP server on the line + the NAT; ends on hang-up, carrier loss or silence |
 | `nat.c` | user-space NAT: TCP relayed through lwIP, UDP flows, ping, the DNS proxy, server redirects, DreamPi's game fixes (dcgamespy, dc2k2, dcvoip), inbound game ports |
-| `shaper.c` | download shaper (`--shape`, default 0.85 x the CONNECT speed): paces packets just under the line rate so the modem's buffer stays empty, with per-flow fair queueing so a game packet goes ahead of a download |
+| `dcnet.c` | a call to DCNet (`--dcnet`, or dialling `*69` first): the PPP server is at DCNet's end, we pass the modem's bytes on |
+| `saturn.c` | Sega Saturn NetLink calls, known by the number dialled: finds the other player or the game's server and passes the bytes on (no PPP) |
+| `shaper.c` | download shaper (`--shape`, off by default; the app's switch uses 0.85 x the CONNECT speed): paces packets just under the line rate so the modem's buffer stays empty, with per-flow fair queueing so a game packet goes ahead of a download |
 | `upnp.c` | asks the home router (UPnP IGD) to forward the game ports to this PC; removes them on exit |
 | `dcnat.c` | parser for DreamPi's server redirect list (downloaded, so untrusted): strict IPv4, private targets skipped |
 | `dnsq.c` | one DNS lookup (the public IP, for the Planet Ring voice fix) |
@@ -82,6 +87,8 @@ Headers are included by relative path (`"../util/json.h"`), so no `-I` is needed
 | `dcnow_site.c` | the Dreamcast Now website for the app: profile name and picture |
 | `vmu.c`, `vmu_page.c`, `vmu_app.c`, `vmu_format.c`, `vmu_util.c` | VMU saves: the store, the Dreamcast's page (`http://vmu`), the app's VMU tab, Sega's file formats, helpers |
 | `feeds.c`, `feeds_sites.c`, `feeds_games.c`, `feeds_events.c`, `feeds_play.c`, `feeds_util.c` | the app's web feeds: fetching, Sylverant and Dreamcast Now, the games list, the Dreamcast Live events calendar, "My play", helpers |
+| `feeds_news.c` | the News tab: the sites' RSS feeds |
+| `feeds_update.c` | is there a newer release on GitHub? It only tells, nothing is downloaded |
 | `playlog.c` | your own play sessions (`playtime.json`) |
 
 ### `src/gui/`: `dreamdial-gui`
@@ -92,7 +99,8 @@ Headers are included by relative path (`"../util/json.h"`), so no `-I` is needed
 | `gui_http.c` | the local web server, `/events`, the routes, the event loop |
 | `gui_ctl.c` | settings, state, running the engine, what the page is told |
 | `speaker.c` | the handshake speaker: plays the call audio the engine writes, like an old modem's |
-| `win_window.c` | `dreamdial-window.exe`, the window on Windows |
+| `win_webview.c` | `dreamdial-webview.exe`, the window on Windows 10 and 11 (WebView2) |
+| `win_window.c` | `dreamdial-window.exe`, the window on other Windows |
 
 ### `src/platform/` and `src/util/`
 
@@ -102,6 +110,7 @@ Headers are included by relative path (`"../util/json.h"`), so no `-I` is needed
 | `buf.h` | bounds-checked byte reader/writer used by every parser of ours |
 | `json.c` | JSON reader/writer (depth and size caps) |
 | `file.c` | whole-file read and safe write |
+| `version.h` | DreamDial's version, for the app, the engine and the update check |
 | `logs.c` | the logs folder: one folder per day, old days cleaned up |
 | `md5.c`, `civil.h` | MD5 (Gravatar names only), calendar maths |
 
@@ -156,6 +165,9 @@ fix (`../dreamdial/60-dreampi-modems.rules`, or the group to join).
 
 ### Files
 
+On Windows, a `data` folder next to `DreamDial.exe` holds all of these (the zips have one).
+The Windows column is where they go without it.
+
 | What | Linux | Windows |
 |---|---|---|
 | Logs | `~/.local/state/dreamdial/logs/<day>/`: `session-HH-MM-SS.log` per run, `applemodem.log`, recorded calls; old days cleaned up at start | `%LOCALAPPDATA%\DreamDial\logs` (XP: `%APPDATA%`) |
@@ -190,4 +202,4 @@ at start, `@@dcnow online/offline` per call.
   better); the first game-port bind brings up a Windows Firewall prompt; the `.exe`
   files aren't signed (SmartScreen warning). XP builds are experimental.
 - VJ header compression: lwIP has it, off until it has its own tests.
-- Signed updates.
+- Updating from inside the app, with signed downloads.

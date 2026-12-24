@@ -38,7 +38,7 @@ how it works.
 
 While the Dreamcast is connected, open **`http://vmu`** in its web browser
 (Planetweb or Dream Passport) to back up a save to the PC or put a stored one back on a VMU.
-The app's **VMU** tab manages the same folder (`~/.local/share/dreamdial/vmu`).
+The app's **VMU Cloud** tab manages the same folder (`~/.local/share/dreamdial/vmu`, or `data` next to `DreamDial.exe` on Windows).
 Saves are kept as `NAME.VMS` + `NAME.VMI`, the same layout as
 [dreamcast-cloud-vmu](https://github.com/RobertDaleSmith/dreamcast-cloud-vmu)'s `uploads/`
 folder. The browser upload decoding follows dreamcast-cloud-vmu (MIT, © Robert Dale Smith)
