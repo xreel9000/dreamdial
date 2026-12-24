@@ -863,6 +863,7 @@ body[data-theme=classic] .sucard,body[data-theme=classic] .suph,body[data-theme=
         <input type="file" id="vimg" multiple accept=".bin,.vmu,.dcm,.BIN,.VMU,.DCM" style="display:none">
       </div>
       <div class="vhint" id="vhint"></div>
+      <div class="vhint" id="vbad" style="overflow-wrap:anywhere" hidden></div>
       <div class="vdragmsg" id="vdragmsg">Drop on a VMU to move or copy.</div>
       <div class="vtiles" id="vtiles"></div>
     </div>
@@ -1216,7 +1217,7 @@ const TOGGLES={
     ["pap","Ask for a login (PAP)","Try this if a game fails while logging in."],
     ["data_only","Data-only answer (blind dial)","Answers without a dial tone. The Dreamcast must be set to blind dial. Some games, such as Quake III Arena, don't support it. Used automatically for modems without voice mode."]],
   diag:[
-    ["record_calls","Record calls","Save the line audio (last 30 minutes) and log of each call, for troubleshooting (softmodem or ATA only)."],
+    ["record_calls","Record calls","Save the line audio (last 30 minutes) and log of each call in the logs folder for up to 30 days, for troubleshooting (softmodem or ATA only). When off, no audio is kept."],
     ["verbose","Verbose log","Show modem commands and debug details in the log."]]
 };
 let S={settings:{},running:false,id:""}, since=null, me=new Set(), list="online", PL={online:[],offline:[]};
@@ -1392,8 +1393,11 @@ function setSetting(patch){
   Object.assign(S.settings,patch); renderSettings();
   return api("/api/settings",patch).then(r=>{S.settings=r.settings; renderSettings(); vmuHint(); vdeadView()});
 }
+let unsavedTold=false;
 function renderSettings(){
   const s=S.settings; renderThemes();
+  if(s.unsaved&&!unsavedTold) tell("Your settings aren't being saved","DreamDial can't write to its settings folder. The log on the Home tab says which one.");
+  unsavedTold=!!s.unsaved;
   for(const g in TOGGLES) $("tg-"+g).innerHTML=TOGGLES[g].map(r=>tgRow(r,s)).join("");
   document.querySelectorAll("#v-settings .tg input").forEach(i=>i.onchange=()=>{
     setSetting({[i.dataset.k]:i.checked});
@@ -1986,9 +1990,18 @@ function vmuHint(){
     :`To back up or restore saves, connect your Dreamcast and open ${link} in its browser.`)
     +' Click a VMU to see its saves.';
 }
+// Files to this PC. Each is read in full first: a link alone would save the error message as the file.
+async function vdownload(urls){
+  for(const u of urls){
+    const r=await fetch(u).catch(()=>null), whole=r&&r.ok&&await r.arrayBuffer().then(()=>1,()=>0);
+    if(!whole){const e=r&&!r.ok?await r.json().catch(()=>({})):{}; tell("Couldn't download it",vesc(e.error||"DreamDial didn't answer.")); return}
+  }
+  urls.forEach((u,i)=>setTimeout(()=>{const l=document.createElement("a"); l.href=u; l.download=""; document.body.append(l); l.click(); l.remove()},300*i));
+}
 async function loadVmu(){
   const r=await api("/api/vmu").catch(e=>({error:String(e)}));
   if(r.error){$("vsum").textContent="Couldn't read the saves folder"; return}
+  $("vbad").hidden=!r.unreadable; $("vbad").textContent=r.unreadable?"⚠ Some saves can't be read. "+r.unreadable.join(" · "):"";
   VS=r; if(vcur!==null&&vcur!==""&&!vfind(vcur)) vcur=null;
   renderVmu(false);
 }
@@ -2127,14 +2140,14 @@ function vview(){
     exp.onclick=()=>{
       if(!list.length) return vask("Nothing to download",`${vesc(v.name)} is empty.`,[["OK",null,"pri"]]);
       if(u>241) return vask("Too big for one VMU file",`${vesc(v.name)} uses ${u} blocks; a VMU file holds at most 241. Move some saves out first.`,[["OK",null,"pri"]]);
-      const l=document.createElement("a"); l.href=`/vmu/image/${v.id}.bin?t=${T}`; l.download=""; document.body.append(l); l.click(); l.remove()};
+      vdownload([`/vmu/image/${v.id}.bin?t=${T}`])};
     const del=vel("button","btn vdel","Delete VMU…"); del.title="Its saves move to Unsorted";
     del.onclick=async()=>{
       const n=v.saves.length;
       if(!await vask(`Delete ${v.name}?`,n?`Its ${vpl(n,"save")} move to <b>Unsorted</b>; nothing else is deleted.`:"It's empty.",
         [["Delete VMU",1,"danger"],["Cancel",null]])) return;
       const r=await api("/api/vmu/remove",{vmu:v.id}).catch(()=>({}));
-      if(!r.ok) tell("Couldn't delete "+v.name,r.error?vesc(r.error):"It may already be gone.");
+      if(!r.ok) tell("Couldn't delete "+v.name,vesc(r.error||"DreamDial didn't answer."));
       else vtoast(n?`Deleted ${v.name}. Its saves are in Unsorted.`:`Deleted ${v.name}.`);
       vcur=null; loadVmu()};
     acts.append(exp,del);
@@ -2178,12 +2191,13 @@ function vsaveCard(s){
   dl.onclick=async()=>{
     const f=await vask("Download "+vtitle(s),`<b>DCI</b>: one file, for DreamShell and emulators.<br><b>VMS + VMI</b>: the pair of files the Dreamcast's browser uses.`,
       [["DCI","dci","pri"],["VMS + VMI","pair"],["Cancel",null]]);
-    const get=x=>{const l=document.createElement("a"); l.href=`/vmu/file/${s.id}.${x}?t=${T}`; l.download=""; document.body.append(l); l.click(); l.remove()};
-    if(f==="dci") get("dci"); else if(f==="pair"){get("vms"); setTimeout(()=>get("vmi"),300)}};
+    if(f) vdownload((f==="dci"?["dci"]:["vms","vmi"]).map(x=>`/vmu/file/${s.id}.${x}?t=${T}`))};
   const del=vel("button","del","Delete");
   del.onclick=async()=>{
     if(!await vask("Delete this save?",`${vrow(s,"")}It will be removed from this PC. This can't be undone.`,[["Delete",1,"danger"],["Cancel",null]])) return;
-    await api("/api/vmu/delete",{id:s.id}); vtoast(`Deleted ${vtitle(s)}.`); loadVmu()};
+    const r=await api("/api/vmu/delete",{id:s.id}).catch(()=>({}));
+    if(r.ok) vtoast(`Deleted ${vtitle(s)}.`); else tell("Couldn't delete "+vtitle(s),vesc(r.error||"DreamDial didn't answer."));
+    loadVmu()};
   const row=vel("div","r2"); row.append(dl,del);
   a.append(mv,row); bd.append(t,nm,m); d.append(img,bd,a);
   return d;

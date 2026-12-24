@@ -62,6 +62,8 @@ void ctl_free(gui_ctl *c);
 
 const gui_paths *ctl_paths(const gui_ctl *c);
 const json *ctl_settings(const gui_ctl *c);
+/* the saved adapter login's password, "" if it isn't for the adapter at host */
+const char *ctl_ata_pass(const gui_ctl *c, const char *host);
 json *ctl_public_settings(const gui_ctl *c);       /* caller frees */
 json *ctl_snapshot(gui_ctl *c);                     /* the first event of /events; caller frees */
 /* Settings the page sent: known keys of the right type only; saved to disk. */
@@ -109,6 +111,9 @@ typedef struct {
     size_t page_len;
     /* asked to switch between the modern and legacy windows */
     void (*relaunch)(void *ctx);
+    /* DreamDial was started again: bring our window to the front (unless window = 0:
+     * that one didn't want one). 0, or -1 = we're closing */
+    int (*show)(void *ctx, int window);
     void *ctx;
 } gui_server_config;
 

@@ -655,7 +655,8 @@ def test_ata(g, spa):
     f = r.get("found") or [{}]
     check(len(r.get("found", [])) == 1 and f[0].get("host") == "127.0.0.1", "find: found it, %s" % r)
     check(f[0].get("model") == "Cisco SPA112" and f[0].get("profile") == "spa" and f[0].get("ports") == 2,
-          "find: model, profile, ports from its settings")
+          "find: model, profile, ports by the model")
+    check(spa.logins == 0, "find: no login sent to an adapter that isn't ours")
     check(f[0].get("agent") == spa.agent and r.get("me") == "127.0.0.1", "find: agent + me")
     check("mac" in f[0] and f[0]["mac"] is None, "find: no network card address here")
     check("Type the adapter" in ata(g, "find", {"host": "spa.local"}).get("error", ""), "find: numbers only")
@@ -663,6 +664,12 @@ def test_ata(g, spa):
     r = ata(g, "save", {"ata_host": "127.0.0.1", "ata_model": "Cisco SPA112", "ata_profile": "spa", "ata_port": 1,
                         "modem": "ata"})
     check(r.get("settings", {}).get("ata_host") == "127.0.0.1", "save the adapter")
+    check(r["settings"]["ata_has_pass"] is False, "another adapter: the old one's password is forgotten")
+    check("ata_pass_for" not in r["settings"] and not read_settings()[0]["ata_pass"], "... in the file too")
+    r = ata(g, "save", {"ata_pass": "secret"})
+    check(r["settings"]["ata_has_pass"] is True, "its own password")
+    f = ata(g, "find", {"host": "127.0.0.1"}).get("found") or [{}]
+    check(f[0].get("ports") == 2 and spa.logins > 0, "find: ports from our own adapter's settings, %s" % f)
     r = ata(g, "steps")
     sets = {x["name"]: x for st in r.get("steps", []) for x in st["set"]}
     check(sets.get("Proxy", {}).get("value") == "127.0.0.1" and sets["FXS Port Output Gain"]["value"] == "-3" and
@@ -764,7 +771,13 @@ def test_ata(g, spa):
     ata(g, "save", {"ata_host": "127.0.0.2"})
     r = ata(g, "report")
     check(r.get("error", "").startswith("Can't reach the adapter at 127.0.0.2 ("), "nobody there: %s" % r)
-    ata(g, "save", {"ata_host": "127.0.0.1"})
+    r = ata(g, "save", {"ata_host": ""})
+    r = ata(g, "save", {"ata_host": "127.0.0.1"})
+    check(r["settings"]["ata_has_pass"] is False, "password gone after another address")
+    ata(g, "save", {"ata_pass": "secret"})
+    r = ata(g, "save", {"ata_host": ""})
+    r = ata(g, "save", {"ata_host": "127.0.0.1"})
+    check(r["settings"]["ata_has_pass"] is True, "password kept when the same adapter is picked again")
     for name in os.listdir(os.path.join(CONFIG, "ata")):
         os.remove(os.path.join(CONFIG, "ata", name))
     check(ata(g, "undo").get("error") == "There's no saved copy of this adapter's old settings.", "undo needs a backup")
@@ -814,15 +827,16 @@ def test_ata_sipura(g, spa):
         spa.cfg["Line_Enable_%d_" % port] = "No"
         if os.path.exists(mac):
             os.remove(mac)
-        before, name = dict(spa.cfg), "Linksys " + model
-        ata(g, "save", {"ata_pass": password or "admin", "ata_user": "admin", "ata_gain": -6,
-                        "ata_impedance": "900"})
+        before, name, tries = dict(spa.cfg), "Linksys " + model, spa.logins
+        ata(g, "save", {"ata_gain": -6, "ata_impedance": "900"})
         f = (ata(g, "find", {"host": "127.0.0.1"}, timeout=30).get("found") or [{}])[0]
         ports = 1 if model == "SPA3102" else 2
-        check(f.get("model") == name and f.get("profile") == "spa" and f.get("ports") == ports,
-              "%s find: %s" % (model, f))
+        check(f.get("model") == name and f.get("profile") == "spa" and f.get("ports") == ports and spa.logins == tries,
+              "%s find, without a login: %s" % (model, f))
         ata(g, "save", {"ata_host": "127.0.0.1", "ata_model": name, "ata_profile": "spa", "ata_port": port,
-                        "modem": "ata"})
+                        "ata_pass": password or "admin", "ata_user": "admin", "modem": "ata"})
+        f = (ata(g, "find", {"host": "127.0.0.1"}, timeout=30).get("found") or [{}])[0]
+        check(f.get("ports") == ports, "%s find: its ports, %s" % (model, f))
         r = ata(g, "report", timeout=30)
         total = 21 if model == "PAP2T" else 22
         check(r.get("total") == total and "Proxy_%d_" % port in r.get("bad", []) and r.get("ports") == ports and
@@ -1065,6 +1079,8 @@ def test_vmu(g):
         st, c = g.request("POST", path, body, timeout=30)
         p = vmu_py_api(py, path, json.loads(json.dumps(body)))
         p = json.loads(json.dumps(p))
+        if c.get("ok") is False:        # the C one also says why
+            check(c.pop("error", ""), "%s: says why" % what)
         check(st == 200 and vmu_norm(c) == vmu_norm(p), "%s: C %s, Python %s" % (what, c, p))
         return c
 
@@ -1251,6 +1267,31 @@ def test_vmu(g):
     both("/api/vmu/remove", {"vmu": "Main-card"}, "remove it again")
     same_overview("remove")
     check(not os.path.exists(os.path.join(cdir, "Main-card")), "VMU folder gone")
+
+
+def test_twice(g, exe, fake):
+    """Started again: the one that's open stays the only one."""
+    cmd = (["wine"] if g.wine else []) + [exe, "--no-window", "--home", DREAMDIAL, "--core", fake]
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=g.env, text=True, timeout=40)
+    check(r.returncode == 0 and "DreamDial is already open." in r.stdout and "DreamDial UI" not in r.stdout,
+          "a second start: %r" % r.stdout)
+    st, r = g.request("POST", "/api/show", {"window": False})
+    check(st == 200 and r.get("ok") is True, "show: answers")
+    check(g.request("POST", "/api/show", {}, token=False)[0] == 403, "show: needs the token")
+
+
+def test_unsaved(g):
+    """Settings that can't be written: said, not hidden."""
+    if g.wine or os.geteuid() == 0:
+        return
+    os.chmod(CONFIG, 0o500)
+    try:
+        st, r = g.request("POST", "/api/settings", {"verbose": False})
+        check("can't be saved" in r.get("error", "") and r["settings"].get("unsaved") is True, "unsaved: %s" % r.get("error"))
+    finally:
+        os.chmod(CONFIG, 0o700)
+    st, r = g.request("POST", "/api/settings", {"verbose": True})
+    check("error" not in r and "unsaved" not in r["settings"] and read_settings()[0]["verbose"] is True, "saved again")
 
 
 def test_quit(g):
@@ -1685,7 +1726,11 @@ def main():
     wine = args[:1] == ["--wine"]
     if wine:
         args = args[1:]
+    part = None                 # --part 0..5: one of the independent parts (not two at once in one Wine prefix)
+    if args[:1] == ["--part"]:
+        part, args = int(args[1]), args[2:]
     exe, fake = os.path.abspath(args[0]), os.path.abspath(args[1])
+    os.environ["DREAMDIAL_TEST_FEEDS"] = "http://127.0.0.1:1"      # never the real sites
     with tempfile.TemporaryDirectory(prefix="dd-gui-test-") as tmp:
         if wine:
             import shutil
@@ -1698,64 +1743,72 @@ def main():
         PLAY_SESSIONS[:] = make_play_sessions()
         with open(os.path.join(CONFIG, "playtime.json"), "w") as f:
             json.dump({"sessions": PLAY_SESSIONS}, f)
-        spa = fake_spa.FakeSpa()
-        feeds = FakeFeeds()
-        os.environ["DREAMDIAL_TEST_FEEDS"] = feeds.base
-        g = Gui(exe, fake, tmp, wine, spa)
-        try:
-            test_access(g)
-            test_settings(g)
-            test_call(g)
-            test_failures(g)
-            test_other_routes(g)
-            test_ata(g, spa)
-            test_speaker(g)
-            test_vmu(g)
-            test_feeds(g, feeds)
-            test_dcnow(g, feeds)
-            test_quit(g)
-        finally:
-            spa.close()
-            feeds.close()
-            if g.proc.poll() is None:
+        if part in (None, 0):
+            spa = fake_spa.FakeSpa()
+            feeds = FakeFeeds()
+            os.environ["DREAMDIAL_TEST_FEEDS"] = feeds.base
+            g = Gui(exe, fake, tmp, wine, spa)
+            try:
+                test_access(g)
+                test_settings(g)
+                test_call(g)
+                test_failures(g)
+                test_other_routes(g)
+                test_ata(g, spa)
+                test_speaker(g)
+                test_vmu(g)
+                test_feeds(g, feeds)
+                test_dcnow(g, feeds)
+                test_unsaved(g)
+                test_twice(g, exe, fake)
+                test_quit(g)
+            finally:
+                spa.close()
+                feeds.close()
+                if g.proc.poll() is None:
+                    g.proc.kill()
+                    g.proc.wait()
+        if part in (None, 1):
+            ata19 = fake_spa.FakeSpa(password="s&c =t", agent="Cisco/ATA192-MPP-11-1-0MPP-16")
+            g = Gui(exe, fake, tmp, wine, ata19)
+            try:
+                test_ata_19x(g, ata19)
+            finally:
+                ata19.close()
                 g.proc.kill()
                 g.proc.wait()
-        ata19 = fake_spa.FakeSpa(password="s&c =t", agent="Cisco/ATA192-MPP-11-1-0MPP-16")
-        g = Gui(exe, fake, tmp, wine, ata19)
-        try:
-            test_ata_19x(g, ata19)
-        finally:
-            ata19.close()
-            g.proc.kill()
-            g.proc.wait()
-        older = fake_spa.FakeSpa()
-        g = Gui(exe, fake, tmp, wine, older)
-        try:
-            test_ata_sipura(g, older)
-        finally:
-            older.close()
-            g.proc.kill()
-            g.proc.wait()
-        gs = fake_gs.FakeGs()
-        g = Gui(exe, fake, tmp, wine, gs)
-        try:
-            test_ata_gs(g, gs)
-        finally:
-            gs.close()
-            g.proc.kill()
-            g.proc.wait()
-        spa = fake_spa.FakeSpa()
-        try:
-            test_setup(exe, fake, tmp, wine, spa)
-        finally:
-            spa.close()
-        spa, feeds = fake_spa.FakeSpa(), FakeFeeds()
-        os.environ["DREAMDIAL_TEST_FEEDS"] = feeds.base
-        try:
-            test_update(exe, fake, tmp, wine, spa, feeds)
-        finally:
-            spa.close()
-            feeds.close()
+        if part in (None, 2):
+            older = fake_spa.FakeSpa()
+            g = Gui(exe, fake, tmp, wine, older)
+            try:
+                test_ata_sipura(g, older)
+            finally:
+                older.close()
+                g.proc.kill()
+                g.proc.wait()
+        if part in (None, 3):
+            gs = fake_gs.FakeGs()
+            g = Gui(exe, fake, tmp, wine, gs)
+            try:
+                test_ata_gs(g, gs)
+            finally:
+                gs.close()
+                g.proc.kill()
+                g.proc.wait()
+        if part in (None, 4):
+            spa = fake_spa.FakeSpa()
+            try:
+                test_setup(exe, fake, tmp, wine, spa)
+            finally:
+                spa.close()
+        if part in (None, 5):
+            spa, feeds = fake_spa.FakeSpa(), FakeFeeds()
+            os.environ["DREAMDIAL_TEST_FEEDS"] = feeds.base
+            try:
+                test_update(exe, fake, tmp, wine, spa, feeds)
+            finally:
+                spa.close()
+                feeds.close()
     print("test_gui (%s): %d checks, %d failed" % (os.path.basename(exe), checks, fails))
     sys.exit(1 if fails else 0)
 

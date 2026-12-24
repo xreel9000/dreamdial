@@ -161,6 +161,8 @@ static void dc_message(const char *code, const char *save_in, const char *vmu_na
         snprintf(out, cap, "That VMU is gone, so %s went to Unsorted.", save);
     } else if (!strcmp(code, "del")) {
         snprintf(out, cap, "Deleted.");
+    } else if (!strcmp(code, "nodel")) {
+        snprintf(out, cap, "The save couldn't be deleted.");
     }
 }
 
@@ -187,7 +189,7 @@ static void dc_page(const vmu_store *st, const char *message, sb_t *b)
 {
     size_t nv = 0, nu = 0, total = 0, i;
     vmu_folder *vmus = vmu_list_vmus(st, &nv);
-    entry_t *loose = vmu_load_entries(st->dir, "", &nu);
+    entry_t *loose = vmu_load_entries(st->dir, "", &nu, NULL);
     sb_t cells[1] = { { 0 } };
     unsigned cell = 0;
 
@@ -211,7 +213,7 @@ static void dc_page(const vmu_store *st, const char *message, sb_t *b)
     }
     for (i = 0; i < nv; i++) {
         size_t n;
-        entry_t *e = vmu_folder_entries(st, vmus[i].id, &n);
+        entry_t *e = vmu_folder_entries(st, vmus[i].id, &n, NULL);
         unsigned used = vmu_blocks_used(e, n);
         total += n;
         if (cell % 4 == 0)
@@ -285,7 +287,7 @@ static int dc_vmu_page(const vmu_store *st, const char *vmu, const char *code, c
         free(vmus);
         return -1;
     }
-    e = vmu_folder_entries(st, vmu, &n);
+    e = vmu_folder_entries(st, vmu, &n, NULL);
     used = vmu_blocks_used(e, n);
     vmu_sb_puts(b, DC_HEAD);
     vmu_sb_puts(b, "<table width='598' cellpadding='4' cellspacing='0'><tr>");
@@ -413,7 +415,7 @@ static int dc_upload(vmu_store *st, const vmu_save *s, const char *to, char *cod
             snprintf(code, 8, "gone");
         } else {
             size_t n = 0, k;
-            entry_t *e = vmu_folder_entries(st, to, &n);
+            entry_t *e = vmu_folder_entries(st, to, &n, NULL);
             int found = -1, game = 0;
             for (k = 0; k < n; k++) {
                 if (found < 0 && !strcmp(e[k].s.vmi.vmu_name, name))
@@ -865,6 +867,7 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
             if (!strcmp(path, "/delete") || !strcmp(path, "/delete.php")) {
                 const uint8_t *v = NULL;
                 long vl;
+                int gone;
                 char stem[2 * VMU_MAX_STEM + 2] = "";
                 if (multipart) {
                     vl = vmu_multipart_get(ctype, body, (size_t)length, "f", &v);
@@ -875,7 +878,7 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
                 } else if (vmu_form_str(body, (size_t)length, "f", stem, sizeof stem) < 0) {
                     vmu_form_str(body, (size_t)length, "file", stem, sizeof stem);
                 }
-                if (vmu_delete(st, stem)) {
+                if ((gone = vmu_delete(st, stem)) != 0) {
                     char what[112];
                     dpc_log(LOG_INFO, "VMU: Dreamcast deleted %s", stem);
                     if (st->on_change) {
@@ -887,7 +890,7 @@ int vmu_http(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t **reply, 
                     char vmu[VMU_MAX_STEM + 1], s2[VMU_MAX_STEM + 1], where[64];
                     if (vmu_split_id(stem, vmu, s2) < 0)
                         vmu[0] = 0;
-                    snprintf(where, sizeof where, "/v/%s?m=del", vmu);
+                    snprintf(where, sizeof where, "/v/%s?m=%s", vmu, gone ? "del" : "nodel");
                     return redirect_to(where, reply, reply_len);
                 }
             }

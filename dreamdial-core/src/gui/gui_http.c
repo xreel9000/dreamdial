@@ -125,6 +125,7 @@ struct gui_server {
     int update_asked;           /* by the user, not at start */
     unsigned changing_ata;      /* the setup/undo job running, 0 = none */
     unsigned modem_job;         /* the setup's modem check running (it has the port open), 0 = none */
+    int start_after;            /* Start was pressed during it: start once it's done */
     struct job_thread { unsigned id; plat_thread *t; int kind; } jobs[8];
 };
 
@@ -388,7 +389,7 @@ static void vmu_get(gui_server *s, conn *c, const char *path)
             respond(c, 200, mime, (const char *)data, len, fname);
             free(data);
         } else {
-            respond_error(c, 404, "no such save");
+            respond_error(c, 404, "Couldn't read that save.");
         }
     } else if (path_name(path, "/vmu/image/", bin, 1, id, sizeof id) == 0) {
         if (!vmu_exists(&st, id)) {
@@ -397,7 +398,9 @@ static void vmu_get(gui_server *s, conn *c, const char *path)
             respond(c, 200, "application/octet-stream", (const char *)data, VMU_IMAGE_SIZE, fname);
             free(data);
         } else {
-            respond_error(c, 409, err);
+            char msg[200];
+            snprintf(msg, sizeof msg, "The VMU file wasn't made: %s.", err);
+            respond_error(c, 409, msg);
         }
     } else {
         respond_error(c, 404, "not found");
@@ -502,6 +505,8 @@ static int vmu_post(gui_server *s, conn *c, const char *path, const json *body)
     v = json_new(JSON_OBJ);
     if (!strcmp(path, "/api/vmu/delete")) {
         json_set_bool(v, "ok", vmu_delete(&st, json_get_str(body, "id", "")));
+        if (!json_get_bool(v, "ok", 0))
+            json_set_str(v, "error", "The save couldn't be deleted. It may be open in another program, or already gone.");
     } else if (!strcmp(path, "/api/vmu/new")) {
         if (vmu_create(&st, json_get_str(body, "name", ""), json_get_str(body, "colour", ""), id, sizeof id) == 0)
             json_set_str(v, "id", id);
@@ -521,7 +526,9 @@ static int vmu_post(gui_server *s, conn *c, const char *path, const json *body)
         } else
             json_set_str(v, "error", err);
     } else if (!strcmp(path, "/api/vmu/remove")) {
-        json_set_bool(v, "ok", vmu_remove(&st, json_get_str(body, "vmu", "")) == 0);
+        json_set_bool(v, "ok", vmu_remove(&st, json_get_str(body, "vmu", ""), err, sizeof err) == 0);
+        if (!json_get_bool(v, "ok", 0))
+            json_set_str(v, "error", err);
     } else if (!strcmp(path, "/api/vmu/transfer")) {
         const json *mode = json_get(body, "mode");
         json_free(v);
@@ -1352,12 +1359,13 @@ static void ata_save(gui_ctl *ctl, conn *c, const json *body)
     respond_json(c, 200, v);
 }
 
-/* the saved login, port and sound */
+/* the saved login, port and sound (after args.host) */
 static void ata_job_settings(ata_job *j, const gui_ctl *ctl)
 {
     const json *set = ctl_settings(ctl);
-    snprintf(j->args.user, sizeof j->args.user, "%s", json_get_str(set, "ata_user", "admin"));
-    snprintf(j->args.pass, sizeof j->args.pass, "%s", json_get_str(set, "ata_pass", ""));
+    const char *pass = ctl_ata_pass(ctl, j->args.host);     /* "" for any other adapter than the one it's for */
+    snprintf(j->args.user, sizeof j->args.user, "%s", pass[0] ? json_get_str(set, "ata_user", "admin") : "admin");
+    snprintf(j->args.pass, sizeof j->args.pass, "%s", pass);
     snprintf(j->args.profile, sizeof j->args.profile, "%s", json_get_str(set, "ata_profile", ""));
     snprintf(j->args.model, sizeof j->args.model, "%s", json_get_str(set, "ata_model", ""));
     snprintf(j->args.impedance, sizeof j->args.impedance, "%s", json_get_str(set, "ata_impedance", "600"));
@@ -1508,8 +1516,13 @@ static void job_done(gui_server *s, unsigned id, const char *reply)
         reply = changed;
     if (s->changing_ata == id)
         s->changing_ata = 0;
-    if (s->modem_job == id)
+    if (s->modem_job == id) {
         s->modem_job = 0;
+        if (s->start_after) {
+            s->start_after = 0;
+            ctl_start(s->cfg.ctl);
+        }
+    }
     if (s->check_job == id) {
         json *rep = json_parse(reply, strlen(reply), NULL, 0);
         s->check_job = 0;
@@ -1545,7 +1558,9 @@ static void post_route(gui_server *s, conn *c, const request *r)
     }
     if (!strcmp(r->path, "/api/start")) {
         if (s->modem_job && strcmp(json_get_str(ctl_settings(ctl), "modem", ""), "ata")) {
-            ctl_log_info(ctl, "Still checking the modem. Press Start again in a moment.");
+            if (!s->start_after)
+                ctl_log_info(ctl, "Checking the modem first. DreamDial starts right after.");
+            s->start_after = 1;
         } else {
             ctl_start(ctl);
             check_ata(s);
@@ -1553,15 +1568,25 @@ static void post_route(gui_server *s, conn *c, const request *r)
         v = json_new(JSON_OBJ);
         json_set_bool(v, "need_password", 0);       /* the C engine needs no password */
         respond_json(c, 200, v);
+    } else if (!strcmp(r->path, "/api/show")) {
+        int r2 = s->cfg.show ? s->cfg.show(s->cfg.ctx, json_get_bool(body, "window", 1)) : -1;
+        v = json_new(JSON_OBJ);
+        json_set_bool(v, "ok", r2 == 0);
+        respond_json(c, 200, v);
     } else if (!strcmp(r->path, "/api/stop")) {
+        s->start_after = 0;
         ctl_stop(ctl);
         v = json_new(JSON_OBJ);
         json_set_bool(v, "ok", 1);
         respond_json(c, 200, v);
     } else if (!strcmp(r->path, "/api/settings")) {
+        json *set;
         ctl_update_settings(ctl, body);
         v = json_new(JSON_OBJ);
-        json_set(v, "settings", ctl_public_settings(ctl));
+        set = ctl_public_settings(ctl);
+        if (json_get_bool(set, "unsaved", 0))       /* in use, but gone when DreamDial closes */
+            json_set_str(v, "error", "Your settings can't be saved: DreamDial can't write to its settings folder.");
+        json_set(v, "settings", set);
         respond_json(c, 200, v);
     } else if (!strcmp(r->path, "/api/relaunch")) {
         const char *iface = json_get_str(body, "interface", "");

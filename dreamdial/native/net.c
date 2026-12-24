@@ -167,6 +167,12 @@ char *http_get(const char *path, size_t *len, int *status, char *name, size_t na
             snprintf(name, name_cap, "%.*s", (int)(e - p - 10), p + 10);
     }
     *len = total - (size_t)(body + 4 - buf);
+    if ((p = strstr(buf, "Content-Length: ")) == NULL || strtoul(p + 16, NULL, 10) != *len) {
+        *status = 0;                            /* it broke off part way */
+        *len = 0;
+        free(buf);
+        return NULL;
+    }
     memmove(buf, body + 4, *len + 1);
     return buf;
 }

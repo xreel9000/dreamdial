@@ -176,14 +176,38 @@ static json *entries_json(const entry_t *e, size_t n, const char *vmu, unsigned 
     return a;
 }
 
+/* What an incomplete list means for the user: "can't read SONIC.VMI and 2 more" */
+static void problem_text(const vmu_problem *pr, char *out, size_t cap)
+{
+    if (pr->n < 0)
+        snprintf(out, cap, "can't read its folder");
+    else if (pr->n == 1)
+        snprintf(out, cap, "can't read %s", pr->name);
+    else
+        snprintf(out, cap, "can't read %s and %d more", pr->name, pr->n - 1);
+}
+
+static void push_problem(json *list, const char *where, const vmu_problem *pr)
+{
+    char why[100], line[180];
+    if (!pr->n)
+        return;
+    problem_text(pr, why, sizeof why);
+    snprintf(line, sizeof line, "%s: %s", where, why);
+    json_push(list, json_new_str(line));
+}
+
 json *vmu_overview(const vmu_store *st)
 {
     json *o = json_new(JSON_OBJ), *vmus = json_new(JSON_ARR), *every = json_new(JSON_ARR), *uns;
+    json *bad = json_new(JSON_ARR);
+    vmu_problem pr;
     vmu_folder *f;
     entry_t *e;
     size_t nf = 0, n = 0, i, k;
     unsigned blocks, total = 0;
-    if (!o || !vmus || !every) {
+    if (!o || !vmus || !every || !bad) {
+        json_free(bad);
         json_free(o);
         json_free(vmus);
         json_free(every);
@@ -192,7 +216,8 @@ json *vmu_overview(const vmu_store *st)
     f = vmu_list_vmus(st, &nf);
     for (i = 0; f && i < nf; i++) {
         json *v = json_new(JSON_OBJ), *saves;
-        e = vmu_folder_entries(st, f[i].id, &n);
+        e = vmu_folder_entries(st, f[i].id, &n, &pr);
+        push_problem(bad, f[i].name, &pr);
         saves = entries_json(e, n, f[i].id, &blocks);
         vmu_free_entries(e, n);
         for (k = 0; saves && k < saves->len; k++)
@@ -207,7 +232,8 @@ json *vmu_overview(const vmu_store *st)
         json_push(vmus, v);
     }
     free(f);
-    e = vmu_folder_entries(st, "", &n);
+    e = vmu_folder_entries(st, "", &n, &pr);
+    push_problem(bad, "Unsorted", &pr);
     uns = entries_json(e, n, "", &blocks);
     vmu_free_entries(e, n);
     for (k = 0; uns && k < uns->len; k++)
@@ -218,6 +244,10 @@ json *vmu_overview(const vmu_store *st)
     json_set(o, "unsorted", uns);
     json_set(o, "saves", every);
     json_set_int(o, "blocks", total);
+    if (bad->len)
+        json_set(o, "unreadable", bad);
+    else
+        json_free(bad);
     return o;
 }
 
@@ -265,11 +295,16 @@ static int store_add(vmu_store *st, const char *vmu, const vmu_save *s, const ch
         size_t n = 0, k;
         unsigned used = 0;
         int clash = 0, game = 0;
+        vmu_problem pr;
         if (vmu_read_folder(st, vmu, &meta) < 0) {
             snprintf(err, errcap, "that VMU is gone");
             return -1;
         }
-        e = vmu_folder_entries(st, vmu, &n);
+        e = vmu_folder_entries(st, vmu, &n, &pr);
+        if (pr.n < 0) {
+            snprintf(err, errcap, "couldn't read the saves on %s", meta.name);
+            return -1;
+        }
         for (k = 0; k < n; k++) {
             if (replacing && !strcmp(e[k].s.stem, replacing))
                 continue;
@@ -302,7 +337,12 @@ static int store_add(vmu_store *st, const char *vmu, const vmu_save *s, const ch
     if (replacing) {
         char old[2 * VMU_MAX_STEM + 2];
         snprintf(old, sizeof old, "%s%s%s", vmu, vmu[0] ? "/" : "", replacing);
-        vmu_delete(st, old);
+        if (!vmu_delete(st, old)) {
+            snprintf(old, sizeof old, "%s%s%s", vmu, vmu[0] ? "/" : "", stem);
+            vmu_delete(st, old);
+            snprintf(err, errcap, "couldn't replace the save that's there");
+            return -1;
+        }
     }
     snprintf(id, idcap, "%s%s%s", vmu, vmu[0] ? "/" : "", stem);
     return 0;
@@ -362,9 +402,15 @@ int vmu_edit(vmu_store *st, const char *vmu, const char *name, const char *colou
         }
         if (size) {
             size_t n = 0;
-            entry_t *e = vmu_folder_entries(st, vmu, &n);
+            vmu_problem pr;
+            entry_t *e = vmu_folder_entries(st, vmu, &n, &pr);
             unsigned used = vmu_blocks_used(e, n);
             vmu_free_entries(e, n);
+            if (pr.n && (unsigned)size < meta.size) {
+                problem_text(&pr, clean, sizeof clean);
+                snprintf(err, errcap, "Couldn't check that its saves fit: %s.", clean);
+                return -1;
+            }
             if (used > (unsigned)size) {
                 snprintf(err, errcap, "Move %u blocks of saves out first: this one has %u.", used - (unsigned)size, used);
                 return -1;
@@ -385,29 +431,45 @@ int vmu_edit(vmu_store *st, const char *vmu, const char *name, const char *colou
     return 0;
 }
 
-/* VmuStore.remove_vmu: its saves go to Unsorted. 0 ok, -1 no such VMU (or a save couldn't move). */
-int vmu_remove(vmu_store *st, const char *vmu)
+/* VmuStore.remove_vmu: its saves go to Unsorted. Every save is read first, and one is only
+ * deleted here once it's there: when something fails, the VMU stays with what's left in it. */
+int vmu_remove(vmu_store *st, const char *vmu, char *err, size_t errcap)
 {
     char dir[PATH_CAP], meta[PATH_CAP], stem[VMU_MAX_STEM + 1], id[2 * VMU_MAX_STEM + 2];
     entry_t *e;
     size_t n = 0, k;
     vmu_folder f;
-    if (vmu_read_folder(st, vmu, &f) < 0 || vmu_dir(st, vmu, dir, sizeof dir) < 0)
+    vmu_problem pr;
+    if (vmu_read_folder(st, vmu, &f) < 0 || vmu_dir(st, vmu, dir, sizeof dir) < 0) {
+        snprintf(err, errcap, "That VMU is gone.");
         return -1;
-    e = vmu_folder_entries(st, vmu, &n);
+    }
+    e = vmu_folder_entries(st, vmu, &n, &pr);
+    if (pr.n) {
+        char why[100];
+        problem_text(&pr, why, sizeof why);
+        snprintf(err, errcap, "The VMU wasn't deleted: %s.", why);
+        vmu_free_entries(e, n);
+        return -1;
+    }
     for (k = 0; k < n; k++) {
         vmu_save s;
         save_from(&s, &e[k].s);
-        if (vmu_add_to(st, "", &s, stem, sizeof stem) < 0) {
+        stem[0] = 0;
+        snprintf(id, sizeof id, "%s/%s", vmu, e[k].s.stem);
+        if (vmu_add_to(st, "", &s, stem, sizeof stem) < 0 || !vmu_delete(st, id)) {
+            snprintf(err, errcap, "The VMU wasn't deleted: couldn't move %s to Unsorted.", e[k].s.vmi.vmu_name);
+            if (vmu_load_id(st, id, &e[k].s) == 0 && stem[0] && vmu_exists(st, vmu))
+                vmu_delete(st, stem);       /* the original is still there: no second copy */
             vmu_free_entries(e, n);
             return -1;
         }
-        snprintf(id, sizeof id, "%s/%s", vmu, e[k].s.stem);
-        vmu_delete(st, id);
     }
     vmu_free_entries(e, n);
-    if (vmu_join(meta, sizeof meta, dir, "vmu.json") < 0 || remove(meta) != 0)
+    if (vmu_join(meta, sizeof meta, dir, "vmu.json") < 0 || remove(meta) != 0) {
+        snprintf(err, errcap, "Its saves are in Unsorted, but the empty VMU couldn't be deleted.");
         return -1;
+    }
     plat_rmdir(dir);        /* something else in there: the folder stays */
     dpc_log(LOG_INFO, "VMU: removed VMU %s", vmu);
     return 0;
@@ -442,7 +504,7 @@ json *vmu_transfer(vmu_store *st, const char *id, const char *to, const char *mo
     }
     if (to[0]) {
         size_t n = 0, k;
-        entry_t *e = vmu_folder_entries(st, to, &n);
+        entry_t *e = vmu_folder_entries(st, to, &n, NULL);     /* store_add checks it was read */
         for (k = 0; k < n; k++)
             if (!strcmp(e[k].s.vmi.vmu_name, s.vmi.vmu_name)) {
                 if (!replace) {
@@ -462,8 +524,8 @@ json *vmu_transfer(vmu_store *st, const char *id, const char *to, const char *mo
         snprintf(msg, sizeof msg, "%c%s.", toupper((unsigned char)err[0]), err + 1);
         json_set_str(r, "error", msg);
     } else {
-        if (move)
-            vmu_delete(st, id);
+        if (move && !vmu_delete(st, id))
+            json_set_str(r, "error", "The save was copied, but the original couldn't be deleted.");
         json_set_str(r, "id", nid);
     }
     vmu_unload(&s);
@@ -543,6 +605,12 @@ static int parse_dci(const uint8_t *d, size_t n, vmu_save *out, char *err, size_
     swap32(d + 32, body, out->vms);
     out->len = (body + 3) & ~(size_t)3;
     blocks = vmu_le16(d + 24);
+    if (blocks * VMU_BLOCK > body) {
+        free(out->vms);
+        out->vms = NULL;
+        snprintf(err, errcap, "incomplete DCI file (%u of %u blocks)", (unsigned)(body / VMU_BLOCK), (unsigned)blocks);
+        return -1;
+    }
     if (blocks && blocks * VMU_BLOCK < out->len)
         out->len = blocks * VMU_BLOCK;
     return 0;
@@ -858,7 +926,7 @@ static int attach_vmi(vmu_store *st, const char *vmu, const char *key, const uin
         res[j] = (char)d[80 + j];
     res[j] = 0;
     upper(res);
-    e = vmu_folder_entries(st, vmu, &n);
+    e = vmu_folder_entries(st, vmu, &n, NULL);
     for (k = 0; k < n && !found; k++) {
         const loaded_t *x = &e[k].s;
         vmu_save s;
@@ -1105,11 +1173,17 @@ uint8_t *vmu_export_image(const vmu_store *st, const char *vmu, char *fname, siz
     vmu_save *saves;
     size_t n = 0, i, k = 0, start;
     uint8_t *img;
+    vmu_problem pr;
     if (vmu_read_folder(st, vmu, &meta) < 0) {
         snprintf(err, errcap, "that VMU is gone");
         return NULL;
     }
-    e = vmu_folder_entries(st, vmu, &n);
+    e = vmu_folder_entries(st, vmu, &n, &pr);
+    if (pr.n) {
+        problem_text(&pr, err, errcap);
+        vmu_free_entries(e, n);
+        return NULL;
+    }
     saves = calloc(n ? n : 1, sizeof *saves);
     if (!saves) {
         vmu_free_entries(e, n);

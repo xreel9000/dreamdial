@@ -18,6 +18,7 @@ struct playlog {
     char *path;
     json *sessions;     /* JSON_ARR of objects */
     long cur;           /* index of the open session, -1 = none */
+    int failed;         /* the last save */
 };
 
 /* ---- the file ---- */
@@ -26,13 +27,14 @@ static void save(playlog *p)
 {
     json *root = json_new(JSON_OBJ);
     char *t;
+    p->failed = 1;
     if (!root)
         return;
     json_set(root, "sessions", json_copy(p->sessions));
     t = json_dump(root, 2);
     json_free(root);
     if (t)
-        file_write(p->path, t, strlen(t), 0);   /* best effort, like Python's */
+        p->failed = file_write(p->path, t, strlen(t), 0) != 0;
     free(t);
 }
 
@@ -69,6 +71,8 @@ void playlog_free(playlog *p)
     free(p->path);
     free(p);
 }
+
+int playlog_failed(const playlog *p) { return p->failed; }
 
 static json *cur(playlog *p)
 {

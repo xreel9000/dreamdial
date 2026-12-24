@@ -366,7 +366,12 @@ int upnp_discover(upnp_t *u, uint32_t ssdp_ip, uint16_t ssdp_port, unsigned wait
 
 /* ---------------------------------------------------------------- SOAP */
 
-static int soap(upnp_t *u, const char *action, const char *args)
+#define LEASE 86400             /* a crash leaves the ports open for a day at most */
+#define RENEW_MS (LEASE / 2 * 1000ull)
+#define REMOVE_MS 60000
+#define REMOVERS 4
+
+static int soap(const upnp_t *u, const char *action, const char *args)
 {
     char env[2048], req[3072], *body;
     size_t blen;
@@ -404,22 +409,35 @@ static void xml_escape(const char *in, char *out, size_t cap)
     out[o] = 0;
 }
 
-int upnp_add(upnp_t *u, uint16_t port, uint8_t proto, const char *desc)
+static int add_one(const upnp_t *u, uint16_t port, uint8_t proto, const char *desc, unsigned lease)
 {
     char args[1024], d[256];
-    int st;
-    if (!u->ip || !u->lan_ip || u->nadded >= UPNP_MAX_MAPS)
-        return -1;
     xml_escape(desc ? desc : "DreamDial", d, sizeof d);
     snprintf(args, sizeof args,
              "<NewRemoteHost></NewRemoteHost><NewExternalPort>%u</NewExternalPort>"
              "<NewProtocol>%s</NewProtocol><NewInternalPort>%u</NewInternalPort>"
              "<NewInternalClient>%u.%u.%u.%u</NewInternalClient><NewEnabled>1</NewEnabled>"
-             "<NewPortMappingDescription>%s</NewPortMappingDescription><NewLeaseDuration>0</NewLeaseDuration>",
+             "<NewPortMappingDescription>%s</NewPortMappingDescription><NewLeaseDuration>%u</NewLeaseDuration>",
              port, proto == 6 ? "TCP" : "UDP", port, (unsigned)(u->lan_ip >> 24), (unsigned)(u->lan_ip >> 16 & 255),
-             (unsigned)(u->lan_ip >> 8 & 255), (unsigned)(u->lan_ip & 255), d);
-    st = soap(u, "AddPortMapping", args);
+             (unsigned)(u->lan_ip >> 8 & 255), (unsigned)(u->lan_ip & 255), d, lease);
+    return soap(u, "AddPortMapping", args);
+}
+
+int upnp_add(upnp_t *u, uint16_t port, uint8_t proto, const char *desc)
+{
+    int st;
+    if (!u->ip || !u->lan_ip || u->nadded >= UPNP_MAX_MAPS)
+        return -1;
+    if (!u->lease_known)
+        u->lease = LEASE;
+    st = add_one(u, port, proto, desc, u->lease);
+    if (st > 0 && !u->lease_known) {        /* some routers only take mappings without an end */
+        st = add_one(u, port, proto, desc, 0);
+        if (st == 0)
+            u->lease = 0;
+    }
     if (st == 0) {
+        u->lease_known = 1;
         u->added[u->nadded].port = port;
         u->added[u->nadded].proto = proto;
         u->nadded++;
@@ -427,17 +445,105 @@ int upnp_add(upnp_t *u, uint16_t port, uint8_t proto, const char *desc)
     return st;
 }
 
-size_t upnp_remove_all(upnp_t *u)
+/* A slow router takes a quarter of a second for each of the 230 or so: a few at once. */
+typedef struct {
+    upnp_t *u;
+    plat_mutex *lock;
+    size_t next;
+    uint64_t end;
+    unsigned char gone[UPNP_MAX_MAPS];
+} remover;
+
+static void remove_some(void *ctx)
 {
-    size_t i, removed = 0;
-    for (i = 0; i < u->nadded; i++) {
+    remover *r = ctx;
+    for (;;) {
         char args[256];
+        size_t i;
+        int st, tries;
+        plat_mutex_lock(r->lock);
+        i = r->next++;
+        plat_mutex_unlock(r->lock);
+        if (i >= r->u->nadded)
+            return;
         snprintf(args, sizeof args,
                  "<NewRemoteHost></NewRemoteHost><NewExternalPort>%u</NewExternalPort><NewProtocol>%s</NewProtocol>",
-                 u->added[i].port, u->added[i].proto == 6 ? "TCP" : "UDP");
-        if (soap(u, "DeletePortMapping", args) == 0)
-            removed++;
+                 r->u->added[i].port, r->u->added[i].proto == 6 ? "TCP" : "UDP");
+        for (st = -1, tries = 0; st != 0 && tries < 2 && plat_now_ms() < r->end; tries++)
+            st = soap(r->u, "DeletePortMapping", args);
+        r->gone[i] = st == 0;
     }
-    u->nadded = 0;
+}
+
+size_t upnp_remove_all(upnp_t *u)
+{
+    remover r;
+    plat_thread *t[REMOVERS - 1];
+    size_t i, left = 0, removed;
+    memset(&r, 0, sizeof r);
+    if (!u->nadded || !(r.lock = plat_mutex_new()))
+        return 0;
+    r.u = u;
+    r.end = plat_now_ms() + REMOVE_MS;
+    for (i = 0; i < REMOVERS - 1; i++)
+        t[i] = u->nadded > 8 ? plat_thread_start(remove_some, &r) : NULL;
+    remove_some(&r);
+    for (i = 0; i < REMOVERS - 1; i++)
+        if (t[i])
+            plat_thread_join(t[i]);
+    plat_mutex_free(r.lock);
+    for (i = 0; i < u->nadded; i++)
+        if (!r.gone[i])
+            u->added[left++] = u->added[i];
+    removed = u->nadded - left;
+    u->nadded = left;
     return removed;
+}
+
+static int keep_stopped(upnp_t *u)
+{
+    int stop;
+    plat_mutex_lock(u->lock);
+    stop = u->keep_stop;
+    plat_mutex_unlock(u->lock);
+    return stop || plat_stop_requested();
+}
+
+static void keep(void *ctx)
+{
+    upnp_t *u = ctx;
+    uint64_t next = plat_now_ms() + RENEW_MS;
+    size_t i;
+    while (!keep_stopped(u)) {
+        plat_sleep_ms(250);
+        if (plat_now_ms() < next)
+            continue;
+        for (i = 0; i < u->nadded && !keep_stopped(u); i++)
+            add_one(u, u->added[i].port, u->added[i].proto, "DreamDial", u->lease);
+        next = plat_now_ms() + RENEW_MS;
+    }
+}
+
+void upnp_keep_start(upnp_t *u)
+{
+    if (!u->lease || u->keeper || !(u->lock = plat_mutex_new()))
+        return;
+    u->keep_stop = 0;
+    if (!(u->keeper = plat_thread_start(keep, u))) {
+        plat_mutex_free(u->lock);
+        u->lock = NULL;
+    }
+}
+
+void upnp_keep_stop(upnp_t *u)
+{
+    if (!u->keeper)
+        return;
+    plat_mutex_lock(u->lock);
+    u->keep_stop = 1;
+    plat_mutex_unlock(u->lock);
+    plat_thread_join(u->keeper);
+    plat_mutex_free(u->lock);
+    u->keeper = NULL;
+    u->lock = NULL;
 }

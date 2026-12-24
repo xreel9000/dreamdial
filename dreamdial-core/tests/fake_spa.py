@@ -68,6 +68,7 @@ class FakeSpa:
         self.logged_in = False
         self.booted = time.time() - (2 * 86400 + 3600)
         self.resyncs = 0
+        self.logins = 0             # tries, right or wrong
         self.fetch_ok = True        # False: never fetch (a firewall on the PC)
         self.in_url = False         # an ATA 192 without the login page: ...&xuser=..&xpassword=..
         self.sipura, self.basic, self.pstn_proxy = "", False, ""     # "PAP2T" etc: the older web pages
@@ -93,6 +94,7 @@ class FakeSpa:
                 form = urllib.parse.parse_qs(self.rfile.read(n).decode())
                 if self.path != "/login.cgi" or spa.in_url:
                     return self._send(404, "no")
+                spa.logins += 1
                 good = (form.get("user", [""])[0] == spa.user and
                         form.get("pwd", [""])[0] == login_hash(spa.password) and form.get("enc") == ["1"])
                 with spa.lock:
@@ -103,6 +105,7 @@ class FakeSpa:
 
             def _sipura(self, path, query):
                 """PAP2T / SPA2102 / SPA3102: the web server's own login, everything on one page."""
+                spa.logins += self.headers.get("Authorization") is not None
                 if spa.password and not spa.web_login_ok(self.headers.get("Authorization"), self.path):
                     offer = ('Basic realm="spa"' if spa.basic else
                              'Digest realm="spa", nonce="abc123", qop="auth", algorithm=MD5')

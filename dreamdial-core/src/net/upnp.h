@@ -12,6 +12,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../platform/plat.h"
+
 #define UPNP_MAX_MAPS 256
 
 typedef struct {
@@ -23,6 +25,11 @@ typedef struct {
     unsigned timeout_ms;        /* per request; 0 = 3000 */
     struct { uint16_t port; uint8_t proto; } added[UPNP_MAX_MAPS];
     size_t nadded;
+    unsigned lease;             /* seconds the router keeps a mapping we don't renew; 0 = for good */
+    int lease_known;            /* it has accepted one, so lease is what it takes */
+    plat_thread *keeper;        /* renews them (upnp_keep_start) */
+    plat_mutex *lock;
+    int keep_stop;
 } upnp_t;
 
 /* Find the router. ssdp_ip/ssdp_port 0 = the SSDP multicast group (tests
@@ -33,8 +40,14 @@ int upnp_discover(upnp_t *u, uint32_t ssdp_ip, uint16_t ssdp_port, unsigned wait
  * status (500 = refused, e.g. port taken) or -1 (no answer). */
 int upnp_add(upnp_t *u, uint16_t port, uint8_t proto, const char *desc);
 
-/* Remove every mapping upnp_add made. Returns how many were removed. */
+/* Remove every mapping upnp_add made (a minute at most). Returns how many were
+ * removed; the ones the router didn't remove stay in u->added. */
 size_t upnp_remove_all(upnp_t *u);
+
+/* Renew the mappings twice a day on a thread of their own, till upnp_keep_stop
+ * (also when it was never started). Nothing else may use u in between. */
+void upnp_keep_start(upnp_t *u);
+void upnp_keep_stop(upnp_t *u);
 
 /* ---- parsers (exposed for tests and the fuzzer) ---- */
 /* LOCATION header of an SSDP answer into buf. 0 = found. */

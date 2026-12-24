@@ -11,6 +11,7 @@
 #  define _POSIX_C_SOURCE 200809L      /* setenv */
 #endif
 #include <ctype.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -740,8 +741,16 @@ void sync_settings(void)
 {
     char you[160];
     int was = g_syncing;
+    static int told;
     if (!g_settings)
         return;
+    if (!jbool(g_settings, "unsaved")) {
+        told = 0;
+    } else if (!told) {
+        told = 1;
+        IupMessage("DreamDial", "Your settings aren't being saved: DreamDial can't write to its settings folder.\n"
+                   "The log on the Status tab says which one.");
+    }
     g_syncing = 1;
     IupSetAttribute(tg_snd, "VALUE", jbool(g_settings, "handshake_sound") ? "ON" : "OFF");
     IupSetAttribute(tg_snd, "TIP", jbool(g_settings, "handshake_sound")
@@ -1313,11 +1322,22 @@ static void handle(const char *msg)
     cJSON_Delete(m);
 }
 
+#ifndef _WIN32
+static volatile sig_atomic_t g_show;        /* DreamDial was started again: come to the front */
+static void on_show(int sig) { (void)sig; g_show = 1; }
+#endif
+
 static int pump(Ihandle *ih)
 {
     char *msg;
     int n = 0;
     (void)ih;
+#ifndef _WIN32
+    if (g_show) {
+        g_show = 0;
+        gtk_window_present(GTK_WINDOW(IupGetAttribute(dlg, "WID")));
+    }
+#endif
     while (n++ < 200 && (msg = queue_pop()) != NULL) {
         handle(msg);
         free(msg);
@@ -1763,6 +1783,7 @@ int main(int argc, char **argv)
     }
     net_init(port, token);
 #ifndef _WIN32
+    signal(SIGUSR2, on_show);
     setenv("GDK_BACKEND", "x11", 0);   /* IUP's GTK code is X11-only; XWayland covers Wayland desktops */
     g_set_prgname("dreamdial");         /* window class = dreamdial, matching dreamdial.desktop */
 #endif

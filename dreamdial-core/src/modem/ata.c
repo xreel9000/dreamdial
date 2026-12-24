@@ -1660,8 +1660,9 @@ static void find_by_web(json *found, const char *only, const plat_lan *lans, int
             plat_close(pe[k].s);
 }
 
-static json *find(const char *only, unsigned timeout_ms, const char *user, const char *pass, char *how, size_t how_cap,
-                  err_t *e)
+/* own, own_model = the adapter user/pass are for, "" = no login saved */
+static json *find(const char *only, unsigned timeout_ms, const char *own, const char *own_model, const char *user, const char *pass, char *how,
+                  size_t how_cap, err_t *e)
 {
     unsigned asked = 0, unsent = 0, there = 0, replies = 0, web = 0;
     uint64_t t0 = plat_now_ms();
@@ -1850,10 +1851,12 @@ static json *find(const char *only, unsigned timeout_ms, const char *user, const
             json_set_null(&found->items[k], "mac");
         }
     }
-    /* known models: ask the adapter itself how many ports */
+    /* our own adapter: ask it how many ports it has. The others only get our
+     * login if the user picks one and types it: the model table will do */
     for (k = 0; k < found->len; k++) {
         json *d = &found->items[k];
-        if (!strcmp(json_get_str(d, "profile", ""), "spa")) {
+        if (*own && !strcmp(json_get_str(d, "host", ""), own) && !strcmp(json_get_str(d, "model", ""), own_model) &&
+            !strcmp(json_get_str(d, "profile", ""), "spa")) {
             spa_t sp;
             err_t e2;
             json *cfg;
@@ -1914,7 +1917,8 @@ json *ata_command(const char *cmd, const ata_args *a)
 
     if (!strcmp(cmd, "find")) {
         char how[160] = "";
-        json *found = find(a->find_host, 2500, user, pass, how, sizeof how, &e);
+        json *found = find(a->find_host, 2500, a->pass[0] ? a->host : "", a->model, user, pass, how,
+                           sizeof how, &e);
         if (!found)
             return err_reply(&e, a->find_host);
         ip_text(lan_ip(found->len ? json_get_str(&found->items[0], "host", "") : NULL), me);
@@ -1982,7 +1986,7 @@ json *ata_command(const char *cmd, const ata_args *a)
         return r ? r : err_reply(&e, a->host);
     }
     if (!strcmp(cmd, "report") && strcmp(a->profile, "spa")) {
-        json *found = find(a->host, 2000, user, pass, NULL, 0, &e);
+        json *found = find(a->host, 2000, "", "", user, pass, NULL, 0, &e);
         if (!found)
             return err_reply(&e, a->host);
         v = json_new(JSON_OBJ);

@@ -23,6 +23,7 @@ void playlog_start(playlog *p, const char *speed, int64_t now);      /* connecte
 void playlog_game(playlog *p, const char *name, const char *gid, int64_t now);
 void playlog_tick(playlog *p, const char *speed, int64_t now);       /* every 30 s */
 void playlog_stop(playlog *p, const char *how, int64_t now);         /* "ended" / "dropped" */
+int playlog_failed(const playlog *p);        /* 1 = the last save didn't reach the disk */
 /* GET /api/playtime: feeds_playtime_summary of the log, the open session up to now */
 json *playlog_summary(playlog *p, int64_t now);
 

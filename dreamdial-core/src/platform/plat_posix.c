@@ -908,18 +908,64 @@ int plat_list_dir(const char *dir, void (*fn)(void *ctx, const char *name), void
 {
     DIR *d = opendir(dir);
     struct dirent *e;
+    int err;
     if (!d)
         return -1;
-    while ((e = readdir(d)) != NULL)
+    while (errno = 0, (e = readdir(d)) != NULL)
         if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
             fn(ctx, e->d_name);
+    err = errno;        /* 0 = the end of the folder, else it broke off part way */
     closedir(d);
-    return 0;
+    return err ? -1 : 0;
 }
 
 int plat_replace_file(const char *from, const char *to)
 {
     return rename(from, to) == 0 ? 0 : -1;
+}
+
+struct plat_lock {
+    int fd;
+};
+
+plat_lock *plat_lock_file(const char *path, int *busy)
+{
+    plat_lock *l = malloc(sizeof *l);
+    struct flock k;
+    *busy = 0;
+    if (!l)
+        return NULL;
+    if ((l->fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600)) < 0) {
+        free(l);
+        return NULL;
+    }
+    memset(&k, 0, sizeof k);
+    k.l_type = F_WRLCK;
+    k.l_whence = SEEK_SET;
+    if (fcntl(l->fd, F_SETLK, &k) != 0) {
+        *busy = errno == EACCES || errno == EAGAIN;
+        close(l->fd);
+        free(l);
+        return NULL;
+    }
+    return l;
+}
+
+int plat_lock_note(plat_lock *l, const char *note)
+{
+    size_t n = strlen(note);
+    return ftruncate(l->fd, 0) == 0 && pwrite(l->fd, note, n, 0) == (ssize_t)n ? 0 : -1;
+}
+
+void plat_lock_free(plat_lock *l)
+{
+    if (!l)
+        return;
+    if (ftruncate(l->fd, 0) != 0) {
+        /* an old note only sends the next program to a closed port */
+    }
+    close(l->fd);
+    free(l);
 }
 
 int64_t plat_file_mtime(const char *path)
@@ -1389,6 +1435,13 @@ void plat_proc_kill(plat_proc *p)
     pid_t pid = p->pid;
     if (pid > 0)
         kill(pid, SIGKILL);
+}
+
+void plat_proc_show(plat_proc *p)
+{
+    pid_t pid = p->pid;
+    if (pid > 0)
+        kill(pid, SIGUSR2);
 }
 
 void plat_proc_free(plat_proc *p)

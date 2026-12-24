@@ -161,6 +161,113 @@ static void folders_follow_names(void)
     CHECK(vmu_name_folders(&st) == 0 && holds(D, "Hand-made", "Something else"));
 }
 
+static void put(const char *dir, const char *name, const void *d, size_t n)
+{
+    char p[600];
+    FILE *f;
+    snprintf(p, sizeof p, "%s/%s", dir, name);
+    if ((f = fopen(p, "wb")) != NULL) {
+        fwrite(d, 1, n, f);
+        fclose(f);
+    }
+}
+
+static int there(const char *dir, const char *name)
+{
+    char p[600];
+    struct stat s;
+    snprintf(p, sizeof p, "%s/%s", dir, name);
+    return stat(p, &s) == 0;
+}
+
+static int unreadable(vmu_store *st)
+{
+    json *o = vmu_overview(st);
+    const json *u = json_get(o, "unreadable");
+    int n = u ? (int)u->len : 0;
+    json_free(o);
+    return n;
+}
+
+/* a save that can't be read is said, and never quietly left out or left behind */
+static void nothing_lost(uint8_t *vms)
+{
+    static const char D[] = "build/vmu-test/whole";
+    static uint8_t dci[32 + 512];
+    char id[40], dir[600], stem[40], fname[64], err[200];
+    vmu_store st;
+    vmu_save sv;
+    vmu_file file;
+    uint8_t *img;
+    size_t len;
+    json *r;
+    snprintf(dir, sizeof dir, "%s/Main", D);
+    wipe(dir);
+    plat_rmdir(dir);
+    wipe(D);
+    vmu_init(&st, D);
+    CHECK(vmu_create(&st, "Main", "blue", id, sizeof id) == 0 && !strcmp(id, "Main"));
+    memset(&sv, 0, sizeof sv);
+    sv.vms = vms;
+    sv.len = 512;
+    strcpy(sv.vmu_name, "FIRST");
+    sv.when.year = 2026;
+    sv.when.month = sv.when.day = 1;
+    CHECK(vmu_add(&st, &sv, stem, sizeof stem) == 0);
+    r = vmu_transfer(&st, stem, "Main", "move", 0);
+    CHECK(json_get(r, "id") != NULL);
+    json_free(r);
+    CHECK(unreadable(&st) == 0);
+    img = vmu_export_image(&st, "Main", fname, sizeof fname, err, sizeof err);
+    CHECK(img != NULL);
+    free(img);
+
+    put(dir, "ALONE.VMS", vms, 512);            /* its .VMI is missing */
+    CHECK(unreadable(&st) == 1);
+    err[0] = 0;
+    img = vmu_export_image(&st, "Main", fname, sizeof fname, err, sizeof err);
+    CHECK(!img && strstr(err, "ALONE"));
+    free(img);
+    err[0] = 0;
+    CHECK(vmu_remove(&st, "Main", err, sizeof err) != 0 && strstr(err, "ALONE"));
+    CHECK(vmu_exists(&st, "Main") && there(dir, "vmu.json") && there(dir, "FIRST.VMS") && there(dir, "FIRST.VMI") &&
+          there(dir, "ALONE.VMS"));
+
+    snprintf(dir, sizeof dir, "%s/Main/ALONE.VMS", D);
+    remove(dir);
+    CHECK(vmu_remove(&st, "Main", err, sizeof err) == 0 && !vmu_exists(&st, "Main"));
+    CHECK(there(D, "FIRST.VMS") && there(D, "FIRST.VMI") && unreadable(&st) == 0);
+
+    /* both files or neither (a folder in the .VMS's place can't be deleted as a file) */
+    snprintf(dir, sizeof dir, "%s/FIRST.VMS", D);
+    remove(dir);
+    plat_mkdirs(dir);
+    put(dir, "X", "x", 1);
+    CHECK(vmu_delete(&st, "FIRST") == 0 && there(D, "FIRST.VMI") && !there(D, "FIRST.VMI.del"));
+    wipe(dir);
+    plat_rmdir(dir);
+    put(D, "FIRST.VMS", vms, 512);
+    CHECK(vmu_delete(&st, "FIRST") == 1 && !there(D, "FIRST.VMI") && !there(D, "FIRST.VMS"));
+    CHECK(vmu_delete(&st, "FIRST") == 0);
+
+    memset(dci, 0, sizeof dci);                 /* says 4 blocks, holds 1 */
+    dci[0] = 0x33;
+    memcpy(dci + 4, "SHORT", 5);
+    dci[24] = 4;
+    file.name = "SHORT.DCI";
+    file.data = dci;
+    len = file.len = sizeof dci;
+    r = vmu_import(&st, &file, 1, "");
+    CHECK(json_get(r, "added")->len == 0 && json_get(r, "errors")->len == 1);
+    json_free(r);
+    dci[24] = 1;
+    r = vmu_import(&st, &file, 1, "");
+    CHECK(json_get(r, "added")->len == 1 && json_get(r, "errors")->len == 0);
+    json_free(r);
+    (void)len;
+    wipe(D);
+}
+
 static int unit(void)
 {
     static uint8_t vms[1024];
@@ -177,6 +284,7 @@ static int unit(void)
     st.on_change = on_change;
     folders_follow_names();
     make_vms(vms, sizeof vms);
+    nothing_lost(vms);
 
     /* empty folder (not even made yet): page says so */
     CHECK(http(&st, "GET / HTTP/1.0\r\n\r\n", 18, &rep, &rl) == 1);

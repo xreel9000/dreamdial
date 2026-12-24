@@ -52,8 +52,8 @@ int vmu_edit(vmu_store *st, const char *vmu, const char *name, const char *colou
              char *id, size_t idcap, char *err, size_t errcap);
 /* once per saves folder: folders renamed after their VMU (older versions left them). Returns how many */
 int vmu_name_folders(vmu_store *st);
-/* delete a VMU, its saves go to Unsorted. 0 ok */
-int vmu_remove(vmu_store *st, const char *vmu);
+/* delete a VMU, its saves go to Unsorted. 0 ok; -1 with err: the VMU and what's still in it stay */
+int vmu_remove(vmu_store *st, const char *vmu, char *err, size_t errcap);
 /* move or copy a save to a VMU ("" = Unsorted): {"id"} | {"clash": save} | {"error"} */
 json *vmu_transfer(vmu_store *st, const char *id, const char *to, const char *mode, int replace);
 
@@ -95,6 +95,7 @@ int vmu_decode_upload(const uint8_t *text, size_t n, vmu_save *out, char *err, s
 
 /* Store a save; stem gets the file name used. 0 ok, -1 on error. */
 int vmu_add(vmu_store *st, const vmu_save *s, char *stem, size_t stemcap);
+/* 1 = the save's files are gone; 0 = no such save, or it couldn't be deleted (then it's still whole) */
 int vmu_delete(vmu_store *st, const char *stem);
 
 /* GIF89a of a save's icon (animated when it has frames), scaled, flattened

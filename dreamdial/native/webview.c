@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <glib-unix.h>
 #include <gtk/gtk.h>
 
 /* --- the few WebKitGTK functions we use (types kept opaque) --- */
@@ -245,6 +246,14 @@ static void on_title(GObject *view, GParamSpec *spec, gpointer data)
     gtk_window_set_title(GTK_WINDOW(win), t && *t ? t : "DreamDial");
 }
 
+/* DreamDial was started again: this is the window it means */
+static gboolean on_show(gpointer data)
+{
+    (void)data;
+    gtk_window_present(GTK_WINDOW(win));
+    return G_SOURCE_CONTINUE;
+}
+
 static void on_close(void *view, gpointer data)
 {
     (void)view;
@@ -296,6 +305,7 @@ int main(int argc, char **argv)
     if (icon)
         gtk_window_set_icon_from_file(GTK_WINDOW(win), icon, NULL);
     g_signal_connect(win, "destroy", G_CALLBACK(gtk_main_quit), NULL);
+    g_unix_signal_add(SIGUSR2, on_show, NULL);
 
     view = wk_view_new();
     wk_set_dev_extras(wk_get_settings(view), FALSE);

@@ -4,6 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "legacy.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 static cJSON *g_vmu;                    /* /api/vmu */
 static char g_cur[128];                 /* the open VMU's id, "" = Unsorted */
@@ -181,6 +184,7 @@ static void load(cJSON *data)
     copystr(save, sizeof save, jstr(cur_save(), "id"));
     cJSON_Delete(g_vmu);
     g_vmu = data;
+    vmu_tidy();         /* says what couldn't be read */
     if (!loaded || (*g_cur && !vmu_by_id(g_cur))) {     /* first time: the first VMU */
         loaded = 1;
         open_vmu(jstr(cJSON_GetArrayItem(vmus(), 0), "id"));
@@ -291,19 +295,40 @@ static int do_move(Ihandle *ih)
     return IUP_DEFAULT;
 }
 
-/* fetch path and write it to file; says so if it can't */
-static int save_file(const char *path, const char *file)
+/* a over b, whether b is there or not */
+static int put_over(const char *a, const char *b)
+{
+#ifdef _WIN32
+    return MoveFileExA(a, b, MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
+#else
+    return rename(a, b);
+#endif
+}
+
+static int file_there(const char *file)
+{
+    FILE *f = fopen(file, "rb");
+    if (f)
+        fclose(f);
+    return f != NULL;
+}
+
+/* fetch path into file.part (put_over then makes it file); says so if it can't */
+static int fetch_part(const char *path, const char *file)
 {
     size_t len = 0;
     int status = 0, ok = 0;
-    char *data = http_get(path, &len, &status, NULL, 0);
+    char part[1110], *data = http_get(path, &len, &status, NULL, 0);
+    snprintf(part, sizeof part, "%s.part", file);
     if (data && status == 200) {
-        FILE *f = fopen(file, "wb");
+        FILE *f = fopen(part, "wb");
         ok = f && fwrite(data, 1, len, f) == len;
         if (f && fclose(f) != 0)
             ok = 0;
-        if (!ok)
+        if (!ok) {
+            remove(part);
             IupMessage("Save on this PC", "Couldn't write the file there.");
+        }
     } else {
         cJSON *e = data ? cJSON_Parse(data) : NULL;
         IupMessage("Save on this PC", e && *jstr(e, "error") ? jstr(e, "error") : "Couldn't read it.");
@@ -311,6 +336,56 @@ static int save_file(const char *path, const char *file)
     }
     free(data);
     return ok;
+}
+
+static int save_file(const char *path, const char *file)
+{
+    char part[1110];
+    if (!fetch_part(path, file))
+        return 0;
+    snprintf(part, sizeof part, "%s.part", file);
+    if (put_over(part, file) == 0)
+        return 1;
+    remove(part);
+    IupMessage("Save on this PC", "Couldn't write the file there.");
+    return 0;
+}
+
+/* A save's two files: both or neither. What was there before comes back if the second can't be written. */
+static void save_pair(const char *id, const char *vms, const char *vmi)
+{
+    char path[220], p1[1110], p2[1110], old[1110];
+    int had = file_there(vms), ok;
+    snprintf(p1, sizeof p1, "%s.part", vms);
+    snprintf(p2, sizeof p2, "%s.part", vmi);
+    snprintf(old, sizeof old, "%s.old", vms);
+    snprintf(path, sizeof path, "/vmu/file/%s.vms", id);
+    if (!fetch_part(path, vms))
+        return;
+    snprintf(path, sizeof path, "/vmu/file/%s.vmi", id);
+    if (!fetch_part(path, vmi)) {
+        remove(p1);
+        return;
+    }
+    ok = !had || put_over(vms, old) == 0;
+    if (ok && put_over(p1, vms) != 0) {
+        ok = 0;
+        if (had)
+            put_over(old, vms);
+    } else if (ok && put_over(p2, vmi) != 0) {
+        ok = 0;
+        remove(vms);
+        if (had)
+            put_over(old, vms);
+    }
+    if (ok) {
+        if (had)
+            remove(old);
+        return;
+    }
+    remove(p1);
+    remove(p2);
+    IupMessage("Save on this PC", "Couldn't write the files there. Nothing was changed.");
 }
 
 static int ask_file(const char *title, const char *name, char *out, size_t n)
@@ -346,13 +421,31 @@ static int do_get(Ihandle *ih)
     if (!ask_file("Save on this PC", name, file, sizeof file))
         return IUP_DEFAULT;
     snprintf(path, sizeof path, "/vmu/file/%s.%s", id, how == 1 ? "dci" : "vms");
-    if (save_file(path, file) && how == 2) {
+    if (how == 1) {
+        save_file(path, file);
+    } else {
+        char vmi[1100];
+        int other;
         dot = strrchr(file, '.');
         if (!dot || strchr(dot, '/') || strchr(dot, '\\'))
             dot = file + strlen(file);
-        snprintf(dot, sizeof file - (size_t)(dot - file), ".VMI");
-        snprintf(path, sizeof path, "/vmu/file/%s.vmi", id);
-        save_file(path, file);
+        snprintf(vmi, sizeof vmi, "%.*s.VMI", (int)(dot - file), file);
+        /* the pair is always NAME.VMS + NAME.VMI, whatever was typed at the end */
+        other = strcmp(dot, ".vms") && strcmp(dot, ".VMS");
+        if (other)
+            snprintf(dot, sizeof file - (size_t)(dot - file), ".VMS");
+        other = other && file_there(file);      /* not the file the dialog asked about */
+        copystr(name, sizeof name, strrchr(vmi, '/') ? strrchr(vmi, '/') + 1 : strrchr(vmi, '\\') ? strrchr(vmi, '\\') + 1 : vmi);
+        if (other || file_there(vmi)) {
+            char t[200];
+            if (other)
+                snprintf(t, sizeof t, "The .VMS and .VMI files with this name are there already. Replace them?");
+            else
+                snprintf(t, sizeof t, "%s is there too. Replace it?", name);
+            if (IupAlarm("Save on this PC", t, "Replace", "Cancel", NULL) != 1)
+                return IUP_DEFAULT;
+        }
+        save_pair(id, file, vmi);
     }
     return IUP_DEFAULT;
 }
@@ -369,7 +462,10 @@ static int do_delete(Ihandle *ih)
     cJSON_AddStringToObject(b, "id", jstr(s, "id"));
     snprintf(t, sizeof t, "Delete \"%s\" (%s) from this PC?\nThis can't be undone.", save_title(s), jstr(s, "vmu_name"));
     if (IupAlarm("Delete save", t, "Delete", "Cancel", NULL) == 1) {
-        cJSON_Delete(api("POST", "/api/vmu/delete", b));
+        cJSON *r = api("POST", "/api/vmu/delete", b);
+        if (!jbool(r, "ok"))
+            IupMessage("Delete save", r && *jstr(r, "error") ? jstr(r, "error") : "DreamDial didn't answer.");
+        cJSON_Delete(r);
         reload();
     }
     cJSON_Delete(b);
@@ -643,7 +739,7 @@ static int do_remove(Ihandle *ih)
     }
     r = post("/api/vmu/remove", b);
     if (!jbool(r, "ok"))
-        IupMessage("Delete VMU", "Couldn't delete it: it may already be gone.");
+        IupMessage("Delete VMU", r && *jstr(r, "error") ? jstr(r, "error") : "DreamDial didn't answer.");
     cJSON_Delete(r);
     reload();
     return IUP_DEFAULT;
@@ -746,6 +842,15 @@ void vmu_tidy(void)
     else
         snprintf(t, sizeof t, "%s http://%s (or just %s) in your Dreamcast's browser.",
                  g_running ? "Ready: open" : "Press Start, then open", name, name);
+    {
+        const cJSON *bad = cJSON_GetObjectItem(g_vmu, "unreadable");
+        if (cJSON_GetArraySize(bad) > 0) {      /* comes before how to open the page */
+            const cJSON *first = cJSON_GetArrayItem(bad, 0);
+            int more = cJSON_GetArraySize(bad) - 1;
+            snprintf(t, sizeof t, more ? "\xe2\x9a\xa0 %.300s (and %d more)" : "\xe2\x9a\xa0 %.300s",
+                     cJSON_IsString(first) ? first->valuestring : "Some saves can't be read", more);
+        }
+    }
     IupSetStrAttribute(lbl_hint, "TITLE", t);
 }
 

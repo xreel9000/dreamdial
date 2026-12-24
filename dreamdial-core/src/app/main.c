@@ -315,8 +315,8 @@ static void save_cache(const char *path, const char *text, size_t n)
 }
 
 /* DreamPi's redirect list: from --redirects FILE, else downloaded (5 s
- * limit), else the copy from the last good download. */
-static size_t load_redirects(const char *file, int have_https, nat_redirect_t *out, size_t max)
+ * limit), else the copy from the last good download, else the app's own list. */
+static size_t load_redirects(const char *file, const char *shipped, int have_https, nat_redirect_t *out, size_t max)
 {
     char cache[520], err[200];
     char *text = NULL;
@@ -360,8 +360,16 @@ static size_t load_redirects(const char *file, int have_https, nat_redirect_t *o
     if (have_cache && (text = read_file(cache, &len))) {
         n = dcnat_parse(text, len, out, max);
         free(text);
-        dpc_log(LOG_INFO, "Using the saved redirect list (%u redirects)", (unsigned)n);
-    } else {
+        if (n)
+            dpc_log(LOG_INFO, "Using the saved redirect list (%u redirects)", (unsigned)n);
+    }
+    if (!n && shipped && (text = read_file(shipped, &len))) {
+        n = dcnat_parse(text, len, out, max);
+        free(text);
+        if (n)
+            dpc_log(LOG_INFO, "Using the redirect list that came with DreamDial (%u redirects)", (unsigned)n);
+    }
+    if (!n) {
         dpc_log(LOG_INFO, "No server redirect list: games whose servers moved may not connect");
     }
     return n;
@@ -447,7 +455,7 @@ static int upnp_setup(upnp_t *u)
         unsigned p;
         char desc[80];
         snprintf(desc, sizeof desc, "DreamDial: %s", GAME_PORTS[i].game);
-        for (p = GAME_PORTS[i].lo; p <= GAME_PORTS[i].hi; p++) {
+        for (p = GAME_PORTS[i].lo; p <= GAME_PORTS[i].hi && !plat_stop_requested(); p++) {
             if (upnp_add(u, (uint16_t)p, GAME_PORTS[i].proto, desc) == 0)
                 ok++;
             else
@@ -465,6 +473,8 @@ static int upnp_setup(upnp_t *u)
              (unsigned)(u->lan_ip >> 8 & 255), (unsigned)(u->lan_ip & 255));
     dpc_log(LOG_INFO, "Port forwarding: router accepted %u UPnP mappings to %s (%u refused)", ok, a, refused);
     status(NULL, "upnp", ok ? "on" : "refused");
+    if (ok)
+        upnp_keep_start(u);
     return 1;
 }
 
@@ -638,7 +648,7 @@ static void usage(void)
            "                       pipe), like a modem speaker (the GUI plays it)\n"
            "  --listen-always      keep that on for the whole call\n"
            "  --record-calls       phone adapter (ATA): save every call's line audio (last 30 min)\n"
-           "                       and log; without it only dropped calls (last 30 s)\n"
+           "                       and log; without it no audio is kept\n"
            "  --captures-dir DIR   where those go, in a folder per day (default: the logs folder)\n"
            "  --sip-port / --rtp-port PORT   ports the adapter calls (default 5060 / 40000)\n"
            "  --dial-tone REGION   north-america (default; also \"standard\"), uk, europe,\n"
@@ -658,6 +668,7 @@ static void usage(void)
            "  --no-upnp            ... but don't ask the router (you forwarded them by hand)\n"
            "  --no-fixes           no game packet fixes\n"
            "  --redirects FILE     server redirect list (default: download DreamPi's)\n"
+           "  --redirects-fallback FILE  list to use when there's no download and no saved copy\n"
            "  --no-redirects       ignore the redirect list\n"
            "  --no-dcnow           don't show the Dreamcast on Dreamcast Now\n"
            "  --dcnow-id ID        Dreamcast Now ID to report as (64 hex digits;\n"
@@ -679,7 +690,7 @@ typedef struct {
     daemon_config_t dc;                 /* the hardware-modem call loop */
     softdaemon_config_t sd;             /* the softmodem one (phone adapter, Apple modem) */
     int use_ata, use_apple;
-    const char *redirect_file, *log_file, *vmu_dir, *dcnow_id_opt;
+    const char *redirect_file, *redirect_shipped, *log_file, *vmu_dir, *dcnow_id_opt;
     int use_dcnow, use_redirects, fixes, port_fwd, use_upnp;
     int no_log_file, no_vmu, dead_to_vmu, vmu_photos, level_set, ndns;
 } options;
@@ -775,6 +786,7 @@ static int parse_options(int argc, char **argv, options *o)
         { "--log-file", &o->log_file },
         { "--vmu-dir", &o->vmu_dir },
         { "--redirects", &o->redirect_file },
+        { "--redirects-fallback", &o->redirect_shipped },
         { "--ata-host", &o->sd.ata_host },
         { "--listen", &call->listen },
         { "--captures-dir", &o->sd.captures_dir },
@@ -1040,7 +1052,7 @@ static void setup_redirects(options *o, int have_https)
     if (!o->use_redirects)
         return;
     nc->redirects = redirects;
-    nc->nredirects = load_redirects(o->redirect_file, have_https, redirects, MAX_REDIRECTS);
+    nc->nredirects = load_redirects(o->redirect_file, o->redirect_shipped, have_https, redirects, MAX_REDIRECTS);
 }
 
 static void setup_dcnow(options *o, char *id, int have_https)
@@ -1180,7 +1192,7 @@ static int run_softmodem(options *o)
     sd->status = status;
     sd->gui = g_gui;
     sd->log_path = g_logf ? o->log_file : NULL;
-    sd->call.ring_secs = sd->record_all ? 1800 : 30;
+    sd->call.ring_secs = sd->record_all ? 1800 : 0;
     if (!sd->captures_dir && default_logs_dir(capbuf, sizeof capbuf) == 0)
         sd->captures_dir = capbuf;          /* recorded calls go in the day's folder */
     return softdaemon_run(sd);
@@ -1226,9 +1238,16 @@ int main(int argc, char **argv)
         callsound_stop();
     }
 
-    if (have_upnp && upnp.nadded) {
-        size_t n = upnp_remove_all(&upnp);
-        dpc_log(LOG_INFO, "Removed %u UPnP port mappings from the router", (unsigned)n);
+    if (have_upnp) {
+        size_t n;
+        upnp_keep_stop(&upnp);
+        n = upnp_remove_all(&upnp);
+        if (n)
+            dpc_log(LOG_INFO, "Removed %u UPnP port mappings from the router", (unsigned)n);
+        if (upnp.nadded)
+            dpc_log(LOG_WARN, "%u port mappings are still on the router: it didn't answer. %s", (unsigned)upnp.nadded,
+                    upnp.lease ? "It removes them itself within a day"
+                               : "To remove them, start and stop DreamDial again, or use the router's page");
     }
     dcnow_free(g_dcnow);
     if (have_https)

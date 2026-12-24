@@ -35,8 +35,8 @@ static const Toggle SOUND[] = {
      "III Arena, don't support it. Used automatically for modems without voice mode.", NULL},
 }, DIAGNOSIS[] = {
     {"record_calls", "Record calls",
-     "Save the line audio (last 30 minutes) and log of each call, for troubleshooting (softmodem "
-     "or ATA only).", NULL},
+     "Save the line audio (last 30 minutes) and log of each call in the logs folder for up to 30 days, "
+     "for troubleshooting (softmodem or ATA only). When off, no audio is kept.", NULL},
     {"verbose", "Verbose log",
      "Show modem commands and debug details in the log.", NULL},
     {"ata_step_retrain", "Retrain when the speed drops (test)",

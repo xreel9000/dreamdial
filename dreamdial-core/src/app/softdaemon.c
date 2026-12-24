@@ -386,7 +386,7 @@ int softdaemon_run(const softdaemon_config_t *cfg)
         normal = (!strncmp(end, "Dreamcast hung up", 17) || !strcmp(end, "stopped") || disc ||
                   (ran_ppp && why == LINK_END_HANGUP) || why == LINK_END_STOP || plat_stop_requested()) &&
                  !(ran_ppp && link_end_is_drop(why));
-        if (softcall_answered(g_sc) && (!normal || C->record_all))
+        if (C->record_all && softcall_answered(g_sc))      /* never without being asked */
             save_call(g_sc, log_from, !normal);
         softcall_finish(g_sc, end, sizeof end);
         g_sc = NULL;

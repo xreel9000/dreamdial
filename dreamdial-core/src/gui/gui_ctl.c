@@ -74,6 +74,7 @@ static const sdef DEFAULTS[] = {
     {"interface", S_STR, "modern", 0},
     {"ata_host", S_STR, "", 0}, {"ata_model", S_STR, "", 0}, {"ata_profile", S_STR, "", 0},
     {"ata_user", S_STR, "admin", 0}, {"ata_pass", S_STR, "", 0},
+    {"ata_pass_for", S_STR, "", 0},      /* the adapter the login is for (login_for) */
     {"ata_port", S_INT, NULL, 1},
     {"ata_ports", S_INT_OR_NULL, NULL, 0},
     {"ata_gain", S_INT, NULL, -6},
@@ -90,7 +91,7 @@ static const sdef DEFAULTS[] = {
 };
 #define NDEFAULTS (sizeof DEFAULTS / sizeof DEFAULTS[0])
 
-static const char *const SECRET_SETTINGS[] = {"ata_pass"};
+static const char *const SECRET_SETTINGS[] = {"ata_pass", "ata_pass_for"};
 static const char *const DIAL_TONE_REGIONS[] = {"north-america", "uk", "europe", "france", "japan"};
 
 static const sdef *find_def(const char *key)
@@ -233,7 +234,11 @@ struct gui_ctl {
     char modem_cache_port[GUI_PATH];
     char modem_cache_chip[256];
     int modem_cached;
+    int unsaved;                /* the settings didn't reach the disk (said once) */
+    int play_unsaved;           /* the same for the play history */
 };
+
+static void ctl_logf(gui_ctl *c, const char *level, const char *fmt, ...);
 
 static void set_str(char **dst, const char *s)
 {
@@ -268,13 +273,56 @@ static void save_settings(gui_ctl *c)
 {
     char path[GUI_PATH];
     char *text;
+    int failed;
     plat_mkdirs(c->paths.config_dir);
-    if (join_path(path, sizeof path, c->paths.config_dir, "settings.json") != 0)
-        return;
     text = json_dump(c->settings, 2);
-    if (text)
-        file_write(path, text, strlen(text), 1);
+    failed = !text || join_path(path, sizeof path, c->paths.config_dir, "settings.json") != 0 ||
+             file_write(path, text, strlen(text), 1) != 0;
     free(text);
+    if (failed && !c->unsaved)
+        ctl_logf(c, "WARNING", "Your settings aren't being saved: DreamDial can't write to %s", c->paths.config_dir);
+    c->unsaved = failed;
+}
+
+/* the adapter a login belongs to: another one at the same address is another adapter */
+static void login_for(const json *set, char *out, size_t cap)
+{
+    const char *host = json_get_str(set, "ata_host", "");
+    snprintf(out, cap, "%s%s%s", host, host[0] ? " " : "", host[0] ? json_get_str(set, "ata_model", "") : "");
+}
+
+static int has_login(const gui_ctl *c)
+{
+    char now[256];
+    login_for(c->settings, now, sizeof now);
+    return json_get_str(c->settings, "ata_pass", "")[0] && !strcmp(now, json_get_str(c->settings, "ata_pass_for", ""));
+}
+
+const char *ctl_ata_pass(const gui_ctl *c, const char *host)
+{
+    if (!host[0] || strcmp(host, json_get_str(c->settings, "ata_host", "")) || !has_login(c))
+        return "";
+    return json_get_str(c->settings, "ata_pass", "");
+}
+
+/* After a change: a new password is for the adapter that's picked now; picking
+ * another adapter forgets the old one's. */
+static void bind_login(gui_ctl *c, const json *changes)
+{
+    char now[256];
+    const char *bound = json_get_str(c->settings, "ata_pass_for", "");
+    const json *pass = json_get(changes, "ata_pass"), *user = json_get(changes, "ata_user");
+    login_for(c->settings, now, sizeof now);
+    if (pass && pass->type == JSON_STR) {
+        json_set_str(c->settings, "ata_pass_for", pass->len ? now : "");
+    } else if (now[0] && !bound[0] && json_get_str(c->settings, "ata_pass", "")[0]) {
+        json_set_str(c->settings, "ata_pass_for", now);     /* typed before any adapter was picked */
+    } else if (now[0] && strcmp(now, bound) && json_get_str(c->settings, "ata_pass", "")[0]) {
+        json_set_str(c->settings, "ata_pass", "");
+        json_set_str(c->settings, "ata_pass_for", "");
+        if (!user)
+            json_set_str(c->settings, "ata_user", "admin");
+    }
 }
 
 /* DreamDial has run here before: it left something in the settings folder */
@@ -313,6 +361,12 @@ static void load_settings(gui_ctl *c)
     /* files from before the setup existed lack the key: an update never shows it */
     if (!json_get(file, "setup_done") && used_before(c))
         json_set_bool(c->settings, "setup_done", 1);
+    /* a login from before it was tied to an adapter: the one that's set up */
+    if (file && !json_get(file, "ata_pass_for") && json_get_str(c->settings, "ata_pass", "")[0]) {
+        char now[256];
+        login_for(c->settings, now, sizeof now);
+        json_set_str(c->settings, "ata_pass_for", now);
+    }
     json_free(file);
     /* one call only: never carried over from an app that closed in the middle of a call */
     json_set_bool(c->settings, "vmu_dead_sites", 0);
@@ -385,8 +439,6 @@ static void new_session_log(gui_ctl *c)
     if (logs_session_path(c->paths.logs_dir, time(NULL), c->session_log, sizeof c->session_log) != 0)
         c->session_log[0] = 0;
 }
-
-static void ctl_logf(gui_ctl *c, const char *level, const char *fmt, ...);
 
 /* old days and recordings out (logs.h); said in the app's log if anything went */
 static void prune_logs(gui_ctl *c)
@@ -471,7 +523,9 @@ json *ctl_public_settings(const gui_ctl *c)
     size_t i;
     for (i = 0; i < sizeof SECRET_SETTINGS / sizeof SECRET_SETTINGS[0]; i++)
         json_remove(out, SECRET_SETTINGS[i]);
-    json_set_bool(out, "ata_has_pass", S(c, "ata_pass")[0] != 0);
+    json_set_bool(out, "ata_has_pass", has_login(c));
+    if (c->unsaved)
+        json_set_bool(out, "unsaved", 1);       /* the windows say so */
     return out;
 }
 
@@ -498,10 +552,11 @@ void ctl_update_settings(gui_ctl *c, const json *changes)
         return;
     for (i = 0; i < changes->len; i++) {
         const sdef *d = find_def(changes->keys[i]);
-        json *v = d ? clean_value(d, &changes->items[i]) : NULL;
+        json *v = d && strcmp(d->key, "ata_pass_for") ? clean_value(d, &changes->items[i]) : NULL;
         if (v)
             json_set(c->settings, d->key, v);
     }
+    bind_login(c, changes);
     save_settings(c);
     update_id(c);
     speaker_set(c->spk, B(c, "handshake_sound"), B(c, "listen_always"));   /* live, mid-call too */
@@ -1100,6 +1155,12 @@ char **ctl_core_args(gui_ctl *c)
     if (!B(c, "fixes")) {
         arg(&a, "--no-fixes");
         arg(&a, "--no-redirects");
+    } else {
+        char list[GUI_PATH];
+        if (join_path(list, sizeof list, c->paths.here, "dcnat.txt") == 0 && plat_file_mtime(list) >= 0) {
+            arg(&a, "--redirects-fallback");
+            arg(&a, list);
+        }
     }
     /* download shaper (experimental, off by default): downloads at 0.85 x the line speed */
     arg(&a, "--shape");
@@ -1496,6 +1557,9 @@ void ctl_tick(gui_ctl *c)
         return;
     c->next_watch = now + (test_timing() ? 1 : WATCH_EVERY);
     playlog_tick(c->play, json_get_str(c->info, "speed", ""), now);
+    if (playlog_failed(c->play) && !c->play_unsaved)
+        ctl_logf(c, "WARNING", "Your play history isn't being saved: DreamDial can't write to %s", c->paths.config_dir);
+    c->play_unsaved = playlog_failed(c->play);
     if (!strcmp(c->state, "connected") && B(c, "dcnow") && !c->watching)
         start_watch(c);
 }

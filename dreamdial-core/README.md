@@ -148,8 +148,9 @@ listener for the destination of each new SYN just before lwIP looks for one.
 listens on the game ports. Each TCP connection a caller makes is opened toward the
 Dreamcast by lwIP from the caller's own address and port. At start-up the router is
 asked by UPnP to send those ports here (`--no-upnp` to skip), and the mappings are
-removed on exit. They are permanent leases like DreamPi's: after a crash they stay on
-the router, and the next run takes them over and removes them when it exits.
+removed on exit. They are asked for a day and renewed every 12 hours, so after a crash
+the router drops them by itself. Routers that only take permanent ones keep them until
+the next run, which takes them over and removes them when it exits.
 
 **HTTPS** (mbedTLS) for Dreamcast Now, the redirect list and the app's feeds. Roots
 come from the OS (Linux bundle file or `SSL_CERT_FILE`; Windows ROOT store via
@@ -170,7 +171,7 @@ The Windows column is where they go without it.
 
 | What | Linux | Windows |
 |---|---|---|
-| Logs | `~/.local/state/dreamdial/logs/<day>/`: `session-HH-MM-SS.log` per run, `applemodem.log`, recorded calls; old days cleaned up at start | `%LOCALAPPDATA%\DreamDial\logs` (XP: `%APPDATA%`) |
+| Logs | `~/.local/state/dreamdial/logs/<day>/`: `session-HH-MM-SS.log` per run, `applemodem.log`, recorded calls (`--record-calls` only); old days cleaned up at start | `%LOCALAPPDATA%\DreamDial\logs` (XP: `%APPDATA%`) |
 | VMU saves | `~/.local/share/dreamdial/vmu` | `%LOCALAPPDATA%\DreamDial\vmu` |
 | Redirect list | `~/.local/share/dreamdial/dcnat.txt` | `%LOCALAPPDATA%\DreamDial\dcnat.txt` |
 

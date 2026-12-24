@@ -63,6 +63,13 @@ typedef struct {
     uint64_t key;
 } entry_t;
 
+/* What went wrong reading a folder's saves. An incomplete list must never pass
+ * for a complete one: exporting or removing a VMU would lose what's missing. */
+typedef struct {
+    int n;                 /* saves that couldn't be read; -1 = the folder itself */
+    char name[64];         /* the first one's file */
+} vmu_problem;
+
 /* ---- vmu_util.c ---- */
 void vmu_sb_put(sb_t *b, const void *d, size_t n);
 void vmu_sb_puts(sb_t *b, const char *s);
@@ -134,10 +141,10 @@ long vmu_form_str(const uint8_t *s, size_t n, const char *key, char *out, size_t
 long vmu_multipart_get(const char *ctype, const uint8_t *body, size_t n, const char *field,
                           const uint8_t **val);
 /* a folder's saves, newest first (malloc'd; free with vmu_free_entries) */
-entry_t *vmu_load_entries(const char *dir, const char *vmu, size_t *count);
+entry_t *vmu_load_entries(const char *dir, const char *vmu, size_t *count, vmu_problem *pr);   /* pr NULL = not wanted */
 void vmu_free_entries(entry_t *e, size_t n);
 unsigned vmu_blocks_of(size_t len);
 unsigned vmu_blocks_used(const entry_t *e, size_t n);
-entry_t *vmu_folder_entries(const vmu_store *st, const char *vmu, size_t *n);
+entry_t *vmu_folder_entries(const vmu_store *st, const char *vmu, size_t *n, vmu_problem *pr);
 
 #endif

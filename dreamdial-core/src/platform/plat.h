@@ -187,6 +187,9 @@ void plat_proc_free(plat_proc *p);     /* after wait (or to leave it running unw
  * thread while one waits for it, and after it has ended. */
 void plat_proc_terminate(plat_proc *p);
 void plat_proc_kill(plat_proc *p);          /* one that ignores terminate */
+/* Ask our own window program to come to the front (POSIX SIGUSR2, which it must
+ * handle by then; Windows: nothing, see gui_main.c). */
+void plat_proc_show(plat_proc *p);
 /* Run argv, wait at most timeout_ms; its output (stdout + stderr) into out
  * (NUL-terminated, cut at cap). Returns the exit code, -1 if it couldn't run
  * or took too long (then it is killed). */
@@ -246,6 +249,13 @@ int plat_rmdir(const char *path);             /* an empty folder; 0 = gone */
 /* fn gets each entry name in dir (not "." / ".."); -1 if dir can't be read. */
 int plat_list_dir(const char *dir, void (*fn)(void *ctx, const char *name), void *ctx);
 int plat_replace_file(const char *from, const char *to);   /* rename, over an existing file */
+/* A file one running program holds at a time (made when missing, let go when the
+ * program ends, however it ends). NULL = not ours: *busy says another one has it,
+ * else it couldn't be made. note = what the file says to that other program. */
+typedef struct plat_lock plat_lock;
+plat_lock *plat_lock_file(const char *path, int *busy);
+int plat_lock_note(plat_lock *l, const char *note);
+void plat_lock_free(plat_lock *l);
 int64_t plat_file_mtime(const char *path);    /* seconds since 1970; -1 = missing */
 int plat_is_link(const char *path);           /* 1 = a symbolic link or junction, not followed */
 

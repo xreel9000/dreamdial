@@ -14,10 +14,18 @@
 #include "vmu_internal.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 #include "../util/json.h"
 #include "../app/log.h"
@@ -97,9 +105,7 @@ static name_list list_files(const char *dir)
     l.cap = 256;
     l.short_list = 0;
     l.names = malloc(sizeof *l.names * l.cap);
-    if (l.names && plat_list_dir(dir, collect, &l) < 0)
-        l.n = 0;
-    if (l.names && l.short_list) {
+    if (l.names && (plat_list_dir(dir, collect, &l) < 0 || l.short_list)) {
         free(l.names);
         l.names = NULL;
     }
@@ -112,21 +118,23 @@ int vmu_join(char *out, size_t cap, const char *dir, const char *name)
     return n > 0 && (size_t)n < cap ? 0 : -1;
 }
 
+/* the whole file (malloc'd); NULL if any of it couldn't be read */
 static uint8_t *read_file(const char *path, size_t *len)
 {
     FILE *f = fopen(path, "rb");
-    uint8_t *buf;
-    size_t n;
+    uint8_t *buf = NULL;
+    long size;
     if (!f)
         return NULL;
-    buf = malloc(MAX_FILE_READ);
-    if (!buf) {
-        fclose(f);
-        return NULL;
+    if (fseek(f, 0, SEEK_END) == 0 && (size = ftell(f)) >= 0 && size <= MAX_FILE_READ && fseek(f, 0, SEEK_SET) == 0 &&
+        (buf = malloc((size_t)size + 1)) != NULL) {
+        *len = fread(buf, 1, (size_t)size, f);
+        if (*len != (size_t)size || ferror(f)) {
+            free(buf);
+            buf = NULL;
+        }
     }
-    n = fread(buf, 1, MAX_FILE_READ, f);
     fclose(f);
-    *len = n;
     return buf;
 }
 
@@ -374,10 +382,53 @@ static int write_file(const char *dir, const char *name, const uint8_t *d, size_
     return 0;
 }
 
+/* A new file, never over one that's there (the app and the Dreamcast's page can
+ * both be adding saves). 0 ok, 1 = the name is taken, -1 = failed, nothing left behind. */
+static int write_new(const char *dir, const char *name, const uint8_t *d, size_t n)
+{
+    char path[PATH_CAP];
+    FILE *f;
+    int fd, ok;
+    if (vmu_join(path, sizeof path, dir, name) < 0)
+        return -1;
+#ifdef _WIN32
+    fd = _open(path, _O_WRONLY | _O_CREAT | _O_EXCL | _O_BINARY, _S_IREAD | _S_IWRITE);
+#else
+    fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+#endif
+    if (fd < 0)
+        return errno == EEXIST ? 1 : -1;
+#ifdef _WIN32
+    f = _fdopen(fd, "wb");
+#else
+    f = fdopen(fd, "wb");
+#endif
+    if (!f) {
+#ifdef _WIN32
+        _close(fd);
+#else
+        close(fd);
+#endif
+        remove(path);
+        return -1;
+    }
+    ok = fwrite(d, 1, n, f) == n && fflush(f) == 0;
+    /* on the disk before a move deletes the original */
+#ifdef _WIN32
+    ok = ok && _commit(fd) == 0;
+#else
+    ok = ok && fsync(fd) == 0;
+#endif
+    ok = fclose(f) == 0 && ok;
+    if (!ok)
+        remove(path);
+    return ok ? 0 : -1;
+}
+
 static int new_stem(const name_list *l, const char *vmu_name, char *out, size_t cap)
 {
     char base[9];
-    size_t i, k = 0;
+    size_t i, k = 0, cl;
     unsigned long n;
     for (i = 0; vmu_name[i] && k < 8; i++) {
         char c = (char)toupper((unsigned char)vmu_name[i]);
@@ -396,10 +447,12 @@ static int new_stem(const name_list *l, const char *vmu_name, char *out, size_t 
             int dl = snprintf(digits, sizeof digits, "%lu", n);
             snprintf(cand, sizeof cand, "%.*s%s", 8 - dl, base, digits);
         }
+        cl = strlen(cand);
         for (i = 0; i < l->n && !taken; i++) {
             const char *f = l->names[i];
             size_t fl = strlen(f);
-            if (fl > 4 && (vmu_iends(f, ".VMI") || vmu_iends(f, ".VMS")) && fl - 4 == strlen(cand)) {
+            if (fl == cl + 4 && toupper((unsigned char)f[cl - 1]) == cand[cl - 1] &&     /* (cheap first: folders of thousands) */
+                (vmu_iends(f, ".VMI") || vmu_iends(f, ".VMS"))) {
                 char st[64];
                 memcpy(st, f, fl - 4);
                 st[fl - 4] = 0;
@@ -423,7 +476,7 @@ int vmu_add_to(vmu_store *st, const char *vmu, const vmu_save *s, char *stem, si
     uint8_t vmi[108];
     name_list l;
     size_t i;
-    int r = -1;
+    int r = 1, tries;
 
     if (!s->vms || !s->len || s->len > VMU_MAX_SAVE)
         return -1;
@@ -440,15 +493,24 @@ int vmu_add_to(vmu_store *st, const char *vmu, const vmu_save *s, char *stem, si
     l = list_files(dir);
     if (!l.names)
         return -1;
-    if (new_stem(&l, name, stem, stemcap) == 0) {
+    for (tries = 0; r == 1 && tries < 50 && new_stem(&l, name, stem, stemcap) == 0; tries++) {
         vmu_make_vmi(vmi, stem, name, (uint32_t)s->len, &s->when, s->game, s->protect, s->no_vmi,
                      (const uint8_t *)desc, strlen(desc));
         snprintf(fname, sizeof fname, "%s.VMS", stem);
-        if (write_file(dir, fname, s->vms, s->len) == 0) {
+        if ((r = write_new(dir, fname, s->vms, s->len)) == 0) {
             snprintf(fname, sizeof fname, "%s.VMI", stem);
-            r = write_file(dir, fname, vmi, sizeof vmi);
+            if ((r = write_new(dir, fname, vmi, sizeof vmi)) != 0) {
+                char path[PATH_CAP], vms[48];
+                snprintf(vms, sizeof vms, "%s.VMS", stem);
+                if (vmu_join(path, sizeof path, dir, vms) == 0)
+                    remove(path);
+            }
         }
+        if (r == 1)
+            collect(&l, fname);     /* it came since we looked: the next name */
     }
+    if (r)
+        r = -1;
     free(l.names);
     if (r == 0)
         dpc_log(LOG_INFO, "VMU: stored %s (%s, %u blocks)", name, stem,
@@ -582,7 +644,8 @@ int vmu_create_vmu(vmu_store *st, const char *name_in, const char *colour_in, ch
     free_name(st, name, "");
     if (free_folder(st, name, "", id, cap) < 0 || vmu_join(dir, sizeof dir, st->dir, id) < 0)
         return -1;
-    plat_mkdir(dir);
+    if (plat_mkdir(dir) != 0)
+        return -1;
     r = vmu_write_meta(dir, name, colour, 200);
     if (r == 0)
         dpc_log(LOG_INFO, "VMU: new VMU %s (%s)", name, id);
@@ -653,19 +716,32 @@ int vmu_name_folders(vmu_store *st)
 
 int vmu_delete(vmu_store *st, const char *id)
 {
-    static const char *const exts[] = { ".VMI", ".VMS", ".gif" };
-    char vmu[VMU_MAX_STEM + 1], stem[VMU_MAX_STEM + 1], dir[PATH_CAP], path[PATH_CAP];
+    char vmu[VMU_MAX_STEM + 1], stem[VMU_MAX_STEM + 1], dir[PATH_CAP];
+    char vmi[PATH_CAP], vms[PATH_CAP], gif[PATH_CAP], aside[PATH_CAP + 8];
     name_list l;
-    size_t i;
-    int gone = 0;
+    int has_vmi, has_vms, gone = 0;
     if (vmu_split_id(id, vmu, stem) < 0 || vmu_dir(st, vmu, dir, sizeof dir) < 0)
         return 0;
     l = list_files(dir);
     if (!l.names)
         return 0;
-    for (i = 0; i < 3; i++)
-        if (find_file(dir, &l, stem, exts[i], path, sizeof path) == 0 && remove(path) == 0)
-            gone = 1;
+    has_vmi = find_file(dir, &l, stem, ".VMI", vmi, sizeof vmi) == 0;
+    has_vms = find_file(dir, &l, stem, ".VMS", vms, sizeof vms) == 0;
+    if (has_vmi && has_vms) {       /* both or neither: the .VMI steps aside until the .VMS is gone */
+        snprintf(aside, sizeof aside, "%s.del", vmi);
+        if (plat_replace_file(vmi, aside) == 0) {
+            if (remove(vms) == 0) {
+                remove(aside);
+                gone = 1;
+            } else if (plat_replace_file(aside, vmi) != 0) {
+                dpc_log(LOG_WARN, "VMU: couldn't put %s back (it's now %s)", vmi, aside);
+            }
+        }
+    } else if (has_vmi || has_vms) {
+        gone = remove(has_vmi ? vmi : vms) == 0;
+    }
+    if (gone && find_file(dir, &l, stem, ".gif", gif, sizeof gif) == 0)
+        remove(gif);
     free(l.names);
     return gone;
 }
@@ -958,32 +1034,60 @@ static int entry_cmp(const void *a, const void *b)
     return x->key < y->key ? 1 : x->key > y->key ? -1 : strcmp(x->s.stem, y->s.stem);
 }
 
-/* a folder's saves, newest first (malloc'd; free with vmu_free_entries) */
-entry_t *vmu_load_entries(const char *dir, const char *vmu, size_t *count)
+static void note_problem(vmu_problem *pr, const char *name)
 {
-    name_list l = list_files(dir);
+    if (!pr->n++)
+        snprintf(pr->name, sizeof pr->name, "%s", name);
+}
+
+/* a folder's saves, newest first (malloc'd; free with vmu_free_entries) */
+entry_t *vmu_load_entries(const char *dir, const char *vmu, size_t *count, vmu_problem *pr)
+{
+    name_list l;
     entry_t *e;
     size_t i, n = 0;
+    vmu_problem none;
+    char path[PATH_CAP];
+    if (!pr)
+        pr = &none;
+    memset(pr, 0, sizeof *pr);
     *count = 0;
-    if (!l.names)
+    l = list_files(dir);
+    e = l.names ? calloc(l.n ? l.n : 1, sizeof *e) : NULL;
+    if (!e) {
+        free(l.names);
+        if (plat_file_mtime(dir) >= 0)      /* no folder yet = no saves */
+            pr->n = -1;
         return NULL;
-    e = calloc(l.n ? l.n : 1, sizeof *e);
-    for (i = 0; e && i < l.n; i++) {
+    }
+    for (i = 0; i < l.n; i++) {             /* a save's data whose .VMI is missing: not in the list below */
+        char stem[64];
+        size_t fl = strlen(l.names[i]);
+        if (!vmu_iends(l.names[i], ".VMS"))
+            continue;
+        memcpy(stem, l.names[i], fl - 4);
+        stem[fl - 4] = 0;
+        if (vmu_valid_stem(stem) && find_file(dir, &l, stem, ".VMI", path, sizeof path) < 0)
+            note_problem(pr, l.names[i]);
+    }
+    for (i = 0; i < l.n; i++) {
         char stem[64];
         size_t fl = strlen(l.names[i]);
         if (!vmu_iends(l.names[i], ".VMI") || fl - 4 > VMU_MAX_STEM)
             continue;
         memcpy(stem, l.names[i], fl - 4);
         stem[fl - 4] = 0;
-        if (load(dir, vmu, &l, stem, &e[n].s) < 0)
+        if (load(dir, vmu, &l, stem, &e[n].s) < 0) {
+            if (vmu_valid_stem(stem) && find_file(dir, &l, stem, ".VMS", path, sizeof path) == 0)
+                note_problem(pr, l.names[i]);
             continue;
+        }
         vmu_vms_info(e[n].s.vms, e[n].s.len, e[n].s.vmi.game, e[n].s.vmi.vmu_name, &e[n].in);
         e[n].key = vmu_time_key(&e[n].s.vmi.when);
         n++;
     }
     free(l.names);
-    if (e)
-        qsort(e, n, sizeof *e, entry_cmp);
+    qsort(e, n, sizeof *e, entry_cmp);
     *count = n;
     return e;
 }
@@ -1009,9 +1113,15 @@ unsigned vmu_blocks_used(const entry_t *e, size_t n)
     return used;
 }
 
-entry_t *vmu_folder_entries(const vmu_store *st, const char *vmu, size_t *n)
+entry_t *vmu_folder_entries(const vmu_store *st, const char *vmu, size_t *n, vmu_problem *pr)
 {
     char dir[PATH_CAP];
     *n = 0;
-    return vmu_dir(st, vmu, dir, sizeof dir) == 0 ? vmu_load_entries(dir, vmu, n) : NULL;
+    if (vmu_dir(st, vmu, dir, sizeof dir) == 0)
+        return vmu_load_entries(dir, vmu, n, pr);
+    if (pr) {
+        memset(pr, 0, sizeof *pr);
+        pr->n = -1;
+    }
+    return NULL;
 }

@@ -1212,6 +1212,7 @@ int plat_list_dir(const char *dir, void (*fn)(void *ctx, const char *name), void
     char pat[MAX_PATH + 4];
     WIN32_FIND_DATAA fd;
     HANDLE h;
+    DWORD err;
     if (snprintf(pat, sizeof pat, "%s\\*", dir) >= (int)sizeof pat)
         return -1;
     h = FindFirstFileA(pat, &fd);
@@ -1221,13 +1222,51 @@ int plat_list_dir(const char *dir, void (*fn)(void *ctx, const char *name), void
         if (strcmp(fd.cFileName, ".") && strcmp(fd.cFileName, ".."))
             fn(ctx, fd.cFileName);
     } while (FindNextFileA(h, &fd));
+    err = GetLastError();       /* no more files, or it broke off part way */
     FindClose(h);
-    return 0;
+    return err == ERROR_NO_MORE_FILES ? 0 : -1;
 }
 
 int plat_replace_file(const char *from, const char *to)
 {
     return MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
+}
+
+struct plat_lock {
+    HANDLE h;
+};
+
+plat_lock *plat_lock_file(const char *path, int *busy)
+{
+    plat_lock *l = malloc(sizeof *l);
+    *busy = 0;
+    if (!l)
+        return NULL;
+    /* others may read our note, but not open it to write: that is the lock */
+    l->h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (l->h == INVALID_HANDLE_VALUE) {
+        *busy = GetLastError() == ERROR_SHARING_VIOLATION;
+        free(l);
+        return NULL;
+    }
+    return l;
+}
+
+int plat_lock_note(plat_lock *l, const char *note)
+{
+    DWORD n = (DWORD)strlen(note), done = 0;
+    if (SetFilePointer(l->h, 0, NULL, FILE_BEGIN) != 0 || !SetEndOfFile(l->h))
+        return -1;
+    return WriteFile(l->h, note, n, &done, NULL) && done == n ? 0 : -1;
+}
+
+void plat_lock_free(plat_lock *l)
+{
+    if (!l)
+        return;
+    plat_lock_note(l, "");
+    CloseHandle(l->h);
+    free(l);
 }
 
 int64_t plat_file_mtime(const char *path)
@@ -1751,6 +1790,8 @@ void plat_proc_terminate(plat_proc *p)
 }
 
 void plat_proc_kill(plat_proc *p) { plat_proc_terminate(p); }
+
+void plat_proc_show(plat_proc *p) { (void)p; }
 
 void plat_proc_free(plat_proc *p)
 {

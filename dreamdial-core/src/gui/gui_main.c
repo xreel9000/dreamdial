@@ -10,12 +10,14 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include "../net/https.h"
 #include "gui.h"
 #include "../util/file.h"
 #include "../services/feeds.h"
 #include "../services/vmu.h"
 #include "../modem/ata.h"
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -32,6 +34,9 @@
 #define IDLE_QUIT_MS 20000      /* no window connected for this long -> stop and quit */
 #define START_GRACE_MS 30000    /* time for a window to start */
 #define STOP_WAIT_MS 25000
+#define STOP_WAIT_PORTS_MS 75000        /* with port forwarding: a slow router takes its time to remove them */
+#define OTHER_WAIT_MS 90000     /* started again while the other one is still closing */
+#define OTHER_SILENT_MS 10000
 
 typedef struct {
     gui_paths paths;
@@ -53,6 +58,7 @@ typedef struct {
     uint64_t last_client_seen;
     int quitting;
     uint64_t quit_deadline;
+    plat_lock *lock;            /* one DreamDial per settings folder: two would overwrite each other's */
 } app;
 
 static int is_file(const char *path)
@@ -481,7 +487,7 @@ static void begin_quit(app *a, const char *why)
     printf("%s\n", why);
     fflush(stdout);
     a->quitting = 1;
-    a->quit_deadline = plat_now_ms() + STOP_WAIT_MS;
+    a->quit_deadline = plat_now_ms() + (json_get_bool(ctl_settings(a->ctl), "port_forwarding", 0) ? STOP_WAIT_PORTS_MS : STOP_WAIT_MS);
     if (ctl_running(a->ctl)) {
         printf("Stopping DreamDial...\n");
         fflush(stdout);
@@ -592,6 +598,116 @@ static void relaunch(void *ctx)
     open_frontend(a);
 }
 
+/* DreamDial was started again (gui.h's show) */
+static int show(void *ctx, int window)
+{
+    app *a = ctx;
+    size_t i;
+    if (a->quitting)
+        return -1;
+    if (!window)
+        return 0;
+    if (a->windows == 0) {
+        relaunch(a);                /* only a browser tab, or --no-window */
+    } else if (gui_server_clients(a->srv)) {        /* a window that's still starting comes up by itself */
+        for (i = 0; i < sizeof a->waiters / sizeof a->waiters[0]; i++)
+            if (a->waiters[i].t)
+                plat_proc_show(a->waiters[i].proc);
+    }
+    return 0;
+}
+
+#ifdef _WIN32
+/* The window that's open already, to the front. We may do that, the one that owns
+ * it may not: Windows only lets the program the user just started. */
+static BOOL CALLBACK raise_ours(HWND h, LPARAM found)
+{
+    char title[64], cls[64];
+    if (!IsWindowVisible(h) || GetWindow(h, GW_OWNER) || !GetWindowTextA(h, title, sizeof title) || strcmp(title, "DreamDial") ||
+        !GetClassNameA(h, cls, sizeof cls) || !strcmp(cls, "CabinetWClass") || !strcmp(cls, "ExploreWClass"))
+        return TRUE;                /* (a folder named DreamDial has the same title) */
+    if (IsIconic(h))
+        ShowWindow(h, SW_RESTORE);
+    SetForegroundWindow(h);
+    *(int *)found = 1;
+    return FALSE;
+}
+#endif
+
+/* Asks the running DreamDial to show its window. 1 = done, 0 = no answer, -1 = it's closing. */
+static int ask_other(const char *lock_path, int window)
+{
+    char url[64], tok[40] = "", *note, *reply = NULL, err[100];
+    const char *headers[3];
+    unsigned port = 0;
+    https_opts o;
+    size_t n;
+    int st, r = 0;
+    json *v;
+    if (!(note = file_read(lock_path, 100, &n)))
+        return 0;
+    if (sscanf(note, "%u %39s", &port, tok) != 2 || !port || port > 65535) {
+        free(note);
+        return 0;
+    }
+    free(note);
+    snprintf(url, sizeof url, "http://127.0.0.1:%u/api/show", port);
+    headers[0] = "X-Token";
+    headers[1] = tok;
+    headers[2] = NULL;
+    memset(&o, 0, sizeof o);
+    o.method = "POST";
+    o.url = url;
+    o.content_type = "application/json";
+    o.body = window ? "{}" : "{\"window\":false}";
+    o.body_len = strlen(o.body);
+    o.headers = headers;
+    o.timeout_ms = 3000;
+    st = https_fetch(&o, &reply, &n, err, sizeof err);
+    if (st == 200 && (v = json_parse(reply, n, NULL, 0)) != NULL) {
+        r = json_get_bool(v, "ok", 0) ? 1 : -1;
+        json_free(v);
+    }
+    free(reply);
+    return r;
+}
+
+/* Take the settings folder. 0 = it's ours (or can't be locked at all: a folder we can't
+ * write to; saving says so then), 1 = DreamDial is open already and has been told. */
+static int only_one(app *a, int window)
+{
+    char path[GUI_PATH];
+    uint64_t t0 = plat_now_ms(), now;
+    int busy, r = 0;
+    plat_mkdirs(a->paths.config_dir);
+    if (join(path, sizeof path, a->paths.config_dir, "running.lock") != 0)
+        return 0;
+    for (;;) {
+        if ((a->lock = plat_lock_file(path, &busy)) != NULL || !busy)
+            return 0;
+        r = ask_other(path, window);
+        now = plat_now_ms();
+        if (r > 0 || plat_stop_requested() || now - t0 > (r < 0 ? OTHER_WAIT_MS : OTHER_SILENT_MS))
+            break;
+        plat_sleep_ms(300);
+    }
+    printf("DreamDial is already open.\n");
+#ifdef _WIN32
+    {
+        int found = 0, i;
+        for (i = 0; window && r > 0 && !found && i < 10; i++) {
+            if (i)
+                Sleep(200);
+            EnumWindows(raise_ours, (LPARAM)&found);
+        }
+        if (window && r <= 0)
+            MessageBoxA(NULL, "DreamDial is already open, but it doesn't answer.\n"
+                        "Close it, or restart the PC, then try again.", "DreamDial", MB_OK | MB_ICONINFORMATION);
+    }
+#endif
+    return 1;
+}
+
 static void usage(void)
 {
     printf("usage: dreamdial-gui [--no-window] [--home DIR] [--port N] [--core PROG]\n"
@@ -660,6 +776,7 @@ int main(int argc, char **argv)
     }
     ata_https = feeds_lan_request;
 #ifndef _WIN32
+    signal(SIGUSR2, SIG_IGN);       /* our windows start this way too: a "show" that comes too early is harmless */
     if (geteuid() == 0)
         printf("Tip: run DreamDial as your normal user; it needs no admin rights.\n");
 #endif
@@ -667,6 +784,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "dreamdial-gui: can't find the user folders (HOME / LOCALAPPDATA)\n");
         return 1;
     }
+    if (only_one(&a, !no_window))
+        return 0;
     make_token(a.token);
     memset(&cfg, 0, sizeof cfg);
     cfg.token = a.token;
@@ -676,6 +795,7 @@ int main(int argc, char **argv)
         return 1;
     }
     cfg.relaunch = relaunch;
+    cfg.show = show;
     cfg.ctx = &a;
     a.srv = gui_server_new(&cfg, (uint16_t)port, &a.port);
     if (!a.srv) {
@@ -688,6 +808,11 @@ int main(int argc, char **argv)
         return 1;
     }
     gui_server_set_ctl(a.srv, a.ctl);
+    if (a.lock) {
+        char note[64];
+        snprintf(note, sizeof note, "%u %s\n", (unsigned)a.port, a.token);
+        plat_lock_note(a.lock, note);
+    }
     gui_server_on_mail(a.srv, on_mail, &a);
     {
         vmu_store st;
@@ -706,6 +831,7 @@ int main(int argc, char **argv)
 
     ctl_free(a.ctl);
     gui_server_free(a.srv);
+    plat_lock_free(a.lock);
     free(cfg.page);
     return 0;
 }

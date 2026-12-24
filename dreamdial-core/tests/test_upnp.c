@@ -22,6 +22,8 @@ static int checks, failures;
 static int ssdp_fd, http_fd, http_port;
 static int adds, deletes, bad_paths;
 static char last_add[8192];
+static volatile int forever_only;       /* a router that refuses mappings with an end */
+static volatile int refuse_delete;      /* port it won't remove */
 
 static const char DESC[] =
     "<?xml version=\"1.0\"?><root xmlns=\"urn:schemas-upnp-org:device-1-0\"><device><serviceList>"
@@ -79,15 +81,22 @@ static void *http_srv(void *arg)
         if (!strncmp(req, "GET /igd/rootDesc.xml ", 22)) {
             k = snprintf(rep, sizeof rep, "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\n\r\n%s", DESC);
         } else if (!strncmp(req, "POST /igd/ctl/IPConn ", 21) && strstr(req, "#AddPortMapping\"")) {
-            int conflict = strstr(req, "<NewExternalPort>9999<") != NULL;
+            int conflict = strstr(req, "<NewExternalPort>9999<") != NULL ||
+                           (forever_only && !strstr(req, "<NewLeaseDuration>0<"));
             snprintf(last_add, sizeof last_add, "%s", req);
             if (!conflict)
                 adds++;
             k = snprintf(rep, sizeof rep, conflict ? "HTTP/1.1 500 Internal Server Error\r\n\r\n<x/>"
                                                    : "HTTP/1.1 200 OK\r\n\r\n<ok/>");
         } else if (!strncmp(req, "POST /igd/ctl/IPConn ", 21) && strstr(req, "#DeletePortMapping\"")) {
-            deletes++;
-            k = snprintf(rep, sizeof rep, "HTTP/1.1 200 OK\r\n\r\n<ok/>");
+            char no[64];
+            int kept;
+            snprintf(no, sizeof no, "<NewExternalPort>%d<", refuse_delete);
+            kept = refuse_delete && strstr(req, no);
+            if (!kept)
+                deletes++;
+            k = snprintf(rep, sizeof rep, kept ? "HTTP/1.1 500 Internal Server Error\r\n\r\n<x/>"
+                                               : "HTTP/1.1 200 OK\r\n\r\n<ok/>");
         } else {
             bad_paths++;
             k = snprintf(rep, sizeof rep, "HTTP/1.1 404 Not Found\r\n\r\n");
@@ -192,9 +201,38 @@ int main(void)
     CHECK(strstr(last_add, "DreamDial: A &amp; B &lt;c&gt;") != NULL);
     CHECK(upnp_add(&u, 9999, 17, "taken") == 500);
     CHECK(adds == 2 && u.nadded == 2);
+    CHECK(strstr(last_add, "<NewLeaseDuration>86400<") && u.lease == 86400);
     removed = upnp_remove_all(&u);
     CHECK(removed == 2 && deletes == 2 && u.nadded == 0);
     CHECK(bad_paths == 0);
+
+    /* many at once; the one the router won't remove is still known afterwards */
+    {
+        int i;
+        for (i = 0; i < 40; i++)
+            CHECK(upnp_add(&u, (uint16_t)(3000 + i), 17, "x") == 0);
+        upnp_keep_start(&u);
+        upnp_keep_stop(&u);
+        deletes = 0;
+        refuse_delete = 3007;
+        CHECK(upnp_remove_all(&u) == 39 && deletes == 39 && u.nadded == 1 && u.added[0].port == 3007);
+        refuse_delete = 0;
+        CHECK(upnp_remove_all(&u) == 1 && u.nadded == 0);
+        CHECK(upnp_remove_all(&u) == 0);
+    }
+    /* a router that only takes mappings without an end */
+    {
+        upnp_t f = u;
+        f.lease_known = 0;
+        forever_only = 1;
+        CHECK(upnp_add(&f, 4000, 17, "x") == 0 && f.lease == 0);
+        CHECK(strstr(last_add, "<NewLeaseDuration>0<") != NULL);
+        upnp_keep_start(&f);            /* nothing to renew */
+        CHECK(!f.keeper);
+        upnp_keep_stop(&f);
+        CHECK(upnp_remove_all(&f) == 1);
+        forever_only = 0;
+    }
 
     /* nobody answers: gives up after the wait */
     {
