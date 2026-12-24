@@ -12,7 +12,7 @@ How the source is laid out and how to build and test it. The engine itself is ex
 | `src/` | SoftV90 (C: `dsp/`, `modem/`, `api/`), built into `dreamdial-core`; plus the Python research code it grew from (`sim/` channel simulator, `hw/` line and capture tools) |
 | `tests/` | pytest suite: SoftV90's signal processing, and a run of the C engine's own tests |
 | `tools/` | `xp-browser/` (the Windows XP window), VMU art helpers |
-| `docs/` | plans, design notes, mockups and the README's `screenshots/` (`PLAN.md`, `ARCHITECTURE.md` and `HANDOFF.md` date from the start of the project) |
+| `docs/` | this page and the README's `screenshots/` |
 | `reference/` | ITU-T specs; how to fetch the DreamPi source we compare against |
 | `archive/python-app/` | the first, Python version of the app; still runs, no longer maintained |
 
