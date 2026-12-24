@@ -2,6 +2,7 @@
 /* test_dcnet.c - dcnet.c against a pretend DCNet on 127.0.0.x. */
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../src/app/log.h"
@@ -116,6 +117,27 @@ static int carrier = 1, ups, downs;
 static int dc_carrier(void *ctx) { (void)ctx; return carrier; }
 static void up(void *ctx) { (void)ctx; ups++; }
 static void down(void *ctx) { (void)ctx; downs++; }
+static char NAMES[256];
+static void looked_up(void *ctx, const char *name)
+{
+    (void)ctx;
+    snprintf(NAMES + strlen(NAMES), sizeof NAMES - strlen(NAMES), "%s;", name);
+}
+
+/* a DNS message for a.bc in UDP and IPv4, after pre (the PPP protocol) */
+static size_t lookup(uint8_t *p, const uint8_t *pre, size_t npre, int port, int answer)
+{
+    static const uint8_t q[] = { 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 'a', 2, 'b', 'c', 0, 0, 1, 0, 1 };
+    memset(p, 0, npre + 28);
+    memcpy(p, pre, npre);
+    p[npre] = 0x45;
+    p[npre + 9] = 17;
+    p[npre + 23] = (uint8_t)port;
+    memcpy(p + npre + 28, q, sizeof q);
+    if (answer)
+        p[npre + 30] |= 0x80;
+    return npre + 28 + sizeof q;
+}
 
 typedef struct { plat_sock s; int bye, drop; size_t back; } dc_t;
 static void dreamcast(void *ctx)
@@ -128,6 +150,13 @@ static void dreamcast(void *ctx)
     static const uint8_t sack[] = { 0xFF, 3, 0x80, 0x21, 2, 1, 0, 4 };
     skip = n + frame(in, sack, sizeof sack);
     plat_send(d->s, o, n);
+    {
+        static const uint8_t pre[] = { 0x21 };
+        n = lookup(in, pre, 1, 53, 0);
+        n = frame(o, in, n);
+        skip += n;
+        plat_send(d->s, o, n);
+    }
     while (plat_now_ms() < until && d->back < skip + 60000) {
         long r, i;
         if (sent < 60000) {
@@ -189,6 +218,8 @@ static link_end_t call(int bye, const char *number)
     lc.dcnet_host = "127.0.0.1";
     lc.dcnet_info_port = F.info;
     lc.dcnet_ppp_port = F.ppp;
+    lc.nat.dns_query = looked_up;
+    NAMES[0] = 0;
     lc.on_up = up;
     lc.on_down = down;
     a = plat_thread_start(server, socks);
@@ -226,10 +257,34 @@ int main(void)
     CHECK(dcnet_port_for("005360010000") == 7654 && dcnet_port_for("005360010011") == 7654 &&
           dcnet_port_for("005360010012") == 7654 && dcnet_port_for("005360010017") == 7654 && dcnet_port_for("0053600100011") == 7654);
 
+    {
+        static const uint8_t full[] = { 0xFF, 3, 0, 0x21 }, shorter[] = { 0x21 }, ipcp[] = { 0xFF, 3, 0x80, 0x21 };
+        uint8_t p[80];
+        char name[64];
+        size_t len = lookup(p, full, 4, 53, 0);
+        CHECK(dcnet_lookup_name(p, len, name, sizeof name) && !strcmp(name, "a.bc"));
+        CHECK(!dcnet_lookup_name(p, len, name, 4));                 /* no room */
+        for (n = 0; n < len - 4; n++) {                             /* cut before the name ends */
+            uint8_t *q = malloc(n + 1);                             /* its own block: the sanitizer sees a read past it */
+            memcpy(q, p, n);
+            CHECK(!dcnet_lookup_name(q, n, name, sizeof name));
+            free(q);
+        }
+        len = lookup(p, shorter, 1, 53, 0);
+        CHECK(dcnet_lookup_name(p, len, name, sizeof name) && !strcmp(name, "a.bc"));
+        len = lookup(p, full, 4, 80, 0);
+        CHECK(!dcnet_lookup_name(p, len, name, sizeof name));
+        len = lookup(p, full, 4, 53, 1);
+        CHECK(!dcnet_lookup_name(p, len, name, sizeof name));
+        len = lookup(p, ipcp, 4, 53, 0);
+        CHECK(!dcnet_lookup_name(p, len, name, sizeof name));
+    }
+
     CHECK(call(1, "5551234") == LINK_END_HANGUP);
     CHECK(F.on2 && F.conns == 1);                               /* the nearer one */
     CHECK(strstr(LOGS, "DCNet server: Fast") != NULL);
     CHECK(ups == 1 && downs == 1 && !F.bad);
+    CHECK(!strcmp(NAMES, "a.bc;"));                             /* Dreamcast Now hears of it */
     CHECK(call(0, NULL) == LINK_END_CARRIER && ups == 1 && downs == 1 && !F.bad);      /* the line dropped */
     F.close_early = 1;
     CHECK(call(1, "") == LINK_END_DCNET);

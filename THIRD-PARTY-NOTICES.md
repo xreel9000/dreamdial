@@ -18,6 +18,7 @@ fetched at build time, in their own packages).
 | **cJSON** (Retro app) | MIT | `dreamdial/native/third_party/cjson/LICENSE` |
 | **stb_image** (Retro app) | MIT or public domain | end of `dreamdial/native/third_party/stb/stb_image.h` |
 | **certifi / Mozilla CA list** (`tools/xp-browser/cacert.pem`, shipped with the XP package) | MPL 2.0 | header of the file; https://mozilla.org/MPL/2.0/ |
+| **DejaVu Sans Mono** font, fewer characters (`dreamdial/web/font/`) | Bitstream Vera / DejaVu licence | `dreamdial/web/font/LICENSE.txt` |
 
 ## Fetched at build time, shipped in packages
 
@@ -41,6 +42,15 @@ fetched at build time, in their own packages).
 
 - **2D VMU drawings** (`dreamdial/web/vmu/vmu-flat-*.png`) by **DecyGenus**, drawn for
   DreamDial and used with permission.
+
+- **Setup photos** (`dreamdial/web/setup/`), resized; from Wikimedia Commons unless noted:
+  - Dreamcast (`dreamcast.jpg`): Evan-Amos, modified by Gunnar; public domain.
+    https://commons.wikimedia.org/wiki/File:Sega-Dreamcast-Console-FL.png
+  - Phone adapter (`ata.jpg`, "Linksys PAP2T Internet Phone Adapter"): Антон Пищулин,
+    [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+    https://commons.wikimedia.org/wiki/File:Linksys_PAP2T_Internet_Phone_Adapter.jpg
+  - USB modem (`usb.jpg`) and Apple USB Modem (`apple.jpg`): found on the web, not from
+    Wikimedia Commons; source and licence not known.
 
 ## Online services (not bundled)
 

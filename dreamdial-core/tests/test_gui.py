@@ -570,7 +570,17 @@ def test_other_routes(g):
     st, r = g.request("GET", "/api/about")
     check(r.get("modem", "").startswith("Modem on "), "about: modem from the settings, " + r.get("modem", ""))
     g.request("POST", "/api/settings", {"device": ""})
-    check(st == 200 and r["version"] == "0.1" and r["dreampi"].startswith("2.1"), "about")
+    check(st == 200 and r["version"] == "0.1.0-beta" and r["dreampi"].startswith("2.1"), "about")
+    for path, magic in (("/setup/dreamcast.jpg", b"\xff\xd8"), ("/font/mono.woff2", b"wOF2"), ("/font/mono-bold.woff2", b"wOF2")):
+        c = http.client.HTTPConnection("127.0.0.1", g.port, timeout=10)
+        c.request("GET", path + "?t=" + g.token)
+        a = c.getresponse()
+        check(a.status == 200 and a.read().startswith(magic), "the page's " + path)
+        c.close()
+    st, m = g.request("POST", "/api/modem/check", {})
+    check("No modem port" in m.get("error", ""), "modem check: no port")
+    st, m = g.request("POST", "/api/modem/check", {"port": "COM250" if os.name == "nt" else "/dev/ttyNOPE"})
+    check(st == 200 and m.get("opened") is False and m.get("answers") is False, "modem check: no such port, %s" % m)
     for k in ("build", "modem", "engine", "os", "games", "servers", "logs", "config", "vmu"):
         check(k in r, "about has " + k)
     check(r["games"].endswith(")") is False and "games, updated" in r["games"], "about: games list counted")
@@ -1572,7 +1582,7 @@ def test_update(exe, fake, tmp, wine, spa, feeds):
         end = time.time() + 20
         while time.time() < end and not said(g):
             time.sleep(0.2)
-        want = ["Update available: DreamDial 0.2-beta (you have 0.1)", "-> Added modem support <b>x</b>",
+        want = ["Update available: DreamDial 0.2-beta (you have 0.1.0-beta)", "-> Added modem support <b>x</b>",
                 "-> Get it in Settings \u203a About."]
         check(said(g) == want, "update: the log at start, %r" % said(g))
         st, r = g.request("GET", "/api/about")
@@ -1594,9 +1604,9 @@ def test_update(exe, fake, tmp, wine, spa, feeds):
                 time.sleep(0.1)
             check(r.get("ok") is True and open(opened).read() == "https://github.com/xreel9000/dreamdial/releases\n",
                   "update: opens our page, whatever the reply or the request say")
-        feeds.releases = [{"tag_name": "v0.1", "body": "x"}]
+        feeds.releases = [{"tag_name": "v0.1.0-beta", "body": "x"}]
         st, r = g.request("POST", "/api/update/check", {})
-        check(r.get("newer") is False and r.get("current") == "0.1" and "error" not in r, "update: up to date, %r" % r)
+        check(r.get("newer") is False and r.get("current") == "0.1.0-beta" and "error" not in r, "update: up to date, %r" % r)
         feeds.releases = None
         st, r = g.request("POST", "/api/update/check", {})
         check(r.get("error") == "no version has been published yet", "update: no releases, %r" % r)

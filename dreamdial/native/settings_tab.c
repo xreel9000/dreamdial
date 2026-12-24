@@ -17,10 +17,11 @@ static const Toggle SOUND[] = {
 }, HWSOUND[] = {
     {"hw_modem_sound", "Hardware modem sounds (experimental)",
      "The sound quality is poor. Doesn't work with every modem.", NULL},
-}, CONNECTION[] = {
+}, DCNET[] = {
     {"dcnet", "Play on DCNet",
      "For games on DCNet, such as Marvel vs. Capcom 2 and Power Stone 2. Turn it off for other games. "
      "The Dreamcast's internet password must be: password. Applies the next time you press Start.", NULL},
+}, CONNECTION[] = {
     {"fixes", "DreamPi game fixes",
      "Fixes for GameSpy games, NBA 2K2 and Planet Ring, and redirects to replacement servers. Leave "
      "on for the Dreamcast.", NULL},
@@ -67,7 +68,7 @@ static const char *VOLUME_NAMES[NVOLUMES] = {"Low", "Medium", "High"};
 static const char *LAYOUTS[NLAYOUTS] = {"list", "under", "grouped"};
 static const char *LAYOUT_NAMES[NLAYOUTS] = {"List", "Tech underneath", "Grouped by call"};
 
-static Ihandle *g_toggles[COUNT(SOUND) + COUNT(HWSOUND) + COUNT(CONNECTION) + COUNT(DIAGNOSIS) + COUNT(UPDATE)];
+static Ihandle *g_toggles[COUNT(SOUND) + COUNT(HWSOUND) + COUNT(DCNET) + COUNT(CONNECTION) + COUNT(DIAGNOSIS) + COUNT(UPDATE)];
 static const Toggle *g_tinfo[COUNT(g_toggles)];
 static int g_ntoggles;
 static Ihandle *lst_modem, *lst_tone, *lst_volume, *lst_style, *lst_layout, *lst_iface, *txt_device, *lbl_modems, *txt_name,
@@ -266,7 +267,8 @@ static Ihandle *general_page(void)
     IupSetAttribute(IupGetChild(modem, 3), "NMARGIN", "0x0");
     IupSetAttribute(modem, "NMARGIN", "6x3");
     IupSetAttribute(modem, "NGAP", "5");
-    return page(IupVbox(columns(IupVbox(frame("Look", look), frame("Sound", toggles(SOUND, COUNT(SOUND))), NULL),
+    return page(IupVbox(columns(IupVbox(frame("Look", look), frame("Sound", toggles(SOUND, COUNT(SOUND))),
+                                        frame("DCNet", toggles(DCNET, COUNT(DCNET))), NULL),
                                 IupVbox(frame("Modem", modem), NULL)),
                         IupLabel("Modem changes, and sound changes for hardware modems, apply the next time you press Start."), NULL));
 }

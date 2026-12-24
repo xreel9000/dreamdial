@@ -505,18 +505,23 @@ static void on_mail(void *ctx, int kind, unsigned gen, int code)
         a->windows--;
     if ((code == 3 || code == 4) && (int)gen == a->modern_gen) {
         /* the plain window has no WebKitGTK / WebView2 (3), or it wouldn't start (4): open another one */
-#ifdef _WIN32
-        ctl_log_info(a->ctl, code == 3 ? "DreamDial's own window needs Microsoft WebView2, which isn't on this PC, so "
-                                         "it's open in your web browser. Everything works the same."
-                                       : "DreamDial's own window didn't start, so it's open in your web browser. "
-                                         "Everything works the same.");
-        if (code == 3)
-            ctl_log_info(a->ctl, "-> To get the window: install WebView2 from Microsoft (search for \"WebView2 Runtime\"), "
-                                 "then start DreamDial again.");
-#endif
         a->modern_gen = 0;
-        if (open_legacy(a) != 0)
-            open_browser(a);
+        {
+            int legacy = open_legacy(a) == 0;
+#ifdef _WIN32
+            char msg[240];
+            snprintf(msg, sizeof msg, "%s, so %s. Everything works the same.",
+                     code == 3 ? "DreamDial's own window needs Microsoft WebView2, which isn't on this PC"
+                               : "DreamDial's own window didn't start",
+                     legacy ? "this is the Retro app" : "it's open in your web browser");
+            ctl_log_info(a->ctl, msg);
+            if (code == 3)
+                ctl_log_info(a->ctl, "-> To get the window: install WebView2 from Microsoft (search for \"WebView2 Runtime\"), "
+                                     "then start DreamDial again.");
+#endif
+            if (!legacy)
+                open_browser(a);
+        }
         a->last_client_seen = plat_now_ms() + START_GRACE_MS;
         return;
     }

@@ -62,7 +62,7 @@ mkdir "$pkg/data"
 printf 'DreamDial keeps your settings, VMU saves, play history and logs in this\r\nfolder. Copy it into a newer version to keep them. Without this folder they\r\ngo in your Windows user folder instead.\r\n' > "$pkg/data/README.txt"
 sh "$here/tools/package/licences.sh" "$pkg"
 cat > "$pkg/README.txt" <<TXT
-DreamDial - DreamPi and dial-up ISP for desktop          (beta)
+DreamDial - DreamPi and dial-up ISP for desktop          (0.1.0 beta)
 
 Needs $needs
 
@@ -72,8 +72,8 @@ Needs $needs
    "No, not this time" -> "Install from a list or specific location" ->
    "Don't search. I will choose" -> Have Disk -> this folder's drivers\\
    -> conexant-usb-modem.inf -> Continue Anyway. It shows up as a COM port.
-   To hear the modem through the PC speakers, use the driver from the
-   modem's maker (Dell, Lenovo...) instead.
+   If you installed a Dell or Conexant driver for it, remove that first in
+   Add or Remove Programs, then restart the PC.
 2. Start DreamDial.exe and press Start. The dial tone plays.
 3. Dial from the Dreamcast.
 

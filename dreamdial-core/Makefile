@@ -163,9 +163,9 @@ $(BUILD)/feeds_tool: tests/feeds_tool.c $(FEEDS_SRCS) src/services/dcnow_site.c 
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/feeds_tool.c $(FEEDS_SRCS) src/services/dcnow_site.c src/util/md5.c src/util/json.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
 
-$(BUILD)/dreamdial-gui-san: $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c $(VMU_SRCS) src/platform/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
+$(BUILD)/dreamdial-gui-san: $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/modem/modem.c $(VMU_SRCS) src/platform/plat_posix.c $(HDRS) $(BUILD)/libmbedtls.a
 	@mkdir -p $(BUILD)
-	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c $(VMU_SRCS) src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
+	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/modem/modem.c $(VMU_SRCS) src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
 
 $(BUILD)/fake_engine: tests/fake_engine.c
 	@mkdir -p $(BUILD)
@@ -446,7 +446,7 @@ build/win32/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(SV_HDRS) $(LWIP_SRCS) port
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(WIN32_SSE) $(MBEDTLS_INC) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_SRCS) $(LWIP_SRCS) build/win32/libmbedtls.a $(WIN_LIBS)
 
-WIN_GUI_SRCS := $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c $(VMU_SRCS) src/platform/plat_win32.c
+WIN_GUI_SRCS := src/modem/modem.c $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c $(VMU_SRCS) src/platform/plat_win32.c
 
 build/win64/fake_engine.exe: tests/fake_engine.c
 	@mkdir -p build/win64

@@ -171,11 +171,54 @@ typedef struct {
     int acked;          /* IPCP Configure-Ack seen from this side */
     int bye;            /* LCP Terminate-Request seen from this side */
     int refused;        /* login refused (CHAP Failure or PAP Nak) */
+    const nat_config_t *lookups;    /* told about DNS queries from this side; NULL = none */
 } watch_t;
+
+int dcnet_lookup_name(const uint8_t *f, size_t n, char *name, size_t cap)
+{
+    size_t ihl, i, k = 0, len;
+    if (n >= 2 && f[0] == 0xFF && f[1] == 0x03) {   /* address + control, and the protocol's 00, may be left out */
+        f += 2;
+        n -= 2;
+    }
+    if (n >= 1 && f[0] == 0) {
+        f++;
+        n--;
+    }
+    if (n < 21 || f[0] != 0x21)
+        return 0;
+    f++;
+    n--;
+    if (f[0] >> 4 != 4 || f[9] != 17 || (f[6] & 0x1F) || f[7])
+        return 0;
+    ihl = (size_t)(f[0] & 15) * 4;
+    if (ihl < 20 || n < ihl + 8 + 12 || f[ihl + 2] != 0 || f[ihl + 3] != 53)
+        return 0;
+    f += ihl + 8;
+    n -= ihl + 8;
+    if ((f[2] & 0x80) || f[4] || f[5] != 1)         /* an answer, or not one question */
+        return 0;
+    for (i = 12; i < n && (len = f[i]) != 0; i += len + 1) {
+        size_t j;
+        if (len > 63 || n - i <= len || k + len + 2 > cap)
+            return 0;
+        if (k)
+            name[k++] = '.';
+        for (j = 1; j <= len; j++)
+            name[k++] = f[i + j] > 0x20 && f[i + j] < 0x7F ? (char)f[i + j] : '?';
+    }
+    if (i >= n || !k)                               /* cut short, or no name */
+        return 0;
+    name[k] = 0;
+    return 1;
+}
 
 static void on_frame(void *ctx, const uint8_t *f, size_t n)
 {
     watch_t *w = ctx;
+    char name[256];
+    if (w->lookups && w->lookups->dns_query && dcnet_lookup_name(f, n, name, sizeof name))
+        w->lookups->dns_query(w->lookups->ctx, name);
     if (n >= 2 && f[0] == 0xFF && f[1] == 0x03) {   /* address + control: may be left out */
         f += 2;
         n -= 2;
@@ -207,7 +250,7 @@ link_end_t dcnet_run(plat_serial *ser, const link_config_t *cfg)
 {
     static hdlc_rx_t from_dc, from_net;
     static buf_t up, down;                  /* to DCNet, to the Dreamcast */
-    watch_t dc = { 0, 0, 0 }, net = { 0, 0, 0 };
+    watch_t dc = { 0, 0, 0, &cfg->nat }, net = { 0, 0, 0, NULL };
     const char *host = cfg->dcnet_host && cfg->dcnet_host[0] ? cfg->dcnet_host : DCNET_HOST;
     uint16_t info = cfg->dcnet_info_port ? cfg->dcnet_info_port : PORT_INFO;
     uint16_t port = cfg->dcnet_ppp_port ? cfg->dcnet_ppp_port : dcnet_port_for(cfg->dialled);

@@ -12,6 +12,7 @@
 #include "gui.h"
 #include "../util/file.h"
 #include "../modem/ata.h"
+#include "../modem/modem.h"
 #include "../services/vmu.h"
 #include "../services/feeds.h"
 #include "../services/feeds_util.h"
@@ -601,6 +602,100 @@ static json *modems_json(void)
     return v;
 }
 
+/* ---- the setup's modem check: does it answer, does it have voice mode ---- */
+
+typedef struct {
+    unsigned id;
+    char port[256];
+} modem_job;
+
+static void modem_job_run(void *ctx)
+{
+    modem_job *j = ctx;
+    modem_t *m = malloc(sizeof *m);
+    json *r = json_new(JSON_OBJ);
+    char *t;
+    int voice = MODEM_FAIL;
+    if (m && r) {
+        modem_init(m, j->port, 1, MODEM_DIAL_TONE_DBM0);
+        if (modem_open(m) != MODEM_OK) {
+            json_set_bool(r, "opened", 0);
+            json_set_str(r, "why", m->open_err);
+        } else {
+            json_set_bool(r, "opened", 1);
+            voice = modem_supports_voice(m);
+            if (voice == MODEM_FAIL)            /* a softmodem can miss the first commands */
+                voice = modem_supports_voice(m);
+        }
+        modem_close(m);
+        json_set_bool(r, "answers", voice == 0 || voice == 1);
+        json_set_bool(r, "voice", voice == 1);
+    }
+    t = m && r ? json_dump(r, 0) : NULL;
+    json_free(r);
+    free(m);
+    gui_mail_post(MAIL_JOB_DONE, j->id, 0, t ? t : "{\"error\":\"out of memory\"}");
+    free(t);
+    free(j);
+}
+
+static int start_job(gui_server *s, conn *c, void (*fn)(void *), void *ctx, unsigned *id);
+
+static void modem_check(gui_server *s, conn *c, const json *body)
+{
+    const char *port = json_get_str(body, "port", "");
+    modem_job *j;
+    if (ctl_running(s->cfg.ctl)) {
+        respond_error(c, 200, "DreamDial is using the modem.");
+        return;
+    }
+    if (!port[0] || strlen(port) >= sizeof j->port || !(j = calloc(1, sizeof *j))) {
+        respond_error(c, 200, "No modem port.");
+        return;
+    }
+    strcpy(j->port, port);
+    if (start_job(s, c, modem_job_run, j, &j->id) < 0) {
+        free(j);
+        respond_error(c, 200, "Busy, try again in a moment.");
+    }
+}
+
+/* the setup's photos (web/setup); one that isn't there is a 404 and the page shows none */
+static void setup_photo(gui_server *s, conn *c, const char *path)
+{
+    static const char *const jpg[] = {".jpg"}, *const names[] = {"dreamcast", "dcmodem", "ata", "usb", "apple", "inducer"};
+    char id[32], file[GUI_PATH];
+    size_t i, len;
+    if (path_name(path, "/setup/", jpg, 1, id, sizeof id) == 0)
+        for (i = 0; i < sizeof names / sizeof names[0]; i++)
+            if (!strcmp(id, names[i])) {
+                int n = snprintf(file, sizeof file, "%s%cweb%csetup%c%s.jpg", ctl_paths(s->cfg.ctl)->here,
+                                 PLAT_DIRSEP, PLAT_DIRSEP, PLAT_DIRSEP, names[i]);
+                char *pic = n > 0 && (size_t)n < sizeof file ? file_read(file, 8 << 20, &len) : NULL;
+                if (pic) {
+                    respond(c, 200, "image/jpeg", pic, len, NULL);
+                    free(pic);
+                    return;
+                }
+            }
+    respond_error(c, 404, "not found");
+}
+
+/* the display's font (web/font), so it looks the same on every system */
+static void mono_font(gui_server *s, conn *c, const char *path)
+{
+    char file[GUI_PATH];
+    size_t len;
+    int n = snprintf(file, sizeof file, "%s%cweb%cfont%c%s", ctl_paths(s->cfg.ctl)->here, PLAT_DIRSEP, PLAT_DIRSEP,
+                     PLAT_DIRSEP, !strcmp(path, "/font/mono.woff2") ? "mono.woff2" : "mono-bold.woff2");
+    char *data = n > 0 && (size_t)n < sizeof file ? file_read(file, 8 << 20, &len) : NULL;
+    if (data)
+        respond(c, 200, "font/woff2", data, len, NULL);
+    else
+        respond_error(c, 404, "no font");
+    free(data);
+}
+
 /* ---- game covers: kept in data_dir/covers so they show offline and don't
  * reload from the web every start. A cover not saved yet is sent to its web
  * address and saved in the background for next time. ---- */
@@ -763,12 +858,16 @@ static void get_route(gui_server *s, conn *c, const request *r)
         start_events(s, c);
     } else if (!strcmp(r->path, "/logo")) {
         serve_logo(s, c);
+    } else if (!strcmp(r->path, "/font/mono.woff2") || !strcmp(r->path, "/font/mono-bold.woff2")) {
+        mono_font(s, c, r->path);
     } else if (!strcmp(r->path, "/font/emoji.ttf")) {
         serve_emoji_font(s, c);
     } else if (!strcmp(r->path, "/api/about")) {
         respond_json(c, 200, ctl_about(ctl));
     } else if (!strcmp(r->path, "/api/vmu") || starts_with(r->path, "/vmu/") || starts_with(r->path, "/vmu-art/")) {
         vmu_get(s, c, r->path);
+    } else if (starts_with(r->path, "/setup/")) {
+        setup_photo(s, c, r->path);
     } else if (starts_with(r->path, "/cover/")) {
         cover_get(s, c, r->path);
     } else if (starts_with(r->path, "/avatar/")) {
@@ -1486,6 +1585,8 @@ static void post_route(gui_server *s, conn *c, const request *r)
         respond_json(c, 200, v);
     } else if (!strcmp(r->path, "/api/vmu/folder")) {
         open_folder_reply(c, ctl_paths(ctl)->vmu_dir);
+    } else if (!strcmp(r->path, "/api/modem/check")) {
+        modem_check(s, c, body);
     } else if (!strcmp(r->path, "/api/firewall")) {
         firewall_route(s, c, body);
     } else if (starts_with(r->path, "/api/ata/")) {

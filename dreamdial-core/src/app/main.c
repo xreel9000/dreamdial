@@ -42,8 +42,9 @@
 #include "../net/upnp.h"
 #include "../services/vmu.h"
 #include "../util/logs.h"
+#include "../util/version.h"
 
-#define VERSION "0.1"
+#define VERSION DREAMDIAL_VERSION
 #define MAX_REDIRECTS 512
 
 static int g_gui, g_verbose;

@@ -22,17 +22,20 @@ have a dial-up modem.
 - **Sega Saturn NetLink** games, player to player or on a game server (new, not tested on a real Saturn yet; no XBAND)
 - **Dreamcast Now and Discord** status
 - **Game fixes, server redirects and port forwarding**
-- **Themes**: Console, Classic, System Menu, Midnight and Colors, in orange or PAL blue
+- **Themes**: Console, 98, System Menu, Night and Colors, in orange or PAL blue
 - **Retro**: a lighter version of the app that doesn't use a browser, ideal for older PCs
 
 ## Supported hardware
 
 | | Line voltage inducer | Speed | Works on |
 |---|---|---|---|
-| **USB or serial voice modem** | 9 V for most modems | Up to 33.6k | Linux, Windows |
-| **Phone adapter (ATA)** with SIP (experimental) | Not needed | Around 40k | Linux, Windows |
-| **Apple USB Modem** with SoftV90 | 22-23 V | Around 40k | Linux |
+| **USB, PCI or serial voice modem** | 9 V for most modems | Up to 33.6k | Linux, Windows |
+| **Phone adapter (ATA)** with SIP (experimental) | Not needed | Up to 56k, around 40k on average | Linux, Windows |
+| **Apple USB Modem** with SoftV90 | 22-23 V | Up to 56k, around 40k on average | Linux |
 | **Apple USB Modem** with its original driver (experimental) | 22-23 V | Up to 33.6k | Windows XP |
+
+A hardware modem is the most reliable option. A phone adapter can have up to double the ping of
+a modem: around 215 ms instead of 110-155 ms in our tests.
 
 Automatic setup for phone adapters:
 

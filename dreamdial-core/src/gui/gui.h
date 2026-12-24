@@ -20,9 +20,10 @@
 
 #include "../util/json.h"
 #include "../platform/plat.h"
+#include "../util/version.h"
 
 #define GUI_PATH 1024
-#define GUI_APP_VERSION "0.1"
+#define GUI_APP_VERSION DREAMDIAL_VERSION
 #define GUI_RELEASES_PAGE "https://github.com/xreel9000/dreamdial/releases"    /* where to get a new version */
 /* DreamPi our port was last compared with (dreamdial_gui.py DREAMPI_COMPARED) */
 #define GUI_DREAMPI_COMPARED "2.1 (2026-08-17 build)"

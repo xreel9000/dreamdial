@@ -9,7 +9,7 @@
  *   DREAMDIAL_VIEW_DIR   our folder for WebView2's own files
  *
  * Exit code 3 = WebView2 isn't on this PC, 4 = it is but wouldn't start; the
- * GUI then opens the user's web browser. When it's missing we say so first,
+ * GUI then opens the Retro app. When it's missing we say so first,
  * and offer Microsoft's installer. */
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0501
@@ -293,7 +293,7 @@ static void tell_missing(void)
     if (MessageBoxW(NULL,
                     L"DreamDial's own window needs Microsoft WebView2, which isn't on this PC.\n\n"
                     L"Download it from Microsoft? It's free. When it's installed, start DreamDial again.\n\n"
-                    L"Either way, DreamDial opens in your web browser for now and works the same. "
+                    L"Either way, DreamDial opens as the Retro app for now and works the same. "
                     L"If you choose No, you won't be asked again.",
                     L"DreamDial", MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND) == IDYES) {
         ShellExecuteW(NULL, L"open", GET_WEBVIEW2, NULL, NULL, SW_SHOWNORMAL);

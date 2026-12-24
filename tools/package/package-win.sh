@@ -26,12 +26,17 @@ for f in logo.png dcnat.txt; do         # not in git (dreamdial/.gitignore)
         echo "warning: dreamdial/$f is missing, the package goes without it" >&2
     fi
 done
+# the Retro app (Settings > Look), also used when the modern window can't open:
+# the 32-bit build the XP package ships, which 64-bit Windows runs as it is
+make -s -C "$here/dreamdial/native" dreamdial-legacy.exe
+mkdir -p "$pkg/native"
+cp "$here/dreamdial/native/dreamdial-legacy.exe" "$pkg/native/"
 # portable: with this folder there, everything DreamDial keeps goes in it
 mkdir "$pkg/data"
 printf 'DreamDial keeps your settings, VMU saves, play history and logs in this\r\nfolder. Copy it into a newer version to keep them. Without this folder they\r\ngo in your Windows user folder instead.\r\n' > "$pkg/data/README.txt"
 sh "$here/tools/package/licences.sh" "$pkg"
 cat > "$pkg/README.txt" <<'TXT'
-DreamDial - DreamPi and dial-up ISP for desktop          (beta)
+DreamDial - DreamPi and dial-up ISP for desktop          (0.1.0 beta)
 
 For Windows 10 and 11 (64-bit).
 
@@ -44,7 +49,8 @@ For Windows 10 and 11 (64-bit).
    Settings > Phone adapter. Press Start, then dial from the Dreamcast.
 
 The window uses Microsoft WebView2, which Windows 11 and nearly every
-Windows 10 already have. Without it, DreamDial opens in your web browser.
+Windows 10 already have. Without it, DreamDial opens as the Retro app, a
+lighter window you can also pick in Settings.
 
 Portable: keep all these files and folders together. Your settings, VMU
 saves and play history are in the data folder; copy it into a newer version
@@ -53,4 +59,11 @@ to keep them. (An earlier DreamDial kept them in the DreamDial folder of
 TXT
 sed -i 's/$/\r/' "$pkg/README.txt"
 (cd "$out" && rm -f DreamDial-win64.zip && python3 -c 'import shutil; shutil.make_archive("DreamDial-win64", "zip", ".", "DreamDial")')
+# never ship without the Retro app: look inside the finished zip
+python3 -I -c 'import sys, zipfile; sys.exit("DreamDial/native/dreamdial-legacy.exe" not in zipfile.ZipFile(sys.argv[1]).namelist())' \
+    "$out/DreamDial-win64.zip" || {
+    echo "error: native/dreamdial-legacy.exe is missing from the package" >&2
+    rm -f "$out/DreamDial-win64.zip"
+    exit 1
+}
 echo "$out/DreamDial-win64.zip: $(du -h "$out/DreamDial-win64.zip" | cut -f1)"
