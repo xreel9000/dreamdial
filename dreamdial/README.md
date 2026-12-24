@@ -16,6 +16,7 @@ recordings (`dial-tone-samples/`). The old Python app is in `../archive/python-a
 
 ```sh
 make -C dreamdial-core
+make -C dreamdial/native dreamdial-web
 dreamdial-core/build/dreamdial-gui
 ```
 

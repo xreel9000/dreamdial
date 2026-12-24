@@ -21,7 +21,8 @@ How the source is laid out and how to build and test it. The engine itself is ex
 | Command | What |
 |---|---|
 | `make -C dreamdial-core` | build the app (Linux) |
-| `make -C dreamdial/native` | build the native windows (Linux; run `build-iup.sh` there first for the Lite app) |
+| `make -C dreamdial/native dreamdial-web` | build the app's window (Linux) |
+| `make -C dreamdial/native dreamdial-legacy` | build the Lite app (Linux; run `dreamdial/native/build-iup.sh` first) |
 | `make -C dreamdial-core test` | the C tests, including the GUI end to end |
 | `make -C dreamdial-core win` | cross-build both Windows versions (64- and 32-bit; needs `mingw-w64-gcc`) |
 | `make -C dreamdial-core wintest` | the Windows tests, under Wine |

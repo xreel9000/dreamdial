@@ -131,8 +131,7 @@ SoftV90 is still in development. Some calls may slow down or retrain.
 | System | Status |
 |---|---|
 | Linux | ✅ Supported |
-| Windows 10 | ✅ Supported |
-| Windows 11 | 🧪 Not tested yet |
+| Windows 11/10 | ✅ Supported |
 | Windows 7 | 🧪 Not tested yet |
 | Windows XP | 🧪 Experimental |
 | Windows 98 | 🗓️ Planned |
@@ -174,6 +173,7 @@ On Linux, with a C compiler, `make`, GTK 3, WebKitGTK and `libusb-1.0` (for the 
 
 ```sh
 make -C dreamdial-core
+make -C dreamdial/native dreamdial-web
 dreamdial-core/build/dreamdial-gui
 ```
 
