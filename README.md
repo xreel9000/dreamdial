@@ -43,13 +43,17 @@ shows the steps.
 
 ## SoftV90, the built-in softmodem
 
-A USB modem on each end of the line stops around 33.6k. Real internet providers got past that
-by answering calls digitally, and **SoftV90** does the same in software: your PC becomes the
-provider's end of a V.90 (56k) call. It's DreamDial's own code, and it answers the calls that
-come through a phone adapter or the Apple USB Modem.
+A softmodem is a modem whose real work is done by its driver on the PC. **SoftV90** replaces
+that driver with DreamDial's own code, and it can do something the original can't: answer as
+the internet provider's end of a V.90 (56k) call. Two ordinary modems stop around 33.6k.
+
+For now it works with:
+
+- **Phone adapters (ATA)** on Linux and Windows. There's no modem at all: SoftV90 is the modem.
+- **The Apple USB Modem** on Linux only.
 
 It's still in progress. Dreamcast calls usually connect around 40k, but some slow down or
-retrain along the way. On Windows it works with a phone adapter only.
+retrain along the way. Support for more softmodems is planned.
 
 ## DreamDial for all
 
