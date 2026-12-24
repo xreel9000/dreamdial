@@ -1,7 +1,7 @@
 # DreamDial
 
 **The Ultimate PC-DC Setup.** DreamDial is DreamPi for desktop computers. It allows the
-Dreamcast and retro dial-up hardware to connect to the internet.
+Dreamcast or retro dial-up hardware to connect to the internet.
 
 Plug the Dreamcast into a modem or a phone adapter, press **Start**, and dial. DreamDial
 answers the call and shares your PC's internet connection.
@@ -24,7 +24,7 @@ have a dial-up modem.
 **In the app**
 
 - **Dreamcast Now**: show up while you play, with your own name and picture. You can keep the ID
-  of your DreamPi, or use the same one on several PCs.
+  of your DreamPi, or transfer your ID to another pc.
 - **My play**: play time per game, by month or as a list, and your friends
 - **Games**: online Dreamcast games and who's playing
 - **Events**: game nights from Dreamcast Live and Dreamcast Junkyard, in your time zone
