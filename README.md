@@ -52,7 +52,6 @@ have a dial-up modem.
 
 *Lite: a lighter version of the app that doesn't use a browser, for older PCs.*
 
-2D VMU drawings by **DecyGenus**.
 
 ## Install
 
