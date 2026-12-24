@@ -513,6 +513,11 @@ static void t2_sample(p3rx *r, cplx y)
         if (r->n_rev > 0) { r->state = P3RX_SBAR; r->rev_at = r->last_rev_at; }
         break;
     case P3RX_SBAR: {
+        if (r->md_t2 > 0) {                     /* V.34 11.3.1: MD, then S and S-bar again before PP */
+            if (r->last_rev_at < r->rev_at + r->md_t2) break;
+            r->rev_at = r->last_rev_at;
+            r->md_t2 = 0;
+        }
         long st0 = r->rev_at + 32;              /* S-bar lasts 16T */
         if (r->al_k == 0) {
             if (j >= st0 + 12 + 2 * 288 + P3_EQ_HALF) { align_start(r, st0); r->al_next = j; }

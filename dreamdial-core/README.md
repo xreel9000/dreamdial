@@ -57,6 +57,7 @@ Headers are included by relative path (`"../util/json.h"`), so no `-I` is needed
 | `rtline.c` | the live Apple modem + SoftV90 loop, also built as `librtline.so` for the Python research tools (`make rtline` at the top) |
 | `sip.c` | the phone adapter as the line: a small SIP server and one G.711 µ-law RTP stream |
 | `ata.c` | phone adapter setup (Cisco/Linksys SPA112/SPA122 profile): find it, back up and change its settings |
+| `ata_sipura.c` | the same setup for Linksys PAP2T / SPA2102 / SPA3102 (settings read off their web page) |
 
 ### `src/net/`: PPP and the internet connection
 

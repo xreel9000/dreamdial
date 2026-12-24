@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* fuzz_ata.c - libFuzzer: anything a phone adapter could send (its settings
- * and status pages, a SIP Server header, an uptime text) into the parsers.
+ * and status pages or web page, a login challenge, a SIP Server header, an uptime text) into the parsers.
  * What the flat-profile reader accepts must write out as our profile XML and
  * read back to the same values. No network: only the parsers are called. */
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/modem/ata.h"
+#include "../src/modem/ata_int.h"
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
@@ -52,6 +52,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     json_free(w);
     json_free(f);
     json_free(s);
+    json_free(ata_parse_web(t, size));
+    {   /* a login question */
+        char auth[1024];
+        (void)ata_web_auth(z, "admin", "x", "GET", "/", auth, sizeof auth);
+    }
     free(z);
     return 0;
 }

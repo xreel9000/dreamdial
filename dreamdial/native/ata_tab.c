@@ -55,7 +55,9 @@ static int automatic(void)              /* a model DreamDial can set up by itsel
 
 static int untested(const cJSON *o, const char *profile, const char *model)
 {
-    return !strcmp(jstr(o, profile), "gs") || strstr(jstr(o, model), "ATA 19") != NULL;
+    const char *m = jstr(o, model);
+    return !strcmp(jstr(o, profile), "gs") || strstr(m, "ATA 19") || strstr(m, "PAP2T") || strstr(m, "SPA2102") ||
+           strstr(m, "SPA3102");
 }
 
 static int port_no(void)
@@ -107,7 +109,7 @@ void ata_sync(void)
     if (!*jstr(g_settings, "ata_host"))
         copystr(buf, sizeof buf, "none yet");
     else
-        snprintf(buf, sizeof buf, "%s%s", *model ? model : "Phone adapter",
+        snprintf(buf, sizeof buf, "%s%s", *model ? model : "Phone adapter (ATA)",
                  !automatic() ? " (set up by hand)" : untested(g_settings, "ata_profile", "ata_model")
                  ? " (automatic setup, untested)" : "");
     IupSetStrAttribute(lbl_model, "TITLE", buf);
@@ -165,7 +167,7 @@ static int save(cJSON *body)
     if (ok)
         take_settings(r);
     else
-        IupMessage("Phone adapter", r && *jstr(r, "error") ? jstr(r, "error") : "DreamDial didn't answer.");
+        IupMessage("Phone adapter (ATA)", r && *jstr(r, "error") ? jstr(r, "error") : "DreamDial didn't answer.");
     cJSON_Delete(r);
     return ok;
 }
@@ -218,7 +220,7 @@ static char *guide(const char *model, int port)
 
 static const char HELP[] =
     "WHAT IT IS\n"
-    "A phone adapter (ATA or VoIP adapter) connects a phone line to your home network. You don't need a line "
+    "A phone adapter (ATA, also called a VoIP adapter) connects a phone line to your home network. You don't need a line "
     "inducer or USB modem.\n\n"
     "Don't use an adapter from your phone company. Changing it could stop your home phone from working, including "
     "emergency calls.\n\n"
@@ -228,7 +230,7 @@ static const char HELP[] =
     "SETTING IT UP\n"
     "1. Connect everything and wait a minute for the adapter to start.\n"
     "2. Press Find my adapter, or enter its address and press Use.\n"
-    "3. Cisco SPA112 / SPA122 (untested: ATA 191 / 192, Grandstream HT801 / HT802 V2): enter its login, then press "
+    "3. Cisco SPA112 / SPA122 (untested: ATA 191 / 192, PAP2T, SPA2102 / 3102, Grandstream HT801 / HT802 V2): enter its login, then press "
     "Set it up.\n"
     "4. Other models: press Open its web page and enter the settings listed below.\n"
     "5. Restart the adapter when asked, then press Start and dial from the Dreamcast.\n\n"
@@ -246,7 +248,7 @@ static int help(Ihandle *ih)
     (void)ih;
     add(&t, &len, HELP, "EVERY SETTING, FOR ", *m ? m : "THE CISCO SPA112");
     add(&t, &len, "\n\n", g ? g : "DreamDial didn't answer.", "");
-    show_text("Phone adapter guide", t ? t : HELP);
+    show_text("Phone adapter (ATA) guide", t ? t : HELP);
     free(g);
     free(t);
     return IUP_DEFAULT;
@@ -497,11 +499,11 @@ static void search_answer(const cJSON *d)
         g_found = cJSON_Duplicate(list, 1);
     } else {                            /* a typed address that doesn't answer can still be used */
         cJSON *x = cJSON_CreateObject();
-        if (IupAlarm("Phone adapter", "Nothing answers like a phone adapter at that address. Use it anyway? "
+        if (IupAlarm("Phone adapter (ATA)", "Nothing answers like a phone adapter (ATA) at that address. Use it anyway? "
                      "You'd set it up by hand, with the Guide.", "Use it", "Cancel", NULL) != 1) {
             cJSON_Delete(x);
             g_found = NULL;
-            state("No phone adapter answered there.", C_ERR);
+            state("No phone adapter (ATA) answered there.", C_ERR);
             return;
         }
         cJSON_AddStringToObject(x, "host", g_search_host);
@@ -528,7 +530,7 @@ static void search_answer(const cJSON *d)
     g_syncing = 0;
     set_shown(lst_found, n > 1);
     if (n > 1)
-        IupMessage("Phone adapter", "Found more than one adapter. Pick yours in the list next to Adapter: "
+        IupMessage("Phone adapter (ATA)", "Found more than one adapter. Pick yours in the list next to Adapter: "
                    "the end of its MAC address is on the sticker underneath.");
     use(best);
 }
@@ -538,7 +540,7 @@ static void search_answer(const cJSON *d)
 static void apply(const char *kind, int sound_only)
 {
     if (g_running) {
-        IupMessage("Phone adapter", "Press Disconnect first. The adapter can't be changed while DreamDial is running.");
+        IupMessage("Phone adapter (ATA)", "Press Disconnect first. The adapter can't be changed while DreamDial is running.");
         return;
     }
     copystr(g_kind, sizeof g_kind, kind);
@@ -555,7 +557,7 @@ static void apply_ask(const cJSON *r)
     int ok, ports = (int)jnum(r, "ports"), n;
     if (!r || *jstr(r, "error") || *jstr(r, "provider")) {
         show_report(r);
-        IupMessage("Phone adapter", IupGetAttribute(lbl_state, "TITLE"));
+        IupMessage("Phone adapter (ATA)", IupGetAttribute(lbl_state, "TITLE"));
         return;
     }
     if (ports < 1)
@@ -595,7 +597,7 @@ static void apply_ask(const cJSON *r)
         IupSetAttribute(list, "ACTIVE", ports > 1 ? "YES" : "NO");
         row = IupHbox(IupLabel("The Dreamcast is plugged into:"), list, NULL);
         IupSetAttribute(row, "ALIGNMENT", "ACENTER");
-        d = modal("Set up the phone adapter for the Dreamcast?", IupVbox(row, txt, NULL), "Set it up", "Cancel", NULL);
+        d = modal("Set up the phone adapter (ATA) for the Dreamcast?", IupVbox(row, txt, NULL), "Set it up", "Cancel", NULL);
         ok = modal_run(d) == 1;
         n = IupGetInt(list, "VALUE");
         IupDestroy(d);
@@ -620,7 +622,7 @@ static void applied(const cJSON *r)
     char t[400];
     if (!r || *jstr(r, "error")) {
         state(r ? jstr(r, "error") : "DreamDial didn't answer.", C_ERR);
-        IupMessage("Phone adapter", r ? jstr(r, "error") : "DreamDial didn't answer.");
+        IupMessage("Phone adapter (ATA)", r ? jstr(r, "error") : "DreamDial didn't answer.");
         return;
     }
     g_wait_auto = jbool(r, "restarting");
@@ -641,7 +643,7 @@ static void applied(const cJSON *r)
                  "then plug it back in.");
     }
     if (*t)
-        IupMessage("Phone adapter", t);
+        IupMessage("Phone adapter (ATA)", t);
 }
 
 static void uptime_answer(const cJSON *d)
@@ -758,7 +760,7 @@ static void firewall(int s)
 {
     static const char *TEXT[] = {
         "Windows Firewall only lets DreamDial in on private networks: calls may not come in.",
-        "Windows Firewall may block your phone adapter's calls.",
+        "Windows Firewall may block calls from your phone adapter (ATA).",
         "Windows Firewall is blocking DreamDial: calls can't come in."};
     if (s >= 1 && s <= 3)
         IupSetAttribute(lbl_fw, "TITLE", TEXT[s - 1]);
@@ -832,7 +834,7 @@ Ihandle *build_ata_tab(void)
     IupSetAttribute(btn_look, "TIP", "Use the adapter at the address you typed.");
     btn_find = button("Find my adapter", (Icallback)do_find);
     IupSetAttribute(btn_find, "RASTERSIZE", "120x");
-    IupSetAttribute(btn_find, "TIP", "Look for phone adapters on your home network.");
+    IupSetAttribute(btn_find, "TIP", "Look for phone adapters (ATAs) on your home network.");
     addr = IupHbox(btn_find, IupLabel("or its address:"), txt_host, btn_look, NULL);
     IupSetAttribute(addr, "NGAP", "6");
     IupSetAttribute(addr, "ALIGNMENT", "ACENTER");
@@ -896,5 +898,5 @@ Ihandle *build_ata_tab(void)
     IupSetAttribute(mid, "NGAP", "8");
     IupSetAttribute(mid, "HOMOGENEOUS", "YES");
     IupSetAttribute(mid, "EXPANDCHILDREN", "YES");
-    return page(IupVbox(row_fw, frame("Phone adapter (experimental)", top), mid, NULL));
+    return page(IupVbox(row_fw, frame("Phone adapter (ATA, experimental)", top), mid, NULL));
 }

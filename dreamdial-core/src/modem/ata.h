@@ -59,6 +59,9 @@ extern int (*ata_https)(const https_opts *o, char **text, char *err, size_t errc
 
 /* Sipura flat profile: <Name ua="..">value</Name> -> {name: value}. */
 json *ata_parse_flat(const char *text, size_t n);
+/* The web page of a PAP2T / SPA2102 / SPA3102: "Label:" + its box or list ->
+ * {name: value}, named as in a flat profile (ata_sipura.c). */
+json *ata_parse_web(const char *html, size_t n);
 /* status.xml: <Name ...>value< -> {name: value}. */
 json *ata_parse_status(const char *text, size_t n);
 /* "3 days and 22:44:37" / "22:44:37" -> seconds, -1 if unknown. */

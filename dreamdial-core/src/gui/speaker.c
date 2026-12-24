@@ -419,7 +419,7 @@ static void run(void *ctx)
 
 static const char *const PAPLAY[] = {"paplay", "--raw", "--format=s16le", "--rate=8000", "--channels=1",
                                      "--latency-msec=100", "--client-name=DreamDial",
-                                     "--stream-name=Modem handshake", NULL};
+                                     "--stream-name=Modem sounds", NULL};
 static const char *const PWCAT[] = {"pw-cat", "--playback", "--format", "s16", "--rate", "8000",
                                     "--channels", "1", "--latency", "100ms", "-", NULL};
 static const char *const APLAY[] = {"aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", "8000", "-c", "1", NULL};

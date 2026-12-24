@@ -11,6 +11,7 @@ firmware 1.3.2):
 - GET /admin/resync?URL: fetches URL (a flat profile), applies it, and
   "restarts" (uptime back to 0, logged out again)
 """
+import base64
 import hashlib
 import html
 import re
@@ -46,6 +47,20 @@ def factory_config():
     return c
 
 
+def sipura_config(model):
+    """A new PAP2T / SPA2102 / SPA3102: the SPA112's names, without Modem Line and FAX V21."""
+    c = factory_config()
+    for n in (1, 2):
+        del c["Modem_Line_%d_" % n], c["FAX_V21_Detect_Enable_%d_" % n]
+        if model == "PAP2T":
+            del c["FAX_Enable_T38_%d_" % n]
+        c.update({"Echo_Supp_Enable_%d_" % n: "Yes", "FAX_CED_Detect_Enable_%d_" % n: "Yes",
+                  "Use_Outbound_Proxy_%d_" % n: "No", "Outbound_Proxy_%d_" % n: ""})
+    if model == "SPA3102":      # one Phone socket; the other one is for the phone company's line
+        c = {k: v for k, v in c.items() if not k.endswith("_2_")}
+    return c
+
+
 class FakeSpa:
     def __init__(self, user="admin", password="secret", agent="Cisco/SPA112-1.3.2(014)"):
         self.user, self.password, self.agent = user, password, agent
@@ -55,6 +70,7 @@ class FakeSpa:
         self.resyncs = 0
         self.fetch_ok = True        # False: never fetch (a firewall on the PC)
         self.in_url = False         # an ATA 192 without the login page: ...&xuser=..&xpassword=..
+        self.sipura, self.basic, self.pstn_proxy = "", False, ""     # "PAP2T" etc: the older web pages
         self.lock = threading.Lock()
         spa = self
 
@@ -85,6 +101,19 @@ class FakeSpa:
                     return self._send(302, "", extra=[("Location", "/Status_Router.asp")])
                 return self._send(200, LOGIN_PAGE)
 
+            def _sipura(self, path, query):
+                """PAP2T / SPA2102 / SPA3102: the web server's own login, everything on one page."""
+                if spa.password and not spa.web_login_ok(self.headers.get("Authorization"), self.path):
+                    offer = ('Basic realm="spa"' if spa.basic else
+                             'Digest realm="spa", nonce="abc123", qop="auth", algorithm=MD5')
+                    return self._send(401, "no", extra=[("WWW-Authenticate", offer)])
+                if path == ("/admin/advanced" if spa.sipura == "PAP2T" else "/admin/voice/advanced"):
+                    return self._send(200, spa.page())
+                if path == "/admin/resync":
+                    threading.Thread(target=spa._resync, args=(urllib.parse.unquote(query),), daemon=True).start()
+                    return self._send(200, "<html>ok</html>")
+                return self._send(404, "no")
+
             def do_GET(self):
                 url, asked = self.path, False
                 if spa.in_url:
@@ -93,6 +122,8 @@ class FakeSpa:
                     if not asked:
                         return self._send(401, "no")
                 path, _, query = url.partition("?")
+                if spa.sipura:
+                    return self._sipura(path, query)
                 if path == "/Status_Router.asp":
                     return self._send(200, "<html><title>Router Status</title></html>")
                 with spa.lock:
@@ -127,6 +158,64 @@ class FakeSpa:
         self.sip.bind(("127.0.0.1", 0))
         self.sip_port = self.sip.getsockname()[1]
         threading.Thread(target=self._sip_loop, daemon=True).start()
+
+    def web_login_ok(self, header, path):
+        if not header:
+            return False
+        if self.basic:
+            return header == "Basic " + base64.b64encode(("admin:" + self.password).encode()).decode()
+        d = dict((k, a or b) for k, a, b in re.findall(r'(\w+)=(?:"([^"]*)"|([^,\s]*))', header))
+        h = lambda t: hashlib.md5(t.encode()).hexdigest()
+        want = h(":".join([h("admin:spa:" + self.password), "abc123", d.get("nc", ""), d.get("cnonce", ""), "auth",
+                           h("GET:" + path)]))
+        return header.startswith("Digest ") and d.get("uri") == path and d.get("response") == want
+
+    def page(self):
+        """The voice page, laid out like a saved PAP2T 5.1.6 one: tabs, "Label:" cells, boxes with number names."""
+        lines = [1] if self.sipura == "SPA3102" else [1, 2]
+        with self.lock:
+            cfg = dict(self.cfg)
+        num = [1000]
+
+        def box(label, value):
+            num[0] += 7
+            low = value.lower()
+            if low in ("yes", "no"):
+                return ('<td>%s:<td><select class="inputc" name="%d"><option %svalue="1">yes</option><option %s'
+                        'value="0">no</option></select>' % (label, num[0], "selected " if low == "yes" else "",
+                                                             "selected " if low == "no" else ""))
+            return ('<td>%s:</td><td><input class="inputw" size="15" name="%d" value="%s" maxlength="2047"></td>'
+                    % (label, num[0], html.escape(value)))
+
+        def table(rows):
+            return "<table>%s</table></div>\n" % "".join("<tr bgcolor=\"#ffffff\">%s</tr>\n" % r for r in rows)
+
+        def tab(name):
+            return '<div class="tab-page" id="%s" style="display: none;">' % name
+
+        def status(label, value):
+            return '<td>%s:</td><td><font color="darkblue">%s</font></td>' % (label, value)
+
+        up = int(time.time() - self.booted)
+        out = ["<html><head><title>Linksys %s Configuration</title><script>var a='<div>';</script></head><body>"
+               % self.sipura, "<a href=\"/\">User Login</a>", tab("Info"),
+               table([status("Product Name", self.sipura), status("Software Version", "5.1.6(LS)"),
+                      status("MAC Address", "687F74000001"),
+                      status("Elapsed Time", "%02d:%02d:%02d" % (up // 3600, up // 60 % 60, up % 60)),
+                      "<td>Line 1 Status", status("Hook State", "On")])]
+        glob = {"SIP": ["RTP_Packet_Size"], "Provisioning": ["Provision_Enable", "Profile_Rule"],
+                "Regional": ["FXS_Port_Impedance", "FXS_Port_Input_Gain", "FXS_Port_Output_Gain"]}
+        for name, keys in glob.items():
+            out += [tab(name), table([box(k.replace("_", " "), cfg[k]) for k in keys if k in cfg])]
+        for n in lines:
+            end = "_%d_" % n
+            out += [tab("Line %d" % n), table([box(k[:-3].replace("_", " "), v) for k, v in cfg.items()
+                                               if k.endswith(end)])]
+        if self.sipura == "SPA3102":
+            out += [tab("PSTN Line"), table([box("Proxy", self.pstn_proxy), box("Register", "no"),
+                                             box("User ID", ""), box("Dial Plan", "(xx.)")])]
+        out += [tab("User 1"), table([box("Cfwd All Dest", "")]), "</body></html>"]
+        return "".join(out)
 
     def _sip_loop(self):
         while True:

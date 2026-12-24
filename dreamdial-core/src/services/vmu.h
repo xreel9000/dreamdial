@@ -46,9 +46,12 @@ int vmu_exists(const vmu_store *st, const char *vmu);
 int vmu_create(vmu_store *st, const char *name, const char *colour, char *id, size_t cap);
 #define VMU_SIZE_KEEP (-1L)
 #define VMU_SIZE_BAD (-2L)
-/* change a VMU: NULL / VMU_SIZE_KEEP = leave as is. 0 ok, -1 with err */
+/* change a VMU: NULL / VMU_SIZE_KEEP = leave as is. A new name renames the folder too, and gets a number if
+ * another VMU has it; id (VMU_MAX_STEM + 1 or more, NULL = not wanted) gets the folder. 0 ok, -1 with err */
 int vmu_edit(vmu_store *st, const char *vmu, const char *name, const char *colour, long size,
-             char *err, size_t errcap);
+             char *id, size_t idcap, char *err, size_t errcap);
+/* once per saves folder: folders renamed after their VMU (older versions left them). Returns how many */
+int vmu_name_folders(vmu_store *st);
 /* delete a VMU, its saves go to Unsorted. 0 ok */
 int vmu_remove(vmu_store *st, const char *vmu);
 /* move or copy a save to a VMU ("" = Unsorted): {"id"} | {"clash": save} | {"error"} */

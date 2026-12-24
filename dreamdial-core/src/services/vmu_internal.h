@@ -121,8 +121,10 @@ void vmu_by_id_or_name(const vmu_store *st, char *v, size_t cap);
 int vmu_add_to(vmu_store *st, const char *vmu, const vmu_save *s, char *stem, size_t stemcap);
 /* vmu.json as dreamdial_vmu.py's _write_meta writes it (json.dump: ", " and ": ") */
 int vmu_write_meta(const char *dir, const char *name, const char *colour, unsigned size);
-/* A new empty VMU, as dreamdial_vmu.py's vmu_create_vmu: the id is made from the name. 0 ok. */
+/* A new empty VMU: the id (folder) is made from the name; a name in use gets a number. 0 ok. */
 int vmu_create_vmu(vmu_store *st, const char *name_in, const char *colour_in, char *id, size_t cap);
+/* rename VMU id and its folder; name (VMU_MAX_STEM + 1) gets a number if it's in use. -1 = nothing changed */
+int vmu_rename_vmu(vmu_store *st, char *id, size_t cap, char *name);
 /* One field of a query string / urlencoded body ("+" = space, %XX).
  * Returns the decoded length, or -1 if the key isn't there. Last one wins. */
 long vmu_form_get(const uint8_t *s, size_t n, const char *key, uint8_t *out, size_t cap);

@@ -22,6 +22,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef __linux__
+#include <dirent.h>
+#include <unistd.h>
+#endif
 
 #define MAX_HEAD (16 * 1024)
 #define MAX_BODY (32u * 1024 * 1024)     /* VMU imports come as base64 JSON */
@@ -508,9 +512,10 @@ static int vmu_post(gui_server *s, conn *c, const char *path, const json *body)
                                                                                        : VMU_SIZE_BAD;
         if (vmu_edit(&st, json_get_str(body, "vmu", ""), name && name->type == JSON_STR ? name->str : NULL,
                      colour && colour->type != JSON_NULL ? (colour->type == JSON_STR ? colour->str : "") : NULL,
-                     sz, err, sizeof err) == 0)
+                     sz, id, sizeof id, err, sizeof err) == 0) {
             json_set_bool(v, "ok", 1);
-        else
+            json_set_str(v, "id", id);
+        } else
             json_set_str(v, "error", err);
     } else if (!strcmp(path, "/api/vmu/remove")) {
         json_set_bool(v, "ok", vmu_remove(&st, json_get_str(body, "vmu", "")) == 0);
@@ -530,6 +535,40 @@ static int vmu_post(gui_server *s, conn *c, const char *path, const json *body)
     return 1;
 }
 
+/* 0 = this user may not open the modem (its port; the Apple USB Modem's USB node) */
+static int modem_access(const plat_usb_modem *m)
+{
+#ifdef __linux__
+    DIR *d;
+    struct dirent *e;
+    int ok = 1;
+    if (m->port[0])
+        return access(m->port, R_OK | W_OK) == 0;
+    if (m->vid != 0x05ac || m->pid != 0x1401 || !(d = opendir("/sys/bus/usb/devices")))
+        return 1;
+    while ((e = readdir(d)) != NULL) {
+        static const char *const KEYS[] = {"idVendor", "idProduct", "busnum", "devnum"};
+        char p[512], *v[4];
+        int i;
+        for (i = 0; i < 4; i++) {
+            snprintf(p, sizeof p, "/sys/bus/usb/devices/%s/%s", e->d_name, KEYS[i]);
+            v[i] = e->d_name[0] == '.' ? NULL : file_read(p, 64, NULL);
+        }
+        if (v[0] && v[1] && v[2] && v[3] && !strncmp(v[0], "05ac", 4) && !strncmp(v[1], "1401", 4)) {
+            snprintf(p, sizeof p, "/dev/bus/usb/%03d/%03d", atoi(v[2]), atoi(v[3]));
+            ok = access(p, R_OK | W_OK) == 0;
+        }
+        for (i = 0; i < 4; i++)
+            free(v[i]);
+    }
+    closedir(d);
+    return ok;
+#else
+    (void)m;
+    return 1;
+#endif
+}
+
 /* Settings > Modem: the modems the system sees (name, USB/PCI ID, port, bus) */
 static json *modems_json(void)
 {
@@ -547,6 +586,7 @@ static json *modems_json(void)
         json_set_str(o, "port", m[i].port);
         json_set_str(o, "bus", m[i].bus);
         json_set_bool(o, "driver", m[i].has_driver);
+        json_set_bool(o, "access", modem_access(&m[i]));
         json_push(list, o);
     }
     if (v)

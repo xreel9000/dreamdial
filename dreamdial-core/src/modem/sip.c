@@ -632,7 +632,7 @@ static void invite(sip_t *s, const msg_t *m, const uint8_t *raw, size_t n, uint3
             return;
         }
         if (!has_sdp || !pcmu) {
-            dpc_log(LOG_WARN, "The adapter wants to change the call to something other than plain audio (fax?): refused");
+            dpc_log(LOG_WARN, "The adapter tried to switch the call from plain audio (fax?): refused");
             reply(s, m, 488, "Not Acceptable Here", ip, port, NULL, NULL);
             return;
         }

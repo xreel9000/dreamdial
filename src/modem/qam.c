@@ -53,6 +53,63 @@ void qam_tx_init(qam_tx *t, double S, double fc, double beta, double amp, qam_sy
     t->end_k = -1;
 }
 
+double v34_preemph_db(int idx, double u)
+{
+    if (idx < 1 || idx > 10) return 0.0;
+    if (idx <= 5) return 2.0 * idx * u;                    /* Figure 1: alpha = 2 idx dB */
+    double beta = 0.5 * (idx - 5), gamma = 2.0 * beta;     /* Figure 2: beta at 0.8, beta + gamma at 1.2; */
+    if (u <= 0.4) return 0.0;                              /* 0.4 .. 0.8 is left open, ramp across it */
+    if (u <= 0.8) return beta * (u - 0.4) / 0.4;
+    return beta + gamma * (u - 0.8) / 0.4;
+}
+
+/* weighted least-squares fit of a symmetric FIR to the template, heavy inside fc +- 0.45 S, then scaled
+ * so that the RRC spectrum keeps its power */
+void qam_tx_set_preemph(qam_tx *t, int idx)
+{
+    t->pre_idx = 0;
+    if (idx < 1 || idx > 10) return;
+    double G[QAM_PRE + 1][QAM_PRE + 2] = {{0}};
+    enum { N = 400 };
+    for (int j = 0; j <= N; j++) {
+        double f = 4000.0 * j / N, d = fabs(f - t->fc) / t->S;
+        double fe = f < t->fc - 0.6 * t->S ? t->fc - 0.6 * t->S : f > t->fc + 0.6 * t->S ? t->fc + 0.6 * t->S : f;
+        double A = pow(10.0, v34_preemph_db(idx, fe / t->S) / 20.0);
+        double w = (d <= 0.56 ? 1.0 : 0.02) / (A * A);     /* relative (dB) error */
+        double c[QAM_PRE + 1];
+        for (int k = 0; k <= QAM_PRE; k++) c[k] = (k ? 2.0 : 1.0) * cos(SV_TWO_PI * f * k / t->fs);
+        for (int a = 0; a <= QAM_PRE; a++) {
+            for (int b = 0; b <= QAM_PRE; b++) G[a][b] += w * c[a] * c[b];
+            G[a][QAM_PRE + 1] += w * c[a] * A;
+        }
+    }
+    for (int i = 0; i <= QAM_PRE; i++) {                   /* Gauss (symmetric positive definite) */
+        G[i][i] += 1e-9;
+        for (int r = i + 1; r <= QAM_PRE; r++) {
+            double m = G[r][i] / G[i][i];
+            for (int c = i; c <= QAM_PRE + 1; c++) G[r][c] -= m * G[i][c];
+        }
+    }
+    for (int i = QAM_PRE; i >= 0; i--) {
+        double s = G[i][QAM_PRE + 1];
+        for (int c = i + 1; c <= QAM_PRE; c++) s -= G[i][c] * t->pre[c];
+        t->pre[i] = s / G[i][i];
+    }
+    double p0 = 0, p1 = 0;
+    for (int j = 0; j <= N; j++) {
+        double f = 4000.0 * j / N, d = fabs(f - t->fc) / t->S;
+        double lo = 0.5 * (1.0 - t->beta), hi = 0.5 * (1.0 + t->beta);
+        double P = d <= lo ? 1.0 : d >= hi ? 0.0 : 0.5 * (1.0 + cos(PI * (d - lo) / (hi - lo)));
+        double A = t->pre[0];
+        for (int k = 1; k <= QAM_PRE; k++) A += 2.0 * t->pre[k] * cos(SV_TWO_PI * f * k / t->fs);
+        p0 += P; p1 += P * A * A;
+    }
+    for (int k = 0; k <= QAM_PRE; k++) t->pre[k] *= sqrt(p0 / p1);
+    memset(t->dl, 0, sizeof t->dl);
+    t->di = 0;
+    t->pre_idx = idx;
+}
+
 double qam_tx_sample(qam_tx *t)
 {
     /* symbol k sits at time k/S + SPAN/S, so the first pulse starts at t = 0 */
@@ -75,7 +132,15 @@ double qam_tx_sample(qam_tx *t)
     for (long k = k_lo; k <= k_hi; k++) acc += t->hist[k % HN] * dsp_rrc(tk - (double)k, t->beta);
     double ph = SV_TWO_PI * t->fc * (double)t->n / t->fs;
     t->n++;
-    return t->amp * (creal(acc) * cos(ph) - cimag(acc) * sin(ph));
+    double y = t->amp * (creal(acc) * cos(ph) - cimag(acc) * sin(ph));
+    if (!t->pre_idx) return y;
+    enum { L = 2 * QAM_PRE + 1 };
+    t->dl[t->di] = y;
+    int c = (t->di + L - QAM_PRE) % L;
+    y = t->pre[0] * t->dl[c];
+    for (int k = 1; k <= QAM_PRE; k++) y += t->pre[k] * (t->dl[(c + k) % L] + t->dl[(c + L - k) % L]);
+    t->di = (t->di + 1) % L;
+    return y;
 }
 
 int qam_tx_done(const qam_tx *t)

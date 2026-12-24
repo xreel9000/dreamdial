@@ -81,6 +81,7 @@ static const sdef DEFAULTS[] = {
     {"hear_retrains", S_BOOL, NULL, 0},      /* the speaker plays a retrain's training, like an old modem */
     {"log_layout", S_STR, "list", 0},        /* list, under (tech lines under their event), grouped (per call) */   /* speed step-down -> full retrain (test; off: 14 s gaps, no gain) */
     {"update_check", S_BOOL, NULL, 1},     /* look for a new version once at start */
+    {"setup_done", S_BOOL, NULL, 0},       /* the first-time setup was finished or skipped (load_settings) */
     {"vmu_dead_sites", S_BOOL, NULL, 0},   /* one call: in-game browser links (web pages) open VMU Cloud */
     {"vmu_style", S_STR, "flat", 0},       /* VMU Cloud's pictures: "flat" (2D drawings) or "real" (photos) */
 };
@@ -274,6 +275,22 @@ static void save_settings(gui_ctl *c)
     free(text);
 }
 
+/* DreamDial has run here before: it left something in the settings folder */
+static int used_before(const gui_ctl *c)
+{
+    static const char *const FILES[] = {"settings.json", "playtime.json", "learned_games.json"};
+    char path[GUI_PATH];
+    size_t i, n;
+    for (i = 0; i < sizeof FILES / sizeof FILES[0]; i++) {
+        char *text;
+        if (join_path(path, sizeof path, c->paths.config_dir, FILES[i]) == 0 && (text = file_read(path, 1 << 20, &n)) != NULL) {
+            free(text);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void load_settings(gui_ctl *c)
 {
     char path[GUI_PATH];
@@ -291,6 +308,9 @@ static void load_settings(gui_ctl *c)
         json *val = v ? clean_value(&DEFAULTS[i], v) : NULL;
         json_set(c->settings, DEFAULTS[i].key, val ? val : default_value(&DEFAULTS[i]));
     }
+    /* files from before the setup existed lack the key: an update never shows it */
+    if (!json_get(file, "setup_done") && used_before(c))
+        json_set_bool(c->settings, "setup_done", 1);
     json_free(file);
     /* one call only: never carried over from an app that closed in the middle of a call */
     json_set_bool(c->settings, "vmu_dead_sites", 0);
@@ -858,7 +878,7 @@ void ctl_engine_exit(gui_ctl *c, unsigned gen, int code)
         snprintf(also, sizeof also, "If it happens again, please send us the log file%s%s.", c->session_log[0] ? ": " : "",
                  c->session_log);
         if (crashed) {
-            ctl_logf(c, "ERROR", "DreamDial's engine crashed. This is a bug in DreamDial, not something you did.");
+            ctl_logf(c, "ERROR", "DreamDial's engine crashed. This is a bug in DreamDial.");
             ctl_logf(c, "INFO", "-> Press Start to go on. %s", also);
 #ifdef _WIN32
             ctl_logf(c, "INFO", "details: dreamdial-core exit code 0x%08X", (unsigned)code);
@@ -867,7 +887,7 @@ void ctl_engine_exit(gui_ctl *c, unsigned gen, int code)
 #endif
             set_state(c, "error", "Engine crashed: This is a bug in DreamDial. Press Start to go on.");
         } else {
-            ctl_logf(c, "ERROR", "DreamDial stopped because of a problem it doesn't know how to fix.");
+            ctl_logf(c, "ERROR", "DreamDial stopped because of an unknown problem.");
             ctl_logf(c, "INFO", "-> Press Start to try again. %s", also);
             ctl_logf(c, "INFO", "details: dreamdial-core exit code %d%s%s", code,
                      c->last_error[0] ? "; its last error: " : "", c->last_error);
@@ -876,7 +896,7 @@ void ctl_engine_exit(gui_ctl *c, unsigned gen, int code)
                 snprintf(det, sizeof det, "Error: %s Press Start to try again.", c->last_error);
                 set_state(c, "error", det);
             } else {
-                set_state(c, "error", "Error: Something went wrong, and DreamDial doesn't know why. Press Start to try again.");
+                set_state(c, "error", "Error: Something went wrong. Press Start to try again.");
             }
         }
     }
@@ -1166,8 +1186,8 @@ void ctl_ata_checked(gui_ctl *c, const json *report)
         (strcmp(c->state, "starting") && strcmp(c->state, "listening")))
         return;                             /* stopped meanwhile, or a call is here already */
     if (err[0]) {                           /* the calls may still work: only in the log */
-        ctl_logf(c, "WARNING", "Couldn't check the phone adapter's settings.");
-        ctl_logf(c, "INFO", "-> If the Dreamcast can't connect, look in Settings \xE2\x80\xBA Phone adapter.");
+        ctl_logf(c, "WARNING", "Couldn't check the phone adapter (ATA) settings.");
+        ctl_logf(c, "INFO", "-> If the Dreamcast can't connect, look in Settings \xE2\x80\xBA Phone adapter (ATA).");
         ctl_logf(c, "INFO", "details: %s", err);
         return;
     }
@@ -1176,10 +1196,10 @@ void ctl_ata_checked(gui_ctl *c, const json *report)
                                       !strncmp(bad->items[k].str, "Line_Enable_", 12));
     if (!away)
         return;
-    ctl_logf(c, "WARNING", "The phone adapter isn't set up to call this PC, so the Dreamcast can't connect.");
-    ctl_logf(c, "INFO", "-> Press Disconnect, then Set it up in Settings \xE2\x80\xBA Phone adapter.");
+    ctl_logf(c, "WARNING", "The phone adapter (ATA) isn't set up to call this PC, so the Dreamcast can't connect.");
+    ctl_logf(c, "INFO", "-> Press Disconnect, then Set it up in Settings \xE2\x80\xBA Phone adapter (ATA).");
     snprintf(c->ata_warn, sizeof c->ata_warn, "Adapter not set up: Press Disconnect, then see "
-                                              "Settings \xE2\x80\xBA Phone adapter.");
+                                              "Settings \xE2\x80\xBA Phone adapter (ATA).");
     if (!strcmp(c->state, "listening"))
         set_state(c, "listening", "");
 }
@@ -1192,9 +1212,9 @@ void ctl_start(gui_ctl *c)
         return;
     c->ata_warn[0] = 0;
     if (!strcmp(S(c, "modem"), "ata") && !S(c, "ata_host")[0]) {
-        ctl_logf(c, "ERROR", "The modem is set to a phone adapter, but no adapter is set up yet.");
-        ctl_logf(c, "INFO", "-> Set it up in Settings \xE2\x80\xBA Phone adapter, then press Start.");
-        set_state(c, "error", "Not set up: Set up the phone adapter first (Settings \xE2\x80\xBA Phone adapter).");
+        ctl_logf(c, "ERROR", "The modem is set to a phone adapter (ATA), but no adapter is set up yet.");
+        ctl_logf(c, "INFO", "-> Set it up in Settings \xE2\x80\xBA Phone adapter (ATA), then press Start.");
+        set_state(c, "error", "Not set up: Set up the phone adapter (ATA) in Settings first.");
         return;
     }
     reset_for_start(c);
@@ -1214,8 +1234,8 @@ void ctl_start(gui_ctl *c)
         if (fw == PLAT_FW_ASK || fw == PLAT_FW_BLOCKED) {
             ctl_logf(c, "WARNING", fw == PLAT_FW_BLOCKED ? "Windows Firewall is blocking DreamDial, so calls from the phone "
                                                            "adapter can't come in."
-                                                         : "Windows Firewall may block calls from the phone adapter.");
-            ctl_logf(c, "INFO", "-> Allow DreamDial in Settings \xE2\x80\xBA Phone adapter.");
+                                                         : "Windows Firewall may block calls from the phone adapter (ATA).");
+            ctl_logf(c, "INFO", "-> Allow DreamDial in Settings \xE2\x80\xBA Phone adapter (ATA).");
         }
     }
     ctl_add_log(c, "$ starting the engine (dreamdial-core)\n");
@@ -1660,7 +1680,7 @@ static void modem_model(gui_ctl *c, char *out, size_t cap)
     char port[GUI_PATH], name[300] = "", text[600];
     int guessed;
     if (!strcmp(S(c, "modem"), "ata")) {
-        snprintf(out, cap, "%s phone adapter (softmodem)", S(c, "ata_model")[0] ? S(c, "ata_model") : "SIP");
+        snprintf(out, cap, "%s phone adapter (ATA, softmodem)", S(c, "ata_model")[0] ? S(c, "ata_model") : "SIP");
         return;
     }
     if (uses_apple_softmodem(c)) {

@@ -49,6 +49,10 @@ int  v34tx_frame_bits(const v34tx *t);      /* data bits the next mapping frame 
 /* one mapping frame: takes v34tx_frame_bits() bits from src, writes 8 symbols (grid units) */
 void v34tx_frame(v34tx *t, v34tx_bit_src src, void *ctx, cplx out[8]);
 
+/* mean output power of a freshly initialised transmitter relative to g^2 (random data): 1 without the
+ * precoder and non-linear encoder; 9.7 alone adds ~0.7 dB, which 10.1.3 says to take back */
+double v34tx_power(const v34tx *t);
+
 /* the convolutional encoders alone (for tests): next state of `trellis` from state s and input
  * bits y = Y4 Y3 Y2 Y1 (bit 3 = Y4); Y0 = v34_conv_y0(trellis, s) */
 int  v34_conv_next(int trellis, int s, int y);

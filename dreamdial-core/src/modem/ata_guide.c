@@ -105,6 +105,70 @@ static const row grandstream[] = {
     STEP("Save and restart", "Press Apply (or Update), then Reboot. It takes a minute or two to start."),
 };
 
+/* Linksys PAP2T / SPA2102 / SPA3102: what ata_wanted() + ata_sipura_adjust() send. */
+static const row sipura[] = {
+    STEP("Open the right page", "Open the adapter's web page, choose Admin Login, then Advanced (on an SPA2102 or SPA3102, "
+         "open the Voice tab). Then open the Line {port} tab (the PHONE{port} jack). SPA2102 or SPA3102 page not opening? "
+         "On a phone plugged into it, dial ****, then 7932#, and press 1. Don't change anything under Router or Network."),
+    {"Line Enable", "yes", "Turns this phone jack on."},
+    STEP("Network Settings", "Still on the Line {port} tab."),
+    {"Network Jitter Level", "very high", WHY_JITTER},
+    {"Jitter Buffer Adjustment", "disable", WHY_JITTER_FIXED},
+    STEP("Proxy and Registration", "Still on the Line {port} tab."),
+    {"Proxy", "{me}", WHY_PROXY},
+    {"Use Outbound Proxy", "no", "A stop on the way that phone companies use. Calls go straight to this PC."},
+    {"Register", "no", WHY_REGISTER},
+    {"Make Call Without Reg", "yes", WHY_CALL},
+    {"Ans Call Without Reg", "yes", "The same for calls coming in."},
+    STEP("Audio Configuration", "Still on the Line {port} tab. If your page doesn't have one of these, skip it."),
+    {"Preferred Codec", "G711u", WHY_CODEC},
+    {"Use Pref Codec Only", "yes", "Never switch to one of the other sound formats."},
+    {"Silence Supp Enable", "no", WHY_SILENCE},
+    {"Echo Canc Enable", "no", WHY_ECHO},
+    {"Echo Supp Enable", "no", "Turns one direction down while the other is loud. A modem uses both at once."},
+    {"FAX CED Detect Enable", "no", WHY_FAX},
+    {"FAX CNG Detect Enable", "no", "The same, for the tone a calling fax makes."},
+    {"FAX Passthru Method", "None", "Never switch to fax mode during a call."},
+    {"FAX Enable T38", "no", WHY_T38 " A PAP2T doesn't have it."},
+    STEP("Dial Plan", "Further down the Line {port} tab."),
+    {"Dial Plan", "(xx.)", WHY_DIAL},
+    STEP("Volume and line type", "Open the Regional tab and scroll to Miscellaneous. These count for every phone jack."),
+    {"FXS Port Impedance", "{line}", WHY_IMPEDANCE},
+    {"FXS Port Input Gain", "0", WHY_VOLUME_IN},
+    {"FXS Port Output Gain", "{gain}", WHY_VOLUME},
+    STEP("Packet size", "Open the SIP tab and look under RTP Parameters."),
+    {"RTP Packet Size", "0.020", WHY_PACKET},
+    STEP("Save", "Press Submit All Changes and wait for the adapter to restart."),
+};
+
+/* Obihai OBi200 / OBi202: by hand only. Names from the OBi Device
+ * Administration Guide. */
+static const row obi[] = {
+    STEP("Save a copy first", "Open the adapter's web page and log in as admin (on a new one the password is admin). Back up "
+         "its configuration under System Management. For each setting below you may have to untick Default next to it."),
+    STEP("Where calls go", "Open Service Providers, ITSP Profile A, SIP."),
+    {"ProxyServer", "{me}", WHY_PROXY},
+    {"ProxyServerPort", "5060", "The door DreamDial listens at."},
+    STEP("The service", "Open Voice Services, SP1 Service."),
+    {"Enable", "checked", "Turns the service on."},
+    {"X_ServProvProfile", "A", "Uses the profile you just set."},
+    {"X_RegisterEnable", "unchecked", WHY_REGISTER},
+    {"AuthUserName", "dreamcast", "A name for the calls. Any name works, but the adapter wants one."},
+    {"X_CodecProfile", "A", "Uses the sound settings below."},
+    STEP("Sound", "Open Codec Profiles, Codec Profile A, G711U Codec. Untick Enable for every other codec."),
+    {"Enable (G711U)", "checked", WHY_CODEC},
+    {"Priority (G711U)", "1", "Tried first."},
+    {"SilenceSuppression", "No", WHY_SILENCE},
+    {"PacketizationPeriod", "20", WHY_PACKET},
+    {"T38Enable", "No", WHY_T38},
+    STEP("The phone jack", "Open Physical Interfaces, PHONE Port (on an OBi202, the PHONE{port} port)."),
+    {"PrimaryLine", "SP1 Service", "Calls from the Dreamcast go out on the service above."},
+    {"Impedance", "{line}", WHY_IMPEDANCE},
+    {"ChannelRxGain", "0", WHY_VOLUME_IN},
+    {"ChannelTxGain", "{gain}", WHY_VOLUME},
+    STEP("Save and restart", "Press Submit on each page, then reboot the adapter."),
+};
+
 static const row any[] = {
     STEP("Open its web page", "Type the adapter's address in a browser and log in as the administrator. The names below differ a "
          "little from one brand to the next; look for the closest one. If there's a way to save a copy of the settings, do that "
@@ -165,18 +229,35 @@ static void text_of(const char *t, const fill *f, char *out, size_t cap)
     out[o] = 0;
 }
 
+/* The impedance as an OBi lists it. */
+static const char *obi_line(const char *imp)
+{
+    static const char *const names[][2] = {
+        {"600+2.16uF", "600+2.16 uF"}, {"900+2.16uF", "900+2.16 uF"}, {"270+750||150nF", "270+(750||150 nF)"},
+        {"220+820||120nF", "220+(820||120 nF)"}, {"220+820||115nF", "220+(820||115 nF)"},
+        {"370+620||310nF", "370+(620||310 nF)"}};
+    size_t k;
+    for (k = 0; k < sizeof names / sizeof *names; k++)
+        if (!strcmp(imp, names[k][0]))
+            return names[k][1];
+    return imp;
+}
+
 json *ata_guide(const char *model, int port, const char *me, int gain, const char *impedance)
 {
-    int gs = strstr(model, "Grandstream") != NULL, spa = strstr(model, "Cisco") != NULL;
-    const row *rows = gs ? grandstream : spa ? cisco : any;
-    size_t n = gs ? sizeof grandstream / sizeof *rows : spa ? sizeof cisco / sizeof *rows : sizeof any / sizeof *rows, k;
+    int gs = strstr(model, "Grandstream") != NULL, old = ata_sipura_of(model), ob = strstr(model, "OBi") != NULL;
+    int spa = !old && strstr(model, "Cisco") != NULL;
+    const row *rows = gs ? grandstream : old ? sipura : ob ? obi : spa ? cisco : any;
+    size_t n = gs ? sizeof grandstream / sizeof *rows : old ? sizeof sipura / sizeof *rows
+               : ob ? sizeof obi / sizeof *rows : spa ? sizeof cisco / sizeof *rows : sizeof any / sizeof *rows, k;
     json *steps = json_new(JSON_ARR), *step = NULL, *set = NULL;
     char t[600];
     fill f;
     f.me = me;
     f.gain = gain;
     f.port = port > 0 ? port : 1;
-    f.line = gs ? ata_gs_line_name(impedance) : spa ? ata_spa_impedance(impedance, strstr(model, "ATA 19") != NULL) : impedance;
+    f.line = gs ? ata_gs_line_name(impedance) : ob ? obi_line(impedance)
+             : spa ? ata_spa_impedance(impedance, strstr(model, "ATA 19") != NULL) : impedance;
     for (k = 0; steps && k <= n; k++) {
         json *o;
         if (k == n || !rows[k].name) {          /* the step before is complete */

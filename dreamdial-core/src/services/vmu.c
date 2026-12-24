@@ -480,21 +480,11 @@ int vmu_write_meta(const char *dir, const char *name, const char *colour, unsign
     return r;
 }
 
-/* A new empty VMU, as dreamdial_vmu.py's vmu_create_vmu: the id is made from the name. 0 ok. */
-int vmu_create_vmu(vmu_store *st, const char *name_in, const char *colour_in, char *id, size_t cap)
+/* A VMU's folder name for a display name: letters, digits, _ and -, 24 at most. */
+static void folder_base(const char *name, char *base, size_t cap)
 {
-    char name[VMU_MAX_STEM + 1], slug[128], base[32], dir[PATH_CAP];
-    const char *colour = "white";
+    char slug[128];
     size_t i, k = 0, n;
-    unsigned long num = 1;
-    name_list l;
-    int r;
-    vmu_clean_name(name_in, name);
-    if (!name[0])
-        strcpy(name, "VMU");
-    for (i = 0; i < 10; i++)        /* the value, or the label the Dreamcast's browser may send */
-        if (!vmu_strcasecmp_ascii(colour_in, VMU_META_COLOURS[i]) || !vmu_strcasecmp_ascii(colour_in, META_COLOUR_LABELS[i]))
-            colour = VMU_META_COLOURS[i];
     for (i = 0; name[i] && k + 1 < sizeof slug; i++) {
         char c = name[i];
         if (!(isalnum((unsigned char)c) || c == '_' || c == '-'))
@@ -512,35 +502,153 @@ int vmu_create_vmu(vmu_store *st, const char *name_in, const char *colour_in, ch
         n--;
     if (n > 24)
         n = 24;
-    memcpy(base, slug + i, n);
-    base[n] = 0;
+    snprintf(base, cap, "%.*s", (int)n, slug + i);
     if (!base[0])
-        strcpy(base, "VMU");
-    plat_mkdirs(st->dir);
-    l = list_files(st->dir);
+        snprintf(base, cap, "VMU");
+}
+
+/* Are these the same folder? Windows doesn't tell capitals apart. */
+static int same_folder(const char *a, const char *b)
+{
+#ifdef _WIN32
+    return vmu_ieq(a, b);
+#else
+    return !strcmp(a, b);
+#endif
+}
+
+/* The folder for a name: its base, or base-2, base-3... past what's there. own = the VMU's present
+ * folder, which doesn't count as taken ("" = none). 0 ok. */
+static int free_folder(const vmu_store *st, const char *name, const char *own, char *id, size_t cap)
+{
+    char base[32];
+    unsigned long num = 1;
+    size_t i;
+    name_list l = list_files(st->dir);
     if (!l.names)
         return -1;
+    folder_base(name, base, sizeof base);
     snprintf(id, cap, "%s", base);
     for (;;) {
         int taken = 0;
         for (i = 0; i < l.n && !taken; i++)
-#ifdef _WIN32
-            taken = vmu_ieq(l.names[i], id);
-#else
-            taken = !strcmp(l.names[i], id);
-#endif
+            taken = same_folder(l.names[i], id) && !same_folder(l.names[i], own);
         if (!taken)
             break;
         snprintf(id, cap, "%s-%lu", base, ++num);
     }
     free(l.names);
-    if (vmu_join(dir, sizeof dir, st->dir, id) < 0)
+    return 0;
+}
+
+/* "Pomni" -> "Pomni 2" when another VMU (not own) has that name, whatever the case */
+static void free_name(const vmu_store *st, char *name, const char *own)
+{
+    char want[VMU_MAX_STEM + 1], tail[24];
+    size_t n = 0, i, keep;
+    unsigned num = 1;
+    vmu_folder *v = vmu_list_vmus(st, &n);
+    snprintf(want, sizeof want, "%s", name);
+    for (;;) {
+        int used = 0;
+        for (i = 0; v && i < n && !used; i++)
+            used = !same_folder(v[i].id, own) && !vmu_strcasecmp_ascii(v[i].name, name);
+        if (!used)
+            break;
+        keep = VMU_NAME_MAX - (size_t)snprintf(tail, sizeof tail, " %u", ++num);
+        if (strlen(want) < keep)
+            keep = strlen(want);
+        while (keep && want[keep - 1] == ' ')
+            keep--;
+        snprintf(name, VMU_MAX_STEM + 1, "%.*s%s", (int)keep, want, tail);
+    }
+    free(v);
+}
+
+/* A new empty VMU: the id (folder) is made from the name. 0 ok. */
+int vmu_create_vmu(vmu_store *st, const char *name_in, const char *colour_in, char *id, size_t cap)
+{
+    char name[VMU_MAX_STEM + 1], dir[PATH_CAP];
+    const char *colour = "white";
+    size_t i;
+    int r;
+    vmu_clean_name(name_in, name);
+    if (!name[0])
+        strcpy(name, "VMU");
+    for (i = 0; i < 10; i++)        /* the value, or the label the Dreamcast's browser may send */
+        if (!vmu_strcasecmp_ascii(colour_in, VMU_META_COLOURS[i]) || !vmu_strcasecmp_ascii(colour_in, META_COLOUR_LABELS[i]))
+            colour = VMU_META_COLOURS[i];
+    plat_mkdirs(st->dir);
+    free_name(st, name, "");
+    if (free_folder(st, name, "", id, cap) < 0 || vmu_join(dir, sizeof dir, st->dir, id) < 0)
         return -1;
     plat_mkdir(dir);
     r = vmu_write_meta(dir, name, colour, 200);
     if (r == 0)
         dpc_log(LOG_INFO, "VMU: new VMU %s (%s)", name, id);
     return r;
+}
+
+/* Give VMU id the folder that goes with name; id gets the new one. 0 ok, -1 = still the old one. */
+static int move_folder(const vmu_store *st, char *id, size_t cap, const char *name)
+{
+    char to[VMU_MAX_STEM + 1], from_dir[PATH_CAP], to_dir[PATH_CAP];
+    if (free_folder(st, name, id, to, sizeof to) < 0)
+        return -1;
+    if (same_folder(to, id))        /* only capitals differ on Windows: the folder stays as it is */
+        return 0;
+    if (vmu_join(from_dir, sizeof from_dir, st->dir, id) < 0 || vmu_join(to_dir, sizeof to_dir, st->dir, to) < 0 ||
+        plat_replace_file(from_dir, to_dir) != 0)
+        return -1;
+    snprintf(id, cap, "%s", to);
+    return 0;
+}
+
+/* New name (cleaned, made unique in place) for VMU id, and its folder with it. 0 ok, -1 = nothing changed. */
+int vmu_rename_vmu(vmu_store *st, char *id, size_t cap, char *name)
+{
+    char old[VMU_MAX_STEM + 1];
+    snprintf(old, sizeof old, "%s", id);
+    free_name(st, name, id);
+    if (move_folder(st, id, cap, name) < 0)
+        return -1;
+    dpc_log(LOG_INFO, "VMU: %s is now %s (%s)", old, name, id);
+    return 0;
+}
+
+/* Folders from before a rename moved them too: named after their VMU, once per saves folder
+ * (.folders-named marks it done). Saves aren't touched. Returns how many moved. */
+int vmu_name_folders(vmu_store *st)
+{
+    char mark[PATH_CAP];
+    size_t n = 0, i;
+    int pass, moved = 0, failed = 0;
+    FILE *f;
+    vmu_folder *v;
+    if (vmu_join(mark, sizeof mark, st->dir, ".folders-named") < 0)
+        return 0;
+    if ((f = fopen(mark, "rb")) != NULL) {
+        fclose(f);
+        return 0;
+    }
+    for (pass = 0; pass < 2; pass++) {      /* twice: the first can free a name the second wants */
+        v = vmu_list_vmus(st, &n);
+        failed = 0;
+        for (i = 0; v && i < n; i++) {
+            char id[VMU_MAX_STEM + 1];
+            snprintf(id, sizeof id, "%s", v[i].id);
+            if (move_folder(st, id, sizeof id, v[i].name) < 0)
+                failed = 1;
+            else if (strcmp(id, v[i].id)) {
+                dpc_log(LOG_INFO, "VMU: folder %s renamed to %s", v[i].id, id);
+                moved++;
+            }
+        }
+        free(v);
+    }
+    if (n && !failed)
+        write_file(st->dir, ".folders-named", (const uint8_t *)"1\n", 2);
+    return moved;
 }
 
 int vmu_delete(vmu_store *st, const char *id)

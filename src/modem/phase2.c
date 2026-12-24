@@ -146,6 +146,20 @@ static int best_rate(const info_rate_t *r, int lo, int hi)
     return best;
 }
 
+/* V.34: the two symbol rates may differ by at most maxd steps (INFO0 bits 21:23): keep the pair with the
+ * best sum of projected rates among those both directions can use */
+static void limit_sr_diff(const info_rate_t *a2c, const info_rate_t *c2a, int maxd, int *sa, int *sc)
+{
+    if (abs(*sa - *sc) <= maxd) return;
+    int best = -1;
+    for (int i = 0; i < 6; i++)
+        for (int j = 0; j < 6; j++) {
+            if (abs(i - j) > maxd || !a2c[i].max_rate || !c2a[j].max_rate) continue;
+            int v = a2c[i].max_rate + c2a[j].max_rate;
+            if (v >= best) { best = v; *sa = i; *sc = j; }
+        }
+}
+
 /* call / digital: INFO1d (V.90) or INFO1c (V.34) from our L1/L2 measurement */
 static void build_info1c(phase2 *p)
 {
@@ -196,6 +210,10 @@ static void build_info1a(phase2 *p)
         memset(&a, 0, sizeof a);
         a.sr_a2c = best_rate(d.r, 0, 5);
         a.sr_c2a = best_rate(mine.r, 0, 5);
+        info0_t me;
+        info0_unpack(&me, p->my_bits);
+        limit_sr_diff(d.r, mine.r, peer.max_sr_diff < me.max_sr_diff ? peer.max_sr_diff : me.max_sr_diff,
+                      &a.sr_a2c, &a.sr_c2a);
         a.r = mine.r[a.sr_c2a];
         if (p->v34_info1a == 2) a.sr_c2a = 7;  /* test only: bits 37:39 = 7, a mode nobody can run */
         a.freq_offset = fo;

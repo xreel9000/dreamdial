@@ -330,15 +330,17 @@ int vmu_create(vmu_store *st, const char *name, const char *colour, char *id, si
 /* VmuStore.edit_vmu. name/colour NULL = leave; size VMU_SIZE_KEEP = leave,
  * VMU_SIZE_BAD = not a size. 0 ok, -1 with err (a sentence). */
 int vmu_edit(vmu_store *st, const char *vmu, const char *name, const char *colour, long size,
-             char *err, size_t errcap)
+             char *id, size_t idcap, char *err, size_t errcap)
 {
     vmu_folder meta;
-    char dir[PATH_CAP], clean[VMU_MAX_STEM + 1];
+    char dir[PATH_CAP], clean[VMU_MAX_STEM + 1], now[VMU_MAX_STEM + 1], old_name[VMU_MAX_STEM + 1];
     size_t k;
     if (vmu_read_folder(st, vmu, &meta) < 0) {
         snprintf(err, errcap, "That VMU is gone.");
         return -1;
     }
+    snprintf(now, sizeof now, "%s", meta.id);
+    snprintf(old_name, sizeof old_name, "%s", meta.name);
     if (name) {
         vmu_clean_name(name, clean);
         if (clean[0])
@@ -370,7 +372,13 @@ int vmu_edit(vmu_store *st, const char *vmu, const char *name, const char *colou
         }
         meta.size = (unsigned)size;
     }
-    if (vmu_dir(st, vmu, dir, sizeof dir) < 0 || vmu_write_meta(dir, meta.name, meta.colour, meta.size) < 0) {
+    if (strcmp(meta.name, old_name) && vmu_rename_vmu(st, now, sizeof now, meta.name) < 0) {
+        snprintf(err, errcap, "Couldn't rename the VMU's folder. Close any program that has it open, then try again.");
+        return -1;
+    }
+    if (id)
+        snprintf(id, idcap, "%s", now);
+    if (vmu_dir(st, now, dir, sizeof dir) < 0 || vmu_write_meta(dir, meta.name, meta.colour, meta.size) < 0) {
         snprintf(err, errcap, "Couldn't save the VMU's settings.");
         return -1;
     }
@@ -998,7 +1006,7 @@ static void import_image(vmu_store *st, const vmu_file *f, json *added, json *er
     for (i = 0; i < n; i++)
         used += vmu_blocks_of(saves[i].len);
     if (used > 200)
-        vmu_edit(st, vid, NULL, NULL, used <= 241 ? 241 : 0, err, sizeof err);
+        vmu_edit(st, vid, NULL, NULL, used <= 241 ? 241 : 0, NULL, 0, err, sizeof err);
     for (i = 0; i < n; i++) {
         if (store_add(st, vid, &saves[i], NULL, id, sizeof id, err, sizeof err) == 0) {
             json_push(added, json_new_str(id));

@@ -13,6 +13,7 @@
 #include "gui.h"
 #include "../util/file.h"
 #include "../services/feeds.h"
+#include "../services/vmu.h"
 #include "../modem/ata.h"
 
 #include <stdio.h>
@@ -671,6 +672,11 @@ int main(int argc, char **argv)
     }
     gui_server_set_ctl(a.srv, a.ctl);
     gui_server_on_mail(a.srv, on_mail, &a);
+    {
+        vmu_store st;
+        vmu_init(&st, a.paths.vmu_dir);
+        vmu_name_folders(&st);
+    }
 
     printf("DreamDial UI: http://127.0.0.1:%u/?t=%s\n", (unsigned)a.port, a.token);
     printf("(closing the window stops DreamDial; Ctrl+C here does too)\n");

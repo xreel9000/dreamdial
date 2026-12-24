@@ -101,6 +101,66 @@ static int http(vmu_store *st, const char *req, size_t n, char **out, size_t *ou
     return k;
 }
 
+/* a VMU as an older version left it: folder and name on their own, one save in it */
+static void old_vmu(const char *dir, const char *id, const char *name)
+{
+    char p[600];
+    FILE *f;
+    snprintf(p, sizeof p, "%s/%s", dir, id);
+    plat_mkdirs(p);
+    snprintf(p, sizeof p, "%s/%s/vmu.json", dir, id);
+    if ((f = fopen(p, "wb")) != NULL) {
+        fprintf(f, "{\"name\": \"%s\", \"colour\": \"red\", \"size\": 200}", name);
+        fclose(f);
+    }
+    snprintf(p, sizeof p, "%s/%s/KEEP.TXT", dir, id);
+    if ((f = fopen(p, "wb")) != NULL) {
+        fputs(name, f);
+        fclose(f);
+    }
+}
+
+static int holds(const char *dir, const char *id, const char *name)
+{
+    char p[600], got[64] = "";
+    FILE *f;
+    snprintf(p, sizeof p, "%s/%s/KEEP.TXT", dir, id);
+    if (!(f = fopen(p, "rb")))
+        return 0;
+    if (!fgets(got, sizeof got, f))
+        got[0] = 0;
+    fclose(f);
+    return !strcmp(got, name);
+}
+
+static void folders_follow_names(void)
+{
+    static const char D[] = "build/vmu-test/names";
+    static const char *const IDS[] = {"VMU-10", "VMU-10-2", "Pomni", "Pomni-2", "Shenmue-usa", "VMU-3", "Hand-made"};
+    char p[600];
+    vmu_store st;
+    size_t i;
+    for (i = 0; i < sizeof IDS / sizeof IDS[0]; i++) {
+        snprintf(p, sizeof p, "%s/%s", D, IDS[i]);
+        wipe(p);
+        plat_rmdir(p);
+    }
+    wipe(D);
+    vmu_init(&st, D);
+    CHECK(vmu_name_folders(&st) == 0);              /* no VMUs yet */
+    old_vmu(D, "VMU-10", "Shenmue usa");
+    old_vmu(D, "VMU-10-2", "VMU 10");
+    old_vmu(D, "Pomni", "Pomni");
+    old_vmu(D, "Pomni-2", "Pomni");
+    old_vmu(D, "VMU-3", "VMU 3");
+    CHECK(vmu_name_folders(&st) == 2);
+    CHECK(holds(D, "Shenmue-usa", "Shenmue usa") && holds(D, "VMU-10", "VMU 10"));
+    CHECK(holds(D, "Pomni", "Pomni") && holds(D, "Pomni-2", "Pomni") && holds(D, "VMU-3", "VMU 3"));
+    CHECK(!vmu_exists(&st, "VMU-10-2"));
+    old_vmu(D, "Hand-made", "Something else");      /* once only: a folder renamed by hand later stays */
+    CHECK(vmu_name_folders(&st) == 0 && holds(D, "Hand-made", "Something else"));
+}
+
 static int unit(void)
 {
     static uint8_t vms[1024];
@@ -115,6 +175,7 @@ static int unit(void)
     wipe("build/vmu-test/nested/vmu");
     vmu_init(&st, "build/vmu-test/nested/vmu");
     st.on_change = on_change;
+    folders_follow_names();
     make_vms(vms, sizeof vms);
 
     /* empty folder (not even made yet): page says so */

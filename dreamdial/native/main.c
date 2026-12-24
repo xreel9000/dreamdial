@@ -666,6 +666,9 @@ void sync_settings(void)
         return;
     g_syncing = 1;
     IupSetAttribute(tg_snd, "VALUE", jbool(g_settings, "handshake_sound") ? "ON" : "OFF");
+    IupSetAttribute(tg_snd, "TIP", jbool(g_settings, "handshake_sound")
+                    ? "Modem sounds on, click to mute (softmodem or ATA only)"
+                    : "Modem sounds off, click to hear (softmodem or ATA only)");
     settings_sync();
     vmu_sync();
     if (*jstr(g_settings, "username"))
@@ -1551,8 +1554,8 @@ static Ihandle *build_dialog(void)
     IupSetAttribute(btn_go, "RASTERSIZE", "110x");
     IupSetAttribute(btn_go, "PADDING", "8x4");
     IupSetCallback(btn_go, "ACTION", (Icallback)go_action);
-    tg_snd = IupToggle("Hear handshake", NULL);
-    IupSetAttribute(tg_snd, "TIP", "Play the modem handshake through your speakers (softmodem only).");
+    tg_snd = IupToggle("Hear modem sounds", NULL);
+    IupSetAttribute(tg_snd, "TIP", "Modem sounds on, click to mute (softmodem or ATA only)");
     IupSetCallback(tg_snd, "ACTION", (Icallback)sound_toggle);
     buttons = IupVbox(btn_go, tg_snd, NULL);
     IupSetAttribute(buttons, "NGAP", "5");

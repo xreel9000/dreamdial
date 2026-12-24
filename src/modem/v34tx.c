@@ -205,3 +205,26 @@ void v34tx_frame(v34tx *t, v34tx_bit_src src, void *ctx, cplx out[8])
     }
     t->i++;
 }
+
+static int power_bit(void *ctx)
+{
+    uint32_t *x = ctx;
+    *x = *x * 1664525u + 1013904223u;
+    return (int)(*x >> 31);
+}
+
+double v34tx_power(const v34tx *t)
+{
+    int plain = t->theta == 0.0;
+    for (int k = 0; k < 3; k++) plain &= !t->h[k][0] && !t->h[k][1];
+    if (plain) return 1.0;
+    v34tx c = *t;
+    uint32_t x = 1;
+    double acc = 0;
+    for (int f = 0; f < 160; f++) {
+        cplx s[8];
+        v34tx_frame(&c, power_bit, &x, s);
+        for (int j = 0; j < 8; j++) acc += creal(s[j] * conj(s[j]));
+    }
+    return acc / (160 * 8) / t->e_avg;
+}

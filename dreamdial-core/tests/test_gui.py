@@ -241,6 +241,7 @@ def test_settings(g):
     check(s["verbose"] is False, "wrong-typed value in the file ignored")
     check(s["modem"] == "at" and s["ata_gain"] == -3, "values from the file kept")
     check("zzz" not in s, "unknown key in the file dropped")
+    check(s["setup_done"] is True, "an existing settings file: no first-time setup")
     check(s["vmu_dead_sites"] is False, "in-game browser redirect never carried over from the last session")
     check(len(snap["id"]) == 64 and snap["own_id"] is True, "Dreamcast Now ID")
     check(isinstance(snap["log"], list) and snap["connected_for"] is None, "snapshot fields")
@@ -462,7 +463,7 @@ def test_failures(g):
     e = ev.wait(lambda e: (seen.append(e), e["type"] == "state" and e["state"] == "error")[1], what="unknown error")
     check(e and e["detail"] == "Error: Network start-up failed Press Start to try again.", "unknown: its last error shown")
     lines = [x["line"] for x in seen if x["type"] == "log"]
-    check(any("ERROR   DreamDial stopped because of a problem it doesn't know how to fix." in l for l in lines),
+    check(any("ERROR   DreamDial stopped because of an unknown problem." in l for l in lines),
           "unknown: says it doesn't know")
     check(any("details: dreamdial-core exit code 2; its last error: Network start-up failed" in l for l in lines),
           "unknown: details in the log")
@@ -506,7 +507,7 @@ def test_failures(g):
     g.request("POST", "/api/settings", {"modem": "ata", "ata_host": ""})
     g.request("POST", "/api/start", {})
     e = ev.state("error")
-    check(e and "phone adapter first" in e["detail"], "ATA without an address")
+    check(e and "phone adapter (ATA) in Settings first" in e["detail"], "ATA without an address")
 
     g.request("POST", "/api/settings", {"modem": "ata", "ata_host": "10.0.0.241", "ata_down_max": 44000})
     g.mode("crash")
@@ -606,7 +607,7 @@ def test_ata(g, spa):
     check("settings" in r and r["settings"].get("ata_gain") == -3, "save: settings back")
     check(ata(g, "nonsense").get("error") == "unknown request", "unknown command")
     r = ata(g, "save", {"ata_host": ""})
-    check(ata(g, "report").get("error") == "No phone adapter set up yet.", "report without an adapter")
+    check(ata(g, "report").get("error") == "No phone adapter (ATA) set up yet.", "report without an adapter")
 
     r = ata(g, "steps", {"model": "Grandstream", "port": 2})
     check("FXS Port 2" in json.dumps(r), "guide: before an adapter is set up")
@@ -764,6 +765,76 @@ def test_ata_19x(g, spa):
         check("password" in ata(g, "report", timeout=30).get("error", ""), "192: wrong password")
 
 
+def test_ata_sipura(g, spa):
+    """Linksys PAP2T / SPA2102 / SPA3102: the web page is read, the profile resynced; web server login."""
+    mac = os.path.join(CONFIG, "ata", "687f74000001-original.xml")
+    for model, password, basic, port in (("PAP2T", "", False, 2), ("SPA2102", "s:c r", False, 1),
+                                         ("SPA3102", "secret", True, 1)):
+        spa.sipura, spa.password, spa.basic = model, password, basic
+        spa.agent = "Linksys/%s-5.1.6(LS)" % model
+        spa.cfg = fake_spa.sipura_config(model)
+        spa.cfg["Line_Enable_%d_" % port] = "No"
+        if os.path.exists(mac):
+            os.remove(mac)
+        before, name = dict(spa.cfg), "Linksys " + model
+        ata(g, "save", {"ata_pass": password or "admin", "ata_user": "admin", "ata_gain": -6,
+                        "ata_impedance": "900"})
+        f = (ata(g, "find", {"host": "127.0.0.1"}, timeout=30).get("found") or [{}])[0]
+        ports = 1 if model == "SPA3102" else 2
+        check(f.get("model") == name and f.get("profile") == "spa" and f.get("ports") == ports,
+              "%s find: %s" % (model, f))
+        ata(g, "save", {"ata_host": "127.0.0.1", "ata_model": name, "ata_profile": "spa", "ata_port": port,
+                        "modem": "ata"})
+        r = ata(g, "report", timeout=30)
+        total = 21 if model == "PAP2T" else 22
+        check(r.get("total") == total and "Proxy_%d_" % port in r.get("bad", []) and r.get("ports") == ports and
+              r.get("factory_password") is (not password) and r.get("mac") == "687F74000001" and
+              r.get("firmware") == "5.1.6(LS)" and isinstance(r.get("uptime"), int) and r.get("hook") ==
+              ("On" if port == 1 else ""), "%s report: %s" % (model, r))
+        n = spa.resyncs
+        r = ata(g, "setup", timeout=90)
+        check(r.get("bad") == [] and r.get("total") == total and spa.resyncs == n + 1 and
+              spa.cfg["Proxy_%d_" % port] == "127.0.0.1" and spa.cfg["Line_Enable_%d_" % port] == "Yes" and
+              spa.cfg["Echo_Supp_Enable_%d_" % port] == "No" and
+              spa.cfg["Jitter_Buffer_Adjustment_%d_" % port] == "disable" and
+              spa.cfg["FXS_Port_Impedance"] == "900" and spa.cfg["FXS_Port_Output_Gain"] == "-6",
+              "%s setup: %s" % (model, r))
+        check(all(spa.cfg[k] == v for k, v in before.items() if k.endswith("_%d_" % (3 - port))),
+              "%s setup: the other port untouched" % model)
+        check(os.path.exists(mac) and "<Proxy_%d_ ua=\"na\"></Proxy_%d_>" % (port, port) in open(mac).read(),
+              "%s setup: backup = before" % model)
+        r = ata(g, "undo", timeout=90)
+        same = {k: v.lower() for k, v in spa.cfg.items()} == {k: v.lower() for k, v in before.items()}
+        check(r.get("bad") == [] and same, "%s undo: as before, %s" % (model, r))
+
+        # a setting the page doesn't have: say so, change nothing, save nothing
+        os.remove(mac)
+        spa.cfg = dict(before)
+        del spa.cfg["Echo_Canc_Enable_%d_" % port]
+        before, n = dict(spa.cfg), spa.resyncs
+        for cmd in ("report", "setup"):
+            r = ata(g, cmd, timeout=30)
+            check('no "Echo Canc Enable" setting' in r.get("error", ""), "%s %s: missing setting, %s" % (model, cmd, r))
+        check(spa.cfg == before and spa.resyncs == n and not os.path.exists(mac), "%s: nothing changed" % model)
+        del spa.cfg["FXS_Port_Impedance"]
+        check("couldn't read this adapter's settings page" in ata(g, "setup", timeout=30).get("error", ""),
+              "%s: an unknown page" % model)
+        spa.cfg = fake_spa.sipura_config(model)
+        if password:
+            ata(g, "save", {"ata_pass": "wrong"})
+            r = ata(g, "setup", timeout=30)
+            check(r.get("error") == "The adapter refused the user name or password." and spa.resyncs == n,
+                  "%s: wrong password, %s" % (model, r))
+        if model == "SPA3102":
+            ata(g, "save", {"ata_pass": password, "ata_port": 2})
+            check("doesn't have that phone port" in ata(g, "setup", timeout=30).get("error", ""), "3102: no port 2")
+            ata(g, "save", {"ata_port": 1})
+            spa.cfg.update({"Provision_Enable": "Yes", "Profile_Rule": "https://prov.example.com/x"})
+            check("in use by a phone company" in ata(g, "setup", timeout=30).get("error", ""), "3102: provisioned")
+    sets = {x["name"] for st in ata(g, "steps")["steps"] for x in st["set"]}
+    check("Echo Supp Enable" in sets and "Modem Line" not in sets, "guide: the older Linksys")
+
+
 def test_ata_gs(g, gs):
     """The Grandstream profile (src/modem/ata_gs.c) against tests/fake_gs.py."""
     r = ata(g, "find", {"host": "127.0.0.1"}, timeout=30)
@@ -898,7 +969,7 @@ def vmu_py_api(store, path, body):
         err = store.edit_vmu(str(body.get("vmu") or ""), name=body.get("name"), colour=body.get("colour"),
                              size=size if isinstance(size, int) and not isinstance(size, bool) else
                              (None if size is None else -1))
-        return {"error": err} if err else {"ok": True}
+        return {"error": err} if err else {"ok": True, "id": body.get("vmu")}
     if path == "/api/vmu/remove":
         return {"ok": store.remove_vmu(str(body.get("vmu") or ""))}
     if path == "/api/vmu/transfer":
@@ -1040,15 +1111,41 @@ def test_vmu(g):
 
     # VMUs
     both("/api/vmu/new", {"name": "  Main   card!\u00e9 ", "colour": "blue"}, "new VMU")
-    both("/api/vmu/new", {"name": "Main card!", "colour": "purple"}, "new VMU, same name")
+    # a name in use gets a number (the Python version allowed two the same)
+    st, r = g.request("POST", "/api/vmu/new", {"name": "main card!", "colour": "purple"})
+    check(st == 200 and r == {"id": "main-card-2"}, "new VMU, same name: %s" % r)
+    check(py.create_vmu("main card! 2", "purple") == "main-card-2", "same folder on the Python side")
     both("/api/vmu/new", {}, "new VMU, no name")
-    both("/api/vmu/edit", {"vmu": "VMU", "name": "Spare", "colour": "rose"}, "rename + colour")
-    both("/api/vmu/edit", {"vmu": "VMU", "colour": "plaid"}, "bad colour")
-    both("/api/vmu/edit", {"vmu": "VMU", "size": 201}, "bad size")
-    both("/api/vmu/edit", {"vmu": "VMU", "size": True}, "size true")
+    # a rename takes the folder along (the Python version left it)
+    st, r = g.request("POST", "/api/vmu/edit", {"vmu": "VMU", "name": "Spare", "colour": "rose"})
+    check(r == {"ok": True, "id": "Spare"} and not os.path.exists(os.path.join(cdir, "VMU")), "rename + colour: %s" % r)
+    py.edit_vmu("VMU", name="Spare", colour="rose")
+    os.rename(os.path.join(pdir, "VMU"), os.path.join(pdir, "Spare"))
+    both("/api/vmu/edit", {"vmu": "Spare", "colour": "plaid"}, "bad colour")
+    both("/api/vmu/edit", {"vmu": "Spare", "size": 201}, "bad size")
+    both("/api/vmu/edit", {"vmu": "Spare", "size": True}, "size true")
     both("/api/vmu/edit", {"vmu": "nope", "name": "x"}, "edit a missing VMU")
-    both("/api/vmu/edit", {"vmu": "VMU", "size": 241}, "size 241")
+    both("/api/vmu/edit", {"vmu": "Spare", "size": 241}, "size 241")
     same_overview("VMUs")
+    st, r = g.request("POST", "/api/vmu/edit", {"vmu": "Spare", "name": "MAIN CARD!"})
+    check(r == {"ok": True, "id": "MAIN-CARD-3"} or r == {"ok": True, "id": "MAIN-CARD"}, "rename to a used name: %s" % r)
+    st, ov = g.request("GET", "/api/vmu")
+    check("MAIN CARD! 3" in [v["name"] for v in ov["vmus"]], "it got a number: %s" % [v["name"] for v in ov["vmus"]])
+    st, r = g.request("POST", "/api/vmu/edit", {"vmu": r.get("id"), "name": "Spare"})
+    check(r == {"ok": True, "id": "Spare"}, "and back: %s" % r)
+    st, r = g.request("POST", "/api/vmu/edit", {"vmu": "Spare", "name": "spare"})
+    low = "Spare" if g.wine else "spare"        # Windows: the same folder, so it stays
+    check(r == {"ok": True, "id": low}, "only the case changed: %s" % r)
+    st, ov = g.request("GET", "/api/vmu")
+    check("spare" in [v["name"] for v in ov["vmus"]], "the name's case changed")
+    st, r = g.request("POST", "/api/vmu/edit", {"vmu": low, "name": "Spare"})
+    check(r == {"ok": True, "id": "Spare"}, "case back: %s" % r)
+    if not g.wine and os.getuid():
+        os.chmod(cdir, 0o555)
+        st, r = g.request("POST", "/api/vmu/edit", {"vmu": "Spare", "name": "Other"})
+        os.chmod(cdir, 0o755)
+        check("rename the VMU's folder" in r.get("error", ""), "folder can't move: %s" % r)
+    same_overview("renames")
 
     # moving and copying
     both("/api/vmu/transfer", {"id": "ANIMSAVE", "to": "Main-card", "mode": "copy"}, "copy")
@@ -1498,6 +1595,52 @@ def test_update(exe, fake, tmp, wine, spa, feeds):
         os.environ["PATH"] = path
 
 
+def test_setup(exe, fake, tmp, wine, spa):
+    """The first-time setup: a fresh install only, never after an update, gone once skipped."""
+    def seen():                             # one start: the snapshot's setup_done, and the running GUI
+        g = Gui(exe, fake, tmp, wine, spa)
+        ev = g.events()
+        s = ev.wait(lambda e: e["type"] == "snapshot", what="snapshot")["settings"]
+        ev.close()
+        return s["setup_done"], g
+
+    def stop(g):
+        g.proc.kill()
+        g.proc.wait()
+
+    def clear():
+        for name in ("settings.json", "playtime.json", "learned_games.json"):
+            if os.path.exists(os.path.join(CONFIG, name)):
+                os.remove(os.path.join(CONFIG, name))
+
+    clear()
+    done, g = seen()
+    check(done is False, "setup: shown on a fresh install")
+    g.request("POST", "/api/settings", {"accent": "orange"})     # what the page saves by itself
+    stop(g)
+    done, g = seen()
+    check(done is False, "setup: still shown if the app closed before it was finished")
+    st, r = g.request("POST", "/api/settings", {"setup_done": True})       # Skip
+    check(st == 200 and r["settings"]["setup_done"] is True, "setup: skipped")
+    stop(g)
+    done, g = seen()
+    check(done is True, "setup: not shown again after Skip")
+    stop(g)
+    clear()
+    write_settings({"modem": "at"})
+    done, g = seen()
+    check(done is True, "setup: not shown to an existing user (settings without the key)")
+    g.request("POST", "/api/settings", {"verbose": True})
+    check(read_settings()[0]["setup_done"] is True, "setup: written to the old settings file")
+    stop(g)
+    clear()
+    with open(os.path.join(CONFIG, "playtime.json"), "w") as f:
+        json.dump({"sessions": []}, f)
+    done, g = seen()
+    check(done is True, "setup: not shown to someone who has played but never changed a setting")
+    stop(g)
+
+
 def main():
     global CONFIG
     args = sys.argv[1:]
@@ -1547,6 +1690,14 @@ def main():
             ata19.close()
             g.proc.kill()
             g.proc.wait()
+        older = fake_spa.FakeSpa()
+        g = Gui(exe, fake, tmp, wine, older)
+        try:
+            test_ata_sipura(g, older)
+        finally:
+            older.close()
+            g.proc.kill()
+            g.proc.wait()
         gs = fake_gs.FakeGs()
         g = Gui(exe, fake, tmp, wine, gs)
         try:
@@ -1555,6 +1706,11 @@ def main():
             gs.close()
             g.proc.kill()
             g.proc.wait()
+        spa = fake_spa.FakeSpa()
+        try:
+            test_setup(exe, fake, tmp, wine, spa)
+        finally:
+            spa.close()
         spa, feeds = fake_spa.FakeSpa(), FakeFeeds()
         os.environ["DREAMDIAL_TEST_FEEDS"] = feeds.base
         try:

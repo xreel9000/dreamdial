@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../src/modem/ata.h"
+#include "../src/modem/ata_int.h"
 
 static int fails, checks;
 
@@ -269,6 +269,121 @@ static void test_guide(void)
     }
 }
 
+/* PAP2T / SPA2102 / SPA3102: names, the page reader, their settings, the login. */
+static void test_sipura(void)
+{
+    static const char page[] =
+        "<html><head><style>x{a:'<input value=\"no\">'}</style></head><body>Proxy:<input name=1 value=outside>"
+        "<div class=\"tab-page\" id=\"Info\"><table><tr><td>MAC Address:<td><font color=darkblue>AABB</font>"
+        "<td>Elapsed Time:</td><td><font color=darkblue>00:00:46</font></tr><tr><td>Line 2 Status</tr>"
+        "<tr><td>Hook State:</td><td><font>On</font></td><td>User ID:</td><td><font></font></td></tr></table></div>"
+        "<div class=\"tab-page\" id=\"System\"><table><tr><td>Static IP:</td><td><input name=2 value=1.2.3.4></table></div>"
+        "<div class='tab-page' id='Line 1' style='display: none;'><table><tr><td>Line Enable:<td>"
+        "<select name=3><option value=1>yes<option selected value=0>no</select><td>Dial Plan:<td>"
+        "<input class=c name=\"4\" value=\"(&lt;#:&gt;|x>.)\"><tr><td>Register:<td><select name=5><option "
+        "value=\"1\">yes</option><option value=\"0\">no</option></select><td>Admin Passwd:<td><input type=password "
+        "name=6 value=x><td>Proxy:<td><input name=7 maxlength=9></tr></table></div>"
+        "<div class=\"tab-page\" id=\"PSTN Line\"><table><tr><td>Proxy:<td><input name=8 value=gw></table></div>"
+        "<div class=\"tab-page\" id=\"User 1\"><table><tr><td>Cfwd All Dest:<td><input name=9 value=1></table></div>";
+    static const char *const digest = "Digest realm=\"spa\", nonce=\"n1\", opaque=\"o\", qop=\"auth,auth-int\"";
+    char m[64], out[600], cut[sizeof page];
+    const char *missing;
+    size_t k, i, j, seen = 0;
+    json *c, *w, *g;
+    CHECK(ata_profile_of("Linksys/PAP2T-5.1.6(LS)", m, sizeof m) && !strcmp(m, "Linksys PAP2T"));
+    CHECK(ata_profile_of("Linksys/SPA2102-5.2.5", m, sizeof m) && !strcmp(m, "Linksys SPA2102"));
+    CHECK(ata_profile_of("Cisco/SPA3102-5.1.10(GW)", m, sizeof m) && !strcmp(m, "Linksys SPA3102"));
+    CHECK(!ata_profile_of("Linksys/PAP2-3.1.9", m, sizeof m) && !ata_profile_of("Linksys/SPA21020", m, sizeof m));
+
+    c = ata_parse_web(page, sizeof page - 1);
+    CHECK(c && !strcmp(json_get_str(c, "MAC_Address", ""), "AABB") && !strcmp(json_get_str(c, "Hook_State_2_", ""), "On"));
+    CHECK(!strcmp(json_get_str(c, "Line_Enable_1_", ""), "No") && !strcmp(json_get_str(c, "Register_1_", ""), "Yes"));
+    CHECK(!strcmp(json_get_str(c, "Dial_Plan_1_", ""), "(<#:>|x>.)"));
+    CHECK(json_get(c, "Proxy_1_") && !*json_get_str(c, "Proxy_1_", "?") && !strcmp(json_get_str(c, "Proxy_PSTN_", ""), "gw"));
+    CHECK(!json_get(c, "Static_IP") && !json_get(c, "Proxy") && !json_get(c, "Admin_Passwd_1_") &&
+          !json_get(c, "Cfwd_All_Dest"));
+    CHECK(ata_ports_in(c) == 1);
+    json_set_str(c, "Register_PSTN_", "Yes");
+    json_set_str(c, "User_ID_PSTN_", "5");
+    CHECK(ata_provider_use(c, "10.0.0.5", out, sizeof out) && strstr(out, "Line socket"));
+    json_free(c);
+    for (k = 0; k < sizeof page; k++) {        /* cut off anywhere */
+        memcpy(cut, page, k);
+        c = ata_parse_web(cut, k);
+        CHECK(c != NULL);
+        json_free(c);
+    }
+
+    /* what we want of one: the guide says the same */
+    w = ata_wanted(2, "10.0.0.5", -6, "900");
+    c = json_new(JSON_OBJ);
+    CHECK(!ata_sipura_adjust(w, 2, SIPURA_PAP2T, c, &missing) && missing);
+    json_free(w);
+    w = ata_wanted(2, "10.0.0.5", -6, "900");
+    for (k = 0; k < w->len; k++)
+        json_set_str(c, w->keys[k], "x");
+    for (k = 0; k < SIPURA_EXTRAS; k++) {
+        snprintf(m, sizeof m, "%s_2_", ata_sipura_extras[k]);
+        json_set_str(c, m, "x");
+    }
+    json_remove(c, "Modem_Line_2_");
+    json_remove(c, "FAX_V21_Detect_Enable_2_");
+    json_remove(c, "FAX_Enable_T38_2_");
+    CHECK(!ata_sipura_adjust(w, 2, SIPURA_PAP2T, c, &missing) && !missing && w->len == 20 &&
+          !strcmp(json_get_str(w, "Jitter_Buffer_Adjustment_2_", ""), "disable"));
+    json_free(w);
+    w = ata_wanted(2, "10.0.0.5", -6, "900");
+    CHECK(!ata_sipura_adjust(w, 2, SIPURA_2102, c, &missing) && missing && !strcmp(missing, "FAX Enable T38"));
+    json_free(w);
+    json_free(c);
+    w = ata_wanted(2, "10.0.0.5", -6, "900");
+    c = json_new(JSON_OBJ);
+    for (k = 0; k < w->len; k++)
+        json_set_str(c, w->keys[k], "x");
+    json_remove(c, "Modem_Line_2_");
+    json_remove(c, "FAX_V21_Detect_Enable_2_");
+    ata_sipura_adjust(w, 2, SIPURA_2102, c, &missing);
+    g = ata_guide("Linksys SPA2102", 2, "10.0.0.5", -6, "900");
+    for (i = 0; g && i < g->len; i++) {
+        const json *set = json_get(&g->items[i], "set");
+        for (j = 0; set && j < set->len; j++) {
+            const char *v = json_get_str(&set->items[j], "value", "");
+            char key[64], *q;
+            snprintf(key, sizeof key, "%s", json_get_str(&set->items[j], "name", ""));
+            for (q = key; *q; q++)
+                if (*q == ' ')
+                    *q = '_';
+            if (!json_get(w, key))
+                strcat(key, "_2_");
+            if (json_get(w, key)) {
+                char low[64];
+                seen++;
+                snprintf(low, sizeof low, "%s", json_get_str(w, key, ""));
+                if (!strcmp(low, "Yes") || !strcmp(low, "No"))
+                    low[0] = (char)(low[0] + 32);
+                CHECK(!strcmp(low, v));
+            }
+        }
+    }
+    CHECK(seen == w->len);
+    json_free(g);
+    json_free(w);
+    json_free(c);
+    g = ata_guide("OBIHAI/OBi200-3.2.2", 1, "10.0.0.5", -3, "270+750||150nF");
+    CHECK(g && g->len >= 5);
+    json_free(g);
+
+    /* the login (the digest itself is checked end to end by test_gui.py) */
+    CHECK(!ata_web_auth("Basic realm=\"x\"", "admin", "secret", "GET", "/", out, sizeof out) &&
+          !strcmp(out, "Basic YWRtaW46c2VjcmV0"));
+    CHECK(!ata_web_auth(digest, "admin", "s", "GET", "/admin/advanced", out, sizeof out) &&
+          strstr(out, "Digest username=\"admin\", realm=\"spa\", nonce=\"n1\", uri=\"/admin/advanced\"") &&
+          strstr(out, "opaque=\"o\"") && strstr(out, "qop=auth, nc=00000001"));
+    CHECK(ata_web_auth("Digest realm=\"spa\"", "a", "b", "GET", "/", out, sizeof out) < 0);
+    CHECK(ata_web_auth("Negotiate", "a", "b", "GET", "/", out, sizeof out) < 0);
+    CHECK(ata_web_auth(digest, "a", "b", "GET", "/", out, 40) < 0);
+}
+
 int main(void)
 {
     test_hash();
@@ -279,6 +394,7 @@ int main(void)
     test_provider();
     test_gs();
     test_guide();
+    test_sipura();
     printf("test_ata: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

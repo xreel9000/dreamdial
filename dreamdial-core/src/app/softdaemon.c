@@ -266,14 +266,14 @@ int softdaemon_run(const softdaemon_config_t *cfg)
         dpc_log(LOG_INFO, "SoftV90 softmodem running on the Apple USB Modem (V.90, up to 56k)");
     } else {
         if (sip_open(&sip, sport, rport, 0) != 0) {
-            dpc_log(LOG_ERROR, "Can't listen for the phone adapter: another program is using its network ports.");
+            dpc_log(LOG_ERROR, "Can't listen for the phone adapter (ATA): another program is using its network ports.");
             dpc_fix("Close the other program (another DreamDial, or a phone or SIP program), then press Start.");
             dpc_details("UDP port %u (SIP) or %u-%u (RTP) is in use", sport, rport, rport + 1);
-            status("error", "Port in use: Another program is using the phone adapter's ports. Close it, then press Start.");
+            status("error", "Port in use: Another program is using the phone adapter (ATA) ports. Close it, then press Start.");
             return 1;
         }
-        status("modem", "phone adapter (softmodem)");
-        dpc_log(LOG_INFO, "SoftV90 on a phone adapter%s%s: waiting for its call on SIP port %u",
+        status("modem", "phone adapter (ATA, softmodem)");
+        dpc_log(LOG_INFO, "SoftV90 on a phone adapter (ATA)%s%s: waiting for its call on SIP port %u",
                 cfg->ata_host ? " at " : "", cfg->ata_host ? cfg->ata_host : "", sport);
     }
     if (!cfg->gui)

@@ -54,6 +54,7 @@ typedef struct {
     int     s_run, rev_run;
     cplx    s_ref;
     long    s_at, rev_at;                 /* T/2 index of S start / S-bar start (first ones) */
+    long    md_t2;                        /* V.34: the peer's MD length (T/2 samples) still to skip, 0 = none */
     int     det;                          /* continuous detector: 0 searching S, 1 in S */
     int     n_s, n_rev;                   /* S starts / S -> S-bar transitions seen so far */
     long    last_s_at, last_rev_at;

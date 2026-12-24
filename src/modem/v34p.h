@@ -81,6 +81,7 @@ typedef struct {
     double  amp;
     int     sidx_tx, sidx_rx;
     long    rtd;
+    long    md_wait;            /* samples: the peer's MD (set by v34p_set_line) */
     long    n;                  /* samples since start */
     int     err;                /* FAILED: 1 no S -> S-bar, 2 no J, 3 no S / S-bar (call), 4 phase 4 timeout,
                                  * 5 bad rates, 6 no data receiver, 7 cleared down (11.7, not an error),
@@ -110,6 +111,7 @@ typedef struct {
     cplx    dsym[8];
     int     dpos;
     long    dframes;            /* mapping frames sent since B1 */
+    double  dscale;             /* 1 / (g sqrt(v34tx_power)): data symbols to unit average power */
     int     rate_tx, rate_rx;
 
     /* ---- receiver ---- */
@@ -167,6 +169,12 @@ typedef struct {
     double  test_dgain;         /* > 0: data-mode symbols scaled by this (a peer with another power model) */
     int     force_rx;           /* > 0: our MP asks for exactly this receive rate (x 2400; replays) */
     int     want16;             /* our J asks for the 16-point phase 4 (the receiver cannot decode it: tests) */
+    int     md_tx;              /* we send MD for this many symbols in phase 3 (simulated client) */
+    int     test_sym;           /* our MP says no asymmetric rates (bit 50 = 0) */
+    int     test_clear4;        /* our phase 4 MP asks for zero rates (a caller giving up there) */
+    v34mp_t test_mp;            /* type / trellis / nonlin / shaping / h our MP asks for when test_mp_on
+                                 * (we cannot decode them: checks the peer's transmitter follows) */
+    int     test_mp_on;
     cplx   *slog;               /* optional log of transmitted symbols (unit scale) and the tstate of each */
     uint8_t *slog_st;
     long    slog_n, slog_cap;
@@ -189,6 +197,9 @@ typedef struct {
 void v34p_init(v34p *p, int role, int sidx_tx, double fc_tx, int sidx_rx, double fc_rx, double amp, long rtd);
 /* frees the optional logs (slog and its receiver's p3rx logs); call before re-initialising or freeing */
 void v34p_free_logs(v34p *p);
+/* what phase 2 settled about the line, before the first v34p_run: the pre-emphasis index the peer asked
+ * of our transmitter (INFO1c / INFO1a bits 26:29) and the length of its MD (35 ms units) */
+void v34p_set_line(v34p *p, int preemph_tx, int peer_md_len);
 /* rx: line sample after the echo canceller; tx: our sample */
 void v34p_run(v34p *p, const double *rx, double *tx, int n);
 void v34p_enable_v42(v34p *p, int comp);

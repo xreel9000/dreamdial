@@ -253,6 +253,7 @@ void sv_info0d_unpack(const uint8_t *bits, int *p)
 #include "modem/v42bis.h"
 #include "modem/ec.h"
 #include "modem/v34tx.h"
+#include "modem/qam.h"
 #include "modem/v34p.h"
 #include "modem/probe.h"
 static void d0_from_params(info0d_t *d, const int *p)
@@ -427,6 +428,8 @@ static int start_v34(sv_sess *s)
     v34p_free_logs(&s->v34);
     if (ans) v34p_init(&s->v34, V34P_ANSWER, sa, fa, sc, fc, amp, p->rtd);
     else v34p_init(&s->v34, V34P_CALL, sc, fc, sa, fa, amp, p->rtd);
+    /* the pre-emphasis the receiving side asked of our transmitter, and the MD the peer announced */
+    v34p_set_line(&s->v34, ans ? c.r[sa].preemph : a.r.preemph, ans ? c.md_len : a.md_len);
     /* projected rates of phase 2 (each side's L1/L2 measurement of what it receives) */
     s->v34.max_tx = ans ? c.r[sa].max_rate : a.r.max_rate;
     s->v34.max_rx = ans ? a.r.max_rate : c.r[sa].max_rate;
@@ -1254,6 +1257,25 @@ void sv_v34p_info(void *h, long *o)
     memcpy(o, v, sizeof v);
 }
 int sv_v34p_reneg(void *h) { return v34p_reneg(h); }
+void sv_v34p_set_line(void *h, int preemph_tx, int md_len) { v34p_set_line(h, preemph_tx, md_len); }
+/* tests: MD symbols we send, symmetric-rates-only MP (sym_only 1; 2 = zero rates in phase 4), and MP options [type, trellis, nonlin, shaping,
+ * h x6] our MP asks for (NULL = ours as usual) */
+void sv_v34p_test_peer(void *h, int md_syms, int sym_only, const int *mp)
+{
+    v34p *p = h;
+    p->md_tx = md_syms; p->test_sym = sym_only == 1; p->test_clear4 = sym_only == 2; p->test_mp_on = mp != NULL;
+    if (!mp) return;
+    p->test_mp.type = mp[0]; p->test_mp.trellis = mp[1]; p->test_mp.nonlin = mp[2]; p->test_mp.shaping = mp[3];
+    memcpy(p->test_mp.h, mp + 4, sizeof p->test_mp.h);
+}
+/* what our data transmitter was set to: [trellis, expanded, non-linear, h x6, pre-emphasis index] */
+void sv_v34p_tx_opts(void *h, long *o)
+{
+    v34p *p = h;
+    o[0] = p->dtx.trellis; o[1] = p->dtx.expanded; o[2] = p->dtx.theta > 0;
+    for (int k = 0; k < 6; k++) o[3 + k] = p->dtx.h[k / 2][k % 2];
+    o[9] = p->tx.pre_idx;
+}
 void sv_v34p_force_rx(void *h, int k) { ((v34p *)h)->force_rx = k; }
 void sv_v34p_test_dgain(void *h, double g) { ((v34p *)h)->test_dgain = g; }
 int sv_v34p_cleardown(void *h) { return v34p_cleardown(h); }
@@ -1288,3 +1310,24 @@ int sv_v34mp_parse(const uint8_t *bits, int avail, int *f)
     }
     return r;
 }
+
+/* tests: n_out samples of the modulator (roll-off 0.25) over the given symbols, with pre-emphasis idx */
+typedef struct { const double *s; int n, pos; } sv_symsrc;
+static int sv_sym_next(void *c, cplx *y)
+{
+    sv_symsrc *q = c;
+    *y = q->pos < q->n ? q->s[2 * q->pos] + I * q->s[2 * q->pos + 1] : 0.0;
+    q->pos++;
+    return 1;
+}
+void sv_qam_mod(double S, double fc, int idx, const double *reim, int nsym, double *out, int n_out)
+{
+    qam_tx t;
+    sv_symsrc q = { reim, nsym, 0 };
+    qam_tx_init(&t, S, fc, 0.25, 4000.0, sv_sym_next, &q);
+    qam_tx_set_preemph(&t, idx);
+    for (int i = 0; i < n_out; i++) out[i] = qam_tx_sample(&t);
+}
+double sv_preemph_db(int idx, double u) { return v34_preemph_db(idx, u); }
+/* tests: V.42 state of a v34p (sv_v34p_core) */
+void sv_v34p_v42_info(void *h, long *out) { v34p *p = h; if (p->ec) v42_info(&p->lapm, out); else out[0] = -1; }

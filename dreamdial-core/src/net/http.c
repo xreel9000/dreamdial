@@ -351,6 +351,10 @@ static int parse_header(http_resp *r, char *l)
         size_t n = strlen(v);
         if (n < sizeof r->location)
             memcpy(r->location, v, n + 1);
+    } else if (eq_nocase(l, "www-authenticate")) {
+        size_t n = strlen(v);
+        if (n < sizeof r->challenge && (!r->challenge[0] || v[0] == 'D' || v[0] == 'd'))
+            memcpy(r->challenge, v, n + 1);
     } else if (eq_nocase(l, "set-cookie")) {
         add_cookie(r, v);
     }

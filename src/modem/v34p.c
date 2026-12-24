@@ -164,8 +164,15 @@ static void mp_build(v34p *p)
     p->mp.trellis = 0;                             /* what v34rx decodes: 16 states, no precoding, ... */
     p->mp.asym = 1;
     p->mp.rates = 0x3FFF;
+    if (p->test_sym) p->mp.asym = 0;
+    if (p->test_mp_on) {
+        p->mp.type = p->test_mp.type; p->mp.trellis = p->test_mp.trellis;
+        p->mp.nonlin = p->test_mp.nonlin; p->mp.shaping = p->test_mp.shaping;
+        memcpy(p->mp.h, p->test_mp.h, sizeof p->mp.h);
+    }
     if (p->role == V34P_ANSWER) { p->mp.c2a = rx; p->mp.a2c = tx; }
     else { p->mp.c2a = tx; p->mp.a2c = rx; }
+    if (p->test_clear4 && !p->reneg) p->mp.c2a = p->mp.a2c = 0;
     p->nbits = v34mp_pack(&p->mp, p->bits);
     p->bpos = 0;
 }
@@ -243,6 +250,12 @@ static int tx_src(void *ctx, cplx *sym)
         case V34T_SBAR:
         case V34T_SBAR4:
             if (p->tk < 16) { *sym = s_sym(p->tk, 1); goto out; }
+            if (p->tstate == V34T_SBAR && p->md_tx > 0 && p->tk < 16 + p->md_tx + 144) {   /* MD, S, S-bar */
+                long k = p->tk - 16;
+                if (k < p->md_tx) *sym = qam4_point((int)(((uint32_t)k * 2654435761u) >> 30));
+                else *sym = s_sym(k - p->md_tx, k - p->md_tx >= 128);
+                goto out;
+            }
             if (p->tstate == V34T_SBAR) { tenter(p, V34T_PP); continue; }
             v34_scr_init(&p->scr, p->role == V34P_ANSWER);
             p->trn4_from = p->tsym;
@@ -313,6 +326,7 @@ static int tx_src(void *ctx, cplx *sym)
                 }
             }
             p->dpos = 8; p->dframes = 0;
+            p->dscale = 1.0 / (p->dtx.g * sqrt(v34tx_power(&p->dtx)));
             p->b1_at = p->n;
             tenter(p, V34T_B1); continue;
         case V34T_B1:
@@ -324,7 +338,7 @@ static int tx_src(void *ctx, cplx *sym)
                 p->dframes++;
                 p->dpos = 0;
             }
-            *sym = p->dsym[p->dpos++] / p->dtx.g * (p->test_dgain > 0 ? p->test_dgain : 1.0);
+            *sym = p->dsym[p->dpos++] * p->dscale * (p->test_dgain > 0 ? p->test_dgain : 1.0);
             goto out;
         case V34T_FAILED:
         default:
@@ -528,7 +542,7 @@ static int mp_hook(void *ctx, const uint8_t *bits, int avail, long at)
     int r = v34mp_parse(bits, avail, &m);
     if (r > 0 && p->tstate >= V34T_S4 && p->tstate != V34T_FAILED && !p->peer_e) {
         if (!m.type) memcpy(m.h, p->peer.h, sizeof m.h);   /* type 0 leaves the coefficients alone */
-        if (p->reneg && !m.c2a && !m.a2c) p->clear = 1;    /* 11.7.2: the peer clears down */
+        if (!m.c2a && !m.a2c) p->clear = 1;    /* 11.7.2: the peer clears down (also in phase 4) */
         p->peer = m;
         p->peer_mp++;
         if (m.ack) p->peer_mpp++;
@@ -571,6 +585,15 @@ void v34p_init(v34p *p, int role, int sidx_tx, double fc_tx, int sidx_rx, double
     p->auto_min = 1e9;
 }
 
+void v34p_set_line(v34p *p, int preemph_tx, int peer_md_len)
+{
+    qam_tx_set_preemph(&p->tx, preemph_tx);
+    if (peer_md_len > 0) {
+        p->md_wait = 280L * peer_md_len + (long)(160.0 * 8000.0 / v34_sym_rate[p->sidx_rx]);   /* + 2nd S, S-bar */
+        p->rx.md_t2 = (long)(0.035 * peer_md_len * 2.0 * v34_sym_rate[p->sidx_rx]);
+    }
+}
+
 void v34p_enable_v42(v34p *p, int comp)
 {
     p->ec = 1; p->up_fed = 0;
@@ -597,7 +620,7 @@ void v34p_run(v34p *p, const double *rx, double *tx, int n)
             }
             if (!p->peer_j) {
                 long ref = p->role == V34P_ANSWER ? (p->sbar_seen ? p->j_from : -1) : 0;
-                long lim = p->role == V34P_ANSWER ? 20800 + 2 * p->rtd : V34P_JWAIT_CALL + 2 * p->rtd;
+                long lim = (p->role == V34P_ANSWER ? 20800 : V34P_JWAIT_CALL) + 2 * p->rtd + p->md_wait;
                 if (ref >= 0 && p->n - ref > lim) fail(p, 2);
             }
             /* phase 3 -> 4, call: the answer modem's S followed by S-bar (11.4.1.1.1) */

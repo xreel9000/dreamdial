@@ -39,6 +39,29 @@ const char *ata_spa_impedance(const char *imp, int mpp);
 /* The impedance as Grandstream's "SLIC Setting" names it. */
 const char *ata_gs_line_name(const char *impedance);
 
+/* ---- Linksys PAP2T / SPA2102 / SPA3102 (ata_sipura.c) ---- */
+
+enum { SIPURA_PAP2T = 1, SIPURA_2102, SIPURA_3102 };
+
+/* The login for a web server that asks with HTTP authentication. */
+typedef struct {
+    const char *user, *pass;
+    int asked;                  /* it did ask */
+} web_login;
+
+/* settings these get on top of the SPA112's, per phone port */
+#define SIPURA_EXTRAS 3
+extern const char *const ata_sipura_extras[SIPURA_EXTRAS];
+
+/* "Linksys SPA2102" -> SIPURA_2102, 0 = not one of them. */
+int ata_sipura_of(const char *model);
+/* Fits the SPA112's settings (want) to one of these, as cfg shows it. *missing:
+ * a setting it should have and doesn't, else NULL. 0 / -1 (memory). */
+int ata_sipura_adjust(json *want, int port, int sipura, const json *cfg, const char **missing);
+/* The Authorization value answering a WWW-Authenticate (Digest or Basic). 0 / -1. */
+int ata_web_auth(const char *challenge, const char *user, const char *pass, const char *method, const char *path,
+                 char *out, size_t cap);
+
 /* ---- Grandstream HT801 V2 / HT802 V2 (ata_gs.c) ---- */
 
 typedef struct {

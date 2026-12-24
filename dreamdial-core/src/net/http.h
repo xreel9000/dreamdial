@@ -53,6 +53,7 @@ int http_headers_ok(const char *const *hdrs);
 #define HTTP_HEADERS_MAX (64 * 1024)
 #define HTTP_LOCATION_MAX 1024
 #define HTTP_COOKIES_MAX 1024       /* "a=1; b=2" from the reply's Set-Cookie headers */
+#define HTTP_CHALLENGE_MAX 512
 
 typedef struct {
     int state;
@@ -66,6 +67,7 @@ typedef struct {
     size_t linelen;
     int line_long;              /* current line overflowed: ignore it */
     char location[HTTP_LOCATION_MAX];
+    char challenge[HTTP_CHALLENGE_MAX];     /* WWW-Authenticate, "" if none (a Digest one wins) */
     /* name=value of every Set-Cookie (attributes dropped; a later one with the
      * same name replaces it), ready for a Cookie header. Ones that don't fit
      * or look odd are skipped. */

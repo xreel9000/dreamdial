@@ -560,6 +560,8 @@ static void vmu_change(const char *id, const char *name, int colour, int size)
     r = post("/api/vmu/edit", b);
     if (!r || *jstr(r, "error"))
         IupMessage("VMU", r ? jstr(r, "error") : "DreamDial didn't answer.");
+    else if (*jstr(r, "id") && !strcmp(g_cur, id))      /* a rename moves the folder, which is the id */
+        copystr(g_cur, sizeof g_cur, jstr(r, "id"));
     cJSON_Delete(r);
     reload();
 }

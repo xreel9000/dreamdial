@@ -811,7 +811,7 @@ int modem_listen_for_dial(modem_t *m, char *digits, size_t cap)
     memset(ev, 0, sizeof ev);
     if ((r = start_dial_tone(m)) != MODEM_OK)
         return r;
-    dpc_log(LOG_INFO, "Waiting for the Dreamcast to dial... (dial tone is playing)");
+    dpc_log(LOG_INFO, "Waiting for the Dreamcast to dial (dial tone playing)");
     last_status = plat_now_ms();
     for (;;) {
         uint8_t buf[256];

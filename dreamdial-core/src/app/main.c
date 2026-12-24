@@ -399,8 +399,8 @@ static int upnp_setup(upnp_t *u)
     memset(u, 0, sizeof *u);
     dpc_log(LOG_INFO, "Port forwarding: looking for a UPnP router...");
     if (upnp_discover(u, 0, 0, 3000) != 0) {
-        dpc_log(LOG_INFO, "Port forwarding: no UPnP router found; forward the game ports to this PC "
-                "on your router by hand if a game needs them");
+        dpc_log(LOG_INFO, "Port forwarding: no UPnP router found. If a game needs it, forward its ports "
+                "to this PC on your router");
         status(NULL, "upnp", "none");
         return 0;
     }
@@ -584,7 +584,7 @@ static void usage(void)
            "                       Apple modem: from the dial tone) to this FIFO (Windows: named\n"
            "                       pipe), like a modem speaker (the GUI plays it)\n"
            "  --listen-always      keep that on for the whole call\n"
-           "  --record-calls       phone adapter: save every call's line audio (last 30 min)\n"
+           "  --record-calls       phone adapter (ATA): save every call's line audio (last 30 min)\n"
            "                       and log; without it only dropped calls (last 30 s)\n"
            "  --captures-dir DIR   where those go, in a folder per day (default: the logs folder)\n"
            "  --sip-port / --rtp-port PORT   ports the adapter calls (default 5060 / 40000)\n"
@@ -957,7 +957,7 @@ static void setup_fixes(options *o)
         dpc_log(LOG_INFO, "Found your public IP (for Planet Ring voice chat)");
     else
         dpc_log(LOG_INFO, "Could not find public IP; Planet Ring voice chat runs one-way");
-    dpc_log(LOG_INFO, "Game packet fixes active (NBA 2K2, Planet Ring voice; GameSpy needs none)");
+    dpc_log(LOG_INFO, "Game packet fixes active (NBA 2K2, Planet Ring voice)");
     status(NULL, "fixes", "on");
 }
 

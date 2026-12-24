@@ -177,11 +177,11 @@ const char *advice_modem_open(const char *port, const char *err, int why)
         return advice_no_permission(port, 0, 0);
     default:
         /* a reason we don't recognise: say so; replugging is only worth a try */
-        dpc_log(LOG_ERROR, "Can't open the modem, and DreamDial doesn't know why.");
-        dpc_fix("You can try: unplug the modem, plug it back in, and press Start.");
+        dpc_log(LOG_ERROR, "Can't open the modem: unknown error.");
+        dpc_fix("Unplug the modem, plug it back in, and press Start.");
         dpc_fix("If it keeps happening, please send us the log file.");
         dpc_details("open %s: %s", port, err);
-        return "Modem error: DreamDial doesn't know why. Try replugging the modem, then press Start.";
+        return "Modem error: Unplug the modem, plug it back in, then press Start.";
     }
 }
 
@@ -197,7 +197,7 @@ const char *advice_no_modem(void)
 {
     dpc_log(LOG_ERROR, "No modem found.");
     dpc_fix("Plug in the modem (a USB voice modem, or the Apple USB Modem), then press Start.");
-    dpc_fix("Using a phone adapter instead? Pick it in Settings, Modem.");
+    dpc_fix("Using a phone adapter (ATA) instead? Pick it in Settings, Modem.");
     return "No modem: Plug in the modem, then press Start.";
 }
 

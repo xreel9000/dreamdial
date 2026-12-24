@@ -31,6 +31,7 @@ int  v34_descramble(v34_scr *s, int bit);
 
 /* ---------- modulator ---------- */
 #define QAM_SPAN 8      /* pulse half-length in symbols */
+#define QAM_PRE  12     /* pre-emphasis FIR: half-length in samples */
 typedef int (*qam_sym_src)(void *ctx, cplx *sym);   /* 1 = symbol delivered, 0 = no more */
 typedef struct {
     double fs, S, fc, beta, amp;
@@ -43,10 +44,19 @@ typedef struct {
     long   end_k;                    /* first symbol index that does not exist */
     qam_sym_src src;
     void  *ctx;
+    int    pre_idx;                  /* V.34 5.4 pre-emphasis filter index, 0 = off */
+    double pre[QAM_PRE + 1];         /* linear-phase FIR, centre tap first */
+    double dl[2 * QAM_PRE + 1];
+    int    di;
 } qam_tx;
 void   qam_tx_init(qam_tx *t, double S, double fc, double beta, double amp, qam_sym_src src, void *ctx);
 double qam_tx_sample(qam_tx *t);
 int    qam_tx_done(const qam_tx *t);
+/* V.34 pre-emphasis (5.4, Figures 1 / 2, Tables 3 / 4): transmit template of index idx (1..10) in dB at
+ * u = f / S, and the matching filter on the modulator output (average power unchanged; adds QAM_PRE
+ * samples of delay). Any other index leaves the output untouched. */
+double v34_preemph_db(int idx, double u);
+void   qam_tx_set_preemph(qam_tx *t, int idx);
 
 /* ---------- receive front end ---------- */
 #define QAM_LPF 49

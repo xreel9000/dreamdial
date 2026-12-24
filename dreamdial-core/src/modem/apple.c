@@ -305,7 +305,7 @@ static void poll_lc(void)
          * last call (its modem may still be retraining). Not a new call: wait for it to hang up. */
         A.st = W_STALE;
         dpc_log(LOG_INFO, "Dreamcast still off-hook from the last call (loop current %d); "
-                          "waiting for it to hang up before answering again", lc);
+                          "waiting for it to hang up", lc);
         status("state", "hangup_wait");
     } else if (A.st == W_STALE) {
         if (A.off_count >= 3) {
@@ -380,7 +380,7 @@ int apple_wait_call(char *number, size_t cap)
         memset(tx, 0, sizeof tx);
         if (A.st == W_DIALTONE || A.st == W_DIGITS) {
             if (A.off_count >= 5) {                 /* 1 s without current: hung up before dialling */
-                dpc_log(LOG_INFO, "Dreamcast hung up before dialling; ready. Start a dial-up on the Dreamcast now");
+                dpc_log(LOG_INFO, "Dreamcast hung up before dialling");
                 spk_close(1);
                 A.st = W_WAIT;
                 A.on_count = 0;
