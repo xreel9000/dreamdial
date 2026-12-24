@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=DreamDial
+Comment=Get your Dreamcast online
+Exec=dreamdial
+Icon=dreamdial
+Categories=Network;Dialup;
+StartupWMClass=dreamdial

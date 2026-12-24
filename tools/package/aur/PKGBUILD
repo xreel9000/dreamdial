@@ -1,0 +1,34 @@
+# Maintainer: xreel
+# Installs the Linux download of a release. For a new release: change _version
+# (and pkgver), then: updpkgsums && makepkg --printsrcinfo > .SRCINFO
+
+pkgname=dreamdial-bin
+_version=0.1.0-beta
+pkgver=${_version/-/}           # no "-" allowed: 0.1.0beta, which counts as older than 0.1.0
+pkgrel=1
+pkgdesc="DreamPi for desktop computers: dial-up internet for the Dreamcast with a modem or phone adapter"
+arch=('x86_64')
+url="https://github.com/xreel9000/dreamdial"
+license=('MPL-2.0' 'LGPL-2.1-or-later' 'MIT' 'BSD-3-Clause' 'Apache-2.0')
+depends=('glibc' 'gtk3' 'libx11' 'libusb')
+optdepends=('webkit2gtk-4.1: the modern window (without it: Lite)')
+provides=('dreamdial')
+conflicts=('dreamdial')
+options=('!strip' '!debug')
+source=("dreamdial-$_version.tar.gz::$url/releases/download/v$_version/DreamDial-linux-x86_64.tar.gz"
+        'dreamdial.desktop')
+sha256sums=('d3a9b1efcb28d1f2deffe98694d4ac5aed9dc541504e04bd0d17765cca42a19d'
+            'b7b9eb04fc4f2d116f72aefe438e6f4b5a33059379ddb5686c3b7182bf2dd608')
+
+package() {
+    cd DreamDial
+    install -d "$pkgdir/opt/dreamdial" "$pkgdir/usr/bin"
+    cp -r --no-preserve=ownership . "$pkgdir/opt/dreamdial/"
+    rm -r "$pkgdir/opt/dreamdial/lib"       # the system's libusb instead
+    ln -s /opt/dreamdial/DreamDial "$pkgdir/usr/bin/dreamdial"
+    # USB modems work without --install-modem-rule
+    install -Dm644 60-dreampi-modems.rules -t "$pkgdir/usr/lib/udev/rules.d/"
+    install -Dm644 "$srcdir/dreamdial.desktop" -t "$pkgdir/usr/share/applications/"
+    install -Dm644 logo.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/dreamdial.png"
+    install -Dm644 LICENSE.txt THIRD-PARTY-NOTICES.txt licences/* -t "$pkgdir/usr/share/licenses/$pkgname/"
+}
