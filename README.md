@@ -1,6 +1,6 @@
 # DreamDial
 
-**The Ultimate PC-DC Setup.** Get your Dreamcast online with the PC you already have.
+**The Ultimate PC-DC Setup.** DreamDial is DreamPi for desktop computers.
 
 Plug the Dreamcast into a modem or a phone adapter, press **Start**, and dial. DreamDial
 answers the call and shares your PC's internet connection.
@@ -10,41 +10,6 @@ servers, game fixes and modems, without the Raspberry Pi. It also works with old
 have a dial-up modem.
 
 ![DreamDial's Home screen during a call](docs/screenshots/home.png)
-
-## Install
-
-DreamDial is in **beta**. Get it from the
-[releases page](https://github.com/xreel9000/dreamdial/releases):
-
-| System | Download |
-|---|---|
-| **Windows 10 and 11** | `DreamDial-win64.zip` |
-| **Linux** (64-bit) | `DreamDial-linux-x86_64.AppImage`, or the `.tar.gz` if it doesn't start |
-| **Windows XP** (experimental) | `DreamDial-xp.zip`, or the smaller `DreamDial-xp-lite.zip` with only the Lite app |
-
-**Windows**: extract the whole zip, then open `DreamDial.exe`. Windows may say it protected your
-PC, because the program isn't signed: choose **More info**, then **Run anyway**. If the firewall
-asks about DreamDial, allow it: a phone adapter needs it.
-
-**Linux**: make the AppImage executable and open it. To use a USB modem, run this once, then plug
-the modem back in:
-
-```sh
-./DreamDial-linux-x86_64.AppImage --install-modem-rule
-```
-
-It needs glibc 2.29 or later (such as Ubuntu 20.04), GTK 3 and WebKitGTK. Without WebKitGTK,
-DreamDial opens as the Lite app. For a phone adapter, allow UDP ports 5060 and 40000-40001 in
-your firewall.
-
-## Your first call
-
-1. The first-time setup shows what to plug in and checks your modem or phone adapter.
-2. On the Dreamcast, use any phone number and any user name except "dream", and turn on
-   **blind dial**. Leave DNS at 0.0.0.0.
-3. Press **Start** in DreamDial, then connect from the Dreamcast.
-
-**Never connect this wiring to a real phone line or wall jack.**
 
 ## Features
 
@@ -96,6 +61,41 @@ your firewall.
 
 *Lite, on Windows.* Names and avatars were changed in these pictures. 2D VMU drawings by
 **DecyGenus**.
+
+## Install
+
+DreamDial is in **beta**. Get it from the
+[releases page](https://github.com/xreel9000/dreamdial/releases):
+
+| System | Download |
+|---|---|
+| **Windows 10 and 11** | `DreamDial-win64.zip` |
+| **Linux** (64-bit) | `DreamDial-linux-x86_64.AppImage`, or the `.tar.gz` if it doesn't start |
+| **Windows XP** (experimental) | `DreamDial-xp.zip`, or the smaller `DreamDial-xp-lite.zip` with only the Lite app |
+
+**Windows**: extract the whole zip, then open `DreamDial.exe`. Windows may say it protected your
+PC, because the program isn't signed: choose **More info**, then **Run anyway**. If the firewall
+asks about DreamDial, allow it: a phone adapter needs it.
+
+**Linux**: make the AppImage executable and open it. To use a USB modem, run this once, then plug
+the modem back in:
+
+```sh
+./DreamDial-linux-x86_64.AppImage --install-modem-rule
+```
+
+It needs glibc 2.29 or later (such as Ubuntu 20.04), GTK 3 and WebKitGTK. Without WebKitGTK,
+DreamDial opens as the Lite app. For a phone adapter, allow UDP ports 5060 and 40000-40001 in
+your firewall.
+
+## Your first call
+
+1. The first-time setup shows what to plug in and checks your modem or phone adapter.
+2. On the Dreamcast, use any phone number and any user name except "dream", and turn on
+   **blind dial**. Leave DNS at 0.0.0.0.
+3. Press **Start** in DreamDial, then connect from the Dreamcast.
+
+**Never connect this wiring to a real phone line or wall jack.**
 
 ## Supported hardware
 
