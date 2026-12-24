@@ -2,67 +2,62 @@
 
 **The Ultimate PC-DC Setup.** Get your Dreamcast online with the PC you already have.
 
-Connecting a Dreamcast through a PC used to mean dial-up server settings, scripts and luck.
-DreamDial does it in one app. Plug the Dreamcast into a modem or a phone adapter, press
-**Start**, and dial. DreamDial answers the call and shares your PC's internet connection.
+Plug the Dreamcast into a modem or a phone adapter, press **Start**, and dial. DreamDial
+answers the call and shares your PC's internet connection.
 
-It grew out of [DreamPi](https://github.com/Kazade/dreampi), so the servers, game fixes and
-modems you know from it work here too, without the Raspberry Pi. Your PC keeps working
-normally while it runs. Old PCs with a dial-up modem can call it as well.
+DreamDial is based on [DreamPi](https://github.com/Kazade/dreampi) and supports the same
+servers, game fixes and modems, without the Raspberry Pi. It also works with old PCs that
+have a dial-up modem.
 
-## What's in the app
+## Features
 
-- **First-time setup**: pick your hardware, see how to wire it, check that it's found, dial.
-- **Home**: a little LCD with the call's status, speed and the game being played, a live log,
-  and who's on Dreamcast Now.
-- **My play**: your play time per game, by month or as a list, with cover art.
-- **Games**: the Dreamcast games that work online, and who's playing right now.
-- **Events**: the community's game nights on a calendar.
-- **News**: the latest from Dreamcast sites.
-- **VMU Cloud**: back up your VMU saves to the PC and put them back. Open **`http://vmu`** in
-  the Dreamcast's web browser, or manage the same saves in the app.
-- **Sylverant**: Phantasy Star Online server status.
-- **Dreamcast Now and Discord**: show your friends what you're playing.
-- **Game fixes and server redirects**: the ones DreamPi users rely on, built in, plus port
-  forwarding for games that need it.
-- **Themes**: Console, Classic, System Menu, Midnight and Colors, in orange or PAL blue.
-- **Retro**: a second, lighter app with most of the same features, for older PCs.
+- **First-time setup** with wiring diagrams and modem detection
+- **Home** screen with call status, speed, current game, live log and Dreamcast Now
+- **My play**: play time per game, by month or as a list
+- **Games**: online Dreamcast games and who's playing
+- **Events**: community game nights on a calendar
+- **News** from Dreamcast sites
+- **VMU Cloud**: back up and restore VMU saves in the app, or at **`http://vmu`** on the Dreamcast
+- **Sylverant**: Phantasy Star Online server status
+- **Dreamcast Now and Discord** status
+- **Game fixes, server redirects and port forwarding**
+- **Themes**: Console, Classic, System Menu, Midnight and Colors, in orange or PAL blue
+- **Retro**: a lighter version of the app for older PCs
 
-## What you can connect with
+## Supported hardware
 
 | | Line voltage inducer | Speed | Works on |
 |---|---|---|---|
-| **USB or serial voice modem**, like DreamPi uses | needed (9 V is usually enough) | up to 33.6k | Linux, Windows |
-| **Phone adapter (ATA)** with SIP, like the Cisco SPA112 (experimental) | not needed | usually around 40k | Linux, Windows |
-| **Apple USB Modem** (experimental) | needed (about 22-23 V) | usually around 40k | Linux |
+| **USB or serial voice modem** | 9 V for most modems | Up to 33.6k | Linux, Windows |
+| **Phone adapter (ATA)** with SIP (experimental) | Not needed | Around 40k | Linux, Windows |
+| **Apple USB Modem** (experimental) | 22-23 V | Around 40k | Linux |
 
-DreamDial can set up the Cisco SPA112 and SPA122 for you. Several other adapters have
-automatic setup too, but nobody has tried it on a real one yet: Cisco ATA 191 and 192,
-Linksys PAP2T, SPA2102 and SPA3102, Grandstream HT801 V2 and HT802 V2. For the rest, the app
-shows the steps.
+Automatic setup for phone adapters:
 
-## SoftV90, the built-in softmodem
+- **Tested**: Cisco SPA112 (the SPA122 uses the same setup)
+- **Not tested yet**: Cisco ATA 191 and 192, Linksys PAP2T, SPA2102 and SPA3102, Grandstream
+  HT801 V2 and HT802 V2
 
-A softmodem is a modem whose real work is done by its driver on the PC. **SoftV90** replaces
-that driver with DreamDial's own code, and it can do something the original can't: answer as
-the internet provider's end of a V.90 (56k) call. Two ordinary modems stop around 33.6k.
+Other SIP adapters can be set up by hand with the guide in the app.
 
-For now it works with:
+## SoftV90
 
-- **Phone adapters (ATA)** on Linux and Windows. There's no modem at all: SoftV90 is the modem.
-- **The Apple USB Modem** on Linux only.
+SoftV90 is DreamDial's own V.90 (56k) softmodem. It replaces the softmodem's original driver
+and answers calls like a real internet provider.
 
-It's still in progress. Dreamcast calls usually connect around 40k, but some slow down or
-retrain along the way. Support for more softmodems is planned.
+It currently supports:
+
+- Phone adapters (ATA) on Linux and Windows
+- The Apple USB Modem on Linux
+
+SoftV90 is still in development. Some calls may slow down or retrain.
 
 ## DreamDial for all
-
-The goal is to run on whatever PC, or console, you have next to the Dreamcast.
 
 | System | Status |
 |---|---|
 | Linux | ✅ Supported |
-| Windows 10 and 11 | 🧪 Works, needs more testing |
+| Windows 10 and 11 | 🧪 Needs more testing |
 | Windows 7 | 🧪 Not tested yet |
 | Windows XP | 🧪 Experimental |
 | Windows 98 | 🗓️ Planned |
@@ -72,19 +67,19 @@ The goal is to run on whatever PC, or console, you have next to the Dreamcast.
 
 Also planned:
 
-- More modems, including older 28.8k ones and more softmodems
+- More modems, including 28.8k models and other softmodems
 - More phone adapters with automatic setup
-- A DIY phone adapter: build your own from a cheap phone line (SLIC) board and a USB sound card
+- A DIY phone adapter made from a SLIC board and a USB sound card
 - A faster, more stable SoftV90
 - Speaker and volume settings for hardware modems
 - Updates from inside the app
-- Reminders for events
+- Event reminders
 
-Have a modem, phone adapter or old PC that isn't listed? Testers are welcome.
+Testers are welcome, especially with hardware that isn't listed here.
 
 ## Install
 
-Ready-made packages come with the beta. For now, build it from source on Linux:
+Linux and Windows packages will be available with the beta. To build from source on Linux:
 
 ```sh
 make -C dreamdial-core
@@ -94,19 +89,15 @@ dreamdial-core/build/dreamdial-gui
 You need a C compiler, `make`, GTK 3 and WebKitGTK for the window, and `libusb-1.0` for the
 Apple USB Modem. Run it as your normal user.
 
-- **USB modems**: your user needs access to the modem. If DreamDial says "No permission to
-  use the modem", the log tells you which group to join, or install
-  [`dreamdial/60-dreampi-modems.rules`](dreamdial/60-dreampi-modems.rules) into
-  `/etc/udev/rules.d/`.
-- **Phone adapter (ATA)**: your PC's firewall must let in UDP 5060 and 40000-40001.
-
-Windows packages come with the beta too.
+- **USB modems**: if DreamDial says "No permission to use the modem", copy
+  [`dreamdial/60-dreampi-modems.rules`](dreamdial/60-dreampi-modems.rules) to
+  `/etc/udev/rules.d/` and plug the modem back in.
+- **Phone adapter (ATA)**: allow UDP ports 5060 and 40000-40001 in your firewall.
 
 ## For developers
 
-How the source is laid out, how to build, test and cross-build for Windows:
-[`docs/DEVELOPING.md`](docs/DEVELOPING.md). How the engine works:
-[`dreamdial-core/README.md`](dreamdial-core/README.md).
+- [Building, testing and source layout](docs/DEVELOPING.md)
+- [How the engine works](dreamdial-core/README.md)
 
 ## Licence
 
