@@ -1026,6 +1026,55 @@ static void fill_syl(void)
     clist_set(&g_ships, cJSON_GetArraySize(cJSON_GetObjectItem(g_syl, "ships")), -1);
 }
 
+/* ------------------------------------------------------------------ the log's welcome */
+
+void welcome_games(void)                /* the same lines as the modern window's */
+{
+    const cJSON *e, *next = NULL, *last = cJSON_GetArrayItem(cJSON_GetObjectItem(g_play, "recent"), 0);
+    time_t now = time(NULL), first = 0;
+    char key[60], text[400], t[24];
+    int n = 0;
+    cJSON_ArrayForEach(e, cJSON_GetObjectItem(g_events, "events")) {
+        time_t a = iso_time(jstr(e, "start")), b = iso_time(jstr(e, "end"));
+        if (jbool(e, "tba"))
+            continue;
+        if (a <= now && b > now && n++ < 2) {
+            clock_time(b, t, sizeof t);
+            if (jbool(e, "all_day"))
+                snprintf(text, sizeof text, ": %s.", jstr(e, "title"));
+            else
+                snprintf(text, sizeof text, ": %s (until %s).", jstr(e, "title"), t);
+            welcome_line("", "On now", C_WARN, text);
+        } else if (a > now && (!next || a < first)) {
+            next = e;
+            first = a;
+        }
+    }
+    if (next) {
+        struct tm v = local(first);
+        const char *day = day_key(first) == day_key(now) ? (v.tm_hour >= 17 ? "Tonight" : "Today")
+                          : day_key(first) == day_key(now + 86400) ? "Tomorrow" : WDAY[v.tm_wday];
+        clock_time(first, t, sizeof t);
+        snprintf(key, sizeof key, "%s%s%s", day, jbool(next, "all_day") ? "" : " ", jbool(next, "all_day") ? "" : t);
+        snprintf(text, sizeof text, ": %s.", jstr(next, "title"));
+        welcome_line("", key, C_WARN, text);
+    }
+    if (last) {
+        time_t at = (time_t)jnum(last, "start");
+        struct tm v = local(at);
+        if (day_key(at) == day_key(now))
+            copystr(text, sizeof text, "Last call today: ");
+        else if (day_key(at) == day_key(now - 86400))
+            copystr(text, sizeof text, "Last call yesterday: ");
+        else if (now - at < 6 * 86400)
+            snprintf(text, sizeof text, "Last call on %s: ", WDAY[v.tm_wday]);
+        else
+            snprintf(text, sizeof text, "Last call on %.3s %d: ", MONTH[v.tm_mon], v.tm_mday);
+        play_time(jnum(last, "secs"), key, sizeof key);
+        welcome_line(text, key, C_OK, ".");
+    }
+}
+
 /* ------------------------------------------------------------------ messages */
 
 static int take(cJSON **to, const cJSON *m, const char *list)

@@ -487,6 +487,70 @@ static void log_show(const char *line)
     log_put(out, cls);
 }
 
+/* The welcome at the top of the log, like the modern window's: version, name, and what's going
+ * on today. What didn't load is left out. */
+static struct { char text[500]; int key, len, colour; } g_wel[8];
+static int g_nwel, g_wel_got;           /* got: 1 about, 2 players, 4 events, 8 play */
+static char g_wel_at[10], g_wel_version[40];
+
+void welcome_line(const char *a, const char *key, int colour, const char *b)
+{
+    if (g_nwel >= (int)(sizeof g_wel / sizeof g_wel[0]))
+        return;
+    snprintf(g_wel[g_nwel].text, sizeof g_wel[0].text, "%s %s%s%s", g_wel_at, a, key, b);
+    g_wel[g_nwel].key = utf8_len(g_wel_at) + 1 + utf8_len(a);
+    g_wel[g_nwel].len = utf8_len(key);
+    g_wel[g_nwel++].colour = colour;
+}
+
+static void welcome_make(void)
+{
+    const char *name = jstr(g_settings, "username");
+    char t[80];
+    if (!*g_wel_at) {
+        time_t now = time(NULL);
+        strftime(g_wel_at, sizeof g_wel_at, "%H:%M:%S", localtime(&now));
+    }
+    g_nwel = 0;
+    snprintf(t, sizeof t, "DreamDial%s%s", *g_wel_version ? " version " : "", g_wel_version);
+    welcome_line(t, "", C_CMD, "");
+    welcome_line(*name ? "Welcome, " : "Welcome", name, C_CMD, "!");
+    if (g_players) {
+        time_t now = time(NULL);
+        struct tm *v = localtime(&now);
+        int on = cJSON_GetArraySize(cJSON_GetObjectItem(g_players, "online")), today = on;
+        int midnight = v ? v->tm_hour * 60 + v->tm_min : 0;
+        const cJSON *p;
+        cJSON_ArrayForEach(p, cJSON_GetObjectItem(g_players, "offline"))
+            if (cJSON_IsNumber(cJSON_GetObjectItem(p, "seen_min")) && jnum(p, "seen_min") <= midnight)
+                today++;
+        snprintf(t, sizeof t, "%d player%s online now", on, on == 1 ? "" : "s");
+        {
+            char seen[40];
+            snprintf(seen, sizeof seen, ", %d seen today.", today);
+            welcome_line("", t, C_OK, seen);
+        }
+    }
+    welcome_games();
+}
+
+static void welcome_show(void)          /* the box is empty */
+{
+    int i;
+    for (i = 0; i < g_nwel; i++) {
+        int start = IupGetInt(txt_log, "COUNT");
+        log_put(g_wel[i].text, LC_NORMAL);
+        if (g_wel[i].len) {
+            Ihandle *tag = IupUser();
+            start += (start > 0) + g_wel[i].key;
+            IupSetStrAttribute(tag, "FGCOLOR", col(g_wel[i].colour));
+            IupSetStrf(tag, "SELECTIONPOS", "%d:%d", start, start + g_wel[i].len);
+            IupSetAttribute(txt_log, "ADDFORMATTAG_HANDLE", (char *)tag);
+        }
+    }
+    g_logring_lines = 0;                /* not the log's own */
+}
+
 /* the newest n lines again */
 static void log_refill(int n)
 {
@@ -494,12 +558,22 @@ static void log_refill(int n)
     IupSetAttribute(txt_log, "VALUE", "");
     g_logring_lines = g_in_trace = 0;
     memset(&g_lay, 0, sizeof g_lay);
+    welcome_show();
     for (i = n < g_logring_n ? g_logring_n - n : 0; i < g_logring_n; i++)
         log_show(g_logring[(g_logring_head + i) % LOG_KEEP]);
     g_log_end = 2;
 }
 
 void refill_log(void) { log_refill(LOG_KEEP); }
+
+static void welcome_got(int what, int ok)       /* only the first time: the numbers don't change while you read */
+{
+    if (!ok || (g_wel_got & what))
+        return;
+    g_wel_got |= what;
+    welcome_make();
+    refill_log();
+}
 
 static void log_add(const char *raw, int again)
 {
@@ -544,6 +618,8 @@ static void log_clear(void)
     g_logring_n = g_logring_head = g_logring_lines = g_in_trace = 0;
     memset(&g_lay, 0, sizeof g_lay);
     IupSetAttribute(txt_log, "VALUE", "");
+    welcome_make();
+    welcome_show();
 }
 
 /* ------------------------------------------------------------------ status display */
@@ -1218,11 +1294,21 @@ static void handle(const char *msg)
             load_players(v);
         else
             g_retry = 15;
+        welcome_got(2, v && cJSON_GetObjectItem(v, "online") != NULL);
     } else if (!strcmp(type, "_gone")) {
         IupMessage("DreamDial", "Lost the connection to DreamDial's engine, so this window will close.");
         IupExitLoop();
     } else if (!vmu_message(type, m) && !games_message(type, m)) {
         settings_message(type, m);
+    }
+    v = cJSON_GetObjectItem(m, "data");
+    if (!strcmp(type, "_about") && *jstr(v, "version")) {
+        copystr(g_wel_version, sizeof g_wel_version, jstr(v, "version"));
+        welcome_got(1, 1);
+    } else if (!strcmp(type, "_events")) {
+        welcome_got(4, cJSON_GetArraySize(cJSON_GetObjectItem(v, "events")) > 0);
+    } else if (!strcmp(type, "_play")) {
+        welcome_got(8, cJSON_GetArraySize(cJSON_GetObjectItem(v, "recent")) > 0);
     }
     cJSON_Delete(m);
 }

@@ -41,6 +41,7 @@ void fetch(const char *method, const char *path, const char *tag, cJSON *body);
 void take_settings(cJSON *reply);       /* a reply's "settings" replace ours */
 void save_setting(const char *key, cJSON *value);                  /* takes value */
 void sync_settings(void);
+void welcome_line(const char *a, const char *key, int colour, const char *b);     /* one more, key in colour */
 void refill_log(void);                  /* after the log layout changed */
 cJSON *player_named(const char *name);  /* from the last player list, or NULL */
 void show_tab(int n);
@@ -104,6 +105,7 @@ void vmu_sync(void);
 void vmu_tidy(void);                    /* the address or "running" changed */
 int vmu_message(const char *type, const cJSON *m);
 
+void welcome_games(void);               /* welcome lines: events and the last call */
 Ihandle *build_games_tab(void);
 Ihandle *build_events_tab(void);
 Ihandle *build_play_tab(void);
