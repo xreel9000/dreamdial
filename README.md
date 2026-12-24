@@ -9,9 +9,46 @@ DreamDial is based on [DreamPi](https://github.com/Kazade/dreampi) and supports 
 servers, game fixes and modems, without the Raspberry Pi. It also works with old PCs that
 have a dial-up modem.
 
+![DreamDial's Home screen during a call](docs/screenshots/home.png)
+
+## Install
+
+DreamDial is in **beta**. Get it from the
+[releases page](https://github.com/xreel9000/dreamdial/releases):
+
+| System | Download |
+|---|---|
+| **Windows 10 and 11** | `DreamDial-win64.zip` |
+| **Linux** (64-bit) | `DreamDial-linux-x86_64.AppImage`, or the `.tar.gz` if it doesn't start |
+| **Windows XP** (experimental) | `DreamDial-xp.zip`, or the smaller `DreamDial-xp-retro.zip` with only the Retro app |
+
+**Windows**: extract the whole zip, then open `DreamDial.exe`. Windows may say it protected your
+PC, because the program isn't signed: choose **More info**, then **Run anyway**. If the firewall
+asks about DreamDial, allow it: a phone adapter needs it.
+
+**Linux**: make the AppImage executable and open it. To use a USB modem, run this once, then plug
+the modem back in:
+
+```sh
+./DreamDial-linux-x86_64.AppImage --install-modem-rule
+```
+
+It needs glibc 2.29 or later (such as Ubuntu 20.04), GTK 3 and WebKitGTK. Without WebKitGTK,
+DreamDial opens as the Retro app. For a phone adapter, allow UDP ports 5060 and 40000-40001 in
+your firewall.
+
+## Your first call
+
+1. The first-time setup shows what to plug in and checks your modem or phone adapter.
+2. On the Dreamcast, use any phone number and any user name except "dream", and turn on
+   **blind dial**. Leave DNS at 0.0.0.0.
+3. Press **Start** in DreamDial, then connect from the Dreamcast.
+
+**Never connect this wiring to a real phone line or wall jack.**
+
 ## Features
 
-- **First-time setup** with wiring diagrams and modem detection
+- **First-time setup** with photos and a modem check
 - **Home** screen with call status, speed, current game, live log and Dreamcast Now
 - **My play**: play time per game, by month or as a list
 - **Games**: online Dreamcast games and who's playing
@@ -25,12 +62,25 @@ have a dial-up modem.
 - **Themes**: Console, 98, System Menu, Night and Colors, in orange or PAL blue
 - **Retro**: a lighter version of the app that doesn't use a browser, ideal for older PCs
 
+| VMU Cloud | Inside a VMU |
+|---|---|
+| ![VMU Cloud](docs/screenshots/vmu-cloud.png) | ![The saves on a VMU](docs/screenshots/vmu-saves.png) |
+
+| My play | Phone adapter setup |
+|---|---|
+| ![My play](docs/screenshots/my-play.png) | ![DreamDial finds the phone adapter](docs/screenshots/phone-adapter.png) |
+
+![The Retro app](docs/screenshots/retro.png)
+
+*Retro, on Windows.* Player names and play times in these pictures are made up. 2D VMU drawings
+by **DecyGenus**.
+
 ## Supported hardware
 
 | | Line voltage inducer | Speed | Works on |
 |---|---|---|---|
 | **USB, PCI or serial voice modem** | 9 V for most modems | Up to 33.6k | Linux, Windows |
-| **Phone adapter (ATA)** with SIP (experimental) | Not needed | Up to 56k, around 40k on average | Linux, Windows |
+| **Phone adapter (ATA)** with SIP (experimental) | Not needed | 33.6k, up to 56k in Settings | Linux, Windows |
 | **Apple USB Modem** with SoftV90 | 22-23 V | Up to 56k, around 40k on average | Linux |
 | **Apple USB Modem** with its original driver (experimental) | 22-23 V | Up to 33.6k | Windows XP |
 
@@ -58,8 +108,8 @@ It currently supports:
 
 On Windows, softmodems that use their own driver are experimental, since each driver can behave
 differently. More softmodems will be added over time. Each chip works differently and has to be
-tested on real hardware. A DIY phone
-adapter made with a SLIC chip and a USB sound card should also be possible.
+tested on real hardware. A DIY phone adapter made with a SLIC chip and a USB sound card should
+also be possible.
 
 SoftV90 is still in development. Some calls may slow down or retrain.
 
@@ -86,48 +136,35 @@ Also planned:
 - Updates from inside the app
 - Event reminders
 
-Testers are welcome, especially with hardware that isn't listed here.
+### Not tested on real hardware yet
 
-## Install
+- The Sega Saturn, and Dreamcasts with a 33.6k (V.34) modem, such as Japanese ones
+- The phone adapters marked "not tested yet" above
 
-Downloads are on the [releases page](https://github.com/xreel9000/dreamdial/releases).
+Testers are welcome, especially with these or with hardware that isn't listed. If something
+doesn't work, [open an issue](https://github.com/xreel9000/dreamdial/issues) with your modem or
+adapter and the log from that call.
 
-- **Windows 10 and 11**: extract `DreamDial-win64.zip` and open DreamDial.
-- **Windows XP** (experimental): `DreamDial-xp.zip`, or the smaller `DreamDial-xp-retro.zip` with
-  only the Retro app.
-- **Linux** (64-bit, glibc 2.29 or later, such as Ubuntu 20.04): make
-  `DreamDial-linux-x86_64.AppImage` executable and open it. If it doesn't start, use
-  `DreamDial-linux-x86_64.tar.gz`. The window needs GTK 3 and WebKitGTK; without WebKitGTK,
-  DreamDial opens as the Retro app.
-
-To use a USB modem on Linux, run this once, then plug the modem back in:
-
-```sh
-./DreamDial-linux-x86_64.AppImage --install-modem-rule
-```
-
-To build from source on Linux:
-
-```sh
-make -C dreamdial-core
-dreamdial-core/build/dreamdial-gui
-```
-
-You need a C compiler, `make`, GTK 3 and WebKitGTK for the window, and `libusb-1.0` for the
-Apple USB Modem. Run it as your normal user.
-
-- **USB modems, when built from source**: if DreamDial says "No permission to use the modem", copy
-  [`dreamdial/60-dreampi-modems.rules`](dreamdial/60-dreampi-modems.rules) to
-  `/etc/udev/rules.d/` and plug the modem back in.
-- **Phone adapter (ATA)**: allow UDP ports 5060 and 40000-40001 in your firewall.
-
-### Your settings and saves
+## Your settings and saves
 
 - **Windows and XP**: everything is in the `data` folder next to `DreamDial.exe`. To move to a
   new version, copy that folder into it. Without a `data` folder, DreamDial uses
   `%LOCALAPPDATA%\DreamDial` (`%APPDATA%\DreamDial` on XP).
 - **Linux**: settings are in `~/.config/dreamdial`, VMU saves in `~/.local/share/dreamdial/vmu`
   and logs in `~/.local/state/dreamdial/logs`. New versions find them there.
+
+## Build from source
+
+On Linux, with a C compiler, `make`, GTK 3, WebKitGTK and `libusb-1.0` (for the Apple USB Modem):
+
+```sh
+make -C dreamdial-core
+dreamdial-core/build/dreamdial-gui
+```
+
+Run it as your normal user. If DreamDial says "No permission to use the modem", copy
+[`dreamdial/60-dreampi-modems.rules`](dreamdial/60-dreampi-modems.rules) to `/etc/udev/rules.d/`
+and plug the modem back in.
 
 ## For developers
 
