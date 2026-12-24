@@ -6,11 +6,6 @@ DreamDial is [DreamPi](https://github.com/Kazade/dreampi) for desktop. It gets y
 online through a dial-up modem, like DreamPi does, but on a Windows or Linux PC instead of a
 Raspberry Pi.
 
-The idea, the game fixes and the server redirects come from DreamPi, by Kazade and its
-contributors. DreamDial puts them in a desktop app, and adds support for phone adapters (ATA) and
-the Apple USB Modem. It's a separate project: please report DreamDial problems here, not to
-DreamPi.
-
 ![DreamDial's Home screen during a call](docs/screenshots/home.png)
 
 ## Install
