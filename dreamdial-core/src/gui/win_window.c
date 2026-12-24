@@ -22,6 +22,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "win_icon.h"
+
 #define TRY_MS 15000                    /* per try; a cold start loads 230 MB from the disk first */
 #define TRIES 2
 #define EXIT_NO_WINDOW 5
@@ -308,8 +310,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     wc.hInstance = inst;
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     wc.hbrBackground = CreateSolidBrush(RGB(0xec, 0xe9, 0xe2));
-    wc.hIcon = LoadIcon(inst, MAKEINTRESOURCE(1));
-    wc.hIconSm = (HICON)LoadImage(inst, MAKEINTRESOURCE(1), IMAGE_ICON, 16, 16, 0);
+    wc.hIcon = win_icon(inst, GetSystemMetrics(SM_CXICON));
+    wc.hIconSm = win_icon(inst, GetSystemMetrics(SM_CXSMICON));
     wc.lpszClassName = CLASS;
     wc.style = CS_HREDRAW | CS_VREDRAW;
     if (!RegisterClassExA(&wc))

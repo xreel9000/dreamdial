@@ -24,6 +24,9 @@ How the source is laid out and how to build and test it. The engine itself is ex
 | `make -C dreamdial-core test` | the C tests, including the GUI end to end |
 | `make -C dreamdial-core win` | cross-build both Windows versions (64- and 32-bit; needs `mingw-w64-gcc`) |
 | `make -C dreamdial-core wintest` | the Windows tests, under Wine |
+| `tools/package/package-win.sh` | the Windows 10/11 zip, in `dist/` |
+| `tools/xp-browser/package-xp.sh` | the Windows XP zips (`--retro`: the small one) |
+| `tools/package/package-linux.sh` | the Linux AppImage and tar.gz (needs docker or podman, and [appimagetool](https://github.com/AppImage/appimagetool/releases)) |
 | `make -C dreamdial-core fuzz` | the fuzzers (clang + libFuzzer) |
 | `make test` | the pytest suite (needs numpy, scipy, matplotlib) |
 | `make rtline`, `make applemodem` | Apple USB Modem tools for the Python research code (need libusb-1.0) |

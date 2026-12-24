@@ -20,6 +20,7 @@ extern int g_syncing;                   /* controls are being filled in: ignore 
 extern char g_id[96];                   /* Dreamcast Now ID */
 extern int g_own_id;
 extern int g_line;                      /* a text line's height */
+int dp(int n);                          /* n pixels at 100% (96 dpi), on this screen */
 
 enum { C_OK, C_ERR, C_BUSY, C_READY, C_CMD, C_WARN, C_GREY };
 const char *col(int c);

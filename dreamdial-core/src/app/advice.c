@@ -115,7 +115,13 @@ static int rule_covers(const char *path, const char *port, unsigned vid, unsigne
 /* the commands that install the rule; the path in single quotes (it may have spaces) */
 static void fix_install_rule(const char *shipped, const char *then)
 {
+    const char *appimage = getenv("APPIMAGE");          /* set by the AppImage's starter */
     dpc_fix("Install DreamDial's modem rule (one time). In a terminal:");
+    if (appimage && appimage[0] == '/') {               /* root can't read inside the AppImage */
+        dpc_fix("  '%s' --install-modem-rule", appimage);
+        dpc_fix("%s", then);
+        return;
+    }
     dpc_fix("  sudo install -m644 '%s' /etc/udev/rules.d/", shipped);
     dpc_fix("  sudo udevadm control --reload");
     dpc_fix("%s", then);

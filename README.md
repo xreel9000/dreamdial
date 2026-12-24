@@ -90,7 +90,23 @@ Testers are welcome, especially with hardware that isn't listed here.
 
 ## Install
 
-Linux and Windows packages will be available with the beta. To build from source on Linux:
+Downloads are on the [releases page](https://github.com/xreel9000/dreamdial/releases).
+
+- **Windows 10 and 11**: extract `DreamDial-win64.zip` and open DreamDial.
+- **Windows XP** (experimental): `DreamDial-xp.zip`, or the smaller `DreamDial-xp-retro.zip` with
+  only the Retro app.
+- **Linux** (64-bit, glibc 2.29 or later, such as Ubuntu 20.04): make
+  `DreamDial-linux-x86_64.AppImage` executable and open it. If it doesn't start, use
+  `DreamDial-linux-x86_64.tar.gz`. The window needs GTK 3 and WebKitGTK; without WebKitGTK,
+  DreamDial opens as the Retro app.
+
+To use a USB modem on Linux, run this once, then plug the modem back in:
+
+```sh
+./DreamDial-linux-x86_64.AppImage --install-modem-rule
+```
+
+To build from source on Linux:
 
 ```sh
 make -C dreamdial-core
@@ -100,10 +116,18 @@ dreamdial-core/build/dreamdial-gui
 You need a C compiler, `make`, GTK 3 and WebKitGTK for the window, and `libusb-1.0` for the
 Apple USB Modem. Run it as your normal user.
 
-- **USB modems**: if DreamDial says "No permission to use the modem", copy
+- **USB modems, when built from source**: if DreamDial says "No permission to use the modem", copy
   [`dreamdial/60-dreampi-modems.rules`](dreamdial/60-dreampi-modems.rules) to
   `/etc/udev/rules.d/` and plug the modem back in.
 - **Phone adapter (ATA)**: allow UDP ports 5060 and 40000-40001 in your firewall.
+
+### Your settings and saves
+
+- **Windows and XP**: everything is in the `data` folder next to `DreamDial.exe`. To move to a
+  new version, copy that folder into it. Without a `data` folder, DreamDial uses
+  `%LOCALAPPDATA%\DreamDial` (`%APPDATA%\DreamDial` on XP).
+- **Linux**: settings are in `~/.config/dreamdial`, VMU saves in `~/.local/share/dreamdial/vmu`
+  and logs in `~/.local/state/dreamdial/logs`. New versions find them there.
 
 ## For developers
 

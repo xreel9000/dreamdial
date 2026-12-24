@@ -80,9 +80,9 @@ static const sdef DEFAULTS[] = {
     {"ata_impedance", S_STR, "600", 0},
     {"ata_down_max", S_INT, NULL, 33600},    /* V.34: steadier than V.90 through an adapter; 0 = no cap */
     {"ata_up_max", S_INT, NULL, 26400},      /* 28,800 renegotiates and drops more through an adapter */
-    {"ata_step_retrain", S_BOOL, NULL, 0},
+    {"ata_step_retrain", S_BOOL, NULL, 0},   /* speed step-down -> full retrain (test; off: 14 s gaps, no gain) */
     {"hear_retrains", S_BOOL, NULL, 0},      /* the speaker plays a retrain's training, like an old modem */
-    {"log_layout", S_STR, "list", 0},        /* list, under (tech lines under their event), grouped (per call) */   /* speed step-down -> full retrain (test; off: 14 s gaps, no gain) */
+    {"log_layout", S_STR, "list", 0},        /* list, under (tech lines under their event), grouped (per call) */
     {"update_check", S_BOOL, NULL, 1},     /* look for a new version once at start */
     {"setup_done", S_BOOL, NULL, 0},       /* the first-time setup was finished or skipped (load_settings) */
     {"vmu_dead_sites", S_BOOL, NULL, 0},   /* one call: in-game browser links (web pages) open VMU Cloud */
@@ -217,7 +217,6 @@ struct gui_ctl {
 
     json *learned;              /* learned_games.json: host suffix -> game */
     char last_game_host[256];
-    char game_cover[300];       /* the game's cover on dreamcast.online (Discord, later) */
 
     /* the Dreamcast Now watch + play log (every WATCH_EVERY s), the profile push */
     playlog *play;
@@ -436,8 +435,11 @@ void ctl_free(gui_ctl *c)
     size_t i;
     if (!c)
         return;
-    if (c->reader)
+    if (c->reader) {
+        if (c->proc)
+            plat_proc_kill(c->proc);    /* it had its time to stop: the reader waits for its end */
         plat_thread_join(c->reader);
+    }
     plat_proc_free(c->proc);
     speaker_stop(c->spk);
     for (i = 0; i < c->log_count; i++)
@@ -710,7 +712,6 @@ static void set_state(gui_ctl *c, const char *state, const char *detail)
         c->push_at = 0;
         playlog_stop(c->play, !strcmp(state, "dropped") || !strcmp(state, "error") ? "dropped" : "ended",
                      (int64_t)time(NULL));
-        c->game_cover[0] = 0;
         if (json_get_str(c->info, "game", "")[0]) {
             json *ev = event("info");
             json_remove(c->info, "game");
@@ -725,8 +726,6 @@ static void set_state(gui_ctl *c, const char *state, const char *detail)
 
 /* ---- which game: from the Dreamcast's DNS lookups ---- */
 
-#define COVER_URL "https://dreamcast.online/static/img/games/covers/US/%s.jpg"
-#define COVER_PSO "https://dreamcast.online/static/img/games/covers/US/PSO.jpg"
 
 static const char *const KNOWN_GAME_HOSTS[][2] = {
     {"sylverant.net", "Phantasy Star Online (Sylverant)"},
@@ -785,8 +784,6 @@ static void saw_lookup(gui_ctl *c, const char *host)
         int pso = strstr(game, "Phantasy Star Online") != NULL;
         char name[256];
         snprintf(name, sizeof name, "%s", game);     /* set_info may not keep game's memory alive */
-        if (pso)
-            snprintf(c->game_cover, sizeof c->game_cover, "%s", COVER_PSO);
         set_info(c, "game", name);
         playlog_game(c->play, name, pso ? "PSO" : "", (int64_t)time(NULL));
     }
@@ -1385,8 +1382,6 @@ static void watch_result(gui_ctl *c, const char *text)
         return;
     }
     snprintf(game, sizeof game, "%s", g->str);
-    if (gid[0] && strlen(gid) < 200)
-        snprintf(c->game_cover, sizeof c->game_cover, COVER_URL, gid);
     if (!json_get_str(c->info, "game", "")[0])
         set_info(c, "game", game);
     /* Dreamcast Now's name wins for the log: it comes with the game's ID */

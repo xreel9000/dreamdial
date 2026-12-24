@@ -114,9 +114,11 @@ static void load_one(Pic *p)        /* path, w and h never change once it's in t
             dh = p->h;
             dw = sw * p->h / sh;
         }
-        if (dw >= sw || dh >= sh) {     /* never bigger than it is */
-            dw = sw;
-            dh = sh;
+        if (dw >= sw || dh >= sh) {     /* never bigger than it is, but whole times on a high-dpi screen */
+            int k = dw / sw, most = dp(100) / 100;
+            k = k > most ? most : k < 1 ? 1 : k;
+            dw = sw * k;
+            dh = sh * k;
         }
         dw = dw < 1 ? 1 : dw;
         dh = dh < 1 ? 1 : dh;

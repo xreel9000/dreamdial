@@ -659,22 +659,27 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
 /* two boxes above each other in one column of the settings */
 .scol{display:flex;flex-direction:column;gap:10px;min-width:0}
 /* first-time setup */
-.modal .panel.su{width:min(1000px,96vw);height:min(640px,94vh);display:grid;grid-template-columns:196px minmax(0,1fr);padding:0;overflow:hidden}
-.susteps{display:flex;flex-direction:column;gap:2px;padding:12px 8px;overflow:auto;border-right:1px solid var(--edge);background:color-mix(in srgb,var(--ink) 5%,transparent)}
+/* its own page on the app's background: the steps in one panel, the page in another */
+#setup{background:inherit;backdrop-filter:none;place-items:stretch center}#setup .panel{width:auto}
+.suwrap{width:min(1100px,100%);min-height:0;display:flex;flex-direction:column;gap:10px;padding:10px 12px 12px}
+.suwrap #suskip{margin-left:auto;background:none;border:0;padding:4px;font:inherit;font-size:12.5px;color:var(--muted);text-decoration:underline;cursor:pointer}.suwrap #suskip:hover{color:var(--ink)}
+.sulay{flex:1;min-height:0;max-height:660px;display:grid;grid-template-columns:200px minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:10px;align-items:start}
+.susteps{display:flex;flex-direction:column;gap:2px;max-height:100%;overflow:auto}.suwrap .susteps{padding:8px}
 .susteps span{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:9px;color:var(--muted);font-weight:600;line-height:1.25}
 .susteps i{width:22px;height:22px;border-radius:50%;flex:none;display:grid;place-items:center;font-style:normal;font-size:11px;font-weight:800;background:var(--cellbg,#fff);border:1px solid var(--edge)}
 .susteps .on{background:var(--cellbg,#fff);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.14)}.susteps .on i{background:var(--accent);border-color:var(--accent-d);color:#fff}
 .susteps .done i{background:var(--green);border-color:var(--green);color:#fff}
-.supage{display:flex;flex-direction:column;min-width:0;min-height:0}
+.supage{display:flex;flex-direction:column;min-width:0;min-height:0;height:100%}.suwrap .supage{padding:0}
 #sub{flex:1;min-height:0;overflow:auto;padding:16px 18px}
 #sub h3{margin:0 0 4px;font-size:20px;letter-spacing:0;text-transform:none}#sub h4{margin:14px 0 6px;font-size:12px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:750}
 #sub .lead{color:var(--muted);margin:0 0 12px;font-size:13.5px;max-width:640px}
 .suph{display:block;position:relative;overflow:hidden;background:#fff;border-radius:8px}.suph img{display:block;width:100%;height:100%;object-fit:cover}.suph.fit img{object-fit:contain;padding:6px}
 .suph span{position:absolute;inset:0;display:none;place-items:center;text-align:center;padding:6px;font-weight:700;font-size:13px;color:#55524b;background:#eceae4}.suph.none span{display:grid}.suph.none img{display:none}.suph.none+figcaption{visibility:hidden}
-.sucap{font-size:11.5px;color:var(--muted);text-align:center;margin-top:4px}
-.suchain{display:flex;align-items:center;gap:6px;margin:0 0 14px}.suchain figure{flex:1;margin:0;text-align:center;font-size:12.5px;font-weight:650;min-width:0}.suchain .suph{height:104px;border:1px solid var(--edge);margin-bottom:5px}
+.suchain,.sutab{background:var(--cellbg,#fff);border:1px solid var(--edge);border-radius:12px}
+.suchain{display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:12px 14px 9px}.suchain figure{flex:1;margin:0;text-align:center;font-size:12.5px;font-weight:650;min-width:0}.suchain .suph{height:104px;border:1px solid var(--edge);margin-bottom:5px}
 .suchain u{flex:none;width:26px;height:26px;border-radius:50%;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:800;font-size:13px;text-decoration:none;margin-bottom:22px}
 .suneed{margin:0;padding:0;list-style:none;display:grid;gap:8px}.suneed li{display:flex;gap:10px;align-items:center;background:var(--cellbg,#fff);border:1px solid var(--edge);border-radius:10px;padding:6px 10px}
+.suneed .n{width:24px;height:24px;border-radius:50%;flex:none;display:grid;place-items:center;font-style:normal;font-size:12px;font-weight:800;background:var(--accent);color:#fff}
 .suneed .suph{width:64px;height:46px;flex:none}.suneed small{display:block;color:var(--muted)}
 .sucards{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px}
 .sucard{display:flex;flex-direction:column;gap:6px;text-align:left;font:inherit;color:var(--ink);background:var(--cellbg,#fff);border:1.5px solid var(--edge);border-radius:12px;padding:10px;cursor:pointer}
@@ -684,17 +689,15 @@ details.det summary{cursor:pointer;font-size:12.5px;margin-top:6px}details.det c
 .sucard .suph{width:100%;height:150px}.sucard b{font-size:14px}.sucard small{color:var(--muted);font-size:12px;line-height:1.4}
 .sucard .tag{align-self:flex-start;font-size:10.5px;padding:1px 8px;font-weight:700}
 .sufacts{display:grid;grid-template-columns:52px 1fr;gap:2px 8px;font-size:12px}.sufacts i{font-style:normal;color:var(--muted)}
-.suwire{margin:0;padding-left:20px;display:grid;gap:7px}.suwire li::marker{color:var(--accent);font-weight:800}
-.sunote{border-left:3px solid var(--accent);padding:5px 10px;margin:10px 0 0;background:color-mix(in srgb,var(--accent) 9%,transparent)}
-.sutab{width:100%;border-collapse:collapse;font-size:13.5px}.sutab td{padding:9px 10px;border-bottom:1px solid var(--edge)}.sutab td:last-child{color:var(--muted)}
+.sunote{border-left:3px solid var(--accent);border-radius:0 8px 8px 0;padding:6px 10px;margin:10px 0 0;background:color-mix(in srgb,var(--accent) 9%,transparent)}
+.sutab{width:100%;border-collapse:separate;border-spacing:0;font-size:13.5px}.sutab td{padding:9px 10px;border-bottom:1px solid var(--edge)}.sutab tr:last-child td{border-bottom:0}.sutab td:last-child{color:var(--muted)}
 #sub .lcd{margin:0 0 12px;padding:12px 16px}#sub .lcd .st{text-transform:none;letter-spacing:.3px;overflow-wrap:anywhere}#sub .lcd .dt{white-space:normal}
-.sufoot{display:flex;gap:8px;align-items:center;margin:0 18px;padding:12px 0;border-top:1px dashed var(--edge)}.sufoot #suskip{margin-right:auto}
-body[data-theme=bios] .modal .panel.su{background:#eef5ff}
+.sufoot{display:flex;justify-content:flex-end;gap:8px;align-items:center;margin:0 16px;padding:12px 0;border-top:1px dashed var(--edge)}
 /* Classic: an old Windows installer, square with a navy side */
-body[data-theme=classic] .susteps{background:linear-gradient(#000080,#1084d0)}body[data-theme=classic] .susteps span{color:#cfdcf5;border-radius:0}
+body[data-theme=classic] .suwrap #suskip{color:#fff}body[data-theme=classic] .suwrap .susteps{background:linear-gradient(#000080,#1084d0)}body[data-theme=classic] .susteps span{color:#cfdcf5;border-radius:0}
 body[data-theme=classic] .susteps .on{color:#000;box-shadow:none}body[data-theme=classic] .susteps i{color:#000080}body[data-theme=classic] .susteps .on i,body[data-theme=classic] .susteps .done i{color:#fff}
-body[data-theme=classic] .sucard,body[data-theme=classic] .suph,body[data-theme=classic] .suneed li{border-radius:0}
-@media (max-width:820px),(max-height:600px){.modal .panel.su{grid-template-columns:150px minmax(0,1fr)}.susteps{padding:6px}.susteps span{padding:5px 6px;font-size:12px}#sub{padding:10px 12px}#sub h3{font-size:17px}#sub .lead{font-size:12.5px;margin-bottom:8px}.sutab td{padding:4px 8px}.sucard{padding:6px 7px;row-gap:2px}.sucard .sufacts{grid-template-columns:46px 1fr;column-gap:5px}.sucard .suph{height:60px}.suchain .suph{height:70px}.suneed .suph{width:46px;height:34px}.suneed li{padding:4px 8px}.sufoot{margin:0 12px;padding:8px 0}}
+body[data-theme=classic] .sucard,body[data-theme=classic] .suph,body[data-theme=classic] .suneed li,body[data-theme=classic] .suchain,body[data-theme=classic] .sutab{border-radius:0}
+@media (max-width:820px),(max-height:600px){.suwrap{gap:6px;padding:6px 8px 8px}.sulay{grid-template-columns:150px minmax(0,1fr);gap:6px}.suwrap .susteps{padding:5px}.suchain{padding:8px 10px 5px;margin-bottom:8px}.susteps span{padding:5px 6px;font-size:12px}#sub{padding:10px 12px}#sub h3{font-size:17px}#sub .lead{font-size:12.5px;margin-bottom:8px}.sutab td{padding:4px 8px}.sucard{padding:6px 7px;row-gap:2px}.sucard .sufacts{grid-template-columns:46px 1fr;column-gap:5px}.sucard .suph{height:60px}.suchain .suph{height:70px}.suneed .suph{width:46px;height:34px}.suneed li{padding:4px 8px}.sufoot{margin:0 12px;padding:8px 0}}
 /* small window (an 800x600 screen): the same layout, tighter. Last, so it wins over the rules above */
 @media (max-width:820px){
   .wrap{gap:6px;padding:6px 8px 8px}
@@ -840,7 +843,7 @@ body[data-theme=classic] .sucard,body[data-theme=classic] .suph,body[data-theme=
       <div class="nwread" id="nwread" hidden>
         <div class="nwrbar"><button class="btn sm" id="nwback">&#8249; News</button><span class="nsrc" id="nwrsrc"></span>
           <button class="btn sm" id="nwext">Open in browser</button></div>
-        <iframe id="nwframe" referrerpolicy="no-referrer"></iframe>
+        <iframe id="nwframe" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation"></iframe>
       </div>
     </div>
   </div>
@@ -1134,11 +1137,18 @@ body[data-theme=classic] .sucard,body[data-theme=classic] .suph,body[data-theme=
   <div id="atadb"></div>
   <div class="row" style="margin-top:12px" id="atadr"></div>
 </div></div>
-<div class="modal" id="setup"><div class="panel su" role="dialog" aria-label="Setup">
-  <div class="susteps" id="susteps"></div>
-  <div class="supage">
-    <div id="sub"></div>
-    <div class="sufoot"><button class="btn" id="suskip">Skip setup</button><button class="btn" id="suback">Back</button><button class="btn pri" id="sunext">Next</button></div>
+<div class="modal" id="setup"><div class="suwrap" role="dialog" aria-label="First-time setup">
+  <header>
+    <img class="logo" src="/logo?t=__TOKEN__" alt="" style="object-fit:contain" onerror="this.style.visibility='hidden'">
+    <div><h1>Dream<span>Dial</span> · first-time setup</h1><div class="sub">You can open it again from Settings.</div></div>
+    <button id="suskip">Skip for now</button>
+  </header>
+  <div class="sulay">
+    <div class="panel susteps" id="susteps"></div>
+    <div class="panel supage">
+      <div id="sub"></div>
+      <div class="sufoot"><button class="btn" id="suback">Back</button><button class="btn pri" id="sunext">Next</button></div>
+    </div>
   </div>
 </div></div>
 <div class="modal" id="ask"><div class="panel">
@@ -1943,7 +1953,6 @@ const vesc=t=>String(t).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;
 const vfind=id=>VS.vmus.find(v=>v.id===id);
 const vsaves=id=>id===""?VS.unsorted:(vfind(id)||{saves:[]}).saves;
 const vwhere=id=>id===""?"Unsorted":(vfind(id)||{name:"?"}).name;
-const vcap=v=>v.size||Infinity;
 const vlevel=(u,c)=>u>=c?"full":u/c>.85?"hi":"";
 const vtitle=s=>s.long||s.short||s.vmu_name;
 let vtt; function vtoast(t){$("vtoast").textContent=t; $("vtoast").classList.add("on"); clearTimeout(vtt); vtt=setTimeout(()=>$("vtoast").classList.remove("on"),2800)}
@@ -2758,7 +2767,8 @@ function suWelcome(){
     +li("dreamcast","A Dreamcast with its modem","The modem on the side of the console.",true)
     +li("ata","A phone adapter or a modem","You pick which one in the next step.")
     +li("","A phone cord","Two if you use a modem.")
-    +li("","A disc that can go online","A web browser disc or an online game.")+`</ul>`;
+    +li("","A disc that can go online","A web browser disc or an online game.")
+    +`</ul>`;
 }
 function suLine(p){
   const card=(k,t,tag,d,need,speed,ping)=>`<button class="sucard${p===k?" on":""}" data-su="${k}" aria-pressed="${p===k}">${suPhoto(k,t)}<b>${t}</b>${tag||"<span></span>"}<small>${d}</small>${[["Inducer",need],["Speed",speed],["Ping",ping]].map(([a,b])=>`<span class="sufacts"><i>${a}</i><span>${b}</span></span>`).join("")}</button>`;
@@ -2766,14 +2776,14 @@ function suLine(p){
   $("sub").innerHTML=`<h3>How will you connect the Dreamcast?</h3><p class="lead">Pick the device you have.</p><div class="sucards">`
     +card("usb","USB, PCI or serial modem",'<span class="tag ok">✓ Most reliable</span>',"A hardware modem, like DreamPi uses.","9 V for most modems","Up to 33.6k","Around 110-155 ms")
     +(S.apple_softmodem===false?"":card("apple","Apple USB Modem",'<span class="tag ok">⚡ Fastest</span>',"Uses the SoftV90 softmodem.","22-23 V",soft,"Around 110-155 ms"))
-    +card("ata","Phone adapter (ATA)",'<span class="tag exp">Experimental</span>',"A small box that connects through your router.","Not needed",soft,"Around 215 ms, up to double a modem's")+`</div>`;
+    +card("ata","Phone adapter (ATA)",'<span class="tag exp">Experimental</span>',"A small box that connects through your router.","Not needed","33.6k, up to 56k in Settings","Around 215 ms, up to double a modem's")+`</div>`;
   $("sub").querySelectorAll("[data-su]").forEach(b=>b.onclick=()=>{SU.pick=b.dataset.su; suRender()});
 }
 function suPlug(p){
   const steps=p==="ata"
     ?["Plug the phone cord into the Dreamcast and the adapter's <b>Phone 1</b> port.","Plug the adapter's network port into your router. Then plug in its power and wait about a minute."]
     :["Plug the Dreamcast into one side of the <b>inducer</b>.",`Plug the other side into the ${p==="apple"?"Apple modem":"modem"}.`,"Plug the modem into this PC, then turn on the inducer."];
-  $("sub").innerHTML=`<h3>Plug everything in</h3><p class="lead">Follow the numbers.</p>${suWiring(p)}<ol class="suwire">${steps.map(t=>`<li>${t}</li>`).join("")}</ol>`
+  $("sub").innerHTML=`<h3>Plug everything in</h3><p class="lead">Follow the numbers.</p>${suWiring(p)}<ul class="suneed">${steps.map((t,i)=>`<li><i class="n">${i+1}</i><div>${t}</div></li>`).join("")}</ul>`
     +(p==="ata"?"":`<p class="sunote">${p==="apple"?"The Apple USB Modem needs an inducer of about 22-23 V. 9 V isn't enough."
       :"A 9 V inducer works with most modems. If there's no line or no dial tone, or your Dreamcast is PAL, you may need up to 18 V."}</p>`)
     +`<p class="sunote"><b>Never connect this wiring to a real phone line or wall jack.</b></p>`;

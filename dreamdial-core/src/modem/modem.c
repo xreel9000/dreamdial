@@ -286,6 +286,8 @@ static void fill(modem_t *m, int wait_ms)
     r = plat_serial_read(m->ser, m->rx + m->rxn, sizeof m->rx - m->rxn);
     if (r > 0)
         m->rxn += (size_t)r;
+    else if (r == PLAT_ERR && wait_ms > 0)
+        plat_sleep_ms((unsigned)wait_ms);       /* unplugged: the wait above ends at once */
 }
 
 static void drain(modem_t *m)
@@ -846,6 +848,8 @@ int modem_listen_for_dial(modem_t *m, char *digits, size_t cap)
             return r;
         plat_poll_serial(NULL, 0, m->ser, PLAT_READ, &got, 20);
         n = plat_serial_read(m->ser, buf, sizeof buf);
+        if (n == PLAT_ERR)
+            plat_sleep_ms(20);      /* unplugged: the wait above ends at once */
         for (i = 0; i < n; i++) {
             int c = buf[i];
             if (pending_dle) {

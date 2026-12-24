@@ -28,7 +28,7 @@ $(IUP)/lib/libiup.a:
 # The legacy window for Windows, XP and later (32-bit; needs mingw-w64)
 W32 := i686-w64-mingw32-
 W32_FLAGS := -Os -std=gnu99 -mcrtdll=msvcrt-os -D_WIN32_WINNT=0x0501 -DWINVER=0x0501 -D__USE_MINGW_ANSI_STDIO=1
-dreamdial-legacy.exe: $(LEGACY_SRC) legacy.h net.h $(STB)/stb_image.h legacy.rc legacy.manifest $(IUP)/lib-win32/libiup.a
+dreamdial-legacy.exe: $(LEGACY_SRC) legacy.h net.h $(STB)/stb_image.h legacy.rc legacy.manifest ../../dreamdial-core/src/gui/win_icon.h $(IUP)/lib-win32/libiup.a
 	$(W32)windres legacy.rc -o legacy-res.o
 	$(W32)gcc $(W32_FLAGS) $(WARN) -I$(IUP)/include -I$(CJSON) -I$(STB) -o $@ $(LEGACY_SRC) legacy-res.o \
 	  $(IUP)/lib-win32/libiup.a -static -s -mwindows -lcomctl32 -lcomdlg32 -lole32 -luuid -lgdi32 -lws2_32 -lwinmm

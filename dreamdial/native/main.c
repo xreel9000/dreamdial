@@ -22,6 +22,7 @@
 #include "legacy.h"
 
 #ifdef _WIN32
+#  include "../../dreamdial-core/src/gui/win_icon.h"
 #  define LOG_FONT "Lucida Console, 9"      /* on every Windows; Courier New is thin */
 #else
 #  define LOG_FONT "Monospace, 9"
@@ -58,6 +59,7 @@ cJSON *g_settings, *g_info;
 int g_running, g_dark, g_syncing, g_own_id = 1;
 char g_id[96];
 int g_line = 14;
+static int g_dpi = 96;
 
 static Ihandle *cv_state, *btn_go, *tg_snd, *txt_log, *lbl_val[6], *g_tabs;
 static Ihandle *sb_main, *sb_speed, *sb_dcnow;
@@ -680,11 +682,13 @@ void sync_settings(void)
     update_statusbar();
 }
 
+int dp(int n) { return (n * g_dpi + 48) / 96; }
+
 /* ------------------------------------------------------------------ buddy list */
 
-#define HDR_H (g_line + 8)
-#define ROW_H (2 * g_line + 12)
-#define AV 30
+#define HDR_H (g_line + dp(8))
+#define ROW_H (2 * g_line + dp(12))
+#define AV dp(30)
 
 static int group_shown(int g)           /* Friends only when there are some */
 {
@@ -761,8 +765,8 @@ static void draw_avatar(Ihandle *ih, int x, int y, const char *name, int online)
     IupDrawRectangle(ih, x, y, x + AV - 1, y + AV / 2 - 1);
     IupDrawSetClipRect(ih, x, y, x + AV - 1, y + AV - 1);
     IupSetAttribute(ih, "DRAWCOLOR", "246 246 246");
-    IupDrawArc(ih, cx - 5, y + 6, cx + 5, y + 16, 0, 360);            /* head */
-    IupDrawArc(ih, cx - 10, y + 19, cx + 10, y + AV + 14, 0, 360);     /* shoulders */
+    IupDrawArc(ih, cx - dp(5), y + dp(6), cx + dp(5), y + dp(16), 0, 360);             /* head */
+    IupDrawArc(ih, cx - dp(10), y + dp(19), cx + dp(10), y + AV + dp(14), 0, 360);     /* shoulders */
     IupDrawResetClip(ih);
 }
 
@@ -782,11 +786,11 @@ static int bud_action(Ihandle *ih, float posx, float posy)
     if (g_npl == 0) {
         IupSetAttribute(ih, "DRAWFONT", font);
         IupSetAttribute(ih, "DRAWCOLOR", col(C_GREY));
-        IupDrawText(ih, "Loading the player list...", 26, 12, 12, -1, -1);
+        IupDrawText(ih, "Loading the player list...", 26, dp(12), dp(12), -1, -1);
     }
     for (gi = 0; gi < NGROUPS && g_npl; gi++) {
         static const char *TITLES[] = {"Friends", "Online", "Offline"};
-        int count = 0, tx = 8, ty = y + HDR_H / 2;
+        int count = 0, tx = dp(8), ty = y + HDR_H / 2;
         char hdr[64];
         for (i = 0; i < g_npl; i++)
             count += g_pl[i].group == gi;
@@ -797,21 +801,21 @@ static int bud_action(Ihandle *ih, float posx, float posy)
             IupSetAttribute(ih, "DRAWCOLOR", txt_fg());
             IupSetAttribute(ih, "DRAWSTYLE", "FILL");
             if (g_collapsed[gi]) {
-                tri[0] = tx; tri[1] = ty - 4; tri[2] = tx + 5; tri[3] = ty; tri[4] = tx; tri[5] = ty + 4;
+                tri[0] = tx; tri[1] = ty - dp(4); tri[2] = tx + dp(5); tri[3] = ty; tri[4] = tx; tri[5] = ty + dp(4);
             } else {
-                tri[0] = tx - 1; tri[1] = ty - 2; tri[2] = tx + 7; tri[3] = ty - 2; tri[4] = tx + 3; tri[5] = ty + 3;
+                tri[0] = tx - 1; tri[1] = ty - dp(2); tri[2] = tx + dp(7); tri[3] = ty - dp(2); tri[4] = tx + dp(3); tri[5] = ty + dp(3);
             }
             IupDrawPolygon(ih, tri, 3);
             snprintf(hdr, sizeof hdr, "%s (%d)", TITLES[gi], count);
             IupSetAttribute(ih, "DRAWFONT", bold);
-            IupDrawText(ih, hdr, (int)strlen(hdr), tx + 12, y + 3, -1, -1);
+            IupDrawText(ih, hdr, (int)strlen(hdr), tx + dp(12), y + dp(3), -1, -1);
         }
         y += HDR_H;
         if (g_collapsed[gi])
             continue;
         for (i = 0; i < g_npl; i++) {
             Player *p = &g_pl[i];
-            int sel = (i == g_sel), tw = 0, th = 0, rx = 16;
+            int sel = (i == g_sel), tw = 0, th = 0, rx = dp(16), nx = rx + AV + dp(14), ny = y + dp(4);
             if (p->group != gi)
                 continue;
             idx++;
@@ -828,16 +832,16 @@ static int bud_action(Ihandle *ih, float posx, float posy)
                     pic_draw(ih, p->pic, rx + 3, y + (ROW_H - AV) / 2, AV, AV);
                 IupSetAttribute(ih, "DRAWFONT", p->online ? bold : font);
                 IupSetAttribute(ih, "DRAWCOLOR", ink);
-                IupDrawText(ih, p->name, (int)strlen(p->name), rx + AV + 14, y + 4, -1, -1);
+                IupDrawText(ih, p->name, (int)strlen(p->name), nx, ny, -1, -1);
                 IupDrawGetTextSize(ih, p->name, (int)strlen(p->name), &tw, &th);
                 IupSetAttribute(ih, "DRAWFONT", font);
                 IupSetAttribute(ih, "DRAWCOLOR", grey);
                 if (p->cc[0])
-                    IupDrawText(ih, p->cc, (int)strlen(p->cc), rx + AV + 14 + tw + 6, y + 4, -1, -1);
-                IupDrawText(ih, p->line2, (int)strlen(p->line2), rx + AV + 14, y + 4 + th, -1, -1);
+                    IupDrawText(ih, p->cc, (int)strlen(p->cc), nx + tw + dp(6), ny, -1, -1);
+                IupDrawText(ih, p->line2, (int)strlen(p->line2), nx, ny + th, -1, -1);
                 IupSetAttribute(ih, "DRAWSTYLE", "FILL");
                 IupSetAttribute(ih, "DRAWCOLOR", p->online ? "46 160 67" : "187 187 187");
-                IupDrawArc(ih, w - 18, y + ROW_H / 2 - 4, w - 10, y + ROW_H / 2 + 4, 0, 360);
+                IupDrawArc(ih, w - dp(18), y + ROW_H / 2 - dp(4), w - dp(10), y + ROW_H / 2 + dp(4), 0, 360);
             }
             y += ROW_H;
         }
@@ -1312,7 +1316,7 @@ Ihandle *note(const char *text, int lines)
     IupSetAttribute(l, "WORDWRAP", "YES");
     IupSetAttribute(l, "ALIGNMENT", "ALEFT:ATOP");
     IupSetAttribute(l, "EXPAND", "HORIZONTAL");
-    IupSetStrf(l, "RASTERSIZE", "100x%d", lines * g_line + 4);
+    IupSetStrf(l, "RASTERSIZE", "%dx%d", dp(100), lines * g_line + 4);
     return l;
 }
 
@@ -1349,6 +1353,30 @@ static int modal_press(Ihandle *ih)
     return IUP_CLOSE;
 }
 
+/* the boxes' gaps and the buttons' padding are in pixels: bigger on a high-dpi screen */
+static void scale_gaps(Ihandle *ih)
+{
+    static const char *const ATTRS[] = {"NMARGIN", "NGAP", "GAPLIN", "GAPCOL", "PADDING"};
+    const char *cls = IupGetClassName(ih);
+    int grid = !strcmp(cls, "gridbox"), box = !strcmp(cls, "vbox") || !strcmp(cls, "hbox"), but = !strcmp(cls, "button");
+    int i, a, b, n;
+    Ihandle *c;
+    if (g_dpi == 96)
+        return;
+    for (i = 0; i < 5; i++) {
+        if (!(i == 0 ? box || grid : i == 1 ? box : i < 4 ? grid : but))
+            continue;
+        a = b = 0;
+        n = IupGetIntInt(ih, ATTRS[i], &a, &b);
+        if (n == 2)
+            IupSetStrf(ih, ATTRS[i], "%dx%d", dp(a), dp(b));
+        else if (n == 1)
+            IupSetInt(ih, ATTRS[i], dp(a));
+    }
+    for (c = IupGetChild(ih, 0); c; c = IupGetBrother(c))
+        scale_gaps(c);
+}
+
 Ihandle *modal(const char *title, Ihandle *content, const char *b1, const char *b2, const char *b3)
 {
     const char *names[3];
@@ -1377,7 +1405,8 @@ Ihandle *modal(const char *title, Ihandle *content, const char *b1, const char *
     IupSetStrAttribute(d, "TITLE", title);
     IupSetAttribute(d, "DIALOGFRAME", "YES");
     IupSetAttributeHandle(d, "PARENTDIALOG", dlg);
-    IupSetAttribute(d, "MINSIZE", "400x100");
+    IupSetStrf(d, "MINSIZE", "%dx%d", dp(400), dp(100));
+    scale_gaps(d);
     return d;
 }
 
@@ -1409,7 +1438,7 @@ static Ihandle *build_status_tab(void)
         lbl_val[i] = IupLabel("-");
         IupSetAttribute(lbl_val[i], "FONTSTYLE", "Bold");
         IupSetAttribute(lbl_val[i], "EXPAND", "HORIZONTAL");
-        IupSetAttribute(lbl_val[i], "RASTERSIZE", "150x");
+        IupSetStrf(lbl_val[i], "RASTERSIZE", "%dx", dp(150));
         IupSetAttribute(lbl_val[i], "ELLIPSIS", "YES");
         IupAppend(grid, k);
         IupAppend(grid, lbl_val[i]);
@@ -1449,7 +1478,7 @@ static Ihandle *build_dcnow_tab(void)
     IupSetAttribute(cv_bud, "SCROLLBAR", "VERTICAL");
     IupSetAttribute(cv_bud, "BORDER", "YES");
     IupSetAttribute(cv_bud, "YMIN", "0");
-    IupSetAttribute(cv_bud, "RASTERSIZE", "300x120");
+    IupSetStrf(cv_bud, "RASTERSIZE", "%dx%d", dp(300), dp(120));
     IupSetCallback(cv_bud, "ACTION", (Icallback)bud_action);
     pics_canvas(cv_bud);
     IupSetCallback(cv_bud, "BUTTON_CB", (Icallback)bud_button);
@@ -1459,7 +1488,7 @@ static Ihandle *build_dcnow_tab(void)
 
     lbl_player = note("Pick a player to see their level and recent games.", 2);
     btn_friend = button("Add to friends", (Icallback)do_friend);
-    IupSetAttribute(btn_friend, "RASTERSIZE", "140x");
+    IupSetStrf(btn_friend, "RASTERSIZE", "%dx", dp(140));
     IupSetAttribute(btn_friend, "ACTIVE", "NO");
     foot = IupHbox(lbl_player, btn_friend, NULL);
     IupSetAttribute(foot, "ALIGNMENT", "ACENTER");
@@ -1482,19 +1511,26 @@ static Ihandle *build_menu(void)
                    IupSubmenu("&Help", IupMenu(ab, NULL)), NULL);
 }
 
+/* the status box's first line */
+static void big_font(char *out, size_t n)
+{
+    const char *f = IupGetGlobal("DEFAULTFONT"), *comma = f ? strchr(f, ',') : NULL;
+    if (comma)
+        snprintf(out, n, "%.*s, Bold 15", (int)(comma - f), f);
+    else
+        copystr(out, n, "Sans, Bold 15");
+}
+
 /* The status box: drawn by hand so it uses the theme's text-box colours exactly
  * (IUP's background box mixes shades on some dark themes). */
 static int state_action(Ihandle *ih, float px, float py)
 {
     int w, h, tw = 0, th = 0, dw = 0, dh = 0;
     char big[128], detail[600];
-    const char *f = IupGetGlobal("DEFAULTFONT"), *comma = f ? strchr(f, ',') : NULL;
+    const char *f = IupGetGlobal("DEFAULTFONT");
     (void)px;
     (void)py;
-    if (comma)
-        snprintf(big, sizeof big, "%.*s, Bold 15", (int)(comma - f), f);
-    else
-        copystr(big, sizeof big, "Sans, Bold 15");
+    big_font(big, sizeof big);
     IupDrawBegin(ih);
     IupDrawGetSize(ih, &w, &h);
     IupSetAttribute(ih, "DRAWSTYLE", "FILL");
@@ -1506,14 +1542,14 @@ static int state_action(Ihandle *ih, float px, float py)
     IupSetAttribute(ih, "DRAWFONT", big);
     IupSetAttribute(ih, "DRAWCOLOR", g_st_color[0] ? g_st_color : txt_fg());
     IupDrawGetTextSize(ih, g_st_label, (int)strlen(g_st_label), &tw, &th);
-    IupDrawText(ih, g_st_label, (int)strlen(g_st_label), 10, 5, -1, -1);
+    IupDrawText(ih, g_st_label, (int)strlen(g_st_label), dp(10), dp(5), -1, -1);
     IupSetAttribute(ih, "DRAWFONT", f);
     IupSetAttribute(ih, "DRAWCOLOR", txt_fg());
     copystr(detail, sizeof detail, g_st_detail);
     IupDrawGetTextSize(ih, detail, (int)strlen(detail), &dw, &dh);
-    if (dw > w - 20) {                       /* shorten with "..." at a character boundary */
+    if (dw > w - dp(20)) {                       /* shorten with "..." at a character boundary */
         size_t n = strlen(detail);
-        while (n > 0 && dw > w - 20) {
+        while (n > 0 && dw > w - dp(20)) {
             do
                 n--;
             while (n > 0 && ((unsigned char)detail[n] & 0xC0) == 0x80);
@@ -1521,7 +1557,7 @@ static int state_action(Ihandle *ih, float px, float py)
             IupDrawGetTextSize(ih, detail, (int)strlen(detail), &dw, &dh);
         }
     }
-    IupDrawText(ih, detail, (int)strlen(detail), 10, 5 + th + 1, -1, -1);
+    IupDrawText(ih, detail, (int)strlen(detail), dp(10), dp(5) + th + 1, -1, -1);
     IupDrawEnd(ih);
     return IUP_DEFAULT;
 }
@@ -1531,27 +1567,32 @@ static Ihandle *build_dialog(void)
     static const char *NAMES[] = {"Status", "Dreamcast Now", "Games", "Events", "My play", "VMU Cloud", "Sylverant",
                                   "Settings"};
     Ihandle *buttons, *top, *sbar, *main_v, *d;
-    int i;
+    int i, big_h = 0;
+    char big[128];
 
-    {                                   /* the lists' rows follow the font */
+    {                                   /* the lists' rows and the status box follow the font */
         Ihandle *l = IupLabel("x");
         IupGetIntInt(l, "CHARSIZE", &i, &g_line);
+        big_font(big, sizeof big);
+        IupSetStrAttribute(l, "FONT", big);
+        IupGetIntInt(l, "CHARSIZE", &i, &big_h);
         IupDestroy(l);
-        if (g_line < 10 || g_line > 60)
-            g_line = 14;
+        g_dpi = IupGetInt(NULL, "SCREENDPI");
+        if (g_dpi < 96 || g_dpi > 480)
+            g_dpi = 96;
+        if (g_line < 10 || g_line > 120)
+            g_line = dp(14);
+        if (big_h < g_line)
+            big_h = 2 * g_line;
     }
     cv_state = IupCanvas(NULL);
     IupSetAttribute(cv_state, "BORDER", "NO");     /* GTK's border adds an inset; state_action draws one */
-#ifdef _WIN32
-    IupSetAttribute(cv_state, "RASTERSIZE", "200x46");
-#else
-    IupSetAttribute(cv_state, "RASTERSIZE", "200x56");  /* bigger fonts */
-#endif
+    IupSetStrf(cv_state, "RASTERSIZE", "%dx%d", dp(200), dp(5) + big_h + 1 + g_line + dp(3));    /* as state_action draws */
     IupSetAttribute(cv_state, "EXPAND", "HORIZONTAL");
     IupSetCallback(cv_state, "ACTION", (Icallback)state_action);
 
     btn_go = IupButton("Start", NULL);
-    IupSetAttribute(btn_go, "RASTERSIZE", "110x");
+    IupSetStrf(btn_go, "RASTERSIZE", "%dx", dp(110));
     IupSetAttribute(btn_go, "PADDING", "8x4");
     IupSetCallback(btn_go, "ACTION", (Icallback)go_action);
     tg_snd = IupToggle("Hear modem sounds", NULL);
@@ -1571,9 +1612,9 @@ static Ihandle *build_dialog(void)
     sb_main = IupLabel("Offline");
     IupSetAttribute(sb_main, "EXPAND", "HORIZONTAL");
     sb_speed = IupLabel("-");
-    IupSetAttribute(sb_speed, "RASTERSIZE", "140x");
+    IupSetStrf(sb_speed, "RASTERSIZE", "%dx", dp(140));
     sb_dcnow = IupLabel("DC Now: -");
-    IupSetAttribute(sb_dcnow, "RASTERSIZE", "100x");
+    IupSetStrf(sb_dcnow, "RASTERSIZE", "%dx", dp(100));
     {
         Ihandle *s1 = IupLabel(NULL), *s2 = IupLabel(NULL);
         IupSetAttribute(s1, "SEPARATOR", "VERTICAL");
@@ -1590,18 +1631,16 @@ static Ihandle *build_dialog(void)
 #endif
     IupSetAttribute(main_v, "NMARGIN", "8x6");
     IupSetAttribute(main_v, "NGAP", "6");
+    scale_gaps(main_v);
     d = IupDialog(main_v);
     IupSetAttribute(d, "TITLE", "DreamDial");
-#ifdef _WIN32
-    IupSetAttribute(d, "ICON", "DREAMDIAL");        /* legacy.rc */
-#endif
     IupSetAttributeHandle(d, "MENU", build_menu());
     IupSetCallback(d, "CLOSE_CB", (Icallback)quit_cb);
     return d;
 }
 
-/* It opens as small as the tabs allow (this depends on the system's font); on a small screen
- * (800x600) some desktop stays visible around it. */
+/* It opens as small as the tabs allow (this depends on the system's font), and never bigger
+ * than the screen without its taskbar. */
 static void fit_dialog(void)
 {
     int sw = 0, sh = 0, w = 0, h = 0;
@@ -1610,10 +1649,10 @@ static void fit_dialog(void)
     IupGetIntInt(dlg, "RASTERSIZE", &w, &h);
     if (IupGetGlobal("SCREENSIZE"))
         sscanf(IupGetGlobal("SCREENSIZE"), "%dx%d", &sw, &sh);
-    if (sw > 0 && w > sw * 9 / 10)
-        w = sw * 9 / 10;
-    if (sh > 0 && h > sh * 9 / 10)
-        h = sh * 9 / 10;
+    if (sw > 0 && w > sw)
+        w = sw;
+    if (sh > 0 && h > sh)
+        h = sh;
     snprintf(size, sizeof size, "%dx%d", w, h);
     IupSetAttribute(dlg, "SHRINK", "YES");
     IupSetStrAttribute(dlg, "RASTERSIZE", size);
@@ -1653,13 +1692,19 @@ int main(int argc, char **argv)
         if (getenv("DREAMDIAL_LEGACY_POS"))      /* for testing: several side by side */
             sscanf(getenv("DREAMDIAL_LEGACY_POS"), "%d,%d", &x, &y);
         IupShowXY(dlg, x, y);
-        IupSetAttribute(dlg, "RASTERSIZE", NULL);       /* free to be resized */
+        IupSetAttribute(dlg, "USERSIZE", NULL);         /* free to be resized; RASTERSIZE would undo fit_dialog */
     }
 #ifndef _WIN32
     if (icon)
         gtk_window_set_icon_from_file(GTK_WINDOW(IupGetAttribute(dlg, "WID")), icon, NULL);
 #else
     (void)icon;
+    {
+        HWND w = (HWND)IupGetAttribute(dlg, "WID");
+        HINSTANCE inst = GetModuleHandleA(NULL);
+        SendMessageA(w, WM_SETICON, ICON_BIG, (LPARAM)win_icon(inst, GetSystemMetrics(SM_CXICON)));
+        SendMessageA(w, WM_SETICON, ICON_SMALL, (LPARAM)win_icon(inst, GetSystemMetrics(SM_CXSMICON)));
+    }
 #endif
     if (getenv("DREAMDIAL_LEGACY_TAB"))          /* for testing: open on tab N, and settings page N */
         show_tab(atoi(getenv("DREAMDIAL_LEGACY_TAB")));

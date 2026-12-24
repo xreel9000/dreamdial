@@ -32,7 +32,7 @@ static const Toggle SOUND[] = {
     {"pap", "Ask for a login (PAP)", "Try this if a game fails while logging in.", NULL},
     {"data_only", "Data-only answer (blind dial)",
      "Answers without a dial tone. The Dreamcast must be set to blind dial. Some games, such as Quake "
-     "III Arena, don't support it.", NULL},
+     "III Arena, don't support it. Used automatically for modems without voice mode.", NULL},
 }, DIAGNOSIS[] = {
     {"record_calls", "Record calls",
      "Save the line audio (last 30 minutes) and log of each call, for troubleshooting (softmodem "
@@ -351,7 +351,7 @@ static int do_change(Ihandle *ih)
     IupSetAttribute(txt, "CUEBANNER", "e.g. 192.168.1.50 or a copied ID");
     d = modal("Use another ID", IupVbox(note("Have a DreamPi? Find my DreamPi looks for it on your network and uses its ID, "
                                              "so you're the same player on both. Or type its address, or paste an ID "
-                                             "copied from another PC.", 3), txt, NULL),
+                                             "copied from another PC.", 4), txt, NULL),
               "Find my DreamPi", "Use what I typed", "Cancel");
     go = modal_run(d);
     copystr(v, sizeof v, IupGetAttribute(txt, "VALUE"));
@@ -565,7 +565,7 @@ static Ihandle *about_page(void)
     IupSetAttribute(cv_logo, "BORDER", "NO");
     IupSetAttribute(cv_logo, "EXPAND", "NO");
     IupSetAttribute(cv_logo, "CANFOCUS", "NO");
-    IupSetAttribute(cv_logo, "RASTERSIZE", "64x64");
+    IupSetStrf(cv_logo, "RASTERSIZE", "%dx%d", dp(64), dp(64));
     IupSetCallback(cv_logo, "ACTION", (Icallback)logo_draw);
     pics_canvas(cv_logo);
     IupSetAttribute(name, "FONTSTYLE", "Bold");

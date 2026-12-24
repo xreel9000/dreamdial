@@ -414,7 +414,11 @@ long plat_serial_read(plat_serial *s, void *p, size_t n)
         ssize_t r = recv(s->fd, p, n, 0);
         return r == 0 ? PLAT_ERR : ret(r);       /* the softmodem side went away */
     }
-    return ret(read(s->fd, p, n));
+    {
+        struct termios t;
+        long r = ret(read(s->fd, p, n));
+        return r == 0 && n && tcgetattr(s->fd, &t) != 0 ? PLAT_ERR : r;     /* 0 and no terminal: unplugged */
+    }
 }
 
 long plat_serial_write(plat_serial *s, const void *p, size_t n)
@@ -1378,6 +1382,13 @@ void plat_proc_terminate(plat_proc *p)
     pid_t pid = p->pid;         /* 0 once plat_proc_wait has reaped it */
     if (pid > 0)
         kill(pid, SIGTERM);
+}
+
+void plat_proc_kill(plat_proc *p)
+{
+    pid_t pid = p->pid;
+    if (pid > 0)
+        kill(pid, SIGKILL);
 }
 
 void plat_proc_free(plat_proc *p)

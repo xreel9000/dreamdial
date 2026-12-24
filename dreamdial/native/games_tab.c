@@ -181,7 +181,7 @@ static void draw_cover(Ihandle *cv, const cJSON *g, const char *name, int x, int
         ;
     first[0] = (char)toupper((unsigned char)*p);
     bold_font(bold, sizeof bold);
-    draw_text(cv, first, x + (size - text_width(cv, first, bold)) / 2, y + size / 2 - 8, 0, bold, "255 255 255");
+    draw_text(cv, first, x + (size - text_width(cv, first, bold)) / 2, y + (size - g_line) / 2, 0, bold, "255 255 255");
 }
 
 static void draw_game(Ihandle *cv, int i, int x, int y, int w, int h, int sel)
@@ -193,8 +193,8 @@ static void draw_game(Ihandle *cv, int i, int x, int y, int w, int h, int sel)
     if (!g)
         return;
     bold_font(bold, sizeof bold);
-    draw_cover(cv, g, jstr(g, "name"), x + 4, y + (h - 34) / 2, 34);
-    th = draw_text(cv, jstr(g, "name"), x + 46, y + 4, w - 50, bold, ink);
+    draw_cover(cv, g, jstr(g, "name"), x + dp(4), y + (h - dp(34)) / 2, dp(34));
+    th = draw_text(cv, jstr(g, "name"), x + dp(46), y + dp(4), w - dp(50), bold, ink);
     if (now > 0)
         snprintf(t, sizeof t, "%d playing now", now);
     else if (!strcmp(jstr(g, "status"), "offline"))
@@ -207,7 +207,7 @@ static void draw_game(Ihandle *cv, int i, int x, int y, int w, int h, int sel)
     } else {
         copystr(t, sizeof t, jstr(g, "genre"));
     }
-    draw_text(cv, t, x + 46, y + 4 + th, w - 50, NULL, now > 0 && !sel ? col(C_OK) : grey);
+    draw_text(cv, t, x + dp(46), y + dp(4) + th, w - dp(50), NULL, now > 0 && !sel ? col(C_OK) : grey);
 }
 
 static int cover_draw(Ihandle *ih, float px, float py)
@@ -379,20 +379,20 @@ Ihandle *build_games_tab(void)
     IupSetAttribute(bar, "NGAP", "6");
     IupSetAttribute(bar, "ALIGNMENT", "ACENTER");
 
-    g_list.cell_h = 2 * g_line + 12;
+    g_list.cell_h = 2 * g_line + dp(12);
     g_list.draw = draw_game;
     g_list.pick = show_game;
     g_list.empty = "Loading the games list...";
     clist_new(&g_list, 300, 120);
     cv_cover = IupCanvas(NULL);
     IupSetAttribute(cv_cover, "BORDER", "NO");
-    IupSetAttribute(cv_cover, "RASTERSIZE", "240x110");
+    IupSetStrf(cv_cover, "RASTERSIZE", "%dx%d", dp(240), dp(110));
     IupSetAttribute(cv_cover, "EXPAND", "NO");
     IupSetCallback(cv_cover, "ACTION", (Icallback)cover_draw);
     pics_canvas(cv_cover);
     txt_game = textbox(5);
     IupSetAttribute(txt_game, "EXPAND", "VERTICAL");
-    IupSetAttribute(txt_game, "RASTERSIZE", "240x");
+    IupSetStrf(txt_game, "RASTERSIZE", "%dx", dp(240));
     IupSetAttribute(txt_game, "VALUE", "Pick a game to see its details.");
     side = IupVbox(cv_cover, txt_game, NULL);
     IupSetAttribute(side, "NGAP", "6");
@@ -490,18 +490,18 @@ static void draw_event(Ihandle *cv, int i, int x, int y, int w, int h, int sel)
     time_t s = iso_time(jstr(e, "start"));
     struct tm v = local(s);
     char bold[128], t[200], day[40], at[24], mon[8], no[8];
-    int th;
+    int th, lx = x + dp(5), lw = dp(34);
     if (!e)
         return;
     bold_font(bold, sizeof bold);
-    fill(cv, "255 255 255", x + 5, y + 4, 34, h - 8);     /* a calendar leaf */
-    fill(cv, "200 60 50", x + 5, y + 4, 34, g_line);
-    outline(cv, "150 150 150", x + 5, y + 4, 34, h - 8);
+    fill(cv, "255 255 255", lx, y + dp(4), lw, h - dp(8));     /* a calendar leaf */
+    fill(cv, "200 60 50", lx, y + dp(4), lw, g_line);
+    outline(cv, "150 150 150", lx, y + dp(4), lw, h - dp(8));
     snprintf(mon, sizeof mon, "%.3s", MONTH[v.tm_mon]);
     snprintf(no, sizeof no, "%d", v.tm_mday);
-    draw_text(cv, mon, x + 5 + (34 - text_width(cv, mon, NULL)) / 2, y + 3, 0, NULL, "255 255 255");
-    draw_text(cv, no, x + 5 + (34 - text_width(cv, no, bold)) / 2, y + g_line + 6, 0, bold, "30 30 30");
-    th = draw_text(cv, jstr(e, "title"), x + 48, y + 4, w - 52, bold, jbool(e, "tba") ? grey : ink);
+    draw_text(cv, mon, lx + (lw - text_width(cv, mon, NULL)) / 2, y + dp(4) - 1, 0, NULL, "255 255 255");
+    draw_text(cv, no, lx + (lw - text_width(cv, no, bold)) / 2, y + g_line + dp(6), 0, bold, "30 30 30");
+    th = draw_text(cv, jstr(e, "title"), x + dp(48), y + dp(4), w - dp(52), bold, jbool(e, "tba") ? grey : ink);
     day_name(s, day, sizeof day);
     clock_time(s, at, sizeof at);
     if (jbool(e, "all_day"))
@@ -510,7 +510,7 @@ static void draw_event(Ihandle *cv, int i, int x, int y, int w, int h, int sel)
         copystr(t, sizeof t, "On now");
     else
         snprintf(t, sizeof t, "%s, %s", day, at);
-    draw_text(cv, t, x + 48, y + 5 + th, w - 52, NULL, s <= time(NULL) && !sel ? col(C_OK) : grey);
+    draw_text(cv, t, x + dp(48), y + dp(4) + 1 + th, w - dp(52), NULL, s <= time(NULL) && !sel ? col(C_OK) : grey);
 }
 
 static const char *event_link(const cJSON *e)
@@ -573,7 +573,7 @@ static int evmonth_draw(Ihandle *ih, float px, float py)
             fill(ih, g_dark ? "92 58 32" : "255 226 200", x + 1, y + 1, cw - 2, ch - 2);
         snprintf(t, sizeof t, "%d", d);
         draw_text(ih, t, x + 4, y + 1, 0, key == today ? bold : NULL, n || key == today ? txt_fg() : col(C_GREY));
-        size = ch - 6 < cw - 24 ? ch - 6 : cw - 24;     /* the first one's game, right of the number */
+        size = ch - 6 < cw - dp(24) ? ch - 6 : cw - dp(24);     /* the first one's game, right of the number */
         if (n && size >= 12) {
             const cJSON *g = *jstr(first, "game") ? game_for(jstr(first, "game"), "") : NULL;
             draw_cover(ih, g, g ? jstr(g, "name") : jstr(first, "title"), x + cw - size - 3, y + 3, size);
@@ -662,14 +662,14 @@ Ihandle *build_events_tab(void)
     nav = month_nav(&lbl_evmonth, (Icallback)evmonth_prev, (Icallback)evmonth_next);
     cv_evmonth = IupCanvas(NULL);
     IupSetAttribute(cv_evmonth, "BORDER", "NO");
-    IupSetStrf(cv_evmonth, "RASTERSIZE", "300x%d", 6 * 2 * g_line + g_line);
+    IupSetStrf(cv_evmonth, "RASTERSIZE", "%dx%d", dp(300), 6 * 2 * g_line + g_line);
     IupSetAttribute(cv_evmonth, "EXPAND", "YES");
     IupSetCallback(cv_evmonth, "ACTION", (Icallback)evmonth_draw);
     IupSetCallback(cv_evmonth, "BUTTON_CB", (Icallback)evmonth_button);
     pics_canvas(cv_evmonth);
     lbl_evday = IupLabel("");
     IupSetAttribute(lbl_evday, "EXPAND", "HORIZONTAL");
-    g_evlist.cell_h = 2 * g_line + 14;
+    g_evlist.cell_h = 2 * g_line + dp(14);
     g_evlist.draw = draw_event;
     g_evlist.pick = show_event;
     g_evlist.empty = "Loading events...";
@@ -678,7 +678,7 @@ Ihandle *build_events_tab(void)
     IupSetAttribute(left, "NGAP", "5");
     txt_event = textbox(5);
     IupSetAttribute(txt_event, "EXPAND", "VERTICAL");
-    IupSetAttribute(txt_event, "RASTERSIZE", "260x");
+    IupSetStrf(txt_event, "RASTERSIZE", "%dx", dp(260));
     btn_link = button("Open its link", (Icallback)do_link);
     IupSetAttribute(btn_link, "ACTIVE", "NO");
     side = IupVbox(txt_event, btn_link, NULL);
@@ -812,9 +812,9 @@ static void draw_played(Ihandle *cv, int i, int x, int y, int w, int h, int sel)
     bold_font(bold, sizeof bold);
     play_time(p->secs, dur, sizeof dur);
     dw = text_width(cv, dur, bold);
-    draw_cover(cv, game_for(p->id, p->name), p->name, x + 4, y + (h - 30) / 2, 30);
-    th = draw_text(cv, p->name, x + 42, y + 3, w - dw - 54, bold, ink);
-    draw_text(cv, dur, x + w - dw - 6, y + 3, 0, bold, ink);
+    draw_cover(cv, game_for(p->id, p->name), p->name, x + dp(4), y + (h - dp(30)) / 2, dp(30));
+    th = draw_text(cv, p->name, x + dp(42), y + dp(3), w - dw - dp(54), bold, ink);
+    draw_text(cv, dur, x + w - dw - dp(6), y + dp(3), 0, bold, ink);
     clock_time((time_t)p->first, a, sizeof a);
     clock_time((time_t)p->last, b, sizeof b);
     if (g_day && p->n < 2)
@@ -823,7 +823,7 @@ static void draw_played(Ihandle *cv, int i, int x, int y, int w, int h, int sel)
         snprintf(t, sizeof t, "%d sessions, %s - %s", p->n, a, b);
     else
         snprintf(t, sizeof t, "%d session%s", p->n > 1 ? p->n : 1, p->n <= 1 ? "" : "s");
-    draw_text(cv, t, x + 42, y + 3 + th, w - 48, NULL, grey);
+    draw_text(cv, t, x + dp(42), y + dp(3) + th, w - dp(48), NULL, grey);
 }
 
 static int played_cmp(const void *a, const void *b)
@@ -946,7 +946,7 @@ Ihandle *build_play_tab(void)
         IupAppend(g, IupLabel(STAT_NAMES[i]));
         lbl_stat[i] = IupLabel("-");
         IupSetAttribute(lbl_stat[i], "FONTSTYLE", "Bold");
-        IupSetAttribute(lbl_stat[i], "RASTERSIZE", "96x");
+        IupSetStrf(lbl_stat[i], "RASTERSIZE", "%dx", dp(96));
         IupAppend(g, lbl_stat[i]);
     }
     grid2(g);
@@ -956,13 +956,13 @@ Ihandle *build_play_tab(void)
     nav = month_nav(&lbl_month, (Icallback)month_prev, (Icallback)month_next);
     cv_month = IupCanvas(NULL);
     IupSetAttribute(cv_month, "BORDER", "NO");
-    IupSetStrf(cv_month, "RASTERSIZE", "300x%d", 6 * 2 * g_line + g_line);
+    IupSetStrf(cv_month, "RASTERSIZE", "%dx%d", dp(300), 6 * 2 * g_line + g_line);
     IupSetAttribute(cv_month, "EXPAND", "YES");
     IupSetCallback(cv_month, "ACTION", (Icallback)month_draw);
     IupSetCallback(cv_month, "BUTTON_CB", (Icallback)month_button);
     lbl_day = IupLabel("");
     IupSetAttribute(lbl_day, "EXPAND", "HORIZONTAL");
-    g_daylist.cell_h = 2 * g_line + 8;
+    g_daylist.cell_h = 2 * g_line + dp(8);
     g_daylist.draw = draw_played;
     g_daylist.empty = "Loading...";
     clist_new(&g_daylist, 300, 80);
@@ -986,8 +986,8 @@ static void draw_ship(Ihandle *cv, int i, int x, int y, int w, int h, int sel)
     int k = cJSON_IsNumber(n) ? (int)n->valuedouble : 0;
     (void)h;
     snprintf(t, sizeof t, "%d hunter%s", k, k == 1 ? "" : "s");
-    draw_text(cv, cJSON_IsString(name) ? name->valuestring : "?", x + 10, y + 5, w / 2, NULL, sel ? "255 255 255" : txt_fg());
-    draw_text(cv, t, x + w / 2, y + 5, w / 2, NULL, sel ? "255 255 255" : k ? col(C_OK) : col(C_GREY));
+    draw_text(cv, cJSON_IsString(name) ? name->valuestring : "?", x + dp(10), y + dp(5), w / 2 - dp(10), NULL, sel ? "255 255 255" : txt_fg());
+    draw_text(cv, t, x + w / 2, y + dp(5), w / 2, NULL, sel ? "255 255 255" : k ? col(C_OK) : col(C_GREY));
 }
 
 static int do_syl(Ihandle *ih) { IupHelp(IupGetAttribute(ih, "URL")); return IUP_DEFAULT; }
@@ -1003,7 +1003,7 @@ Ihandle *build_sylverant_tab(void)
     lbl_syl = IupLabel("Asking Sylverant...");
     IupSetAttribute(lbl_syl, "EXPAND", "HORIZONTAL");
     IupSetAttribute(lbl_syl, "FONTSTYLE", "Bold");
-    g_ships.cell_h = g_line + 10;
+    g_ships.cell_h = g_line + dp(10);
     g_ships.draw = draw_ship;
     g_ships.empty = "No ships listed.";
     clist_new(&g_ships, 300, 120);

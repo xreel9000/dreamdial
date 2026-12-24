@@ -452,6 +452,14 @@ build/win64/fake_engine.exe: tests/fake_engine.c
 	@mkdir -p build/win64
 	$(WIN64CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/fake_engine.c
 
+# only DreamDial.exe shows the icon in its folder, so it's easy to spot; the windows load theirs (win_icon.h)
+build/win32/app_res.o: port/win/app.rc port/win/dreamdial.ico
+	@mkdir -p build/win32
+	i686-w64-mingw32-windres -I port/win -o $@ port/win/app.rc
+build/win64/app_res.o: port/win/app.rc port/win/dreamdial.ico
+	@mkdir -p build/win64
+	x86_64-w64-mingw32-windres -I port/win -o $@ port/win/app.rc
+
 # the window on Windows: a native frame holding the bundled browser (XP and up)
 build/win32/window_res.o: port/win/window.rc port/win/dreamdial.ico
 	@mkdir -p build/win32
@@ -459,17 +467,17 @@ build/win32/window_res.o: port/win/window.rc port/win/dreamdial.ico
 build/win64/window_res.o: port/win/window.rc port/win/dreamdial.ico
 	@mkdir -p build/win64
 	x86_64-w64-mingw32-windres -I port/win -o $@ port/win/window.rc
-build/win32/dreamdial-window.exe: src/gui/win_window.c build/win32/window_res.o
+build/win32/dreamdial-window.exe: src/gui/win_window.c src/gui/win_icon.h build/win32/window_res.o
 	$(WIN32CC) -std=c99 -O2 -Wall -mcrtdll=msvcrt-os -D_WIN32_WINNT=0x0501 -mwindows -static -o $@ src/gui/win_window.c build/win32/window_res.o
-build/win64/dreamdial-window.exe: src/gui/win_window.c build/win64/window_res.o
+build/win64/dreamdial-window.exe: src/gui/win_window.c src/gui/win_icon.h build/win64/window_res.o
 	$(WIN64CC) -std=c99 -O2 -Wall -mcrtdll=msvcrt-os -D_WIN32_WINNT=0x0501 -mwindows -static -o $@ src/gui/win_window.c build/win64/window_res.o
 
 # the window on Windows 10 and 11: Microsoft's WebView2
 WEBVIEW_FLAGS := -std=c99 -O2 -Wall -mcrtdll=msvcrt-os -D_WIN32_WINNT=0x0501 -mwindows -static -isystem third_party/webview2
-build/win32/dreamdial-webview.exe: src/gui/win_webview.c build/win32/window_res.o third_party/webview2/WebView2.h
+build/win32/dreamdial-webview.exe: src/gui/win_webview.c src/gui/win_icon.h build/win32/window_res.o third_party/webview2/WebView2.h
 	$(WIN32CC) $(WEBVIEW_FLAGS) -o $@ src/gui/win_webview.c build/win32/window_res.o -lole32 -lshell32 -luuid
 	cp third_party/webview2/x86/WebView2Loader.dll build/win32/
-build/win64/dreamdial-webview.exe: src/gui/win_webview.c build/win64/window_res.o third_party/webview2/WebView2.h
+build/win64/dreamdial-webview.exe: src/gui/win_webview.c src/gui/win_icon.h build/win64/window_res.o third_party/webview2/WebView2.h
 	$(WIN64CC) $(WEBVIEW_FLAGS) -o $@ src/gui/win_webview.c build/win64/window_res.o -lole32 -lshell32 -luuid
 	cp third_party/webview2/x64/WebView2Loader.dll build/win64/
 
@@ -477,13 +485,13 @@ build/win32/fake_engine.exe: tests/fake_engine.c
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/fake_engine.c
 
-build/win64/dreamdial-gui.exe: $(WIN_GUI_SRCS) $(HDRS) build/win64/libmbedtls.a
+build/win64/dreamdial-gui.exe: $(WIN_GUI_SRCS) $(HDRS) build/win64/app_res.o build/win64/libmbedtls.a
 	@mkdir -p build/win64
-	$(WIN64CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(GUI_DEFS) $(WIN_LDFLAGS) -Wl,--high-entropy-va -o $@ $(WIN_GUI_SRCS) build/win64/libmbedtls.a $(WIN_LIBS)
+	$(WIN64CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(GUI_DEFS) $(WIN_LDFLAGS) -Wl,--high-entropy-va -o $@ $(WIN_GUI_SRCS) build/win64/app_res.o build/win64/libmbedtls.a $(WIN_LIBS)
 
-build/win32/dreamdial-gui.exe: $(WIN_GUI_SRCS) $(HDRS) build/win32/libmbedtls.a
+build/win32/dreamdial-gui.exe: $(WIN_GUI_SRCS) $(HDRS) build/win32/app_res.o build/win32/libmbedtls.a
 	@mkdir -p build/win32
-	$(WIN32CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(GUI_DEFS) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_GUI_SRCS) build/win32/libmbedtls.a $(WIN_LIBS)
+	$(WIN32CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(GUI_DEFS) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_GUI_SRCS) build/win32/app_res.o build/win32/libmbedtls.a $(WIN_LIBS)
 
 build/win64/test_plat.exe: tests/test_plat.c src/platform/plat_win32.c src/platform/plat.h
 	@mkdir -p build/win64

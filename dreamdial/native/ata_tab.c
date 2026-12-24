@@ -833,7 +833,7 @@ Ihandle *build_ata_tab(void)
     btn_look = button("Use", (Icallback)do_look);
     IupSetAttribute(btn_look, "TIP", "Use the adapter at the address you typed.");
     btn_find = button("Find my adapter", (Icallback)do_find);
-    IupSetAttribute(btn_find, "RASTERSIZE", "120x");
+    IupSetStrf(btn_find, "RASTERSIZE", "%dx", dp(120));
     IupSetAttribute(btn_find, "TIP", "Look for phone adapters (ATAs) on your home network.");
     addr = IupHbox(btn_find, IupLabel("or its address:"), txt_host, btn_look, NULL);
     IupSetAttribute(addr, "NGAP", "6");
@@ -887,6 +887,7 @@ Ihandle *build_ata_tab(void)
     IupSetAttribute(btn_sound, "TIP", "Every phone port on this adapter shares them. Lower the volume if calls "
                                       "keep slowing down.");
     lst_speed = droplist(SPEED_NAMES, NSPEEDS, (Icallback)speed_pick);
+    IupSetAttribute(lst_speed, "VISIBLECOLUMNS", NULL);     /* room for the longest: it's the usual choice */
     IupSetAttribute(lst_speed, "TIP", "V.34 is the most stable. V.90 downloads faster but can retrain more: if it does, try a "
                                       "lower speed or another line type. Applies after Disconnect, then Start.");
     lst_up = droplist(UP_NAMES, NUPS, (Icallback)up_pick);
@@ -896,7 +897,6 @@ Ihandle *build_ata_tab(void)
                           IupLabel("Top upload:"), lst_up, NULL));
     mid = IupHbox(frame("Login and port", g2), frame("Sound and speed", g3), NULL);
     IupSetAttribute(mid, "NGAP", "8");
-    IupSetAttribute(mid, "HOMOGENEOUS", "YES");
     IupSetAttribute(mid, "EXPANDCHILDREN", "YES");
     return page(IupVbox(row_fw, frame("Phone adapter (ATA, experimental)", top), mid, NULL));
 }

@@ -186,6 +186,7 @@ void plat_proc_free(plat_proc *p);     /* after wait (or to leave it running unw
 /* Ask it to end (POSIX SIGTERM, Windows TerminateProcess). Safe from another
  * thread while one waits for it, and after it has ended. */
 void plat_proc_terminate(plat_proc *p);
+void plat_proc_kill(plat_proc *p);          /* one that ignores terminate */
 /* Run argv, wait at most timeout_ms; its output (stdout + stderr) into out
  * (NUL-terminated, cut at cap). Returns the exit code, -1 if it couldn't run
  * or took too long (then it is killed). */

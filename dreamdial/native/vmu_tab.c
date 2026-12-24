@@ -63,12 +63,12 @@ static void draw_tray(Ihandle *cv, int x, int y)        /* Unsorted: a small tra
 {
     int i;
     for (i = 0; i < 3; i++) {
-        fill(cv, "255 255 255", x + 4 + i * 2, y + 14 - i * 6, 30, 26);
-        outline(cv, "150 150 150", x + 4 + i * 2, y + 14 - i * 6, 30, 26);
+        fill(cv, "255 255 255", x + dp(4 + i * 2), y + dp(14 - i * 6), dp(30), dp(26));
+        outline(cv, "150 150 150", x + dp(4 + i * 2), y + dp(14 - i * 6), dp(30), dp(26));
     }
-    fill(cv, "214 189 134", x, y + 26, 42, 18);
-    outline(cv, "150 120 60", x, y + 26, 42, 18);
-    fill(cv, "150 120 60", x + 14, y + 33, 14, 3);
+    fill(cv, "214 189 134", x, y + dp(26), dp(42), dp(18));
+    outline(cv, "150 120 60", x, y + dp(26), dp(42), dp(18));
+    fill(cv, "150 120 60", x + dp(14), y + dp(33), dp(14), dp(3));
 }
 
 static void centred(Ihandle *cv, const char *text, int x, int y, int w, const char *font, const char *colour)
@@ -84,27 +84,27 @@ static void draw_tile(Ihandle *cv, int i, int x, int y, int w, int h, int sel)
     char t[64], path[80];
     (void)h;
     if (!v) {
-        draw_tray(cv, x + (w - 42) / 2, y + 20);
-        centred(cv, "Unsorted", x + 3, y + 74, w - 6, NULL, ink);
+        draw_tray(cv, x + (w - dp(42)) / 2, y + dp(20));
+        centred(cv, "Unsorted", x + 3, y + dp(74), w - 6, NULL, ink);
         plural(t, sizeof t, cJSON_GetArraySize(cJSON_GetObjectItem(g_vmu, "unsorted")), "save");
-        centred(cv, t, x + 3, y + 84 + g_line, w - 6, NULL, grey);
+        centred(cv, t, x + 3, y + dp(84) + g_line, w - 6, NULL, grey);
         return;
     }
     art_path(jstr(v, "colour"), path, sizeof path);
-    pic_draw(cv, path, x + (w - 48) / 2, y + 4, 48, 67);
-    centred(cv, jstr(v, "name"), x + 3, y + 74, w - 6, NULL, ink);
+    pic_draw(cv, path, x + (w - dp(48)) / 2, y + dp(4), dp(48), dp(67));
+    centred(cv, jstr(v, "name"), x + 3, y + dp(74), w - 6, NULL, ink);
     {
-        int size = (int)jnum(v, "size"), used = (int)jnum(v, "blocks"), bw = w - 20, full;
+        int size = (int)jnum(v, "size"), used = (int)jnum(v, "blocks"), bw = w - dp(20), full;
         full = size > 0 ? (used >= size ? bw - 2 : used * (bw - 2) / size) : 0;
-        fill(cv, "255 255 255", x + 10, y + 77 + g_line, bw, 6);
-        outline(cv, "140 140 140", x + 10, y + 77 + g_line, bw, 6);
+        fill(cv, "255 255 255", x + dp(10), y + dp(77) + g_line, bw, dp(6));
+        outline(cv, "140 140 140", x + dp(10), y + dp(77) + g_line, bw, dp(6));
         fill(cv, size && used >= size ? "200 40 40" : size && used * 100 > size * 85 ? "220 150 30" : "60 160 70",
-             x + 11, y + 78 + g_line, full, 4);
+             x + dp(10) + 1, y + dp(77) + 1 + g_line, full, dp(6) - 2);
         if (size)
             snprintf(t, sizeof t, "%d / %d", used, size);
         else
             snprintf(t, sizeof t, "%d blocks", used);
-        centred(cv, t, x + 3, y + 84 + g_line, w - 6, NULL, grey);
+        centred(cv, t, x + 3, y + dp(84) + g_line, w - 6, NULL, grey);
     }
 }
 
@@ -119,13 +119,13 @@ static void draw_save(Ihandle *cv, int i, int x, int y, int w, int h, int sel)
     bold_font(bold, sizeof bold);
     if (jnum(s, "frames") > 0)
         snprintf(t, sizeof t, "/vmu/icon/%s.gif?v=%.0f", jstr(s, "id"), jnum(s, "mtime"));
-    if (!(jnum(s, "frames") > 0) || !pic_draw(cv, t, x + 5, y + (h - 32) / 2, 32, 32))
-        outline(cv, "180 180 180", x + 5, y + (h - 32) / 2, 32, 32);
-    th = draw_text(cv, save_title(s), x + 44, y + 3, w - 50, bold, ink);
+    if (!(jnum(s, "frames") > 0) || !pic_draw(cv, t, x + dp(5), y + (h - dp(32)) / 2, dp(32), dp(32)))
+        outline(cv, "180 180 180", x + dp(5), y + (h - dp(32)) / 2, dp(32), dp(32));
+    th = draw_text(cv, save_title(s), x + dp(44), y + dp(3), w - dp(50), bold, ink);
     snprintf(t, sizeof t, "%s \xc2\xb7 %s \xc2\xb7 %d blocks%s%s%s", jstr(s, "vmu_name"), jstr(s, "date"),
              (int)jnum(s, "blocks"), !strcmp(jstr(s, "type"), "game") ? " \xc2\xb7 mini-game" : "",
              jbool(s, "protected") ? " \xc2\xb7 no copy" : "", jbool(s, "no_vmi") ? " \xc2\xb7 missing .VMI" : "");
-    draw_text(cv, t, x + 44, y + 4 + th, w - 50, NULL, grey);
+    draw_text(cv, t, x + dp(44), y + dp(3) + 1 + th, w - dp(50), NULL, grey);
 }
 
 /* ------------------------------------------------------------------ what's shown */
@@ -255,6 +255,7 @@ static int do_move(Ihandle *ih)
     IupSetInt(list, "VALUE", 1);
     box = IupVbox(IupLabel(title), IupHbox(IupLabel("To:"), list, NULL), NULL);
     IupSetAttribute(IupGetChild(box, 1), "ALIGNMENT", "ACENTER");
+    IupSetAttribute(IupGetChild(box, 1), "NGAP", "6");
     IupSetAttribute(box, "NGAP", "8");
     d = modal("Move or copy a save", box, "Move", "Copy", "Cancel");
     go = modal_run(d);
@@ -500,7 +501,7 @@ static void draw_shade(Ihandle *cv, int i, int x, int y, int w, int h, int sel)
     char path[80];
     (void)sel;
     art_path(COLOURS[i][0], path, sizeof path);
-    pic_draw(cv, path, x + (w - 36) / 2, y + (h - 50) / 2, 36, 50);
+    pic_draw(cv, path, x + (w - dp(36)) / 2, y + (h - dp(50)) / 2, dp(36), dp(50));
 }
 
 static void pick_shade(int i)
@@ -526,8 +527,8 @@ static int vmu_form(const char *title, char *name, size_t n, int *colour, int *s
                          lbl_shade = IupLabel(""), NULL));
     IupSetAttribute(lbl_shade, "EXPAND", "HORIZONTAL");
     memset(&g_shades, 0, sizeof g_shades);
-    g_shades.cell_h = 60;
-    g_shades.min_w = 56;
+    g_shades.cell_h = dp(60);
+    g_shades.min_w = dp(56);
     g_shades.draw = draw_shade;
     g_shades.pick = pick_shade;
     cv = clist_new(&g_shades, 5 * 56 + 10, 2 * 60 + 4);
@@ -785,14 +786,14 @@ Ihandle *build_vmu_tab(void)
     IupSetAttribute(lbl_title, "ELLIPSIS", "YES");
     IupSetAttribute(lbl_title, "FONTSTYLE", "Bold");
 
-    g_tiles.cell_h = 88 + 2 * g_line;
-    g_tiles.min_w = 78;
+    g_tiles.cell_h = dp(88) + 2 * g_line;
+    g_tiles.min_w = dp(78);
     g_tiles.draw = draw_tile;
     g_tiles.pick = pick_tile;
     g_tiles.menu = tile_menu;
     clist_new(&g_tiles, 256, 120);
     IupSetAttribute(g_tiles.cv, "EXPAND", "VERTICAL");
-    g_saves.cell_h = 2 * g_line + 12;
+    g_saves.cell_h = 2 * g_line + dp(12);
     g_saves.draw = draw_save;
     g_saves.pick = pick_save;
     g_saves.menu = save_menu;

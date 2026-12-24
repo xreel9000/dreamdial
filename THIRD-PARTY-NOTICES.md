@@ -26,6 +26,7 @@ fetched at build time, in their own packages).
 |---|---|---|
 | **IUP** (Tecgraf/PUC-Rio), the Retro app's toolkit | MIT | downloaded by `dreamdial/native/build-iup.sh`, linked into `dreamdial-legacy` |
 | **Supermium** (Chromium-based browser), the window of the Windows XP package | BSD 3-clause (Chromium and its own third-party parts) | repackaged unmodified by `tools/xp-browser/make-lite.sh`; its licence and credits files stay in its folder |
+| **libusb** 1.0 (Linux packages) | LGPL 2.1 or later | Ubuntu 20.04's unmodified library, in `lib/`; can be replaced with another build. Source: https://packages.ubuntu.com/source/focal/libusb-1.0 |
 | **Noto Emoji** font (XP package) | SIL Open Font License 1.1 | shipped as `browser/NotoEmoji.ttf` |
 
 ## Following the design of

@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* dreamdial-web - DreamDial's modern interface in a plain desktop window (GTK 3 + WebKitGTK).
  *
- * No browser is involved: the page from dreamdial_gui.py's local server is shown with the
+ * No browser is involved: the page from dreamdial-gui's local server is shown with the
  * system's WebKitGTK, so no address bar, profiles, password manager or browser notices
  * can appear. WebKitGTK is loaded at run time (dlopen), so this builds without its headers
  * and DreamDial can fall back to the legacy window when it isn't installed (exit code 3).
  *
- * Started by dreamdial_gui.py with the page URL in DREAMDIAL_URL (not on the command line,
+ * Started by dreamdial-gui with the page URL in DREAMDIAL_URL (not on the command line,
  * where other users could read the token) and optionally --icon FILE.
  */
 #define _GNU_SOURCE
@@ -272,7 +272,7 @@ int main(int argc, char **argv)
         if (strcmp(argv[i], "--icon") == 0 && i + 1 < argc)
             icon = argv[++i];
     if (!url || !*url) {
-        fprintf(stderr, "dreamdial-web is started by dreamdial_gui.py (needs DREAMDIAL_URL).\n");
+        fprintf(stderr, "dreamdial-web is started by dreamdial-gui (needs DREAMDIAL_URL).\n");
         return 2;
     }
     g_set_prgname("dreamdial");      /* WebKit keeps its page data under ~/.local/share/dreamdial */

@@ -32,6 +32,7 @@
 #define MAX_BODY (32u * 1024 * 1024)     /* VMU imports come as base64 JSON */
 #define MAX_SSE_BACKLOG (4u * 1024 * 1024)
 #define MAX_CONNS 64
+#define USUAL_PORT 45656
 #define KEEPALIVE_MS 10000
 #define REQUEST_TIMEOUT_MS 30000
 
@@ -123,6 +124,7 @@ struct gui_server {
     unsigned update_job;        /* the look that is out, 0 = none */
     int update_asked;           /* by the user, not at start */
     unsigned changing_ata;      /* the setup/undo job running, 0 = none */
+    unsigned modem_job;         /* the setup's modem check running (it has the port open), 0 = none */
     struct job_thread { unsigned id; plat_thread *t; int kind; } jobs[8];
 };
 
@@ -624,8 +626,6 @@ static void modem_job_run(void *ctx)
         } else {
             json_set_bool(r, "opened", 1);
             voice = modem_supports_voice(m);
-            if (voice == MODEM_FAIL)            /* a softmodem can miss the first commands */
-                voice = modem_supports_voice(m);
         }
         modem_close(m);
         json_set_bool(r, "answers", voice == 0 || voice == 1);
@@ -649,6 +649,10 @@ static void modem_check(gui_server *s, conn *c, const json *body)
         respond_error(c, 200, "DreamDial is using the modem.");
         return;
     }
+    if (s->modem_job) {
+        respond_error(c, 200, "Still checking the modem, try again in a moment.");
+        return;
+    }
     if (!port[0] || strlen(port) >= sizeof j->port || !(j = calloc(1, sizeof *j))) {
         respond_error(c, 200, "No modem port.");
         return;
@@ -657,13 +661,15 @@ static void modem_check(gui_server *s, conn *c, const json *body)
     if (start_job(s, c, modem_job_run, j, &j->id) < 0) {
         free(j);
         respond_error(c, 200, "Busy, try again in a moment.");
+        return;
     }
+    s->modem_job = s->next_job;     /* not j->id: the job may have ended and freed j */
 }
 
 /* the setup's photos (web/setup); one that isn't there is a 404 and the page shows none */
 static void setup_photo(gui_server *s, conn *c, const char *path)
 {
-    static const char *const jpg[] = {".jpg"}, *const names[] = {"dreamcast", "dcmodem", "ata", "usb", "apple", "inducer"};
+    static const char *const jpg[] = {".jpg"}, *const names[] = {"dreamcast", "ata", "usb", "apple", "inducer"};
     char id[32], file[GUI_PATH];
     size_t i, len;
     if (path_name(path, "/setup/", jpg, 1, id, sizeof id) == 0)
@@ -768,7 +774,8 @@ static void cover_queue(const char *dir, const char id[COVER_ID])
     if (i == g_cover_ntried && g_cover_ntried < COVER_TRIED && g_cover_n < COVER_QUEUE) {
         snprintf(g_cover_tried[g_cover_ntried++], sizeof g_cover_tried[0], "%s", id);
         snprintf(g_cover_q[g_cover_n++], sizeof g_cover_q[0], "%s", id);
-        snprintf(g_cover_dir, sizeof g_cover_dir, "%s", dir);
+        if (dir[0])         /* a player's picture has none: keep the folder of the covers still waiting */
+            snprintf(g_cover_dir, sizeof g_cover_dir, "%s", dir);
         if (!g_cover_busy)
             start = g_cover_busy = 1;
     }
@@ -1431,7 +1438,7 @@ static void ata_route(gui_server *s, conn *c, const char *cmd, const json *body)
         return;
     }
     if (changing)
-        s->changing_ata = j->id;
+        s->changing_ata = s->next_job;      /* not j->id: the job may have ended and freed j */
 }
 
 /* ---- Windows' firewall: {"state": 0-3 (PLAT_FW_*)}; {"allow": true} first
@@ -1501,6 +1508,8 @@ static void job_done(gui_server *s, unsigned id, const char *reply)
         reply = changed;
     if (s->changing_ata == id)
         s->changing_ata = 0;
+    if (s->modem_job == id)
+        s->modem_job = 0;
     if (s->check_job == id) {
         json *rep = json_parse(reply, strlen(reply), NULL, 0);
         s->check_job = 0;
@@ -1535,8 +1544,12 @@ static void post_route(gui_server *s, conn *c, const request *r)
         body = json_new(JSON_OBJ);
     }
     if (!strcmp(r->path, "/api/start")) {
-        ctl_start(ctl);
-        check_ata(s);
+        if (s->modem_job && strcmp(json_get_str(ctl_settings(ctl), "modem", ""), "ata")) {
+            ctl_log_info(ctl, "Still checking the modem. Press Start again in a moment.");
+        } else {
+            ctl_start(ctl);
+            check_ata(s);
+        }
         v = json_new(JSON_OBJ);
         json_set_bool(v, "need_password", 0);       /* the C engine needs no password */
         respond_json(c, 200, v);
@@ -1785,7 +1798,11 @@ gui_server *gui_server_new(const gui_server_config *cfg, uint16_t port, uint16_t
             return NULL;
         }
     }
-    s->ls = plat_tcp_listen_local(port, bound);
+    /* the same port each time if it's free: to the window a new port is a new site, which forgets
+     * its choices and leaves another set of files behind */
+    s->ls = plat_tcp_listen_local(port ? port : USUAL_PORT, bound);
+    if (s->ls == PLAT_BADSOCK && !port)
+        s->ls = plat_tcp_listen_local(0, bound);
     if (s->ls == PLAT_BADSOCK) {
         free(s);
         return NULL;

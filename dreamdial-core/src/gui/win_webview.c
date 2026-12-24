@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "WebView2.h"
+#include "win_icon.h"
 
 #ifndef WM_DPICHANGED
 #define WM_DPICHANGED 0x02E0
@@ -115,7 +116,7 @@ static HRESULT on_close(void *sender, void *args)
 }
 
 /* the page's process died: bring the page back; the whole engine: give up,
- * the web browser takes over */
+ * the Retro app takes over */
 static HRESULT on_crashed(void *sender, void *p)
 {
     COREWEBVIEW2_PROCESS_FAILED_KIND kind = 0;
@@ -351,9 +352,8 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmdline, int show)
     wc.hInstance = inst;
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     wc.hbrBackground = CreateSolidBrush(RGB(0xec, 0xe9, 0xe2));
-    wc.hIcon = LoadIcon(inst, MAKEINTRESOURCE(1));
-    wc.hIconSm = (HICON)LoadImage(inst, MAKEINTRESOURCE(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
-                                  GetSystemMetrics(SM_CYSMICON), 0);
+    wc.hIcon = win_icon(inst, GetSystemMetrics(SM_CXICON));
+    wc.hIconSm = win_icon(inst, GetSystemMetrics(SM_CXSMICON));
     wc.lpszClassName = L"DreamDialWebView";
     if (!RegisterClassExW(&wc))
         return RUNTIME_FAILED;

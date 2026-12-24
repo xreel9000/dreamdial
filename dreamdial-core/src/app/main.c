@@ -954,16 +954,14 @@ static void make_dcnow_id(const options *o, char id[DCNOW_ID_LEN + 1])
         status(NULL, "dcnow_id", id);
 }
 
-/* HTTPS for Dreamcast Now and the redirect list; without it both are off,
- * calls work the same. Returns 1 if it's there. */
+/* HTTPS for Dreamcast Now, the redirect list and the Saturn's match service;
+ * without it they are off, other calls work the same. Returns 1 if it's there. */
 static int start_https(const options *o)
 {
     const nat_config_t *nc = &o->dc.link.nat;
     char err[200];
-    if (!o->use_dcnow && !(o->use_redirects && !o->redirect_file))
-        return 0;
     if (https_init(NULL, err, sizeof err) <= 0) {
-        dpc_log(LOG_WARN, "No HTTPS (%s): Dreamcast Now and the redirect list download are off", err);
+        dpc_log(LOG_WARN, "No HTTPS (%s): Dreamcast Now, the redirect list download and Saturn matchmaking are off", err);
         return 0;
     }
     /* the OS's DNS servers first, --dns ones if it has none */
@@ -1038,9 +1036,9 @@ static void setup_redirects(options *o, int have_https)
 {
     static nat_redirect_t redirects[MAX_REDIRECTS];
     nat_config_t *nc = &o->dc.link.nat;
+    load_saturn_servers(o->redirect_file ? 0 : have_https);     /* a Saturn needs them with the fixes off too */
     if (!o->use_redirects)
         return;
-    load_saturn_servers(o->redirect_file ? 0 : have_https);
     nc->redirects = redirects;
     nc->nredirects = load_redirects(o->redirect_file, have_https, redirects, MAX_REDIRECTS);
 }

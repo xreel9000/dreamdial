@@ -1,4 +1,4 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* icon, and the manifest that gives Windows XP and later their themed buttons */
-DREAMDIAL ICON "../../dreamdial-core/port/win/dreamdial.ico"
+/* icon (as data: only DreamDial.exe shows one in its folder, see win_icon.h), and the manifest that gives Windows XP and later their themed buttons */
+1 RCDATA "../../dreamdial-core/port/win/dreamdial.ico"
 1 24 "legacy.manifest"

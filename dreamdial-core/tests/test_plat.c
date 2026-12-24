@@ -8,8 +8,9 @@
 typedef SOCKET native_sock;
 #define close_native closesocket
 #else
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -18,6 +19,7 @@ typedef int native_sock;
 #endif
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../src/platform/plat.h"
@@ -358,6 +360,30 @@ static void test_firewall(void)
 }
 #endif
 
+#ifndef _WIN32
+/* a USB modem that is unplugged: the read says so instead of "nothing yet" */
+static void test_unplugged(void)
+{
+    char err[200], b[8];
+    int fd = posix_openpt(O_RDWR | O_NOCTTY), got = 0;
+    plat_serial *s;
+    CHECK(fd >= 0 && grantpt(fd) == 0 && unlockpt(fd) == 0);
+    s = plat_serial_open(ptsname(fd), 57600, err, sizeof err);
+    CHECK(s != NULL);
+    if (!s)
+        return;
+    CHECK(plat_serial_read(s, b, sizeof b) == PLAT_AGAIN || plat_serial_read(s, b, sizeof b) == 0);
+    CHECK(write(fd, "OK", 2) == 2);
+    plat_poll_serial(NULL, 0, s, PLAT_READ, &got, 1000);
+    CHECK((got & PLAT_READ) && plat_serial_read(s, b, sizeof b) == 2);
+    close(fd);
+    got = 0;
+    plat_poll_serial(NULL, 0, s, PLAT_READ, &got, 1000);
+    CHECK((got & PLAT_READ) && plat_serial_read(s, b, sizeof b) == PLAT_ERR);
+    plat_serial_close(s);
+}
+#endif
+
 int main(void)
 {
     CHECK(plat_init() == 0);
@@ -371,6 +397,8 @@ int main(void)
     test_serial_and_stop();
 #ifdef _WIN32
     test_firewall();
+#else
+    test_unplugged();
 #endif
     printf("test_plat: %d checks, %d failed%s\n", checks, failures, skipped ? " (ping skipped)" : "");
     return failures != 0;

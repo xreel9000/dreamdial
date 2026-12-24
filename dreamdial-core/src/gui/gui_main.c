@@ -42,6 +42,7 @@ typedef struct {
     int windows;                /* our own window programs still open */
     unsigned window_gen;
     int modern_gen;             /* number of the modern window (exit 3 or 4: fall back) */
+    int legacy_gen;             /* number of the Retro window (can't load: the browser) */
     int bundled_gen;            /* number of the bundled browser window (Windows) */
     uint64_t bundled_at;        /* when it started */
     struct {
@@ -305,7 +306,8 @@ static int open_legacy(app *a)
     argv[n] = NULL;
     env[0] = env_tok;
     env[1] = NULL;
-    return launch(a, argv, env) ? 0 : -1;
+    a->legacy_gen = (int)launch(a, argv, env);
+    return a->legacy_gen ? 0 : -1;
 }
 
 #ifdef _WIN32
@@ -487,6 +489,9 @@ static void begin_quit(app *a, const char *why)
     }
 }
 
+/* the system couldn't load the program (a library is missing): 127, or Windows' STATUS_DLL_NOT_FOUND */
+static int cant_load(int code) { return code == 127 || (unsigned)code == 0xC0000135u; }
+
 static void on_mail(void *ctx, int kind, unsigned gen, int code)
 {
     app *a = ctx;
@@ -503,7 +508,14 @@ static void on_mail(void *ctx, int kind, unsigned gen, int code)
     }
     if (a->windows > 0)
         a->windows--;
-    if ((code == 3 || code == 4) && (int)gen == a->modern_gen) {
+    if ((int)gen == a->legacy_gen && cant_load(code)) {
+        a->legacy_gen = 0;
+        printf("The Retro app can't start (a library is missing): opening a web browser instead.\n");
+        open_browser(a);
+        a->last_client_seen = plat_now_ms() + START_GRACE_MS;
+        return;
+    }
+    if ((code == 3 || code == 4 || cant_load(code)) && (int)gen == a->modern_gen) {
         /* the plain window has no WebKitGTK / WebView2 (3), or it wouldn't start (4): open another one */
         a->modern_gen = 0;
         {
@@ -585,7 +597,7 @@ static void usage(void)
     printf("usage: dreamdial-gui [--no-window] [--home DIR] [--port N] [--core PROG]\n"
            "  --no-window  don't open a window (print the address instead)\n"
            "  --home DIR   the dreamdial folder (web/index.html, games.json ...)\n"
-           "  --port N     listen on this port of 127.0.0.1 (default: any free one)\n"
+           "  --port N     listen on this port of 127.0.0.1 (default: 45656, or any free one)\n"
            "  --core PROG  the engine to run (default: dreamdial-core next to this program; tests)\n");
 }
 

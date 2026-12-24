@@ -113,7 +113,7 @@ static int cb_draw(Ihandle *ih, float px, float py)
     top = IupGetInt(ih, "POSY");
     cw = w / cols;
     if (!l->n && l->empty)
-        draw_text(ih, l->empty, 8, 8, w - 16, NULL, col(C_GREY));
+        draw_text(ih, l->empty, dp(8), dp(8), w - dp(16), NULL, col(C_GREY));
     for (i = 0; i < l->n; i++) {
         int x = i % cols * cw, y = i / cols * l->cell_h - top;
         if (y + l->cell_h <= 0 || y >= h)
@@ -175,7 +175,7 @@ static int cb_scroll(Ihandle *ih, int op, float px, float py)
 static int cb_wheel(Ihandle *ih, float delta, int x, int y, char *status)
 {
     CList *l = of(ih);
-    int step = l->cell_h > 60 ? l->cell_h / 2 : l->cell_h;
+    int step = l->cell_h > 4 * g_line ? l->cell_h / 2 : l->cell_h;
     (void)x;
     (void)y;
     (void)status;
@@ -216,7 +216,7 @@ Ihandle *clist_new(CList *l, int w, int h)
     IupSetAttribute(cv, "SCROLLBAR", "VERTICAL");
     IupSetAttribute(cv, "BORDER", "YES");
     IupSetAttribute(cv, "YMIN", "0");
-    IupSetStrf(cv, "RASTERSIZE", "%dx%d", w, h);
+    IupSetStrf(cv, "RASTERSIZE", "%dx%d", dp(w), dp(h));
     IupSetCallback(cv, "ACTION", (Icallback)cb_draw);
     IupSetCallback(cv, "BUTTON_CB", (Icallback)cb_button);
     IupSetCallback(cv, "RESIZE_CB", (Icallback)cb_resize);

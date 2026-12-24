@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* plat_win32.c - plat.h for Windows. Built against the XP API
- * (_WIN32_WINNT 0x0501) so the same code can serve XP later; tested on
- * Windows 7+ first.
+ * (_WIN32_WINNT 0x0501), so the same code runs on XP and later.
  *
  *  - sockets: Winsock 2, waited on with select() (XP has no WSAPoll)
  *  - serial:  COM port with non-blocking style timeouts, polled every 1 ms
@@ -661,17 +660,19 @@ plat_serial *plat_serial_open(const char *path, unsigned baud, char *err, size_t
     return s;
 }
 
-static void queues(plat_serial *s, DWORD *in, DWORD *out)
+/* 0 if the port is gone (unplugged) */
+static int queues(plat_serial *s, DWORD *in, DWORD *out)
 {
     COMSTAT st;
     DWORD errs = 0;
     memset(&st, 0, sizeof st);
     if (!ClearCommError(s->h, &errs, &st)) {
         *in = *out = 0;
-        return;
+        return 0;
     }
     *in = st.cbInQue;
     *out = st.cbOutQue;
+    return 1;
 }
 
 long plat_serial_read(plat_serial *s, void *p, size_t n)
@@ -981,8 +982,8 @@ static int serial_ready(plat_serial *ser, int want)
 {
     DWORD in, out;
     int got = 0;
-    queues(ser, &in, &out);
-    if ((want & PLAT_READ) && in)
+    int there = queues(ser, &in, &out);
+    if ((want & PLAT_READ) && (in || !there))       /* gone: the read says so */
         got |= PLAT_READ;
     (void)out;
     if ((want & PLAT_WRITE) && write_done(ser))
@@ -1269,9 +1270,6 @@ size_t plat_system_dns(uint32_t *out, size_t max)
     return n;
 }
 
-/* Windows fills the ROOT store lazily (Automatic Root Certificates Update):
- * a root nobody on this PC has needed yet may be missing until Windows
- * itself fetches it. */
 /* cacert.pem next to the program (the package ships one): Windows XP's root
  * store is too old for today's sites (no Let's Encrypt, ...) */
 static int bundled_certs(void (*fn)(void *ctx, const uint8_t *data, size_t n), void *ctx)
@@ -1751,6 +1749,8 @@ void plat_proc_terminate(plat_proc *p)
     if (p->proc)
         TerminateProcess(p->proc, 0);
 }
+
+void plat_proc_kill(plat_proc *p) { plat_proc_terminate(p); }
 
 void plat_proc_free(plat_proc *p)
 {
