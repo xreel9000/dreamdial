@@ -999,6 +999,9 @@ static void import_saves(vmu_store *st, const vmu_file *files, size_t nfiles, co
             if (vmi) {
                 if (vmi->len < 108) {
                     snprintf(err, sizeof err, "VMI file too short");
+                } else if (vmu_le32(vmi->data + 104) > vms->len) {
+                    snprintf(err, sizeof err, "incomplete save: %lu of %lu bytes", (unsigned long)vms->len,
+                             (unsigned long)vmu_le32(vmi->data + 104));
                 } else {
                     vmi_t v;
                     size_t j;

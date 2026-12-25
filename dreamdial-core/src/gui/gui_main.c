@@ -18,6 +18,7 @@
 #include "../modem/ata.h"
 
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -32,6 +33,7 @@
 #endif
 
 #define IDLE_QUIT_MS 20000      /* no window connected for this long -> stop and quit */
+#define BYE_MS 5000             /* a page still connected this long after a goodbye: it was a reload */
 #define START_GRACE_MS 30000    /* time for a window to start */
 #define STOP_WAIT_MS 25000
 #define STOP_WAIT_PORTS_MS 75000        /* with port forwarding: a slow router takes its time to remove them */
@@ -45,6 +47,7 @@ typedef struct {
     char token[33];
     uint16_t port;
     int windows;                /* our own window programs still open */
+    uint64_t bye_at;            /* a page said it was closing; 0 = no */
     unsigned window_gen;
     int modern_gen;             /* number of the modern window (exit 3 or 4: fall back) */
     int legacy_gen;             /* number of the Lite window (can't load: the browser) */
@@ -586,9 +589,19 @@ static void tick(void *ctx)
     if (gui_server_clients(a->srv)) {
         if (a->last_client_seen < now)
             a->last_client_seen = now;
-    } else if (a->windows == 0 && now > a->last_client_seen && now - a->last_client_seen > IDLE_QUIT_MS) {
+        if (a->bye_at && now - a->bye_at > BYE_MS)
+            a->bye_at = 0;          /* a reload, or another tab is still open */
+    } else if (a->windows == 0 && now > a->last_client_seen && now - a->last_client_seen > IDLE_QUIT_MS &&
+               (a->bye_at || !ctl_in_call(a->ctl))) {   /* no goodbye: the browser put the tab to sleep; finish the call */
         begin_quit(a, "UI window closed.");     /* a browser tab has no process to watch */
     }
+}
+
+/* the page is closing (or reloading: it's back within BYE_MS then) */
+static void bye(void *ctx)
+{
+    app *a = ctx;
+    a->bye_at = plat_now_ms();
 }
 
 static void relaunch(void *ctx)
@@ -708,6 +721,23 @@ static int only_one(app *a, int window)
     return 1;
 }
 
+/* Can't start. A double-clicked program on Windows has no console: a message box there. */
+static void cant_start(int window, const char *fmt, ...)
+{
+    char msg[2 * GUI_PATH];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(msg, sizeof msg, fmt, ap);
+    va_end(ap);
+    fprintf(stderr, "dreamdial-gui: %s\n", msg);
+#ifdef _WIN32
+    if (window && !GetConsoleWindow())
+        MessageBoxA(NULL, msg, "DreamDial can't start", MB_OK | MB_ICONERROR);
+#else
+    (void)window;
+#endif
+}
+
 static void usage(void)
 {
     printf("usage: dreamdial-gui [--no-window] [--home DIR] [--port N] [--core PROG]\n"
@@ -766,7 +796,7 @@ int main(int argc, char **argv)
         }
     }
     if (plat_init() != 0) {
-        fprintf(stderr, "dreamdial-gui: network start-up failed\n");
+        cant_start(!no_window, "Windows networking didn't start.");
         return 1;
     }
     plat_stop_watch(0);
@@ -781,7 +811,12 @@ int main(int argc, char **argv)
         printf("Tip: run DreamDial as your normal user; it needs no admin rights.\n");
 #endif
     if (find_paths(&a.paths, home, core) != 0) {
-        fprintf(stderr, "dreamdial-gui: can't find the user folders (HOME / LOCALAPPDATA)\n");
+#ifdef _WIN32
+        cant_start(!no_window, "DreamDial can't run from this folder: its path is too long, or has characters "
+                               "this Windows can't use. Move the DreamDial folder to C:\\DreamDial and try again.");
+#else
+        cant_start(0, "can't find the user folders (HOME)");
+#endif
         return 1;
     }
     if (only_one(&a, !no_window))
@@ -791,15 +826,17 @@ int main(int argc, char **argv)
     cfg.token = a.token;
     cfg.page = load_page(a.paths.here, a.token, &cfg.page_len);
     if (!cfg.page) {
-        fprintf(stderr, "dreamdial-gui: can't read %s%cweb%cindex.html\n", a.paths.here, PLAT_DIRSEP, PLAT_DIRSEP);
+        cant_start(!no_window, "Can't read %s%cweb%cindex.html. Extract the whole zip first, and keep all its files together.",
+                   a.paths.here, PLAT_DIRSEP, PLAT_DIRSEP);
         return 1;
     }
     cfg.relaunch = relaunch;
     cfg.show = show;
+    cfg.bye = bye;
     cfg.ctx = &a;
     a.srv = gui_server_new(&cfg, (uint16_t)port, &a.port);
     if (!a.srv) {
-        fprintf(stderr, "dreamdial-gui: can't listen on 127.0.0.1\n");
+        cant_start(!no_window, "Can't open a port on this PC (127.0.0.1).");
         return 1;
     }
     a.ctl = ctl_new(&a.paths, gui_emit, a.srv);

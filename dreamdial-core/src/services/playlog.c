@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "feeds.h"
+#include "../platform/plat.h"
 #include "../util/file.h"
 
 struct playlog {
@@ -19,6 +20,8 @@ struct playlog {
     json *sessions;     /* JSON_ARR of objects */
     long cur;           /* index of the open session, -1 = none */
     int failed;         /* the last save */
+    int locked;         /* the file is damaged and couldn't be moved away: never write over it */
+    char *kept;         /* where the damaged file went */
 };
 
 /* ---- the file ---- */
@@ -28,8 +31,10 @@ static void save(playlog *p)
     json *root = json_new(JSON_OBJ);
     char *t;
     p->failed = 1;
-    if (!root)
+    if (!root || p->locked) {
+        json_free(root);
         return;
+    }
     json_set(root, "sessions", json_copy(p->sessions));
     t = json_dump(root, 2);
     json_free(root);
@@ -44,6 +49,7 @@ playlog *playlog_open(const char *path)
     size_t n;
     char *t;
     json *root, *s;
+    int s_ok;
     if (!p || !(p->path = malloc(strlen(path) + 1))) {
         free(p);
         return NULL;
@@ -54,8 +60,16 @@ playlog *playlog_open(const char *path)
     root = t ? json_parse(t, n, NULL, 0) : NULL;
     free(t);
     s = root && root->type == JSON_OBJ ? json_get(root, "sessions") : NULL;
-    p->sessions = s && s->type == JSON_ARR ? json_copy(s) : json_new(JSON_ARR);
+    s_ok = s && s->type == JSON_ARR;
+    p->sessions = s_ok ? json_copy(s) : json_new(JSON_ARR);
     json_free(root);
+    if (!s_ok && plat_file_mtime(path) >= 0) {
+        char kept[1100];
+        if (file_set_aside(path, kept, sizeof kept) != 0)
+            p->locked = 1;
+        else if ((p->kept = malloc(strlen(kept) + 1)) != NULL)
+            strcpy(p->kept, kept);
+    }
     if (!p->sessions) {
         playlog_free(p);
         return NULL;
@@ -69,9 +83,11 @@ void playlog_free(playlog *p)
         return;
     json_free(p->sessions);
     free(p->path);
+    free(p->kept);
     free(p);
 }
 
+const char *playlog_kept(const playlog *p) { return p->kept; }
 int playlog_failed(const playlog *p) { return p->failed; }
 
 static json *cur(playlog *p)

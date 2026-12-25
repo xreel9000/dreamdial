@@ -11,11 +11,20 @@ here=$(cd "$(dirname "$0")/../.." && pwd)
 out=${1:-$here/dist}
 b=$here/dreamdial-core/build/win64
 make -s -C "$here/dreamdial-core" build/win64/dreamdial-gui.exe build/win64/dreamdial-core.exe build/win64/dreamdial-webview.exe
-pkg=$out/DreamDial
-rm -rf "$pkg"
+# Made in a new temporary folder: a DreamDial folder already in OUTDIR may be in use, with
+# someone's settings and saves in its data folder. Only the zip goes to OUTDIR.
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+[ -z "$(git -C "$here" status --porcelain --untracked-files=no 2>/dev/null)" ] ||
+    echo "warning: uncommitted changes: Settings > About will name the last commit. Commit before a release." >&2
+version=$(sed -n 's/^#define DREAMDIAL_VERSION "\(.*\)"/\1/p' "$here/dreamdial-core/src/util/version.h")
+pkg=$stage/DreamDial
 mkdir -p "$pkg"
 cp "$b/dreamdial-gui.exe" "$pkg/DreamDial.exe"          # the one to run gets the plain name
 cp "$b/dreamdial-core.exe" "$b/dreamdial-webview.exe" "$b/WebView2Loader.dll" "$pkg/"
+x86_64-w64-mingw32-strip "$pkg/DreamDial.exe" "$pkg/dreamdial-core.exe" "$pkg/dreamdial-webview.exe"
 python3 "$here/tools/package/windowed.py" "$pkg/DreamDial.exe"
 cp -r "$here/dreamdial/web" "$pkg/"
 cp "$here/dreamdial/games.json" "$here/tools/xp-browser/cacert.pem" "$pkg/"
@@ -35,8 +44,8 @@ cp "$here/dreamdial/native/dreamdial-legacy.exe" "$pkg/native/"
 mkdir "$pkg/data"
 printf 'DreamDial keeps your settings, VMU saves, play history and logs in this\r\nfolder. Copy it into a newer version to keep them. Without this folder they\r\ngo in your Windows user folder instead.\r\n' > "$pkg/data/README.txt"
 sh "$here/tools/package/licences.sh" "$pkg"
-cat > "$pkg/README.txt" <<'TXT'
-DreamDial - DreamPi and dial-up ISP for desktop          (0.1.0 beta)
+cat > "$pkg/README.txt" <<TXT
+DreamDial - DreamPi and dial-up ISP for desktop          ($version)
 
 For Windows 10 and 11 (64-bit).
 
@@ -58,12 +67,12 @@ to keep them. (An earlier DreamDial kept them in the DreamDial folder of
 %APPDATA% or %LOCALAPPDATA%: copy what's in there into data to bring them.)
 TXT
 sed -i 's/$/\r/' "$pkg/README.txt"
-(cd "$out" && rm -f DreamDial-win64.zip && python3 -c 'import shutil; shutil.make_archive("DreamDial-win64", "zip", ".", "DreamDial")')
+(cd "$stage" && python3 -c 'import shutil; shutil.make_archive("DreamDial-win64", "zip", ".", "DreamDial")')
 # never ship without the Lite app: look inside the finished zip
 python3 -I -c 'import sys, zipfile; sys.exit("DreamDial/native/dreamdial-legacy.exe" not in zipfile.ZipFile(sys.argv[1]).namelist())' \
-    "$out/DreamDial-win64.zip" || {
+    "$stage/DreamDial-win64.zip" || {
     echo "error: native/dreamdial-legacy.exe is missing from the package" >&2
-    rm -f "$out/DreamDial-win64.zip"
     exit 1
 }
+mv -f "$stage/DreamDial-win64.zip" "$out/"
 echo "$out/DreamDial-win64.zip: $(du -h "$out/DreamDial-win64.zip" | cut -f1)"

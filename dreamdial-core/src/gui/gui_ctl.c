@@ -234,6 +234,7 @@ struct gui_ctl {
     char modem_cache_port[GUI_PATH];
     char modem_cache_chip[256];
     int modem_cached;
+    int settings_locked;        /* settings.json is damaged and still there: never write over it */
     int unsaved;                /* the settings didn't reach the disk (said once) */
     int play_unsaved;           /* the same for the play history */
 };
@@ -276,7 +277,7 @@ static void save_settings(gui_ctl *c)
     int failed;
     plat_mkdirs(c->paths.config_dir);
     text = json_dump(c->settings, 2);
-    failed = !text || join_path(path, sizeof path, c->paths.config_dir, "settings.json") != 0 ||
+    failed = !text || c->settings_locked || join_path(path, sizeof path, c->paths.config_dir, "settings.json") != 0 ||
              file_write(path, text, strlen(text), 1) != 0;
     free(text);
     if (failed && !c->unsaved)
@@ -347,11 +348,27 @@ static void load_settings(gui_ctl *c)
     size_t i, n;
     char *text;
     json *file = NULL;
+    int damaged = 0;
     c->settings = json_new(JSON_OBJ);
-    if (join_path(path, sizeof path, c->paths.config_dir, "settings.json") == 0 &&
-        (text = file_read(path, 1 << 20, &n)) != NULL) {
-        file = json_parse(text, n, NULL, 0);
-        free(text);
+    if (join_path(path, sizeof path, c->paths.config_dir, "settings.json") == 0 && plat_file_mtime(path) >= 0) {
+        if ((text = file_read(path, 1 << 20, &n)) != NULL) {
+            file = json_parse(text, n, NULL, 0);
+            free(text);
+        }
+        if (!file || file->type != JSON_OBJ) {
+            char kept[GUI_PATH + 16];
+            json_free(file);
+            file = NULL;
+            damaged = 1;
+            if (file_set_aside(path, kept, sizeof kept) == 0) {
+                ctl_logf(c, "WARNING", "Your settings file was damaged, so DreamDial starts with the default settings.");
+                ctl_logf(c, "INFO", "-> The damaged file is kept as %s", kept);
+            } else {
+                c->settings_locked = 1;
+                ctl_logf(c, "WARNING", "DreamDial can't read your settings, so it uses the defaults and won't save changes.");
+                ctl_logf(c, "INFO", "-> Check %s, then start DreamDial again.", path);
+            }
+        }
     }
     for (i = 0; i < NDEFAULTS; i++) {
         const json *v = json_get(file, DEFAULTS[i].key);
@@ -359,7 +376,7 @@ static void load_settings(gui_ctl *c)
         json_set(c->settings, DEFAULTS[i].key, val ? val : default_value(&DEFAULTS[i]));
     }
     /* files from before the setup existed lack the key: an update never shows it */
-    if (!json_get(file, "setup_done") && used_before(c))
+    if (!json_get(file, "setup_done") && (damaged || used_before(c)))
         json_set_bool(c->settings, "setup_done", 1);
     /* a login from before it was tied to an adapter: the one that's set up */
     if (file && !json_get(file, "ata_pass_for") && json_get_str(c->settings, "ata_pass", "")[0]) {
@@ -472,6 +489,14 @@ gui_ctl *ctl_new(const gui_paths *paths, void (*emit)(void *ctx, const char *ev)
     prune_logs(c);
     if (join_path(lf, sizeof lf, c->paths.config_dir, "playtime.json") == 0)
         c->play = playlog_open(lf);
+    if (c->play && playlog_kept(c->play)) {
+        ctl_logf(c, "WARNING", "Your play history was damaged, so My play starts empty.");
+        ctl_logf(c, "INFO", "-> The damaged file is kept as %s", playlog_kept(c->play));
+    }
+    if (plat_data_skipped()) {
+        ctl_logf(c, "WARNING", "DreamDial can't write to the data folder next to it.");
+        ctl_logf(c, "INFO", "-> Your settings and saves are in %s instead.", c->paths.config_dir);
+    }
     c->next_watch = (int64_t)time(NULL) + (test_timing() ? 1 : WATCH_EVERY);
     c->spk = speaker_start();
     speaker_set(c->spk, B(c, "handshake_sound"), B(c, "listen_always"));
@@ -544,9 +569,15 @@ static int vmu_photos(const gui_ctl *c)
     return !strcmp(S(c, "vmu_style"), "real");
 }
 
+static int accent_blue(const gui_ctl *c)
+{
+    return !strcmp(S(c, "accent"), "blue");
+}
+
 void ctl_update_settings(gui_ctl *c, const json *changes)
 {
     size_t i;
+    int was_blue = accent_blue(c);
     int was_dead = B(c, "vmu_dead_sites"), was_photos = vmu_photos(c);
     if (!changes || changes->type != JSON_OBJ)
         return;
@@ -562,6 +593,10 @@ void ctl_update_settings(gui_ctl *c, const json *changes)
     speaker_set(c->spk, B(c, "handshake_sound"), B(c, "listen_always"));   /* live, mid-call too */
     if (vmu_photos(c) != was_photos && c->proc) {
         const char *line = was_photos ? "vmu-2d 1\n" : "vmu-2d 0\n";
+        plat_proc_write(c->proc, line, strlen(line));
+    }
+    if (accent_blue(c) != was_blue && c->proc) {
+        const char *line = was_blue ? "vmu-blue 0\n" : "vmu-blue 1\n";
         plat_proc_write(c->proc, line, strlen(line));
     }
     if (B(c, "vmu_dead_sites") != was_dead) {
@@ -1225,6 +1260,8 @@ char **ctl_core_args(gui_ctl *c)
         arg(&a, "--dead-sites-to-vmu");
     if (vmu_photos(c))
         arg(&a, "--vmu-photos");
+    if (accent_blue(c))
+        arg(&a, "--vmu-blue");
     plat_mkdirs(c->paths.vmu_dir);
     arg(&a, "--vmu-dir");
     arg(&a, c->paths.vmu_dir);

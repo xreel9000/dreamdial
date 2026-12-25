@@ -31,6 +31,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DREAMDIAL = os.path.normpath(os.path.join(HERE, "..", "..", "dreamdial"))
 PYAPP = os.path.normpath(os.path.join(HERE, "..", "..", "archive", "python-app"))   # the archived Python app, to compare
 sys.path.insert(0, HERE)
+with open(os.path.join(HERE, "..", "src", "util", "version.h")) as _f:
+    VERSION = re.search(r'DREAMDIAL_VERSION "(.*)"', _f.read()).group(1)
 import fake_gs  # noqa: E402
 import fake_spa  # noqa: E402
 
@@ -186,7 +188,10 @@ class Gui:
 
 def wine_appdata():
     """%LOCALAPPDATA%\\DreamDial inside the Wine prefix."""
-    prefix = os.environ.get("WINEPREFIX") or os.path.expanduser("~/.wine")
+    prefix = os.environ.get("WINEPREFIX", "")
+    if not prefix or not os.path.exists(os.path.join(prefix, "dreamdial-tests-only")):
+        raise SystemExit("--wine deletes DreamDial's settings and saves in the Wine prefix: use `make wintest`, or set\n"
+                         "WINEPREFIX to a prefix made for tests, with a file named dreamdial-tests-only in it")
     users = os.path.join(prefix, "drive_c", "users")
     for name in (os.environ.get("USER", ""), "steamuser"):
         d = os.path.join(users, name, "AppData", "Local")
@@ -570,7 +575,7 @@ def test_other_routes(g):
     st, r = g.request("GET", "/api/about")
     check(r.get("modem", "").startswith("Modem on "), "about: modem from the settings, " + r.get("modem", ""))
     g.request("POST", "/api/settings", {"device": ""})
-    check(st == 200 and r["version"] == "0.1.0-beta" and r["dreampi"].startswith("2.1"), "about")
+    check(st == 200 and r["version"] == VERSION and r["dreampi"].startswith("2.1"), "about")
     for path, magic in (("/setup/dreamcast.jpg", b"\xff\xd8"), ("/font/mono.woff2", b"wOF2"), ("/font/mono-bold.woff2", b"wOF2")):
         c = http.client.HTTPConnection("127.0.0.1", g.port, timeout=10)
         c.request("GET", path + "?t=" + g.token)
@@ -1294,6 +1299,96 @@ def test_unsaved(g):
     check("error" not in r and "unsaved" not in r["settings"] and read_settings()[0]["verbose"] is True, "saved again")
 
 
+def test_damaged(exe, fake, tmp, wine, spa):
+    """Damaged settings and play history: kept under another name, never written over."""
+    broken = {"settings.json": b'{"dcnow_name": "Tester", "dial_tone": "uk", "verb',
+              "playtime.json": b'{"sessions": [{"start": 1700000000, "end": 1700003600, "game": "Quake III'}
+    for name, data in broken.items():
+        with open(os.path.join(CONFIG, name), "wb") as f:
+            f.write(data)
+    g = Gui(exe, fake, tmp, wine, spa)
+    try:
+        ev = g.events()
+        snap = ev.wait(lambda e: e["type"] == "snapshot")
+        log = json.dumps(snap["log"])
+        check("settings file was damaged" in log and "play history was damaged" in log, "damaged files: said in the log")
+        check(snap["settings"]["setup_done"] is True, "damaged settings: no first-time setup")
+        g.request("POST", "/api/settings", {"accent": "blue"})
+        g.mode("call")
+        g.request("POST", "/api/start", {})
+        ev.state("connected")
+        check("--vmu-blue" in g.engine_args(), "blue: told to the engine")
+        g.request("POST", "/api/settings", {"accent": "orange"})
+        time.sleep(0.5)
+        check("vmu-blue 0" in g.engine_args(), "back to orange during a call: told at once")
+        g.request("POST", "/api/settings", {"accent": "blue"})
+        g.request("POST", "/api/stop", {})
+        ev.state("stopped", 10)
+        ev.close()
+        for name, data in broken.items():
+            with open(os.path.join(CONFIG, name + ".damaged"), "rb") as f:
+                check(f.read() == data, name + ": the damaged file is kept as it was")
+        check(read_settings()[0]["accent"] == "blue", "settings are saved again after that")
+    finally:
+        g.proc.kill()
+        g.proc.wait()
+    # a folder with no room for it: nothing is written over
+    if not wine and os.geteuid() != 0:
+        path = os.path.join(CONFIG, "settings.json")
+        with open(path, "wb") as f:
+            f.write(broken["settings.json"])
+        for i in range(1, 100):
+            open(path + ".damaged" + (str(i) if i > 1 else ""), "ab").close()
+        g = Gui(exe, fake, tmp, wine, spa)
+        try:
+            st, r = g.request("POST", "/api/settings", {"verbose": True})
+            check(r["settings"].get("unsaved") is True, "damaged and in the way: says it isn't saved")
+            with open(path, "rb") as f:
+                check(f.read() == broken["settings.json"], "damaged and in the way: left alone")
+        finally:
+            g.proc.kill()
+            g.proc.wait()
+
+
+def test_tab(exe, fake, tmp, wine, spa):
+    """A browser tab: asleep in a call = the call goes on; closed = DreamDial stops."""
+    if wine:
+        return
+    def one(closed):
+        home = os.path.join(tmp, "tab-closed" if closed else "tab-asleep")      # its own settings: two at once
+        os.mkdir(home)
+        t0 = time.time()
+        g = Gui(exe, fake, home, wine, spa)
+        try:
+            ev = g.events()
+            ev.wait(lambda e: e["type"] == "snapshot")
+            g.mode("call")
+            g.request("POST", "/api/start", {})
+            ev.state("connected")
+            time.sleep(max(0, t0 + 31 - time.time()))       # START_GRACE_MS
+            if closed:
+                st, r = g.request("POST", "/api/bye?t=" + g.token, {}, token=False)
+                check(st == 200, "goodbye taken (got %s)" % st)
+            ev.close()
+            g.window.shutdown(socket.SHUT_RDWR)
+            try:
+                g.proc.communicate(timeout=30)              # IDLE_QUIT_MS + 10 s
+                quit_ = True
+            except subprocess.TimeoutExpired:
+                quit_ = False
+            check(quit_ == closed, "tab %s in a call: quit = %s" % ("closed" if closed else "asleep", quit_))
+        finally:
+            if g.proc.poll() is None:
+                g.proc.kill()
+                g.proc.wait()
+
+    both = [threading.Thread(target=one, args=(c,)) for c in (False, True)]
+    for t in both:
+        t.start()
+    for t in both:
+        t.join()
+
+
 def test_quit(g):
     if g.wine:          # a Unix signal doesn't reach a Windows program as a console event
         return
@@ -1623,7 +1718,7 @@ def test_update(exe, fake, tmp, wine, spa, feeds):
         end = time.time() + 20
         while time.time() < end and not said(g):
             time.sleep(0.2)
-        want = ["Update available: DreamDial 0.2-beta (you have 0.1.0-beta)", "-> Added modem support <b>x</b>",
+        want = ["Update available: DreamDial 0.2-beta (you have %s)" % VERSION, "-> Added modem support <b>x</b>",
                 "-> Get it in Settings \u203a About."]
         check(said(g) == want, "update: the log at start, %r" % said(g))
         st, r = g.request("GET", "/api/about")
@@ -1645,9 +1740,9 @@ def test_update(exe, fake, tmp, wine, spa, feeds):
                 time.sleep(0.1)
             check(r.get("ok") is True and open(opened).read() == "https://github.com/xreel9000/dreamdial/releases\n",
                   "update: opens our page, whatever the reply or the request say")
-        feeds.releases = [{"tag_name": "v0.1.0-beta", "body": "x"}]
+        feeds.releases = [{"tag_name": "v" + VERSION, "body": "x"}]
         st, r = g.request("POST", "/api/update/check", {})
-        check(r.get("newer") is False and r.get("current") == "0.1.0-beta" and "error" not in r, "update: up to date, %r" % r)
+        check(r.get("newer") is False and r.get("current") == VERSION and "error" not in r, "update: up to date, %r" % r)
         feeds.releases = None
         st, r = g.request("POST", "/api/update/check", {})
         check(r.get("error") == "no version has been published yet", "update: no releases, %r" % r)
@@ -1726,7 +1821,7 @@ def main():
     wine = args[:1] == ["--wine"]
     if wine:
         args = args[1:]
-    part = None                 # --part 0..5: one of the independent parts (not two at once in one Wine prefix)
+    part = None                 # --part 0..7: one of the independent parts (not two at once in one Wine prefix)
     if args[:1] == ["--part"]:
         part, args = int(args[1]), args[2:]
     exe, fake = os.path.abspath(args[0]), os.path.abspath(args[1])
@@ -1809,6 +1904,13 @@ def main():
             finally:
                 spa.close()
                 feeds.close()
+        for k, fn in ((6, test_damaged), (7, test_tab)):
+            if part in (None, k):
+                spa = fake_spa.FakeSpa()
+                try:
+                    fn(exe, fake, tmp, wine, spa)
+                finally:
+                    spa.close()
     print("test_gui (%s): %d checks, %d failed" % (os.path.basename(exe), checks, fails))
     sys.exit(1 if fails else 0)
 

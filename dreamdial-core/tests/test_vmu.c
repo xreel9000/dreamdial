@@ -265,6 +265,49 @@ static void nothing_lost(uint8_t *vms)
     CHECK(json_get(r, "added")->len == 1 && json_get(r, "errors")->len == 0);
     json_free(r);
     (void)len;
+
+    {   /* a .VMS cut short on the way: refused, and one that's in the folder is said to be unreadable */
+        static uint8_t two[1024];
+        char vmi_path[600];
+        vmu_file pair[2];
+        uint8_t *vmi = NULL;
+        size_t vmi_len = 0, n0;
+        const char *mime, *got;
+        char out_name[80];
+        make_vms(two, sizeof two);
+        pair[0].name = "PAIR.VMS";
+        pair[0].data = two;
+        pair[0].len = sizeof two;
+        r = vmu_import(&st, pair, 1, "");
+        CHECK(json_get(r, "added")->len == 1);
+        got = json_get(r, "added")->items[0].str;
+        vmi = vmu_export(&st, got, "vmi", out_name, sizeof out_name, &mime, &vmi_len);
+        snprintf(vmi_path, sizeof vmi_path, "%s/%s.VMS", D, got);
+        CHECK(vmi && vmi_len == 108 && vmi[104] == 0 && vmi[105] == 4);
+        pair[1].name = "PAIR.VMI";
+        pair[1].data = vmi;
+        pair[1].len = vmi_len;
+        json_free(r);
+        r = vmu_import(&st, pair, 2, "");           /* whole */
+        CHECK(json_get(r, "added")->len == 1 && json_get(r, "errors")->len == 0);
+        json_free(r);
+        n0 = (size_t)unreadable(&st);
+        pair[0].len = 512;
+        r = vmu_import(&st, pair, 2, "");           /* half of it */
+        CHECK(json_get(r, "added")->len == 0 && json_get(r, "errors")->len == 1 &&
+              strstr(json_get(r, "errors")->items[0].str, "512 of 1024"));
+        json_free(r);
+        CHECK((size_t)unreadable(&st) == n0);
+        CHECK(plat_file_mtime(vmi_path) >= 0);
+        {
+            FILE *f = fopen(vmi_path, "wb");
+            CHECK(f && fwrite(two, 1, 512, f) == 512);
+            if (f)
+                fclose(f);
+        }
+        CHECK((size_t)unreadable(&st) == n0 + 1);
+        free(vmi);
+    }
     wipe(D);
 }
 
@@ -319,6 +362,18 @@ static int unit(void)
               !strstr(rep, ">Smoke<"));
         free(rep);
         plat_set_vmu_2d(0);
+        /* the app's colour: the logo and the picked colour */
+        CHECK(http(&st, "GET / HTTP/1.0\r\n\r\n", 18, &rep, &rl) == 1);
+        CHECK(strstr(rep, "Dream<font color='#f0661c'>Dial</font>") && !strstr(rep, "#2f6fd0"));
+        free(rep);
+        plat_set_vmu_blue(1);
+        CHECK(http(&st, "GET / HTTP/1.0\r\n\r\n", 18, &rep, &rl) == 1);
+        CHECK(strstr(rep, "Dream<font color='#2f6fd0'>Dial</font>") && !strstr(rep, "#f0661c"));
+        free(rep);
+        CHECK(http(&st, whole, strlen(whole), &rep, &rl) == 1);
+        CHECK(strstr(rep, "<td bgcolor='#2f6fd0'><a href='/whole?c=") && !strstr(rep, "#f0661c"));
+        free(rep);
+        plat_set_vmu_blue(0);
     }
     /* header not complete yet */
     CHECK(http(&st, "GET / HTTP/1.0\r\n", 16, &rep, &rl) == 0);

@@ -1,3 +1,4 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* as data, so the folder shows no icon on this program (win_icon.h) */
 1 RCDATA "dreamdial.ico"
+1 24 "utf8.manifest"

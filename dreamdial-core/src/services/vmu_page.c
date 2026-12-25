@@ -167,11 +167,22 @@ static void dc_message(const char *code, const char *save_in, const char *vmu_na
 }
 
 
-/* The two styles have their own addresses: the Dreamcast keeps pictures for a
- * day, and a switch in the app must show on the next page. */
+/* The two styles have their own addresses: the Dreamcast may keep pictures
+ * (in RAM), and a switch in the app must show on the next page. */
 static const char *pic_dir(void)
 {
     return plat_vmu_2d() ? "/pic/2d/" : "/pic/";
+}
+
+/* the app's colour: orange, or blue like PAL Dreamcasts */
+static const char *accent(void)
+{
+    return plat_vmu_blue() ? "#2f6fd0" : "#f0661c";
+}
+
+static void dc_logo(sb_t *b)
+{
+    vmu_sb_printf(b, "<font size='6'><b>Dream<font color='%s'>Dial</font> VMU Cloud</b></font><br>", accent());
 }
 
 /* 2D has no clear ones: orange and purple take their two places, as in the app */
@@ -195,9 +206,9 @@ static void dc_page(const vmu_store *st, const char *message, sb_t *b)
 
     vmu_sb_puts(b, DC_HEAD);
     if (!nv) {
-        vmu_sb_puts(b, "<table width='598' cellpadding='4' cellspacing='0'><tr><td>"
-                "<font size='6'><b>Dream<font color='#f0661c'>Dial</font> VMU Cloud</b></font><br>"
-                "<font size='2'>Saves kept on your PC: ");
+        vmu_sb_puts(b, "<table width='598' cellpadding='4' cellspacing='0'><tr><td>");
+        dc_logo(b);
+        vmu_sb_puts(b, "<font size='2'>Saves kept on your PC: ");
         sb_pl(b, (unsigned)nu, "save");
         vmu_sb_puts(b, ".</font></td></tr></table>");
         dc_message_box(b, message);
@@ -247,9 +258,9 @@ static void dc_page(const vmu_store *st, const char *message, sb_t *b)
         vmu_sb_puts(cells, "empty");
     vmu_sb_puts(cells, "</font></td></tr>");
 
-    vmu_sb_puts(b, "<table width='598' cellpadding='4' cellspacing='0'><tr><td>"
-            "<font size='6'><b>Dream<font color='#f0661c'>Dial</font> VMU Cloud</b></font><br>"
-            "<font size='2'>Saves kept on your PC: ");
+    vmu_sb_puts(b, "<table width='598' cellpadding='4' cellspacing='0'><tr><td>");
+    dc_logo(b);
+    vmu_sb_puts(b, "<font size='2'>Saves kept on your PC: ");
     sb_pl(b, (unsigned)nv, "VMU");
     vmu_sb_puts(b, ", ");
     sb_pl(b, (unsigned)total, "save");
@@ -379,9 +390,10 @@ static void dc_whole_start(const vmu_store *st, const char *message, const char 
             "<tr><td><b>Its colour</b> <font size='2'>(click one):</font>"
             "<table cellspacing='2' cellpadding='3'><tr align='center'>");
     for (c = 0; c < N_COLOURS; c++)
-        vmu_sb_printf(b, "<td%s><a href='/whole?c=%s'><img src='%s%s.gif' width='28' height='41' border='0' alt=''></a>"
+        vmu_sb_printf(b, "<td%s%s%s><a href='/whole?c=%s'><img src='%s%s.gif' width='28' height='41' border='0' alt=''></a>"
                   "<br><font size='1'>%s</font></td>",
-                  COLOURS[c] == pick ? " bgcolor='#f0661c'" : "", COLOURS[c], pic_dir(), COLOURS[c],
+                  COLOURS[c] == pick ? " bgcolor='" : "", COLOURS[c] == pick ? accent() : "",
+                  COLOURS[c] == pick ? "'" : "", COLOURS[c], pic_dir(), COLOURS[c],
                   colour_label(c));
     vmu_sb_printf(b, "</tr></table><form method='post' action='/whole'><input type='hidden' name='mode' value='new'>"
               "<input type='hidden' name='colour' value='%s'>"

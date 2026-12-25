@@ -190,7 +190,7 @@ int main(int argc, char **argv)
     while (fgets(line, sizeof line, stdin)) {
         if (!strncmp(line, "stop", 4))
             break;
-        if (!strncmp(line, "dead-sites ", 11) || !strncmp(line, "vmu-2d ", 7)) {   /* the live VMU Cloud switch */
+        if (!strncmp(line, "dead-sites ", 11) || !strncmp(line, "vmu-2d ", 7) || !strncmp(line, "vmu-blue ", 9)) {   /* the live VMU Cloud switch */
             line[strcspn(line, "\r\n")] = 0;
             note(line);
         }

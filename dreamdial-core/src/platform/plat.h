@@ -99,6 +99,7 @@ typedef struct {
     char bus[8];            /* "USB", "PCI", "" = other (serial port, ISA ...) */
     unsigned vid, pid;      /* USB vendor/product, PCI vendor/device; 0 = unknown */
     int has_driver;
+    int is_modem;           /* the system or its USB class says modem: not just any serial adapter */
 } plat_usb_modem;
 int plat_usb_modems(plat_usb_modem *out, int max);     /* count found */
 /* 1 if two port names are the same port: "COM3" and "\\.\COM3" are (and on
@@ -137,6 +138,9 @@ int plat_dead_sites(void);
  * "vmu-2d 0/1" stdin lines during a run) */
 void plat_set_vmu_2d(int on);
 int plat_vmu_2d(void);
+/* the same page in blue, like the app: --vmu-blue, "vmu-blue 0/1" */
+void plat_set_vmu_blue(int on);
+int plat_vmu_blue(void);
 /* a line test asked for during a call: "line-test reneg" / "line-test retrain" on stdin (the GUI),
  * or SIGUSR1 / SIGUSR2 (POSIX). Returns 1 = rate renegotiation, 2 = full retrain, 0 = none,
  * and clears it. */
@@ -208,6 +212,8 @@ int plat_open_url(const char *url);
  * program when it's there and can be written (portable), else
  * %LOCALAPPDATA%\DreamDial (XP: %APPDATA%). -1 = none (always on Linux). */
 int plat_user_dir(char *out, size_t cap);
+/* 1 = the data\ folder is there but can't be written, so plat_user_dir gave the other one */
+int plat_data_skipped(void);
 
 /* Room for a burst of small messages to many addresses. Windows' default is
  * 8 KB, and a message to an address where nobody answers stays in there until

@@ -848,6 +848,7 @@ static int other_modems(plat_usb_modem *out, int max)
             }
             if (m.port[0] && (p = strstr(m.name, " (COM")) != NULL)
                 *p = 0;
+            m.is_modem = 1;
             out[n++] = m;
         }
         SetupDiDestroyDeviceInfoList(set);
@@ -915,6 +916,7 @@ int plat_usb_modems(plat_usb_modem *out, int max)
         if (m.port[0] && (p = strstr(m.name, " (COM")) != NULL)
             *p = 0;
         snprintf(m.bus, sizeof m.bus, "USB");
+        m.is_modem = modem || known || dev_ids_have(set, &dd, "CLASS_02&SUBCLASS_02");  /* CDC modem */
         out[n++] = m;
     }
     SetupDiDestroyDeviceInfoList(set);
@@ -1097,6 +1099,7 @@ static BOOL WINAPI on_console(DWORD ev)
 
 static volatile LONG g_dead_sites;
 static volatile LONG g_vmu_2d;
+static volatile LONG g_vmu_blue;
 static volatile LONG g_line_test;
 
 void plat_set_line_test(int kind)
@@ -1130,6 +1133,16 @@ int plat_vmu_2d(void)
     return InterlockedCompareExchange(&g_vmu_2d, 0, 0) != 0;
 }
 
+void plat_set_vmu_blue(int on)
+{
+    InterlockedExchange(&g_vmu_blue, on);
+}
+
+int plat_vmu_blue(void)
+{
+    return InterlockedCompareExchange(&g_vmu_blue, 0, 0) != 0;
+}
+
 static DWORD WINAPI stdin_reader(LPVOID arg)
 {
     char line[256];
@@ -1141,6 +1154,8 @@ static DWORD WINAPI stdin_reader(LPVOID arg)
             plat_set_dead_sites(line[11] == '1');
         if (strncmp(line, "vmu-2d ", 7) == 0)
             plat_set_vmu_2d(line[7] == '1');
+        if (strncmp(line, "vmu-blue ", 9) == 0)
+            plat_set_vmu_blue(line[9] == '1');
         if (strncmp(line, "line-test ", 10) == 0)
             plat_set_line_test(strncmp(line + 10, "retrain", 7) == 0 ? 2 : 1);
     }
@@ -1174,6 +1189,44 @@ void plat_stop_clear(void)
 }
 
 /* ---- files (ANSI names: save files are plain ASCII names) ---- */
+
+/* A path in our narrow code page. That's UTF-8 on Windows 10 (1903) and later (port/win/
+ * utf8.manifest); an older Windows may have no characters for it: its short 8.3 name then. */
+#define PATHB 1024
+
+static int narrow(const WCHAR *w, char *out, size_t cap)
+{
+    BOOL lossy = FALSE;
+    int utf8 = GetACP() == CP_UTF8;
+    int n = WideCharToMultiByte(CP_ACP, utf8 ? 0 : WC_NO_BEST_FIT_CHARS, w, -1, out, (int)cap, NULL, utf8 ? NULL : &lossy);
+    return n > 0 && !lossy ? 0 : -1;
+}
+
+static int narrow_path(const WCHAR *w, char *out, size_t cap)
+{
+    WCHAR s[PATHB];
+    DWORD n;
+    if (narrow(w, out, cap) == 0)
+        return 0;
+    n = GetShortPathNameW(w, s, PATHB);
+    return n && n < PATHB ? narrow(s, out, cap) : -1;
+}
+
+/* this program's own file */
+static int exe_path(char *out, size_t cap)
+{
+    WCHAR w[PATHB];
+    DWORD n = GetModuleFileNameW(NULL, w, PATHB);
+    return n && n < PATHB ? narrow_path(w, out, cap) : -1;
+}
+
+/* a folder from the environment (LOCALAPPDATA ...) */
+static int env_path(const WCHAR *name, char *out, size_t cap)
+{
+    WCHAR w[PATHB];
+    DWORD n = GetEnvironmentVariableW(name, w, PATHB);
+    return n && n < PATHB ? narrow_path(w, out, cap) : -1;
+}
 
 int plat_mkdir(const char *path)
 {
@@ -1209,7 +1262,7 @@ int plat_rmdir(const char *path)
 
 int plat_list_dir(const char *dir, void (*fn)(void *ctx, const char *name), void *ctx)
 {
-    char pat[MAX_PATH + 4];
+    char pat[PATHB + 4];
     WIN32_FIND_DATAA fd;
     HANDLE h;
     DWORD err;
@@ -1313,13 +1366,12 @@ size_t plat_system_dns(uint32_t *out, size_t max)
  * store is too old for today's sites (no Let's Encrypt, ...) */
 static int bundled_certs(void (*fn)(void *ctx, const uint8_t *data, size_t n), void *ctx)
 {
-    char path[MAX_PATH + 16], *slash;
-    DWORD len = GetModuleFileNameA(NULL, path, MAX_PATH);
+    char path[PATHB + 16], *slash;
     FILE *f;
     long sz = -1;
     uint8_t *buf = NULL;
     int got = 0;
-    if (!len || len >= MAX_PATH || !(slash = strrchr(path, '\\')))
+    if (exe_path(path, PATHB) != 0 || !(slash = strrchr(path, '\\')))
         return 0;
     strcpy(slash + 1, "cacert.pem");
     if (!(f = fopen(path, "rb")))
@@ -1521,7 +1573,7 @@ static int find_program_w(const char *name, char *out, DWORD cap)
 
 int plat_have_program(const char *name)
 {
-    char path[MAX_PATH];
+    char path[PATHB];
     return find_program_w(name, path, sizeof path) == 0;
 }
 
@@ -1627,7 +1679,7 @@ plat_proc *plat_proc_start(const char *const *argv, const char *const *env, int 
     static update_attr_fn update_attr;
     static delete_attr_fn delete_attr;
     static int looked;
-    char path[MAX_PATH], *cmd = NULL, *o, *envb = NULL;
+    char path[PATHB], *cmd = NULL, *o, *envb = NULL;
     size_t cmdcap = 32768, i;
     HANDLE in_r = NULL, in_w = NULL, out_r = NULL, out_w = NULL;
     SECURITY_ATTRIBUTES sa;
@@ -1854,10 +1906,9 @@ int plat_run_capture(const char *const *argv, char *out, size_t cap, unsigned ti
 
 int plat_exe_dir(char *out, size_t cap)
 {
-    char path[MAX_PATH];
+    char path[PATHB];
     char *slash;
-    DWORD n = GetModuleFileNameA(NULL, path, sizeof path);
-    if (n == 0 || n >= sizeof path)
+    if (exe_path(path, sizeof path) != 0)
         return -1;
     slash = strrchr(path, '\\');
     if (!slash)
@@ -1873,7 +1924,7 @@ int plat_open_folder(const char *path)
 {
     /* Explorer itself, not ShellExecute: for a folder that asks every open window first (DDE)
      * and waits for the ones that are busy, which took many seconds on XP */
-    char dir[MAX_PATH], exe[MAX_PATH], cmd[2 * MAX_PATH + 8];
+    char dir[PATHB], exe[PATHB], cmd[2 * PATHB + 8];
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
     DWORD a, n = GetFullPathNameA(path, sizeof dir, dir, NULL);
@@ -1928,7 +1979,7 @@ static int fw_is_xp(void)
 
 int plat_firewall_rule(const char *rule, const char *exe, int proto)
 {
-    char tok[1024], val[MAX_PATH * 2];
+    char tok[1024], val[PATHB];
     int action = 0, in = 0, active = 1, ours = 0, p = 0, limited = 0, prof = 0;
     while (*rule) {
         size_t n = strcspn(rule, "|");
@@ -2086,10 +2137,10 @@ int plat_firewall_apply(const char *gui, const char *engine)
 
 int plat_firewall_allow(void)
 {
-    char self[MAX_PATH];
+    char self[PATHB];
     SHELLEXECUTEINFOA se;
-    DWORD n = GetModuleFileNameA(NULL, self, sizeof self), code = 1;
-    if (!n || n >= sizeof self)
+    DWORD code = 1;
+    if (exe_path(self, sizeof self) != 0)
         return -1;
     memset(&se, 0, sizeof se);
     se.cbSize = sizeof se;
@@ -2108,10 +2159,13 @@ int plat_firewall_allow(void)
 
 /* ------------------------------------------------------------ our files */
 
+static int g_data_skipped;
+
+int plat_data_skipped(void) { return g_data_skipped; }
+
 int plat_user_dir(char *out, size_t cap)
 {
-    char exe[MAX_PATH], probe[MAX_PATH + 40];
-    const char *base;
+    char exe[PATHB], probe[PATHB + 40], base[PATHB];
     DWORD at;
     int n;
     if (plat_exe_dir(exe, sizeof exe) == 0) {
@@ -2126,9 +2180,10 @@ int plat_user_dir(char *out, size_t cap)
                 CloseHandle(h);
                 return 0;
             }
+            g_data_skipped = 1;
         }
     }
-    if (!(base = getenv("LOCALAPPDATA")) && !(base = getenv("APPDATA")))
+    if (env_path(L"LOCALAPPDATA", base, sizeof base) != 0 && env_path(L"APPDATA", base, sizeof base) != 0)
         return -1;
     n = snprintf(out, cap, "%s\\DreamDial", base);
     return n < 0 || (size_t)n >= cap ? -1 : 0;

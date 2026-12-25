@@ -1725,6 +1725,8 @@ document.querySelectorAll("[data-help]").forEach(b=>b.onclick=()=>{AT.help=true;
 $("atahelpx").onclick=()=>{AT.help=false; ataView()};
 document.querySelector('#stabs button[data-p=ata]').addEventListener("click",()=>{ fwCheck(); if(S.settings.ata_host&&(!AT.report||AT.report.error)) ataReport() });
 
+/* closing the tab, not the browser putting it to sleep: DreamDial may stop then, even in a call */
+addEventListener("pagehide",e=>{ if(!e.persisted&&navigator.sendBeacon) navigator.sendBeacon("/api/bye?t="+T,"{}") });
 function connect(){
   const es=new EventSource("/events?t="+T);
   es.onmessage=e=>{

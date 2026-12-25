@@ -114,6 +114,8 @@ typedef struct {
     /* DreamDial was started again: bring our window to the front (unless window = 0:
      * that one didn't want one). 0, or -1 = we're closing */
     int (*show)(void *ctx, int window);
+    /* a page is closing or reloading */
+    void (*bye)(void *ctx);
     void *ctx;
 } gui_server_config;
 

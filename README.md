@@ -141,15 +141,16 @@ SoftV90 is still in development. Some calls may slow down or retrain.
 | Android | 💭 Maybe |
 | And more | 💭 Maybe |
 
-Also planned:
+## Planned features
 
-- More modems, including 28.8k models and other softmodems
-- More phone adapters with automatic setup
-- A DIY phone adapter
-- A faster, more stable SoftV90
-- Discord status: show the game you're playing
-- Updates from inside the app
-- Event reminders
+- **Discord status**: show your friends the Dreamcast game you're playing
+- **More hardware**: more phone adapters with automatic setup (Obihai next), 28.8k modems, other
+  softmodems and a DIY phone adapter
+- **SoftV90**: faster, steadier calls through a phone adapter
+- **Line stats** for the curious, with buttons to retrain the modem
+- **XBAND** for the Sega Saturn
+- **Updates** from inside the app
+- **Event reminders**
 
 ### Not tested on real hardware yet
 

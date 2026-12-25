@@ -209,7 +209,8 @@ static int load(const char *dir, const char *vmu, const name_list *l, const char
         snprintf(out->id, sizeof out->id, "%s", stem);
     out->vmi_raw = read_file(vmi_p, &out->vmi_len);
     out->vms = read_file(vms_p, &out->len);
-    if (!out->vmi_raw || !out->vms || vmu_parse_vmi(out->vmi_raw, out->vmi_len, &out->vmi) < 0) {
+    if (!out->vmi_raw || !out->vms || vmu_parse_vmi(out->vmi_raw, out->vmi_len, &out->vmi) < 0 ||
+        vmu_le32(out->vmi_raw + 104) > out->len) {      /* the .VMI knows the size: part of the save is missing */
         vmu_unload(out);
         return -1;
     }

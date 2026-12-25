@@ -18,8 +18,16 @@ else
 fi
 out=${2:-$here/dist}
 make -s -C "$here/dreamdial-core" build/win32/dreamdial-gui.exe build/win32/dreamdial-core.exe build/win32/dreamdial-window.exe
-pkg="$out/$name"
-rm -rf "$pkg"
+# Made in a new temporary folder: a DreamDial folder already in OUTDIR may be in use, with
+# someone's settings and saves in its data folder. Only the zip goes to OUTDIR.
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+[ -z "$(git -C "$here" status --porcelain --untracked-files=no 2>/dev/null)" ] ||
+    echo "warning: uncommitted changes: Settings > About will name the last commit. Commit before a release." >&2
+version=$(sed -n 's/^#define DREAMDIAL_VERSION "\(.*\)"/\1/p' "$here/dreamdial-core/src/util/version.h")
+pkg="$stage/$name"
 mkdir -p "$pkg"
 # the one to run gets the plain name
 cp "$here/dreamdial-core/build/win32/dreamdial-gui.exe" "$pkg/DreamDial.exe"
@@ -27,8 +35,10 @@ cp "$here/dreamdial-core/build/win32/dreamdial-core.exe" "$pkg/"
 # a windowed program, not a console one: no command window when double-clicked
 # (PE optional header Subsystem 3 -> 2; the build itself stays a console
 # program for the tests)
+i686-w64-mingw32-strip "$pkg/DreamDial.exe"
 python3 "$here/tools/package/windowed.py" "$pkg/DreamDial.exe"
 cp -r "$here/dreamdial/web" "$pkg/"
+i686-w64-mingw32-strip "$pkg/dreamdial-core.exe"
 # shipped data read from the app folder: the games list, the server redirect list.
 # logo.png and dcnat.txt aren't in git (dreamdial/.gitignore): put them in
 # dreamdial/ by hand; the package still builds without them, with a warning.
@@ -62,7 +72,7 @@ mkdir "$pkg/data"
 printf 'DreamDial keeps your settings, VMU saves, play history and logs in this\r\nfolder. Copy it into a newer version to keep them. Without this folder they\r\ngo in your Windows user folder instead.\r\n' > "$pkg/data/README.txt"
 sh "$here/tools/package/licences.sh" "$pkg"
 cat > "$pkg/README.txt" <<TXT
-DreamDial - DreamPi and dial-up ISP for desktop          (0.1.0 beta)
+DreamDial - DreamPi and dial-up ISP for desktop          ($version)
 
 Needs $needs
 
@@ -82,5 +92,6 @@ saves and play history are in the data folder; copy it into a newer version
 to keep them. (An earlier DreamDial kept them in the DreamDial folder of
 %APPDATA% or %LOCALAPPDATA%: copy what's in there into data to bring them.)
 TXT
-(cd "$out" && rm -f "$name.zip" && python3 -c "import shutil, sys; n = sys.argv[1]; shutil.make_archive(n, 'zip', '.', n)" "$name")
+(cd "$stage" && python3 -c "import shutil, sys; n = sys.argv[1]; shutil.make_archive(n, 'zip', '.', n)" "$name")
+mv -f "$stage/$name.zip" "$out/"
 echo "$out/$name.zip: $(du -h "$out/$name.zip" | cut -f1)"

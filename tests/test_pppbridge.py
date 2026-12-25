@@ -21,7 +21,10 @@ class SlowStart(PtyBridge):
 
 import pytest
 
+REC10 = ROOT / "recordings" / "10-dreamcast-clean-connect-36k"
 
+
+@pytest.mark.skipif(not REC10.exists(), reason="recording not present")
 @pytest.mark.parametrize("v42", [False, True], ids=["async", "v42bis-default"])
 def test_bridge_replay_recording_10(tmp_path, v42):
     got = tmp_path / "peer-rx.bin"

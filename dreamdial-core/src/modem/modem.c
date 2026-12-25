@@ -1073,7 +1073,8 @@ int modem_probe_why(const char *path, int tries, char *why, size_t cap, int *gon
     static const char *const cmds[] = { "AT\r", "ATV1\r", "AT\r" };
     char err[160] = "";
     uint8_t buf[256];
-    size_t n = 0;
+    char line[16];          /* the line so far, without control characters and noise */
+    size_t ll = 0;
     int t;
     plat_serial *s = plat_serial_open(path, MODEM_SERIAL_SPEED, err, sizeof err);
     *gone = 0;
@@ -1094,22 +1095,22 @@ int modem_probe_why(const char *path, int tries, char *why, size_t cap, int *gon
             int got;
             long r;
             plat_poll_serial(NULL, 0, s, PLAT_READ, &got, 100);
-            if (n == sizeof buf - 1) {      /* keep the end: "OK" may be cut in two */
-                buf[0] = buf[n - 1];
-                n = 1;
-            }
-            r = plat_serial_read(s, buf + n, sizeof buf - 1 - n);
+            r = plat_serial_read(s, buf, sizeof buf);
             if (r > 0) {
-                size_t i;
-                for (i = n; i < n + (size_t)r; i++)
-                    if (!buf[i])
-                        buf[i] = '?';
-                n += (size_t)r;
-                buf[n] = 0;
+                long i;
                 snprintf(why, cap, "it answers, but not with OK");
-                if (strstr((char *)buf, "OK")) {
-                    plat_serial_close(s);
-                    return 1;
+                for (i = 0; i < r; i++) {
+                    if (buf[i] == '\r' || buf[i] == '\n') {
+                        while (ll && line[ll - 1] == ' ')
+                            ll--;
+                        if (ll == 2 && !memcmp(line, "OK", 2)) {    /* the whole line: not "NOT OK" */
+                            plat_serial_close(s);
+                            return 1;
+                        }
+                        ll = 0;
+                    } else if (buf[i] > ' ' && buf[i] < 0x7F ? ll < sizeof line : buf[i] == ' ' && ll && ll < sizeof line) {
+                        line[ll++] = (char)buf[i];
+                    }
                 }
             }
         }

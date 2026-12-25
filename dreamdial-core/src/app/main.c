@@ -555,7 +555,7 @@ static const char *find_modem(char *buf, size_t cap)
         if (modem_probe_why(buf, 3, why, sizeof why, &gone))
             return buf;
         dpc_log(LOG_WARN, "%s (%s): %s", buf, m[i].name, why);
-        if (silent < 0 && !strncmp(why, "no answer", 9))
+        if (silent < 0 && m[i].is_modem && !strncmp(why, "no answer", 9))
             silent = i;
     }
     for (i = 1; i <= 32; i++) {
@@ -572,7 +572,7 @@ static const char *find_modem(char *buf, size_t cap)
     if (silent >= 0) {
         /* Windows says it's a modem and it opens: the real start resets it more thoroughly */
         snprintf(buf, cap, "%s", m[silent].port);
-        dpc_log(LOG_INFO, "Using %s (%s) anyway: Windows lists it as a modem", buf, m[silent].name);
+        dpc_log(LOG_INFO, "Using %s (%s) anyway: it's listed as a modem", buf, m[silent].name);
         return buf;
     }
 #else
@@ -677,6 +677,7 @@ static void usage(void)
            "  --no-vmu             no VMU saves page (http://vmu) for the Dreamcast\n"
            "  --dead-sites-to-vmu  in-game browser redirect: web pages (and dead sites) open the VMU page\n"
            "  --vmu-photos         photos of VMUs on that page instead of the 2D drawings\n"
+           "  --vmu-blue           blue instead of orange on that page (the app's colour setting)\n"
            "  --log-file PATH      full debug log of this run (default: a new file per run\n"
            "                       in the per-user logs folder, one folder per day)\n"
            "  --no-log-file        don't write one\n"
@@ -692,7 +693,7 @@ typedef struct {
     int use_ata, use_apple;
     const char *redirect_file, *redirect_shipped, *log_file, *vmu_dir, *dcnow_id_opt;
     int use_dcnow, use_redirects, fixes, port_fwd, use_upnp;
-    int no_log_file, no_vmu, dead_to_vmu, vmu_photos, level_set, ndns;
+    int no_log_file, no_vmu, dead_to_vmu, vmu_photos, vmu_blue, level_set, ndns;
 } options;
 
 static void set_defaults(options *o)
@@ -765,6 +766,7 @@ static int parse_options(int argc, char **argv, options *o)
         { "--no-vmu", &o->no_vmu, 1 },
         { "--dead-sites-to-vmu", &o->dead_to_vmu, 1 },
         { "--vmu-photos", &o->vmu_photos, 1 },
+        { "--vmu-blue", &o->vmu_blue, 1 },
         { "--no-log-file", &o->no_log_file, 1 },
         { "--pap", &o->dc.link.require_pap, 1 },
         { "--dcnet", &o->dc.link.dcnet, 1 },
@@ -1133,6 +1135,7 @@ static void setup_vmu(options *o)
     status(NULL, "vmu_url", "http://vmu/");
     nc->dead_names_local = plat_dead_sites;
     plat_set_vmu_2d(!o->vmu_photos);
+    plat_set_vmu_blue(o->vmu_blue);
     if (o->dead_to_vmu) {
         plat_set_dead_sites(1);
         dpc_log(LOG_INFO, "In-game browser redirect on: web pages open the VMU page");

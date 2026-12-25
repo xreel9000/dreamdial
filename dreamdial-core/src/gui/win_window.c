@@ -34,7 +34,7 @@ static HWND g_host, g_child;
 static RECT g_inset;                    /* Supermium's own title strip and edges around the page */
 static PROCESS_INFORMATION g_pi;
 static DWORD g_child_thread;
-static char g_exe[MAX_PATH];            /* the bundled browser */
+static char g_exe[3 * MAX_PATH];            /* the bundled browser */
 static char g_cmd[32768];
 static int g_try;
 static DWORD g_try_at;

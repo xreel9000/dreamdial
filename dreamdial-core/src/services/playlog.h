@@ -24,6 +24,8 @@ void playlog_game(playlog *p, const char *name, const char *gid, int64_t now);
 void playlog_tick(playlog *p, const char *speed, int64_t now);       /* every 30 s */
 void playlog_stop(playlog *p, const char *how, int64_t now);         /* "ended" / "dropped" */
 int playlog_failed(const playlog *p);        /* 1 = the last save didn't reach the disk */
+/* A damaged history file was moved to this path at the start; NULL = no. */
+const char *playlog_kept(const playlog *p);
 /* GET /api/playtime: feeds_playtime_summary of the log, the open session up to now */
 json *playlog_summary(playlog *p, int64_t now);
 

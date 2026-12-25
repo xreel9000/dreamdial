@@ -1573,6 +1573,12 @@ static void post_route(gui_server *s, conn *c, const request *r)
         v = json_new(JSON_OBJ);
         json_set_bool(v, "ok", r2 == 0);
         respond_json(c, 200, v);
+    } else if (!strcmp(r->path, "/api/bye")) {
+        if (s->cfg.bye)
+            s->cfg.bye(s->cfg.ctx);
+        v = json_new(JSON_OBJ);
+        json_set_bool(v, "ok", 1);
+        respond_json(c, 200, v);
     } else if (!strcmp(r->path, "/api/stop")) {
         s->start_after = 0;
         ctl_stop(ctl);

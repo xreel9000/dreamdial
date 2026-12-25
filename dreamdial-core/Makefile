@@ -154,8 +154,13 @@ FEEDS_SRCS := src/services/feeds.c src/services/feeds_util.c src/services/feeds_
 GUI_SRCS := src/util/json.c src/util/file.c src/util/logs.c src/modem/ata.c src/modem/ata_gs.c src/modem/ata_sipura.c src/modem/ata_guide.c $(FEEDS_SRCS) src/services/playlog.c src/services/dcnow_site.c src/util/md5.c src/gui/speaker.c src/gui/gui_ctl.c src/gui/gui_http.c src/gui/gui_main.c
 GUI_INFO := $(shell git log -1 --format='%h %cd' --date=short 2>/dev/null)
 GUI_DEFS := -DGUI_BUILD_INFO='"$(GUI_INFO)"'
+# changes with the commit, so Settings > About never names an older one
+$(BUILD)/gui_info: FORCE
+	@mkdir -p $(BUILD)
+	@echo '$(GUI_INFO)' | cmp -s - $@ || echo '$(GUI_INFO)' > $@
+FORCE:
 
-$(BUILD)/dreamdial-gui: $(GUI_SRCS) $(HDRS) $(HTTPS_LIBS) $(BUILD)/libdpcore.a
+$(BUILD)/dreamdial-gui: $(BUILD)/gui_info $(GUI_SRCS) $(HDRS) $(HTTPS_LIBS) $(BUILD)/libdpcore.a
 	$(CC) $(CFLAGS) $(MBEDTLS_INC) $(GUI_DEFS) $(LDFLAGS) -o $@ $(GUI_SRCS) $(HTTPS_LIBS) $(BUILD)/libdpcore.a $(LIBS)
 
 # runs the feed parsers for tests/feeds_crosscheck.py (checked against dreamdial_games.py)
@@ -299,6 +304,9 @@ $(BUILD)/test_logs_san: tests/test_logs.c src/util/logs.c src/util/logs.h src/pl
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) -DLOGS_MAX_REC_BYTES=3000 -o $@ tests/test_logs.c src/util/logs.c src/platform/plat_posix.c $(LIBS)
 
+$(BUILD)/test_modem: tests/test_modem.c src/modem/modem.c src/app/log.c src/platform/plat_posix.c
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_modem.c src/modem/modem.c src/app/log.c src/platform/plat_posix.c $(LIBS)
+
 $(BUILD)/test_plat: tests/test_plat.c src/platform/plat_posix.c src/platform/plat.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_plat.c src/platform/plat_posix.c $(LIBS)
 
@@ -312,7 +320,7 @@ TEST_BINS := $(addprefix $(BUILD)/,test_logs test_logs_san test_lwip_ppp test_lw
 $(TEST_BINS): $(HDRS) $(SV_HDRS)
 
 test: $(BUILD)/test_logs $(BUILD)/test_logs_san $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUILD)/test_nat_san \
-      $(BUILD)/test_daemon $(BUILD)/test_daemon_san $(BUILD)/test_plat $(BUILD)/dreamdial-core \
+      $(BUILD)/test_daemon $(BUILD)/test_daemon_san $(BUILD)/test_plat $(BUILD)/test_modem $(BUILD)/dreamdial-core \
       $(BUILD)/test_vmu $(BUILD)/test_vmu_san $(BUILD)/test_upnp $(BUILD)/test_upnp_san \
       $(BUILD)/test_shaper $(BUILD)/test_shaper_san $(BUILD)/test_http $(BUILD)/test_http_san \
       $(BUILD)/test_https $(BUILD)/test_https_san $(BUILD)/test_dcnat $(BUILD)/test_dcnat_san $(BUILD)/test_dcnet $(BUILD)/test_dcnet_san \
@@ -323,6 +331,7 @@ test: $(BUILD)/test_logs $(BUILD)/test_logs_san $(BUILD)/test_lwip_ppp $(BUILD)/
       $(BUILD)/test_json $(BUILD)/test_json_san $(BUILD)/dreamdial-gui $(BUILD)/dreamdial-gui-san $(BUILD)/fake_engine \
       $(BUILD)/test_ata $(BUILD)/test_ata_san $(BUILD)/feeds_tool
 	$(BUILD)/test_plat
+	$(BUILD)/test_modem
 	$(BUILD)/test_logs
 	$(BUILD)/test_logs_san
 	$(BUILD)/test_json
@@ -438,13 +447,13 @@ WIN32_SSE := -msse2 -mfpmath=sse -mstackrealign
 WIN_LDFLAGS := -static -mcrtdll=msvcrt-os -Wl,--dynamicbase,--nxcompat
 WIN_LIBS := -lws2_32 -lsetupapi -liphlpapi -lrpcrt4 -lwinmm -ladvapi32 -lcrypt32 -lshell32 -lssp
 
-build/win64/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(SV_HDRS) $(LWIP_SRCS) port/lwipopts.h port/dpc_hooks.h port/arch/cc.h build/win64/libmbedtls.a
+build/win64/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(SV_HDRS) $(LWIP_SRCS) port/lwipopts.h port/dpc_hooks.h port/arch/cc.h build/win64/libmbedtls.a build/win64/core_res.o
 	@mkdir -p build/win64
-	$(WIN64CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(WIN_LDFLAGS) -Wl,--high-entropy-va -o $@ $(WIN_SRCS) $(LWIP_SRCS) build/win64/libmbedtls.a $(WIN_LIBS)
+	$(WIN64CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(WIN_LDFLAGS) -Wl,--high-entropy-va -o $@ $(WIN_SRCS) $(LWIP_SRCS) build/win64/core_res.o build/win64/libmbedtls.a $(WIN_LIBS)
 
-build/win32/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(SV_HDRS) $(LWIP_SRCS) port/lwipopts.h port/dpc_hooks.h port/arch/cc.h build/win32/libmbedtls.a
+build/win32/dreamdial-core.exe: $(WIN_SRCS) $(HDRS) $(SV_HDRS) $(LWIP_SRCS) port/lwipopts.h port/dpc_hooks.h port/arch/cc.h build/win32/libmbedtls.a build/win32/core_res.o
 	@mkdir -p build/win32
-	$(WIN32CC) $(WIN_CFLAGS) $(WIN32_SSE) $(MBEDTLS_INC) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_SRCS) $(LWIP_SRCS) build/win32/libmbedtls.a $(WIN_LIBS)
+	$(WIN32CC) $(WIN_CFLAGS) $(WIN32_SSE) $(MBEDTLS_INC) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_SRCS) $(LWIP_SRCS) build/win32/core_res.o build/win32/libmbedtls.a $(WIN_LIBS)
 
 WIN_GUI_SRCS := src/modem/modem.c $(GUI_SRCS) $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c $(VMU_SRCS) src/platform/plat_win32.c
 
@@ -453,18 +462,24 @@ build/win64/fake_engine.exe: tests/fake_engine.c
 	$(WIN64CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/fake_engine.c
 
 # only DreamDial.exe shows the icon in its folder, so it's easy to spot; the windows load theirs (win_icon.h)
-build/win32/app_res.o: port/win/app.rc port/win/dreamdial.ico
+build/win32/core_res.o: port/win/core.rc port/win/utf8.manifest
+	@mkdir -p build/win32
+	i686-w64-mingw32-windres -I port/win -o $@ port/win/core.rc
+build/win32/app_res.o: port/win/app.rc port/win/dreamdial.ico port/win/utf8.manifest
 	@mkdir -p build/win32
 	i686-w64-mingw32-windres -I port/win -o $@ port/win/app.rc
-build/win64/app_res.o: port/win/app.rc port/win/dreamdial.ico
+build/win64/core_res.o: port/win/core.rc port/win/utf8.manifest
+	@mkdir -p build/win64
+	x86_64-w64-mingw32-windres -I port/win -o $@ port/win/core.rc
+build/win64/app_res.o: port/win/app.rc port/win/dreamdial.ico port/win/utf8.manifest
 	@mkdir -p build/win64
 	x86_64-w64-mingw32-windres -I port/win -o $@ port/win/app.rc
 
 # the window on Windows: a native frame holding the bundled browser (XP and up)
-build/win32/window_res.o: port/win/window.rc port/win/dreamdial.ico
+build/win32/window_res.o: port/win/window.rc port/win/dreamdial.ico port/win/utf8.manifest
 	@mkdir -p build/win32
 	i686-w64-mingw32-windres -I port/win -o $@ port/win/window.rc
-build/win64/window_res.o: port/win/window.rc port/win/dreamdial.ico
+build/win64/window_res.o: port/win/window.rc port/win/dreamdial.ico port/win/utf8.manifest
 	@mkdir -p build/win64
 	x86_64-w64-mingw32-windres -I port/win -o $@ port/win/window.rc
 build/win32/dreamdial-window.exe: src/gui/win_window.c src/gui/win_icon.h build/win32/window_res.o
@@ -485,11 +500,11 @@ build/win32/fake_engine.exe: tests/fake_engine.c
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(WIN_LDFLAGS) -o $@ tests/fake_engine.c
 
-build/win64/dreamdial-gui.exe: $(WIN_GUI_SRCS) $(HDRS) build/win64/app_res.o build/win64/libmbedtls.a
+build/win64/dreamdial-gui.exe: $(WIN_GUI_SRCS) $(HDRS) build/win64/app_res.o build/win64/libmbedtls.a $(BUILD)/gui_info
 	@mkdir -p build/win64
 	$(WIN64CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(GUI_DEFS) $(WIN_LDFLAGS) -Wl,--high-entropy-va -o $@ $(WIN_GUI_SRCS) build/win64/app_res.o build/win64/libmbedtls.a $(WIN_LIBS)
 
-build/win32/dreamdial-gui.exe: $(WIN_GUI_SRCS) $(HDRS) build/win32/app_res.o build/win32/libmbedtls.a
+build/win32/dreamdial-gui.exe: $(WIN_GUI_SRCS) $(HDRS) build/win32/app_res.o build/win32/libmbedtls.a $(BUILD)/gui_info
 	@mkdir -p build/win32
 	$(WIN32CC) $(WIN_CFLAGS) $(MBEDTLS_INC) $(GUI_DEFS) $(WIN_LDFLAGS) -Wl,--large-address-aware -o $@ $(WIN_GUI_SRCS) build/win32/app_res.o build/win32/libmbedtls.a $(WIN_LIBS)
 
@@ -542,6 +557,7 @@ WINE_CALL = $(BUILD)/test_daemon --external "$(CURDIR)/build/wineprefix/dosdevic
 
 wintest: win $(BUILD)/test_daemon
 	@test -d build/wineprefix || $(WINE_ENV) wineboot -i >/dev/null 2>&1
+	@touch build/wineprefix/dreamdial-tests-only
 	$(WINE_ENV) wine build/win64/test_plat.exe
 	$(WINE_ENV) wine build/win32/test_plat.exe
 	$(WINE_ENV) wine build/win64/test_vmu.exe
@@ -556,4 +572,4 @@ wintest: win $(BUILD)/test_daemon
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all test fuzz fuzz-vmu-run clean win wintest
+.PHONY: FORCE all test fuzz fuzz-vmu-run clean win wintest

@@ -719,6 +719,7 @@ static void on_signal(int sig)
 
 static volatile sig_atomic_t g_dead_sites;
 static volatile sig_atomic_t g_vmu_2d;
+static volatile sig_atomic_t g_vmu_blue;
 static volatile sig_atomic_t g_line_test;
 
 #ifdef SIGUSR1
@@ -762,6 +763,16 @@ int plat_vmu_2d(void)
     return g_vmu_2d != 0;
 }
 
+void plat_set_vmu_blue(int on)
+{
+    g_vmu_blue = on;
+}
+
+int plat_vmu_blue(void)
+{
+    return g_vmu_blue != 0;
+}
+
 static void *stdin_reader(void *arg)
 {
     char line[256];
@@ -773,6 +784,8 @@ static void *stdin_reader(void *arg)
             plat_set_dead_sites(line[11] == '1');
         if (strncmp(line, "vmu-2d ", 7) == 0)
             plat_set_vmu_2d(line[7] == '1');
+        if (strncmp(line, "vmu-blue ", 9) == 0)
+            plat_set_vmu_blue(line[9] == '1');
         if (strncmp(line, "line-test ", 10) == 0)
             plat_set_line_test(strncmp(line + 10, "retrain", 7) == 0 ? 2 : 1);
     }
@@ -1600,6 +1613,8 @@ int plat_firewall_apply(const char *gui, const char *engine)
     (void)engine;
     return -1;
 }
+
+int plat_data_skipped(void) { return 0; }
 
 int plat_user_dir(char *out, size_t cap)
 {

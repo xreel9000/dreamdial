@@ -250,6 +250,7 @@ def test_bit_inversions_are_required():
 
 # ------------------------------------------------------------------ real call
 REC = Path(__file__).resolve().parents[1] / "recordings"
+REC10 = REC / "10-dreamcast-clean-connect-36k"
 V90_MENU = dict(modn=(1, 2), has_pcm=1, pcm_digital=1, has_access=1, acc_digital=1)
 
 
@@ -301,6 +302,7 @@ def fcs_ok(f):
     return v == 0xF0B8
 
 
+@pytest.mark.skipif(not REC10.exists(), reason="recording not present")
 def test_real_dreamcast_upstream_ppp():
     """recordings/10: the Dreamcast sends V.42 ODP, then PPP LCP Configure-Requests at 28 800 bit/s."""
     chars, up = replay_upstream("10-dreamcast-clean-connect-36k", down_max=40000)
