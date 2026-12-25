@@ -3,8 +3,8 @@
 # (and pkgver), then: updpkgsums && makepkg --printsrcinfo > .SRCINFO
 
 pkgname=dreamdial-bin
-_version=0.1.0-beta
-pkgver=${_version/-/}           # no "-" allowed: 0.1.0beta, which counts as older than 0.1.0
+_version=0.1.1-beta
+pkgver=${_version/-/}           # no "-" allowed: 0.1.1beta, which counts as older than 0.1.1
 pkgrel=1
 pkgdesc="DreamPi for desktop computers: dial-up internet for the Dreamcast with a modem or phone adapter"
 arch=('x86_64')
@@ -17,7 +17,7 @@ conflicts=('dreamdial')
 options=('!strip' '!debug')
 source=("dreamdial-$_version.tar.gz::$url/releases/download/v$_version/DreamDial-linux-x86_64.tar.gz"
         'dreamdial.desktop')
-sha256sums=('d3a9b1efcb28d1f2deffe98694d4ac5aed9dc541504e04bd0d17765cca42a19d'
+sha256sums=('621e2c215f4e99179532def05f751f6f78db983e33a831acdd3b5ea8f56dce3f'
             'b7b9eb04fc4f2d116f72aefe438e6f4b5a33059379ddb5686c3b7182bf2dd608')
 
 package() {
