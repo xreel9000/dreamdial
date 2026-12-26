@@ -36,6 +36,12 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n);
 void sv_sess_info(void *h, long *out);
 int sv_sess_write(void *h, const uint8_t *buf, int n);   /* data mode only; bytes taken */
 int sv_sess_read(void *h, uint8_t *buf, int max);
+/* how V.8 went (see api.c): o = SV_V8R_N longs, peer / sent = the client's CM and our JM as
+ * SV_V8_N menu values, oct = room for SV_V8_OCT; returns the CM's octet count */
+enum { SV_V8R_RESULT, SV_V8R_HEARD_MS, SV_V8R_CMS, SV_V8R_IDENTICAL, SV_V8R_V90, SV_V8R_ITEM, SV_V8R_N };
+enum { SV_V8_RUNNING, SV_V8_OK, SV_V8_NO_CM, SV_V8_NO_CJ, SV_V8_NO_COMMON };   /* SV_V8R_RESULT */
+#define SV_V8_OCT 32
+int sv_sess_v8_result(void *h, long *o, int *peer, int *sent, uint8_t *oct);
 void sv_sess_txq(void *h, long *out);                    /* [bytes queued, bytes sent] */
 void sv_sess_set_up_max(void *h, int drn);
 void sv_sess_set_down_max(void *h, int max_bps);

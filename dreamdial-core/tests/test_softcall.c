@@ -7,6 +7,7 @@
  * Calls: data both ways + our stop with cleardown; the caller hangs up;
  * stop during the answer delay; PPP side closes. Plus the µ-law quantiser
  * against values from src/sim/mulaw.py. */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -271,9 +272,116 @@ static void test_ulaw(void)
     CHECK(softcall_ulaw_decode(0x80) == 32124 && softcall_ulaw_decode(0x00) == -32124);
 }
 
+/* ------------------------------------------------------------------ V.8 failures */
+
+int sv_v8_menu_encode(const int *p, uint8_t *oct);              /* api.c, tests only */
+int sv_v8_bits(const uint8_t *oct, int n, uint8_t *bits);
+
+typedef struct {
+    uint8_t bits[600];
+    int nbits;                      /* 0 = silence */
+    long n;
+    double ph;
+} fsk_line;
+
+/* a caller that sends the same V.21 bits for ever, from 2 s on */
+static int fsk_read(void *ctx, double *rx, int max, int timeout_ms)
+{
+    fsk_line *l = ctx;
+    int i;
+    (void)timeout_ms;
+    for (i = 0; i < max; i++, l->n++) {
+        rx[i] = 0;
+        if (!l->nbits || l->n < 2 * FS)
+            continue;
+        l->ph += (l->bits[(l->n * 300 / FS) % l->nbits] ? 980.0 : 1180.0) / FS;
+        rx[i] = 2000.0 * sin(2 * 3.14159265358979 * l->ph);
+    }
+    return max;
+}
+
+static void fsk_write(void *ctx, const double *tx, int n)
+{
+    (void)ctx;
+    (void)tx;
+    (void)n;
+}
+
+static const char *fsk_ended(void *ctx)
+{
+    (void)ctx;
+    return NULL;
+}
+
+static void v8_fail(const char *name, softline *sl, const char *want)
+{
+    softcall_cfg c = base_cfg();
+    plat_sock sp[2];
+    softcall *sc;
+    char why[160] = "";
+    uint64_t t0 = plat_now_ms();
+    CHECK(plat_sockpair(sp) == 0);
+    sc = softcall_start(&c, sl, sp[0]);
+    CHECK(sc != NULL);
+    if (!sc)
+        return;
+    while (!softcall_done(sc) && plat_now_ms() - t0 < 30000) {
+        softcall_drain(sc);
+        plat_sleep_ms(2);
+    }
+    softcall_finish(sc, why, sizeof why);
+    printf("  V.8, %s: ended \"%s\"\n", name, why);
+    CHECK(!strcmp(why, want));
+    plat_close(sp[0]);
+    plat_close(sp[1]);
+}
+
+static void test_v8_failures(void)
+{
+    static fsk_line f;
+    static loopline l;
+    softline sl;
+    int m[SV_V8_N], i0[SV_INFO0_N], i;
+    uint8_t oct[32];
+
+    memset(&sl, 0, sizeof sl);
+    sl.ctx = &f;
+    sl.read = fsk_read;
+    sl.write = fsk_write;
+    sl.ended = fsk_ended;
+    sl.hang_up = ll_hang_up;
+    v8_fail("silent caller", &sl, "V.8 failed: no reply to our answer tone (no CM)");
+
+    memset(&f, 0, sizeof f);
+    f.nbits = 600;
+    for (i = 0; i < f.nbits; i++)
+        f.bits[i] = (uint8_t)(i / 2 & 1);       /* V.21, but never a CM */
+    v8_fail("unreadable caller", &sl, "V.8 failed: heard the client, but its CM was damaged");
+
+    memset(&f, 0, sizeof f);
+    sv_menu_v90_client(m);
+    f.nbits = sv_v8_bits(oct, sv_v8_menu_encode(m, oct), f.bits);
+    v8_fail("CM for ever", &sl, "V.8 failed: the client never confirmed our reply (no CJ)");
+
+    loop_init(&l, &sl);
+    sv_sess_free(l.cli);
+    memset(m, 0, sizeof m);
+    m[SV_V8_CALLF] = SV_CALLF_DATA;
+    m[SV_V8_MODN] = 1 << 3 | 1 << 4;
+    sv_default_info0(i0);
+    l.cli = sv_sess_new(0, m, i0, NULL, 4000.0, 4000);
+    v8_fail("V.32bis caller", &sl, "V.8 failed: no common mode, the client offers V.32bis, V.22bis");
+    sv_sess_free(l.cli);
+}
+
+static int v8_done_lines;           /* the one-line V.8 summary, shown without -v */
 static void quiet(void *ctx, int level, const char *msg)
 {
     (void)ctx;
+    if (level == LOG_TECH && strstr(msg, "V.8 done: the client offers V.90, V.34, V.32bis, V.22bis, V.21. Using V.34"))
+        v8_done_lines++;
+    if (strstr(msg, "V.8") && getenv("SOFTCALL_VERBOSE"))
+        printf("    [%d] %s\n", level, msg);
     if (level >= LOG_INFO && getenv("SOFTCALL_VERBOSE"))
         printf("    %s\n", msg);
     else if (level >= LOG_WARN)
@@ -288,7 +396,9 @@ int main(void)
     run(END_STOP);
     run(END_CALLER);
     run(END_PPP_CLOSE);
+    CHECK(v8_done_lines == 3);
     run_stop_early();
+    test_v8_failures();
     g_chunk = 8;                    /* the Apple USB modem's line: same calls in 1 ms chunks */
     run(END_STOP);
     run(END_CALLER);

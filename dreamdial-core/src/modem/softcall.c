@@ -477,6 +477,65 @@ static void check_v34(softcall *sc, long rt)
     }
 }
 
+/* the modes in a V.8 menu, "V.90, V.34, V.32bis"; the fax-only ones just with all */
+static const char *v8_modes(const int m[SV_V8_N], int all, char *buf, size_t cap)
+{
+    static const struct { int item, fax; const char *name; } t[] = {
+        { 1, 0, "V.34" }, { 3, 0, "V.32bis" }, { 4, 0, "V.22bis" }, { 8, 0, "V.26ter" }, { 9, 0, "V.26bis" },
+        { 10, 0, "V.23" }, { 12, 0, "V.21" }, { 2, 1, "V.34 fax" }, { 5, 1, "V.17 fax" }, { 6, 1, "V.29 fax" },
+        { 7, 1, "V.27ter fax" }, { 11, 1, "V.23 half-duplex" },
+    };
+    size_t i, len = 0;
+    buf[0] = 0;
+    if (m[SV_V8_HAS_PCM] && m[SV_V8_PCM_ANALOG])
+        len = (size_t)snprintf(buf, cap, "V.90");
+    for (i = 0; i < sizeof t / sizeof t[0]; i++)
+        if ((m[SV_V8_MODN] >> t[i].item & 1) && (all || !t[i].fax) && len < cap)
+            len += (size_t)snprintf(buf + len, cap - len, "%s%s", len ? ", " : "", t[i].name);
+    return buf[0] ? buf : "no mode we know";
+}
+
+/* V.8 is over: one line with what the client offers and what was picked, or why it failed;
+ * the raw exchange with -v */
+static void v8_report(softcall *sc)
+{
+    long o[SV_V8R_N];
+    int peer[SV_V8_N], sent[SV_V8_N], k, n;
+    uint8_t oct[SV_V8_OCT];
+    char m[160], j[160], hex[3 * SV_V8_OCT + 1] = "", why[160];
+    n = sv_sess_v8_result(sc->sess, o, peer, sent, oct);
+    if (o[SV_V8R_RESULT] == SV_V8_OK)
+        slog(sc, LOG_TECH, "SoftV90: V.8 done: the client offers %s. Using %s", v8_modes(peer, 0, m, sizeof m),
+             o[SV_V8R_V90] ? "V.90" : "V.34");
+    for (k = 0; k < n; k++)
+        snprintf(hex + 3 * k, sizeof hex - 3 * (size_t)k, " %02x", oct[k]);
+    slog(sc, LOG_DEBUG, "SoftV90: V.8: heard the client for %ld ms during our answer tone, %ld clean CM, last one:%s",
+         o[SV_V8R_HEARD_MS], o[SV_V8R_CMS], n ? hex : " none");
+    if (o[SV_V8R_RESULT] != SV_V8_NO_CM)
+        slog(sc, LOG_DEBUG, "SoftV90: V.8: CM: %s; V.42 %s; call type %d%s. Our JM: %s", v8_modes(peer, 1, m, sizeof m),
+             peer[SV_V8_LAPM] ? "asked for" : "not mentioned", peer[SV_V8_CALLF],
+             peer[SV_V8_CALLF] == SV_CALLF_DATA ? " (data)" : "", v8_modes(sent, 1, j, sizeof j));
+    switch (o[SV_V8R_RESULT]) {
+    case SV_V8_OK:
+        return;
+    case SV_V8_NO_CM:
+        /* a whole CM lasts over 0.2 s: less than that was a click or an echo */
+        snprintf(why, sizeof why, "V.8 failed: %s", o[SV_V8R_HEARD_MS] < 200 ? "no reply to our answer tone (no CM)"
+                 : "heard the client, but its CM was damaged");
+        break;
+    case SV_V8_NO_CJ:
+        snprintf(why, sizeof why, "V.8 failed: the client never confirmed our reply (no CJ)");
+        break;
+    default:
+        if (peer[SV_V8_CALLF] != SV_CALLF_DATA)
+            snprintf(why, sizeof why, "V.8 failed: not a data call (call type %d)", peer[SV_V8_CALLF]);
+        else
+            snprintf(why, sizeof why, "V.8 failed: no common mode, the client offers %.100s",
+                     v8_modes(peer, 1, m, sizeof m));
+    }
+    sess_end(sc, why);
+}
+
 static void check(softcall *sc)
 {
     static const char *stage_names[] = { "V.8", "phase 2 (probing / ranging)", "", "phase 3 (training)",
@@ -487,6 +546,8 @@ static void check(softcall *sc)
     st = i[SV_I_STAGE];
     rt = i[SV_I_RETRAINS];
     if (st != sc->stage) {
+        if (sc->stage <= 0 && st > 0)
+            v8_report(sc);
         sc->stage = st;
         if (st == 1 || st == 3 || st == 4)
             slog(sc, LOG_DEBUG, "SoftV90: phase %ld: %s", st == 1 ? 2L : st, stage_names[st]);
@@ -537,9 +598,7 @@ static void check(softcall *sc)
         slog(sc, LOG_INFO, "SoftV90: retrain phase 2 recovery #%ld (resent INFO0d / restarted Tone B)",
              i[SV_I_RECOVERIES]);
     sc->p2_rec = i[SV_I_RECOVERIES];
-    if (st == 2) {
-        sess_end(sc, "V.8 failed / no common mode");
-    } else if (st == 1 && i[SV_I_STATUS] == 2) {
+    if (st == 1 && i[SV_I_STATUS] == 2) {
         sess_end(sc, "phase 2 failed");
     } else if (st == 3) {
         long p3[9];

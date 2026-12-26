@@ -620,6 +620,22 @@ int sv_sess_v8dbg(void *h, long *out, uint8_t *oct)
     return n;
 }
 
+/* How V.8 went, answer side (softcall's log). o = [result, ms of caller signal heard during ANSam,
+ * clean CMs seen, identical in a row, V.90 picked, item picked]; peer / sent = the CM and our JM as
+ * 13 menu values (all 0 before a JM was built); oct = the last CM's octets (room for 32), returns how
+ * many. result: 0 running, 1 done, 2 no usable CM, 3 no CJ after our JM, 4 nothing in common. */
+int sv_sess_v8_result(void *h, long *o, int *peer, int *sent, uint8_t *oct)
+{
+    sv_sess *s = h; const v8_answer *a = &s->a;
+    o[0] = s->stage != 0 && s->stage != 2 ? 1 : s->stage == 0 ? 0 : !a->nbits ? 2 : a->exchanged ? 4 : 3;
+    o[1] = a->heard * 1000 / 8000; o[2] = a->seq.total; o[3] = a->seq.identical;
+    o[4] = a->sel_pcm; o[5] = a->sel_item;
+    menu_to_params(&a->peer, peer);
+    menu_to_params(&a->sent, sent);
+    memcpy(oct, a->seq.last, (size_t)a->seq.last_n);
+    return a->seq.last_n;
+}
+
 /* ---- Line probing L1/L2 ---- */
 #include "modem/probe.h"
 void *sv_probe_tx_new(double amp) { probe_tx *t = malloc(sizeof *t); if (!t) return NULL; probe_tx_init(t, amp); return t; }
