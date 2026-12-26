@@ -481,7 +481,9 @@ static void log_show(const char *line)
         cls = LC_WARN;
     } else {
         snprintf(out, sizeof out, "%s %s", t, m);
-        if (cls != LC_ERR)              /* "Disconnected" isn't good news */
+        if (starts(m, "Update available: "))
+            cls = LC_CMD;
+        else if (cls != LC_ERR)         /* "Disconnected" isn't good news */
             cls = starts(m, "CONNECT ") || starts(m, "Ready.") || strstr(m, "connected - have fun") ||
                   has_nocase(m, "hearing digits") || strstr(m, "dialled") ? LC_GOOD : LC_NORMAL;
     }
@@ -492,7 +494,7 @@ static void log_show(const char *line)
  * on today. What didn't load is left out. */
 static struct { char text[500]; int key, len, colour; } g_wel[8];
 static int g_nwel, g_wel_got;           /* got: 1 about, 2 players, 4 events, 8 play */
-static char g_wel_at[10], g_wel_version[40];
+static char g_wel_at[10], g_wel_version[40], g_wel_update[40];
 
 void welcome_line(const char *a, const char *key, int colour, const char *b)
 {
@@ -514,7 +516,14 @@ static void welcome_make(void)
     }
     g_nwel = 0;
     snprintf(t, sizeof t, "DreamDial%s%s", *g_wel_version ? " version " : "", g_wel_version);
-    welcome_line(t, "", C_CMD, "");
+    if (*g_wel_update) {
+        char up[80];
+        snprintf(up, sizeof up, "(Update available %.*s)", (int)strcspn(g_wel_update, "-"), g_wel_update);
+        copystr(t + strlen(t), sizeof t - strlen(t), " ");
+        welcome_line(t, up, C_WARN, "");
+    } else {
+        welcome_line(t, "", C_CMD, "");
+    }
     welcome_line(*name ? "Welcome, " : "Welcome", name, C_CMD, "!");
     if (g_players) {
         time_t now = time(NULL);
@@ -566,6 +575,16 @@ static void log_refill(int n)
 }
 
 void refill_log(void) { log_refill(LOG_KEEP); }
+
+/* a newer version is out ("" = no): said next to ours */
+void welcome_update(const char *version)
+{
+    if (!strcmp(version, g_wel_update))
+        return;
+    copystr(g_wel_update, sizeof g_wel_update, version);
+    welcome_make();
+    refill_log();
+}
 
 static void welcome_got(int what, int ok)       /* only the first time: the numbers don't change while you read */
 {

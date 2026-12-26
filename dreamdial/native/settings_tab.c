@@ -506,6 +506,8 @@ static void show_update(const cJSON *u)
 {
     char t[400] = "", b[64] = "Check for updates";
     g_update_ready = u && jbool(u, "newer");
+    if (u && !*jstr(u, "error"))
+        welcome_update(g_update_ready ? jstr(u, "latest") : "");
     if (g_update_ready) {
         snprintf(b, sizeof b, "Get version %s", jstr(u, "latest"));
         copystr(t, sizeof t, *jstr(u, "note") ? jstr(u, "note") : "A new version is out.");

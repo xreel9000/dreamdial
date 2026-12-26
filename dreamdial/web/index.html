@@ -72,7 +72,7 @@ header .sub{color:var(--muted);font-size:11.5px}
 .main>.panel{display:flex;flex-direction:column;min-height:0;min-width:0}
 .screen{background:#14161b;border-radius:10px;border:4px solid #2b2c30;box-shadow:inset 0 0 0 1px #000,0 1px 0 #fff;
   flex:1;min-height:0;overflow:auto;padding:8px 10px;font:12px/1.5 "DD Mono","DejaVu Sans Mono",Consolas,"Lucida Console",monospace;color:#cfd6e2;white-space:pre-wrap;overflow-wrap:anywhere}
-.screen .w{color:#f5c542}.screen .e{color:#ff7b7b}.screen .c{color:var(--accent2)}.screen .g{color:#7ee2a0}
+.screen .w{color:#f5c542}.screen .e{color:#ff7b7b}.screen .c{color:var(--accent2)}.screen .g{color:#7ee2a0}.screen .up{color:#74a5e0}   /* a new version: the other accent colour */
 .screen .t{color:#6f7787}.screen .fix{color:#9fd0ff}.screen .d{color:#7f8899}
 .seg{display:flex;background:var(--plastic);border:1px solid var(--edge);border-radius:999px;padding:3px;margin-left:auto}
 .seg button{border:0;background:none;font:inherit;font-size:12px;font-weight:700;color:var(--muted);padding:4px 12px;border-radius:999px;cursor:pointer}
@@ -503,7 +503,7 @@ body[data-theme=classic] .screen{background:#fff;color:#000;border:0;box-shadow:
   font:12px/1.4 "Lucida Console","Courier New","DejaVu Sans Mono",monospace}
 body[data-theme=classic] .screen .e{color:#c00000;font-weight:700}body[data-theme=classic] .screen .w{color:#806000}
 body[data-theme=classic] .screen .fix{color:#0058b0}body[data-theme=classic] .screen .d,body[data-theme=classic] .screen .t{color:#5f6773}
-body[data-theme=classic] .screen .c{color:#000080}body[data-theme=classic] .screen .g{color:#008000}
+body[data-theme=classic] .screen .c{color:#000080}body[data-theme=classic] .screen .g{color:#008000}body[data-theme=classic] .screen .up{color:#000080}
 body[data-theme=classic] .p{background:#fff;border:0;box-shadow:inset 0 0 0 1px #808080}
 body[data-theme=classic] .p:hover{box-shadow:inset 0 0 0 1px #000080;background:#e8eef8}
 body[data-theme=classic] input[type=text],body[data-theme=classic] input[type=email],body[data-theme=classic] input[type=password],
@@ -576,7 +576,7 @@ body[data-accent=blue]:not([data-theme=classic]){--accent:#3b76c2;--accent2:#74a
 body[data-accent=blue][data-theme=midnight]{--accent:#7ba4db;--accent2:#a3c1ea;--accent-d:#5f88c2;--accent-dd:#456a9f}
 body[data-accent=blue]:not([data-theme=classic]) .mmini i.l1{background:#d5e3f5}body[data-accent=blue]:not([data-theme=classic]) .mmini i.l2{background:#a8c6ea}
 body[data-accent=blue]:not([data-theme=classic]) .mmini i.l3{background:#4f86c9}body[data-accent=blue]:not([data-theme=classic]) .mmini i.l4{background:#2b5a9b}
-body[data-accent=blue]:not([data-theme=classic]) .badge.ev{color:#a3c1ea}
+body[data-accent=blue]:not([data-theme=classic]) .badge.ev{color:#a3c1ea}body[data-accent=blue]:not([data-theme=classic]) .screen .up{color:#ff8a3d}
 body[data-accent=blue][data-theme=midnight] .btn.pri,body[data-accent=blue][data-theme=midnight] .go:not(.stop){color:#04122a}
 
 /* ===================== tab colours (used by the Colors theme) =====================
@@ -1348,7 +1348,7 @@ function logLine(line){
     else if(lv==="TECH") lay==="under"?logSpan("","d","  "+msg):logSpan(t,"d",msg);
     else if(lv==="ERROR"||lv==="CRITICAL") logSpan(t,"e","\u2716 "+msg);
     else if(lv==="WARNING") logSpan(t,"w","\u26A0 "+msg);
-    else logSpan(t,lv==="DEBUG"?"d":isErr(line)?"e":/^CONNECT |^Ready\.\s*$|connected - have fun|Hearing digits|dialled/i.test(msg)?"g":"",msg);
+    else logSpan(t,lv==="DEBUG"?"d":/^Update available: /.test(msg)?"up":isErr(line)?"e":/^CONNECT |^Ready\.\s*$|connected - have fun|Hearing digits|dialled/i.test(msg)?"g":"",msg);
   } else {
     const sp=document.createElement("span");
     sp.textContent=line;
@@ -1437,6 +1437,7 @@ async function loadAbout(){
 }
 function showUpdate(u){      // u: the last look for a new version, null = none yet
   const b=$("ab-update"), m=$("ab-upmsg"); b.disabled=false;
+  if(u&&!u.error){ WEL.update=u; showWelcome() }
   b.dataset.get=u&&u.newer?"1":""; b.classList.toggle("pri",!!(u&&u.newer));
   b.textContent=u&&u.newer?"Get version "+u.latest:"Check for updates";
   m.textContent=!u?"":u.error?"Couldn't check: "+u.error+".":u.newer?(u.note||"A new version is out."):"DreamDial is up to date.";
@@ -1483,8 +1484,8 @@ $("loglayout").onchange=()=>{ S.settings.log_layout=$("loglayout").value; relayo
 $("discordid").onchange=()=>api("/api/settings",{discord_app_id:$("discordid").value.trim()}).then(r=>S.settings=r.settings);
 
 // ----- Settings › Phone adapter -----
-const AT={view:null,found:[],pick:null,report:null,busy:false,help:false,port:null};
 const OBI_CODE="If calls are slow or drop, put <b>*01,,</b> before the phone number on the Dreamcast, like <b>*01,,1111111</b>. Any number works after it.";
+const AT={view:null,found:[],pick:null,report:null,busy:false,help:false,port:null};
 const ataNew=f=>f.profile==="gs"||f.profile==="obi"||/ATA 19|PAP2T|SPA[23]102/.test(f.model||"");     // not tried on a real one yet
 const ataFar=me=>`This PC (${me}) and the adapter must be on the same network. Check that you aren't on guest Wi-Fi or a virtual machine's NAT network.`;
 const ataAuto=p=>p==="spa"||p==="gs"||p==="obi";     // models DreamDial can set up by itself
@@ -1593,7 +1594,6 @@ function changeList(s,me,n,steps){
   <li>Volume to the phone <b>${s.ata_gain} dB</b>, line type ${esc(s.ata_impedance)}.</li></ul>
   ${det}
   <div class="hint">The old settings are backed up first. The adapter restarts by itself.</div>`;
-  const fresh=/ATA 19|PAP2T|SPA[23]102/.test(s.ata_model||"")?`<div class="hint" style="margin-top:0"><b>Not tested on a real ${esc(s.ata_model)} yet.</b></div>`:"";
   if(s.ata_profile==="obi") return `<div class="hint" style="margin-top:0"><b>Not tested on a real OBi yet.</b></div>
   <div class="hint">On <b>Phone ${n}</b>:</div><ul class="chg">
   <li>Calls from Phone ${n} come to this PC (${esc(me||"")}); no phone company account needed.</li>
@@ -1604,6 +1604,7 @@ function changeList(s,me,n,steps){
   <div class="hint">Echo cancelling can't be turned off for good on an OBi. ${OBI_CODE}</div>
   ${det}
   <div class="hint">The old settings are backed up first. The adapter restarts by itself.</div>`;
+  const fresh=/ATA 19|PAP2T|SPA[23]102/.test(s.ata_model||"")?`<div class="hint" style="margin-top:0"><b>Not tested on a real ${esc(s.ata_model)} yet.</b></div>`:"";
   return fresh+`<div class="hint" style="margin-top:0">On <b>Phone ${n}</b>${one?"":" (the other ports keep their own settings)"}:</div><ul class="chg">
   <li>Calls from Phone ${n} come to this PC (${esc(me||"")}); no phone company account needed. Any number the Dreamcast dials is accepted.</li>
   <li>Modem mode turned on. Echo cancelling, silence removal and fax detection turned off.</li>
@@ -1691,7 +1692,6 @@ async function ataReport(){
     $("atafixgo").onclick=()=>ataApply("setup",sound) }
   $("atasafe").style.display=r.factory_password?"":"none";
 }
-$("atafind").onclick=()=>ataFind();
 // ----- unlocking an OBi202: its web page is closed to the home network until AccessFromWAN is
 // turned on, from its LAN jack (this PC's cable moves there for a few minutes) or by phone -----
 const UL={run:0,st:"",wifi:false,phone:false,open:false,f:null,t0:0,
@@ -1820,6 +1820,7 @@ const UL={run:0,st:"",wifi:false,phone:false,open:false,f:null,t0:0,
   }
 };
 setInterval(()=>{const e=$("ultick"); if(e) e.textContent=UL.secs()},1000);
+$("atafind").onclick=()=>ataFind();
 $("atalook").onclick=()=>{const h=$("atahost").value.trim(); if(h) ataFind(h)};
 $("atahost").onkeydown=e=>{if(e.key==="Enter")$("atalook").click()};
 $("atago").onclick=()=>AT.pick.locked?UL.start():ataSetUp();
@@ -2958,7 +2959,7 @@ function suPlug(p){
 }
 function suDreamcast(){
   const row=(a,b,c="")=>`<tr><td>${a}</td><td><b>${b}</b></td><td>${c}</td></tr>`;
-  $("sub").innerHTML=`<h3>Set up your Dreamcast</h3><p class="lead">In a web browser disc or your game's network settings, enter these and save.</p>
+  $("sub").innerHTML=`<h3>Set up your Dreamcast</h3><p class="lead">In a web browser disc, enter these in the connection settings and save.</p>
     <table class="sutab">`+row("Phone number","111-1111","any number works")+row("User name","Anything",'but not "dream", it can cause problems')
     +row("Password","password","needed for DCNet")+row("Dial tone","Blind dial","works with every modem")+row("Dial type","Tone")
     +row("DNS 1 and 2","0.0.0.0","means automatic; replace any old address")+row("Dial prefix, call waiting","Off","or leave it empty")
@@ -3070,7 +3071,8 @@ function showWelcome(){
   if(log.firstChild!==w) log.insertBefore(w,log.firstChild);
   const pre=`<span class="t">${WEL_AT} </span>`, name=((S&&S.settings&&S.settings.username)||"").trim(), a=WEL.about;
   const seg=([t,c])=>c?`<span class="${c}">${esc(t)}</span>`:esc(t);
-  const ver=[[a?`DreamDial version ${a.version}`:"DreamDial",""]];
+  const ver=[[a?`DreamDial version ${a.version}`:"DreamDial",""]], u=WEL.update||a&&a.update;
+  if(u&&u.newer) ver.push([` (Update available ${u.latest.split("-")[0]})`,"w"]);
   const hello=name?[["Welcome, ",""],[name,"c"],["!",""]]:[["Welcome!",""]];
   w.innerHTML=[ver,hello,...welcomeRows()].map(parts=>`<span class="wl">${pre}${parts.map(seg).join("")}</span>`).join("");
   if(logFollow) logToEnd(log);
