@@ -50,13 +50,13 @@ static void state(const char *text, int colour)
 static int automatic(void)              /* a model DreamDial can set up by itself */
 {
     const char *p = jstr(g_settings, "ata_profile");
-    return !strcmp(p, "spa") || !strcmp(p, "gs");
+    return !strcmp(p, "spa") || !strcmp(p, "gs") || !strcmp(p, "obi");
 }
 
 static int untested(const cJSON *o, const char *profile, const char *model)
 {
     const char *m = jstr(o, model);
-    return !strcmp(jstr(o, profile), "gs") || strstr(m, "ATA 19") || strstr(m, "PAP2T") || strstr(m, "SPA2102") ||
+    return !strcmp(jstr(o, profile), "gs") || !strcmp(jstr(o, profile), "obi") || strstr(m, "ATA 19") || strstr(m, "PAP2T") || strstr(m, "SPA2102") ||
            strstr(m, "SPA3102");
 }
 
@@ -230,7 +230,7 @@ static const char HELP[] =
     "SETTING IT UP\n"
     "1. Connect everything and wait a minute for the adapter to start.\n"
     "2. Press Find my adapter, or enter its address and press Use.\n"
-    "3. Cisco SPA112 / SPA122 (untested: ATA 191 / 192, PAP2T, SPA2102 / 3102, Grandstream HT801 / HT802 V2): enter its login, then press "
+    "3. Cisco SPA112 / SPA122 (untested: ATA 191 / 192, PAP2T, SPA2102 / 3102, Grandstream HT801 / HT802 V2, OBi200 / OBi202): enter its login, then press "
     "Set it up.\n"
     "4. Other models: press Open its web page and enter the settings listed below.\n"
     "5. Restart the adapter when asked, then press Start and dial from the Dreamcast.\n\n"
@@ -578,12 +578,14 @@ static void apply_ask(const cJSON *r)
         size_t len = 0;
         int i;
         snprintf(t, sizeof t, "%sCalls from the Dreamcast's phone port come to this PC (%s); no phone company account "
-                 "is needed. Echo cancelling, silence removal and fax detection go off, as they break modem sounds. "
+                 "is needed. %s, as they break modem sounds. "
                  "Plain phone-quality sound only.\n\nFor the whole adapter: volume %d dB, line type %s.\n\nA copy of its "
                  "settings is saved on this PC first, so Undo can put them back.\n\nEVERY SETTING AND WHAT IT DOES\n\n",
                  untested(g_settings, "ata_profile", "ata_model")
                  ? "Not tried on a real one of this model yet; DreamDial reads everything back.\n\n" : "",
-                 jstr(r, "me"), (int)jnum(g_settings, "ata_gain"), jstr(g_settings, "ata_impedance"));
+                 jstr(r, "me"), !strcmp(jstr(g_settings, "ata_profile"), "obi")
+                 ? "Silence removal and fax mode go off" : "Echo cancelling, silence removal and fax detection go off",
+                 (int)jnum(g_settings, "ata_gain"), jstr(g_settings, "ata_impedance"));
         add(&all, &len, t, g ? g : "", "");
         IupSetStrAttribute(txt, "VALUE", all ? all : t);
         free(all);

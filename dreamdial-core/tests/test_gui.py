@@ -34,6 +34,7 @@ sys.path.insert(0, HERE)
 with open(os.path.join(HERE, "..", "src", "util", "version.h")) as _f:
     VERSION = re.search(r'DREAMDIAL_VERSION "(.*)"', _f.read()).group(1)
 import fake_gs  # noqa: E402
+import fake_obi
 import fake_spa  # noqa: E402
 
 checks = fails = 0
@@ -117,6 +118,9 @@ class Gui:
             if hasattr(spa, "https_port"):      # tests/fake_gs.py
                 self.env["DREAMDIAL_TEST_ATA_HTTPS_PORT"] = str(spa.https_port)
                 self.env["DREAMDIAL_TEST_ATA_MAC"] = "ec:74:d7:00:00:01"
+            elif isinstance(spa, fake_obi.FakeObi):
+                self.env["DREAMDIAL_TEST_ATA_MAC"] = "9c:ad:ef:00:00:01"
+                self.env["DREAMDIAL_TEST_ATA_LAN"] = "127.0.0.1"
         cmd = [exe, "--no-window", "--home", DREAMDIAL, "--core", fake]
         if wine:
             # Wine keeps its own %LOCALAPPDATA% (the test prefix's profile)
@@ -985,6 +989,138 @@ def test_ata_gs(g, gs):
     s = ata(g, "steps").get("steps", [])
     s = {x["name"]: x["value"] for st in s for x in st["set"]}
     check(s.get("Primary SIP Server") == "127.0.0.1" and s.get("RX Gain") == "-6 dB", "gs: guide")
+
+
+def test_ata_obi(g, obi):
+    """The Obihai profile (src/modem/ata_obi.c) against tests/fake_obi.py."""
+    sip, sp1, codec, fxs = "VS_1_VP_1_SIP_", "VS_1_VP_1_L_1_", "VS_1_CODEC_1_", "VS_1_X_FXS_%d_"
+    r = ata(g, "find", {"host": "127.0.0.1"}, timeout=30)
+    f = (r.get("found") or [{}])[0]
+    check(f.get("model") == "Obihai OBi adapter" and f.get("profile") == "obi", "obi find: by its network card, %s" % r)
+    ata(g, "save", {"ata_host": "127.0.0.1", "ata_model": f.get("model"), "ata_profile": "obi", "ata_port": 1,
+                    "ata_gain": -3, "ata_impedance": "600", "ata_pass": "secret", "modem": "ata"})
+    before = dict(obi.cur)
+    r = ata(g, "report", timeout=30)
+    check(r.get("fresh") is True and r.get("sound") is False and r.get("ports") == 2 and r.get("provider") is None,
+          "obi report: not set up yet, %s" % r)
+    check(r.get("firmware", "").startswith("3.2.2") and r.get("uptime") == 2 * 86400 + 3 * 3600 + 4 * 60 + 5 and
+          r.get("hook") == "On Hook" and r.get("me") == "127.0.0.1", "obi report: details, %s" % r)
+    names = {x["name"] for st in ata(g, "steps")["steps"] for x in st["set"]}
+    missing = [b for b in r.get("bad", []) if b not in names and not b.startswith("Enable (")]
+    check("ProxyServer" in r.get("bad", []) and not missing, "obi report: named as in the guide, %s" % missing)
+    check(obi.saves == 0 and obi.cur == before and obi.wrong == 0, "obi report: changes nothing")
+
+    r = ata(g, "setup", timeout=60)
+    check(r.get("bad") == [] and r.get("restarting") is True, "obi setup: all took, %s" % r)
+    for page, name, obj, v in ((sip, "ProxyServer", None, "127.0.0.1"), (sp1, "X_RegisterEnable", None, "false"),
+                               (sp1, "AuthUserName", None, "dreamcast"), (codec, "Enable", "G711U Codec", "true"),
+                               (codec, "Enable", "G711A Codec", "false"), (codec, "Enable", "G729 Codec", "false"),
+                               (codec, "Enable", "telephone-event Codec", "true"), (codec, "T38Enable", None, "false"),
+                               (fxs % 1, "ChannelTxGain", None, "-3"), (fxs % 2, "ChannelTxGain", None, "0")):
+        check(obi.get(page, name, obj) == v, "obi setup: %s %s = %s" % (page, name, obi.get(page, name, obj)))
+    check(obi.restarts == 1 and ata(g, "uptime", timeout=30).get("uptime", 1) is None, "obi: gone while it restarts")
+    time.sleep(2.2)
+    check(ata(g, "uptime", timeout=30).get("uptime") == 0, "obi: back")
+    check(os.path.exists(os.path.join(CONFIG, "ata", "9cadef000001-original.xml")), "obi setup: first backup")
+    r = ata(g, "report", timeout=30)
+    check(r.get("bad") == [] and r.get("fresh") is False and r.get("sound") is False, "obi report: ready, %s" % r)
+    n = obi.saves
+    ata(g, "save", {"ata_gain": -9, "ata_impedance": "270+750||150nF"})
+    r = ata(g, "report", timeout=30)
+    check(r.get("sound") is True and r.get("bad") == ["Impedance", "ChannelTxGain"], "obi report: sound, %s" % r)
+    obi.ignore = {"ChannelTxGain"}
+    r = ata(g, "setup", timeout=60)
+    check(r.get("bad") == ["ChannelTxGain"] and obi.get(fxs % 1, "Impedance") == "270+(750||150 nF)" and
+          obi.saves == n + 1, "obi setup: read back catches it, one page sent, %s" % r)
+    obi.ignore = set()
+    time.sleep(2.2)
+    r = ata(g, "undo", timeout=60)
+    check(r.get("bad") == [] and obi.cur == before, "obi undo: exactly as before, %s" % r)
+    time.sleep(2.2)
+
+    # the second port: its calls go out on SP1 too
+    ata(g, "save", {"ata_port": 2, "ata_gain": -6})
+    r = ata(g, "setup", timeout=60)
+    check(r.get("bad") == [] and obi.get(fxs % 2, "PrimaryLine") == "SP1 Service" and
+          obi.get(fxs % 2, "ChannelTxGain") == "-6" and obi.get(fxs % 1, "ChannelTxGain") == "0", "obi setup: port 2")
+    time.sleep(2.2)
+    ata(g, "undo", timeout=60)
+    time.sleep(2.2)
+    check(obi.cur == before, "obi undo: port 2")
+
+    # hands off
+    n = obi.saves
+    obi.set("VS_1_VP_1_", "SignalingProtocol", "Google Voice")
+    obi.set(sp1, "AuthUserName", "${DSN}_1")
+    r = ata(g, "setup", timeout=30).get("error", "")
+    check("Google Voice" in r and "factory settings" in r, "obi: Google Voice, %s" % r)
+    obi.cur = dict(before)
+    obi.set("VS_1_VP_1_L_3_", "X_ServProvProfile", "C")
+    obi.set("VS_1_VP_1_L_3_", "AuthUserName", "555")
+    obi.set("VS_1_VP_3_SIP_", "ProxyServer", "voip.example.com")
+    r = ata(g, "setup", timeout=30).get("error", "")
+    check("SP3 is signed in" in r and "voip.example.com" in r, "obi: a phone service on SP3, %s" % r)
+    obi.cur = dict(before)
+    obi.cur["DM_S_", "ITSP Provisioning", "ConfigURL"] = "https://config.example.com/x"
+    check("managed remotely" in ata(g, "setup", timeout=30).get("error", ""), "obi: managed remotely")
+    obi.cur = dict(before)
+    obi.gone = {codec}
+    check("aren't the ones DreamDial knows" in ata(g, "setup", timeout=30).get("error", ""), "obi: a page is missing")
+    obi.gone = set()
+    obi.set("DI_S_", "ModelName", "OBi110")
+    check('says "OBi110"' in ata(g, "setup", timeout=30).get("error", ""), "obi: another model")
+    obi.cur = dict(before)
+    menu, obi.menu = obi.menu, [p for p in obi.menu if "FXS_2" not in p]
+    check("only has one phone port" in ata(g, "setup", timeout=30).get("error", ""), "obi: OBi200 has no port 2")
+    obi.menu = menu
+    ata(g, "save", {"ata_pass": "wrong"})
+    check("refused the user name or password" in ata(g, "report", timeout=30).get("error", "") and obi.wrong == 1,
+          "obi: wrong password, tried once")
+    check(obi.saves == n and obi.cur == before, "obi: none of those changed anything")
+    test_ata_unlock(g, obi)
+    obi.close()
+    check("AccessFromWAN" in ata(g, "report", timeout=30).get("error", ""), "obi: web page closed, says how to open it")
+
+
+def test_ata_unlock(g, obi):
+    """An OBi202 whose web page is closed on the Internet jack, unlocked from its LAN jack."""
+    login = {"user": "admin", "pass": "secret"}
+    find = lambda: (ata(g, "find", {"host": "127.0.0.1"}, timeout=40).get("found") or [{}])[0]
+    before, n = dict(obi.cur), obi.saves
+    obi.cable = obi.open = False
+    f = find()
+    check(f.get("profile") == "obi" and f.get("locked") is True, "obi locked: the search says so, %s" % f)
+    check(ata(g, "lanside", timeout=30).get("there") is False, "obi locked: not on its LAN jack")
+    check("LAN jack" in ata(g, "unlock", login, timeout=30).get("error", ""), "obi unlock: needs the cable")
+    obi.cable = True
+    check(ata(g, "lanside", timeout=30).get("there") is True, "obi unlock: the cable is noticed")
+    obi.wrong = 0
+    r = ata(g, "unlock", {"user": "admin", "pass": "nope"}, timeout=30)
+    check(r.get("login") is True and obi.wrong == 1, "obi unlock: wrong login, tried once, %s" % r)
+    obi.set("VS_1_VP_1_", "SignalingProtocol", "Google Voice")
+    obi.set("VS_1_VP_1_L_1_", "AuthUserName", "${DSN}_1")
+    r = ata(g, "unlock", login, timeout=30)
+    check("Google Voice" in r.get("provider", "") and obi.saves == n, "obi unlock: Google Voice, left alone, %s" % r)
+    obi.cur = dict(before)
+    obi.ignore = {"AccessFromWAN"}
+    restarts = obi.restarts
+    check("didn't accept" in ata(g, "unlock", login, timeout=30).get("error", "") and obi.restarts == restarts,
+          "obi unlock: read back catches it")
+    obi.ignore = set()
+    r = ata(g, "unlock", login, timeout=30)
+    after = {k: v for k, v in obi.cur.items() if k[2] != "AccessFromWAN"}
+    check(r.get("restarting") is True and obi.get("DM_MISC_", "AccessFromWAN") == "true" and after == before,
+          "obi unlock: only that setting, %s" % r)
+    check(ata(g, "lanside", timeout=30).get("there") is False, "obi unlock: gone while it restarts")
+    time.sleep(2.2)
+    check(ata(g, "unlock", login, timeout=30).get("already") is True and obi.restarts == restarts + 1,
+          "obi unlock: twice is fine")
+    obi.cable = False
+    f = find()
+    check(f.get("profile") == "obi" and "locked" not in f, "obi unlocked: open from the home network, %s" % f)
+    folder = os.path.join(CONFIG, "ata")
+    text = "".join(open(os.path.join(folder, x), errors="replace").read() for x in os.listdir(folder))
+    check("AdminPassword" not in text, "obi: its password page is never in a backup")
 
 
 # ---------------------------------------------------------------- VMU tab
@@ -1888,6 +2024,13 @@ def main():
                 test_ata_gs(g, gs)
             finally:
                 gs.close()
+                g.proc.kill()
+                g.proc.wait()
+            obi = fake_obi.FakeObi()
+            g = Gui(exe, fake, tmp, wine, obi)
+            try:
+                test_ata_obi(g, obi)
+            finally:
                 g.proc.kill()
                 g.proc.wait()
         if part in (None, 4):

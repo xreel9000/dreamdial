@@ -185,7 +185,7 @@ static int ci_at(const char *s, size_t n, size_t i, const char *word)
 }
 
 /* The '>' closing the tag opened at i (quoted values may hold one), or n. */
-static size_t tag_end(const char *s, size_t n, size_t i)
+size_t ata_tag_end(const char *s, size_t n, size_t i)
 {
     char q = 0, last = 0;
     for (; i < n; i++) {
@@ -205,7 +205,7 @@ static size_t tag_end(const char *s, size_t n, size_t i)
 
 /* An attribute of the tag text s[0..n) (after the tag's name): its value's
  * place. 0 = not there. */
-static int attr(const char *s, size_t n, const char *want, const char **val, size_t *vl)
+int ata_attr(const char *s, size_t n, const char *want, const char **val, size_t *vl)
 {
     size_t i = 0;
     *val = "";
@@ -385,22 +385,22 @@ json *ata_parse_web(const char *s, size_t n)
             continue;
         }
         ns = i + 1;
-        te = tag_end(s, n, ns);
+        te = ata_tag_end(s, n, ns);
         a = s + ns;
         while (a < s + te && !isspace((unsigned char)*a))
             a++;
         an = (size_t)(s + te - a);
         i = te < n ? te + 1 : n;
         if (ci_at(s, n, ns, "div")) {
-            if (attr(a, an, "class", &v, &vl) && vl >= 8 && ci_at(v, vl, 0, "tab-page") &&
-                attr(a, an, "id", &v, &vl))
+            if (ata_attr(a, an, "class", &v, &vl) && vl >= 8 && ci_at(v, vl, 0, "tab-page") &&
+                ata_attr(a, an, "id", &v, &vl))
                 tab(&p, v, vl);
         } else if (ci_at(s, n, ns, "input")) {
-            if (attr(a, an, "type", &v, &vl) && (ci_at(v, vl, 0, "password") || ci_at(v, vl, 0, "hidden") ||
+            if (ata_attr(a, an, "type", &v, &vl) && (ci_at(v, vl, 0, "password") || ci_at(v, vl, 0, "hidden") ||
                                                   ci_at(v, vl, 0, "submit") || ci_at(v, vl, 0, "button"))) {
                 p.label[0] = 0;
             } else {
-                attr(a, an, "value", &v, &vl);
+                ata_attr(a, an, "value", &v, &vl);
                 put(&p, v, vl);
             }
         } else if (ci_at(s, n, ns, "select")) {
@@ -417,7 +417,7 @@ json *ata_parse_web(const char *s, size_t n)
                 first = opt;
                 first_len = opt_len;
             }
-            if (!got && attr(a, an, "selected", &v, &vl)) {
+            if (!got && ata_attr(a, an, "selected", &v, &vl)) {
                 got = 1;
                 put(&p, opt, opt_len);
             }

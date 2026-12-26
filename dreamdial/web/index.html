@@ -643,6 +643,16 @@ body[data-theme=colors] input[type=text],body[data-theme=colors] input[type=emai
 .adst{display:flex;align-items:center;gap:10px}.dot{width:12px;height:12px;border-radius:50%;flex:none;background:var(--muted)}
 .dot.ok{background:var(--green);box-shadow:0 0 0 3px rgba(46,157,79,.2)}.dot.wa{background:var(--yellow)}.dot.bad{background:var(--red)}
 .warn{border-left:4px solid var(--yellow)}
+#ataact{margin:8px 0 0}#ataact+.idgrid{margin-top:0!important}
+.ulk{display:grid;grid-template-columns:165px minmax(0,1fr);gap:16px;align-items:start}       /* unlocking an adapter: steps, then what to do */
+.ulk>.steps{margin:2px 0 0;padding-right:12px;border-right:1px dashed var(--edge);font-size:13px}
+.ulk>.steps li{margin:0 0 9px}.ulk>.steps li:last-child{margin-bottom:2px}.ulk>div>.hint:first-child{margin-top:0}
+.ulk ol.hp,.ulk ul.hp{margin:8px 0}.ulk .sunote{margin:8px 0 0}.ulk label.f:first-of-type{margin-top:8px}
+.ulk .vhint{margin:6px 0 4px;font-size:13.5px}.ulk .vhint code{font-size:14px;margin-right:4px}.ulk .seg{margin:4px 0 2px;width:max-content}
+.cab.h{flex-direction:row;justify-content:center;margin:2px 0 8px}.cab.h .bx{min-width:0;padding:5px 10px;font-size:12.5px;line-height:1.3}
+.cab.h .ln{flex:1 1 0;min-width:54px;max-width:120px;border-left:0;border-bottom:2px dashed var(--edge);padding:0 4px 2px;margin:0 3px 12px;text-align:center;line-height:1.25}
+.cab.h .ln.mv{border-bottom-style:solid;border-color:var(--accent);color:var(--ink);font-weight:700}
+@media (max-width:640px){.ulk{grid-template-columns:minmax(0,1fr)}.ulk>.steps{border-right:0;padding-right:0}}
 .hp{font-size:13px;margin:6px 0}ol.hp,ul.hp{padding-left:20px}ol.hp li,ul.hp li{margin:5px 0}
 .cab{display:flex;flex-direction:column;align-items:center;margin:6px 0}.cab .bx{border:2px solid var(--edge);border-radius:10px;padding:6px 14px;text-align:center;background:var(--plastic2);font-weight:600;font-size:13px;min-width:150px}
 .cab .bx span{font-weight:400;color:var(--muted);font-size:11.5px}.cab .bx.or{border-color:var(--accent)}.cab .ln{font-size:11px;color:var(--muted);border-left:2px dashed var(--edge);padding:4px 0 4px 8px;margin:2px 0}
@@ -939,6 +949,7 @@ body[data-theme=classic] .sucard,body[data-theme=classic] .suph,body[data-theme=
       <div class="hint" style="margin-top:0">The adapter replaces the line inducer and USB modem. Connect the Dreamcast to its phone port and the adapter to your router, then:</div>
       <div class="row" style="margin-top:10px"><button class="btn pri" id="atafind">Find my adapter</button><span class="msg" id="atafmsg"></span></div>
       <div class="found" id="atafound"></div>
+      <div class="row" id="ataact" style="display:none"><button class="btn pri" id="atago" disabled>Set up…</button><button class="btn" id="atamanual" disabled>Manual setup</button></div>
       <div class="idgrid" style="margin-top:8px">
         <label class="f span" for="atahost">Not in the list? Enter its address</label>
         <input type="text" id="atahost" placeholder="e.g. 192.168.1.20"><button class="btn" id="atalook">Look</button>
@@ -952,9 +963,6 @@ body[data-theme=classic] .sucard,body[data-theme=classic] .suph,body[data-theme=
       <div class="hint" id="atasafe" style="display:none">This is the factory password. If other people use your network, change it on the adapter's web page (Administration › Management) and enter the new one here.</div>
       <div class="row" id="atalogr" style="margin-top:10px"><button class="btn" id="atalogsave" disabled>Save login</button><span class="msg" id="atalogmsg"></span></div>
     </div>
-    <div class="panel ata-a" id="ata-portp">
-      <div class="row"><button class="btn pri" id="atago" disabled>Set up…</button><button class="btn" id="atamanual" disabled>Manual setup</button></div>
-    </div>
     <!-- set up: everyday view -->
     <div class="panel wide ata-b">
       <h2>Phone adapter (ATA) <span class="tag exp" title="Works, but some calls slow down or retrain more than with a modem">Experimental</span> <button class="btn pri qh" data-help>Setup help</button></h2>
@@ -963,6 +971,7 @@ body[data-theme=classic] .sucard,body[data-theme=classic] .suph,body[data-theme=
         <button class="btn" id="atacheck">Check settings</button><button class="btn" id="ataweb">Open its web page</button><button class="btn" id="atachange">Change adapter…</button>
       </div>
       <div class="msg" id="atafix" style="display:none;margin-top:8px"></div>
+      <div class="hint" id="atacode" style="display:none"></div>
     </div>
     <div class="panel ata-b ata-spa" id="ata-sound">
       <h2>Sound to the Dreamcast</h2>
@@ -995,7 +1004,7 @@ body[data-theme=classic] .sucard,body[data-theme=classic] .suph,body[data-theme=
       <p class="hp">A small box that connects a phone line to your home network, also called an <b>ATA</b> (analog telephone adapter) or <b>VoIP adapter</b>.</p>
       <p class="hp">It powers the line and connects the Dreamcast to this PC. You don't need a line inducer or USB modem.</p>
       <p class="hp"><b>Ping:</b> it can be up to double a USB modem's (around 215 ms instead of 110-155 ms).</p>
-      <p class="hp"><b>Supported models:</b> any adapter with <b>SIP</b> support. Automatic setup works with the Cisco SPA112 and SPA122. It's also available, but untested, for the Cisco ATA 191 and 192 (multiplatform firmware), the Linksys PAP2T, SPA2102 and SPA3102, and the Grandstream HT801 V2 and HT802 V2. Other models need manual setup.</p>
+      <p class="hp"><b>Supported models:</b> any adapter with <b>SIP</b> support. Automatic setup works with the Cisco SPA112 and SPA122. It's also available, but untested, for the Cisco ATA 191 and 192 (multiplatform firmware), the Linksys PAP2T, SPA2102 and SPA3102, the Grandstream HT801 V2 and HT802 V2, and the Obihai OBi200 and OBi202. Other models need manual setup.</p>
       <p class="hp"><b>Don't use an adapter from your phone company.</b> Changing it could stop your home phone from working, including emergency calls.</p>
     </div>
     <div class="panel ata-h"><h2>Plugging it in</h2>
@@ -1475,9 +1484,10 @@ $("discordid").onchange=()=>api("/api/settings",{discord_app_id:$("discordid").v
 
 // ----- Settings › Phone adapter -----
 const AT={view:null,found:[],pick:null,report:null,busy:false,help:false,port:null};
-const ataNew=f=>f.profile==="gs"||/ATA 19|PAP2T|SPA[23]102/.test(f.model||"");     // not tried on a real one yet
+const OBI_CODE="If calls are slow or drop, put <b>*01,,</b> before the phone number on the Dreamcast, like <b>*01,,1111111</b>. Any number works after it.";
+const ataNew=f=>f.profile==="gs"||f.profile==="obi"||/ATA 19|PAP2T|SPA[23]102/.test(f.model||"");     // not tried on a real one yet
 const ataFar=me=>`This PC (${me}) and the adapter must be on the same network. Check that you aren't on guest Wi-Fi or a virtual machine's NAT network.`;
-const ataAuto=p=>p==="spa"||p==="gs";     // models DreamDial can set up by itself
+const ataAuto=p=>p==="spa"||p==="gs"||p==="obi";     // models DreamDial can set up by itself
 const fmtUp=sec=>sec==null?"":sec<120?sec+" s":sec<7200?Math.round(sec/60)+" min":sec<172800?Math.round(sec/3600)+" h":Math.round(sec/86400)+" days";
 const ataApi=(cmd,b)=>api("/api/ata/"+cmd,b||{}).catch(e=>({error:"DreamDial didn't answer ("+e+")"}));
 function ataView(){
@@ -1485,7 +1495,9 @@ function ataView(){
   pg.dataset.v=AT.help?"help":(s.ata_host?"ready":"find"); pg.dataset.p=ataAuto(s.ata_profile)?"auto":"";
   if(document.activeElement!==$("atauser")) $("atauser").value=s.ata_user||"admin";
   $("atapass").placeholder=s.ata_has_pass?"(saved)":"Often on a sticker underneath";
-  $("atago").disabled=!AT.pick||!ataAuto(AT.pick.profile); $("atamanual").disabled=!AT.pick;
+  $("ataact").style.display=AT.pick?"":"none"; $("atago").textContent=AT.pick&&AT.pick.locked?"Unlock and set up…":"Set up…";
+  $("atago").disabled=!AT.pick||!ataAuto(AT.pick.profile); $("atamanual").disabled=!AT.pick||!!AT.pick.locked;
+  $("atacode").style.display=s.ata_profile==="obi"?"":"none"; $("atacode").innerHTML=OBI_CODE;
   if($("atasound").disabled){$("atagain").value=String(s.ata_gain); $("ataimp").value=s.ata_impedance}
   if(document.activeElement!==$("ataspeed")) $("ataspeed").value=String(s.ata_down_max||0);
   if(document.activeElement!==$("ataup")) $("ataup").value=String(s.ata_up_max??26400);
@@ -1496,7 +1508,7 @@ function ataView(){
   const v=pg.dataset.v;
   $("ata-login").style.display=(v==="find"?AT.pick&&ataAuto(AT.pick.profile):v==="ready"&&ataAuto(s.ata_profile))?"block":"none";
   $("atalogr").style.display=v==="ready"?"":"none";
-  $("atashared").style.display=s.ata_ports===1||s.ata_profile==="gs"?"none":"";
+  $("atashared").style.display=s.ata_ports===1||s.ata_profile==="gs"||s.ata_profile==="obi"?"none":"";
   $("atamodel").textContent=s.ata_model?"(detected: "+s.ata_model+")":"";
   const isAta=(s.modem||"auto")==="ata";
   $("atanote").style.display=isAta?"":"none";
@@ -1505,7 +1517,7 @@ function ataView(){
 }
 function ataFound(){
   $("atafound").innerHTML=AT.found.map((f,i)=>`<label class="fr${AT.pick&&AT.pick.host===f.host?" on":""}" data-i="${i}"><input type="radio" name="atafr" ${AT.pick&&AT.pick.host===f.host?"checked":""}>
-    <div><b>${esc(f.model)}</b> · ${esc(f.host)}${f.mac?` <span class="msg" title="Hardware (MAC) address ${esc(f.mac)}, printed on the sticker underneath">· sticker ends in ${esc(f.mac.slice(-5))}</span>`:""}<br><span class="msg">${f.profile==="gs"?"Automatic setup for HT801 V2 and HT802 V2 (untested)":f.profile&&ataNew(f)?"Automatic setup (untested)":f.profile?"Automatic setup":"Manual setup"}</span>${f.far?`<br><span class="msg" style="color:var(--red)">${esc(ataFar(AT.me||"?"))}</span>`:""}</div>
+    <div><b>${esc(f.model)}</b> · ${esc(f.host)}${f.mac?` <span class="msg" title="Hardware (MAC) address ${esc(f.mac)}, printed on the sticker underneath">· sticker ends in ${esc(f.mac.slice(-5))}</span>`:""}<br><span class="msg">${f.profile==="gs"?"Automatic setup for HT801 V2 and HT802 V2 (untested)":f.profile==="obi"?"Automatic setup for OBi200 and OBi202 (untested)":f.profile&&ataNew(f)?"Automatic setup (untested)":f.profile?"Automatic setup":"Manual setup"}</span>${f.locked?`<br><span class="msg"><b style="color:var(--ink)">Locked.</b> DreamDial can unlock it.</span>`:""}${f.far?`<br><span class="msg" style="color:var(--red)">${esc(ataFar(AT.me||"?"))}</span>`:""}</div>
     <span class="tag${f.profile?" ok":""}">${f.profile&&ataNew(f)?"Automatic setup (untested)":f.profile?"Automatic setup":"Written steps"}</span></label>`).join("");
   document.querySelectorAll("#atafound .fr").forEach(el=>el.onclick=()=>{AT.pick=AT.found[+el.dataset.i]; ataFound(); ataView()});
 }
@@ -1582,6 +1594,16 @@ function changeList(s,me,n,steps){
   ${det}
   <div class="hint">The old settings are backed up first. The adapter restarts by itself.</div>`;
   const fresh=/ATA 19|PAP2T|SPA[23]102/.test(s.ata_model||"")?`<div class="hint" style="margin-top:0"><b>Not tested on a real ${esc(s.ata_model)} yet.</b></div>`:"";
+  if(s.ata_profile==="obi") return `<div class="hint" style="margin-top:0"><b>Not tested on a real OBi yet.</b></div>
+  <div class="hint">On <b>Phone ${n}</b>:</div><ul class="chg">
+  <li>Calls from Phone ${n} come to this PC (${esc(me||"")}); no phone company account needed.</li>
+  <li>Volume to the phone <b>${s.ata_gain} dB</b>, line type ${esc(s.ata_impedance)}.</li></ul>
+  <div class="hint">For the whole adapter:</div><ul class="chg">
+  <li>The SP1 service sends its calls to this PC.</li>
+  <li>G.711 µ-law audio only, 20 ms packets. Silence removal and fax mode turned off.</li></ul>
+  <div class="hint">Echo cancelling can't be turned off for good on an OBi. ${OBI_CODE}</div>
+  ${det}
+  <div class="hint">The old settings are backed up first. The adapter restarts by itself.</div>`;
   return fresh+`<div class="hint" style="margin-top:0">On <b>Phone ${n}</b>${one?"":" (the other ports keep their own settings)"}:</div><ul class="chg">
   <li>Calls from Phone ${n} come to this PC (${esc(me||"")}); no phone company account needed. Any number the Dreamcast dials is accepted.</li>
   <li>Modem mode turned on. Echo cancelling, silence removal and fax detection turned off.</li>
@@ -1627,7 +1649,8 @@ async function ataApply(kind,samePort){
       $("atawait").textContent="Waiting for the adapter to come back…"; continue}
     if(before==null) before=u.uptime;
     if(gone||u.uptime<before){
-      $("atadt").textContent="Done"; $("atadb").innerHTML=steps("done","done","done").replace("Unplug the adapter's power for 5 seconds, then plug it back in","Restarting the adapter")+(read||`<div class="hint">The adapter is using the new settings.</div>`);
+      $("atadt").textContent="Done"; $("atadb").innerHTML=steps("done","done","done").replace("Unplug the adapter's power for 5 seconds, then plug it back in","Restarting the adapter")+(read||`<div class="hint">The adapter is using the new settings.</div>`)
+        +(kind==="setup"&&!samePort?`<div class="hint">Press <b>Start</b> on the Home tab, then connect from the Dreamcast.</div>`:"");
       $("atadr").innerHTML=`<button class="btn pri" id="atadone">OK</button>`; $("atadone").onclick=()=>{$("atadlg").classList.remove("on"); ataReport()}; return true;
     }
     before=Math.min(before,u.uptime);
@@ -1658,7 +1681,7 @@ async function ataReport(){
   const fresh=!ok&&(r.fresh??r.bad.includes(`Proxy_${s.ata_port}_`));
   // only the volume / line type differ: picked here but not sent to the adapter yet
   const sound=!ok&&!fresh&&(r.sound??r.bad.every(k=>k==="FXS_Port_Output_Gain"||k==="FXS_Port_Impedance"));
-  $("atastate").textContent=(ok?"Ready · settings match":fresh?"Not set up for the Dreamcast yet":sound?`The ${r.bad.length>1?"volume and line type aren't":r.bad[0]==="FXS_Port_Output_Gain"||r.bad[0]==="Volume to the phone"?"volume isn't":"line type isn't"} on the adapter yet`:`${r.bad.length} of ${r.total} settings have changed`)+(r.uptime!=null?" · on for "+fmtUp(r.uptime):"")+(r.firmware?" · firmware "+r.firmware:"");
+  $("atastate").textContent=(ok?"Ready · settings match":fresh?"Not set up for the Dreamcast yet":sound?`The ${r.bad.length>1?"volume and line type aren't":r.bad[0]==="FXS_Port_Output_Gain"||r.bad[0]==="Volume to the phone"||r.bad[0]==="ChannelTxGain"?"volume isn't":"line type isn't"} on the adapter yet`:`${r.bad.length} of ${r.total} settings have changed`)+(r.uptime!=null?" · on for "+fmtUp(r.uptime):"")+(r.firmware?" · firmware "+r.firmware:"");
   if(ok&&ataAuto(s.ata_profile)){ fix.style.display="";
     fix.innerHTML=`<div class="row"><button class="btn" id="atafixgo">Reset to DreamDial's settings…</button></div>`; $("atafixgo").onclick=()=>ataApply("setup") }
   if(!ok){ fix.style.display=""; const steps=await ataGuide();
@@ -1669,10 +1692,139 @@ async function ataReport(){
   $("atasafe").style.display=r.factory_password?"":"none";
 }
 $("atafind").onclick=()=>ataFind();
+// ----- unlocking an OBi202: its web page is closed to the home network until AccessFromWAN is
+// turned on, from its LAN jack (this PC's cable moves there for a few minutes) or by phone -----
+const UL={run:0,st:"",wifi:false,phone:false,open:false,f:null,t0:0,
+  CODES:["***","0","30#","1","1#"],
+  STEP:{intro:-1,cable:0,late:0,unlock:1,login:1,provider:1,failed:1,restart:1,back:2,finding:2,notfound:2,phone:0,pwait:1,plate:1,pback:2},
+  MARK:{cable:"you",late:"you",login:"you",provider:"bad",failed:"bad",back:"you",notfound:"bad",phone:"you",plate:"bad",pback:"you"},
+  name(){return esc((this.f.model||"").replace(/^Obihai /,"")||"adapter")},
+  cab(back){const bx=(t,x,or)=>`<div class="bx${or?" or":""}">${t}<br><span>${x}</span></div>`, ln=(t,mv)=>`<div class="ln${mv?" mv":""}">${t}</div>`, a=bx("Phone adapter",this.name(),1);
+    return `<div class="cab h">`+(back?a+ln("Internet jack")+bx("Router","any port")+ln(this.wifi?"Wi-Fi":"network cable",!this.wifi)+bx("This PC","DreamDial")
+      :bx("Router","any port")+ln("Internet jack")+a+ln("LAN jack",1)+bx("This PC",this.wifi?"Wi-Fi stays on":"network port"))+`</div>`},
+  putBack(){return this.phone?"Plug the Dreamcast back in.":this.wifi?"Unplug the extra network cable.":"Put the network cable back the way it was."},
+  tick(){return `<span id="ultick">${this.secs()}</span>`},
+  secs(){return Math.round((Date.now()-this.t0)/1000)+" s"},
+  codes(){return `<div class="vhint">${this.CODES.map(c=>`<code>${c}</code>`).join(" ")}</div>`},
+  still:`<div class="hint">Leave the cables as they are.</div>`,
+  untested(){return `<div class="hint"><b>Not tested on a real ${this.name()} yet.</b></div>`},
+  // each screen: [title, text, buttons besides Cancel]
+  view:{
+    intro:()=>["Unlock the adapter?",UL.untested()+`<div class="hint">You move one network cable for a few minutes. DreamDial does the rest.</div>
+      <label class="f">How is this PC connected?</label>
+      <div class="seg" id="ulconn"><button data-w="" class="${UL.wifi?"":"on"}">Network cable</button><button data-w="1" class="${UL.wifi?"on":""}">Wi-Fi</button></div>
+      <div class="note"><a data-ul="phone">No network cable? Unlock it with a phone instead</a></div>`,[{t:"Next",go:()=>UL.cable()}]],
+    cable:()=>["Connect this PC to the adapter",UL.cab()+`<ol class="hp"><li>Leave the adapter's <b>Internet</b> jack connected to the router.</li>`
+      +(UL.wifi?`<li>Plug a network cable into this PC and the adapter's <b>LAN</b> jack.</li><li>Keep Wi-Fi on.</li>`
+        :`<li>Unplug this PC's network cable from the router.</li><li>Plug that end into the adapter's <b>LAN</b> jack.</li>`)
+      +`</ol><p class="sunote"><b>Don't plug the adapter's LAN jack into your router.</b></p><div class="hint">Waiting for the cable… ${UL.tick()}</div>`],
+    late:()=>["The cable isn't noticed yet",`<div class="hint">DreamDial is still waiting. Check that:</div><ul class="hp"><li>The cable clicks into place at both ends.</li>
+      <li>It's in the jack marked <b>LAN</b>, not Internet.</li>${UL.wifi?"<li>The other end is in this PC's network port.</li>":""}<li>The adapter's power light is on.</li></ul>
+      <div class="hint">Waiting for the cable… ${UL.tick()}</div><div class="note"><a data-ul="phone">Unlock it with a phone instead</a></div>`],
+    unlock:()=>["Unlocking the adapter…",`<div class="hint">Unlocking… ${UL.tick()}</div>`+UL.still],
+    login:()=>["The adapter didn't accept the login",`<div class="hint">Enter the adapter's user and password. After a factory reset, it's often admin&nbsp;/&nbsp;admin.</div>
+      <label class="f" for="uluser">User</label><input type="text" id="uluser" autocomplete="off" value="${esc($("atauser").value.trim()||"admin")}">
+      <label class="f" for="ulpass">Password</label><input type="password" id="ulpass" autocomplete="new-password" placeholder="Often on a sticker underneath">`+UL.still,
+      [{t:"Try again",go:()=>{$("atauser").value=$("uluser").value.trim()||"admin"; $("atapass").value=$("ulpass").value; UL.unlock()}}]],
+    provider:w=>["DreamDial won't change this adapter",`<div class="hint">It's in use by a phone company. ${esc(w)}</div><div class="hint"><b>${UL.putBack()}</b></div>`,[{t:"Close",go:()=>UL.end("Nothing on the adapter was changed.")}]],
+    failed:w=>["Couldn't unlock the adapter",`<div class="msg" style="color:var(--red)">${esc(w)}</div>`+UL.still,[{t:"Try again",go:()=>UL.unlock()}]],
+    restart:()=>["Unlocking the adapter…",`<div class="hint">Restarting, up to 2 minutes… ${UL.tick()}</div>`+UL.still],
+    back:()=>[UL.wifi?"Unplug the extra cable":"Put the cable back",UL.cab(1)+`<ol class="hp">`+(UL.wifi?`<li>Unplug the cable from the adapter's <b>LAN</b> jack and from this PC.</li>`
+      :`<li>Unplug the cable from the adapter's <b>LAN</b> jack.</li><li>Plug it back into the router.</li>`)+`</ol><p class="sunote"><b>Leave the adapter's LAN jack empty.</b></p>
+      <div class="hint">${UL.wifi?"Waiting for the cable to come out…":"Waiting for this PC to be back on the router…"} ${UL.tick()}</div>`],
+    finding:()=>["Finding the adapter again…",`<div class="hint">Looking on your home network… ${UL.tick()}</div>`],
+    notfound:()=>["Can't find the adapter",`<div class="hint">DreamDial can't open it from your home network yet. Check that:</div><ul class="hp"><li>The adapter's <b>Internet</b> jack goes to the router.</li>
+      <li>This PC is back on the router${UL.wifi?" (Wi-Fi)":", by its network cable"}.</li><li>The adapter's <b>LAN</b> jack is empty.</li></ul>`,[{t:"Look again",go:()=>UL.finding()}]],
+    phone:()=>["Unlock with a phone",UL.untested()+`<ol class="hp"><li>Unplug the Dreamcast's cord from the adapter and plug an ordinary phone in its place.</li>
+      <li>Pick up and dial these, waiting for the voice after each one:${UL.codes()}</li><li>Hang up.</li></ol>`,[{t:"I've hung up",go:()=>UL.pwait()},{t:"Back",sec:1,go:()=>UL.intro()}]],
+    pwait:()=>["Checking the adapter…",`<div class="hint">Waiting for the adapter to unlock. It may restart, up to 2 minutes. ${UL.tick()}</div>`],
+    plate:()=>["The adapter is still locked",`<div class="hint">Dial the codes again, slowly. Wait for the voice after each one.</div>${UL.codes()}
+      <div class="note"><a data-ul="intro">Unlock it with a network cable instead</a></div>`,[{t:"I've hung up",go:()=>UL.pwait()}]],
+    pback:()=>["Plug the Dreamcast back in",`<div class="hint">The adapter is unlocked.</div><div class="hint">Unplug the phone and plug the Dreamcast's cord back in.</div>`,[{t:"Next",go:()=>UL.setUp()}]]
+  },
+  show(st,arg){
+    const cur=this.STEP[st], names=this.phone?["Dial the code","Unlock","Plug the Dreamcast back in","Set up"]:["Connect the cable","Unlock",this.wifi?"Unplug the cable":"Put the cable back","Set up"];
+    if(st!=="late") this.t0=Date.now();
+    this.st=st; const [title,text,btns=[]]=this.view[st](arg);
+    dlg(title,`<div class="ulk"><ul class="steps">${names.map((t,i)=>`<li class="${i<cur?"done":i===cur?this.MARK[st]||"now":""}">${t}</li>`).join("")}</ul><div>${text}</div></div>`,
+      [...btns.map(b=>({t:b.t,pri:!b.sec,keep:b.go})),...(st==="provider"?[]:[{t:"Cancel",keep:()=>this.cancel()}])]);
+    $("atadlg").querySelector(".panel").style.width="min(700px,94vw)";
+    $("atadb").querySelectorAll("[data-ul]").forEach(a=>a.onclick=()=>a.dataset.ul==="phone"?this.dial():this.intro());
+    $("atadb").querySelectorAll("#ulconn button").forEach(b=>b.onclick=()=>{this.wifi=!!b.dataset.w; this.show("intro")});
+  },
+  // asks again and again until ask() gives something; null = out of time, or something else took over
+  async until(ask,ms,onlate){
+    const run=this.run, t0=Date.now();
+    for(;;){
+      const r=await ask(); if(run!==this.run) return null;
+      if(r) return r;
+      if(Date.now()-t0>ms){ if(!onlate) return null; onlate(); onlate=()=>{} }
+      await new Promise(z=>setTimeout(z,2000)); if(run!==this.run) return null;
+    }
+  },
+  lan:async()=>(await ataApi("lanside")).there,          // undefined = no answer
+  // the adapter, once its page opens from the home network (its address may have changed)
+  async look(wide){
+    const r=await ataApi("find",wide?{}:{host:this.f.host}), f=(r.found||[]).find(x=>x.mac&&this.f.mac?x.mac===this.f.mac:x.host===this.f.host);
+    return f&&f.profile==="obi"&&!f.locked?f:null;
+  },
+  async start(){
+    if(S.running){tell("Press Disconnect first","The adapter can't be changed while DreamDial is running."); return}
+    if(ataRun) ataIdle();
+    this.f=AT.pick; this.phone=this.open=false; const run=++this.run;
+    $("atago").disabled=true; $("atafmsg").textContent="Checking the adapter…";      // it may only have been starting up
+    const f=await this.look(); if(run!==this.run||AT.pick!==this.f) return;
+    $("atafmsg").textContent=""; ataView();
+    if(f){ this.f=f; this.setUp() } else this.intro();
+  },
+  intro(){ this.run++; this.phone=false; this.show("intro") },
+  dial(){ this.run++; this.phone=true; this.show("phone") },
+  async cable(){ this.run++; this.show("cable"); if(await this.until(this.lan,60000,()=>this.show("late"))) this.unlock() },
+  async unlock(){
+    const run=++this.run; this.show("unlock");
+    const r=await ataApi("unlock",{user:$("atauser").value.trim()||"admin",pass:$("atapass").value});
+    if(!r.error&&!r.provider) this.open=true;
+    if(run!==this.run) return;
+    if(r.login) return this.show("login");
+    if(r.provider) return this.show("provider",r.provider);
+    if(r.error) return this.show("failed",r.error);
+    if(!r.already){             // gone for a moment, then back. Or the cable was moved already
+      this.show("restart"); let gone=false, n=0;
+      const x=await this.until(async()=>{ const on=await this.lan(); if(on===false) gone=true;
+        if(on&&(gone||++n>15)) return "lan";
+        if(on===false){ const f=await this.look(); if(f&&await this.lan()===false) return f }},150000);
+      if(run!==this.run) return;
+      if(x&&x!=="lan"){ this.f=x; return this.setUp() }
+    }
+    this.show("back");
+    // twice in a row: a cable that wiggles isn't a cable that's out
+    if(await this.until(async()=>await this.lan()===false&&await new Promise(z=>setTimeout(z,1500))===undefined&&await this.lan()===false,1e9)) this.finding();
+  },
+  async finding(){
+    const run=++this.run; this.show("finding"); let n=0;
+    const f=await this.until(()=>this.look(n++%2),120000); if(run!==this.run) return;
+    if(f){ this.f=f; this.setUp() } else this.show("notfound");
+  },
+  async pwait(){
+    const run=++this.run; this.show("pwait");
+    const f=await this.until(()=>this.look(),150000); if(run!==this.run) return;
+    if(f){ this.f=f; this.open=true; this.show("pback") } else this.show("plate");
+  },
+  close(){ this.run++; $("atadlg").classList.remove("on"); $("atadlg").querySelector(".panel").style.width="min(620px,94vw)" },
+  setUp(){ this.close(); AT.found=AT.found.map(x=>x.host===AT.pick.host?this.f:x); AT.pick=this.f; ataFound(); ataView(); ataSetUp() },
+  end(msg){ this.close(); $("atafmsg").textContent=msg; ataFound(); ataView() },
+  async cancel(){
+    if(this.st==="intro") return this.end("");
+    const said=()=>this.st==="unlock"&&!this.open||this.st==="pwait"?"The adapter may already be unlocked. "+this.putBack():(this.open?"The adapter stays unlocked. ":"Nothing on the adapter was changed. ")+this.putBack();
+    if(await ask("Stop unlocking?",said(),"Stop","Keep going")) this.end(said());
+  }
+};
+setInterval(()=>{const e=$("ultick"); if(e) e.textContent=UL.secs()},1000);
 $("atalook").onclick=()=>{const h=$("atahost").value.trim(); if(h) ataFind(h)};
 $("atahost").onkeydown=e=>{if(e.key==="Enter")$("atalook").click()};
-$("atago").onclick=async()=>{const r=await ataSavePick(); if(r.error){tell("Couldn't save",r.error);return}
-  await ataApi("save",{modem:"ata"}).then(x=>{if(x.settings)S.settings=x.settings}); renderSettings(); ataView(); await ataApply("setup"); ataReport()};
+$("atago").onclick=()=>AT.pick.locked?UL.start():ataSetUp();
+async function ataSetUp(){const r=await ataSavePick(); if(r.error){tell("Couldn't save",r.error);return}
+  await ataApi("save",{modem:"ata"}).then(x=>{if(x.settings)S.settings=x.settings}); renderSettings(); ataView(); await ataApply("setup"); ataReport()}
 $("atamanual").onclick=async()=>{const r=await ataSavePick(true); if(r.error){tell("Couldn't save",r.error);return}
   await ataApi("save",{modem:"ata"}).then(x=>{if(x.settings)S.settings=x.settings}); renderSettings(); ataView(); ataReport()};
 $("atacheck").onclick=()=>ataReport();
