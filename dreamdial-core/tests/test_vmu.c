@@ -364,14 +364,14 @@ static int unit(void)
         plat_set_vmu_2d(0);
         /* the app's colour: the logo and the picked colour */
         CHECK(http(&st, "GET / HTTP/1.0\r\n\r\n", 18, &rep, &rl) == 1);
-        CHECK(strstr(rep, "Dream<font color='#f0661c'>Dial</font>") && !strstr(rep, "#2f6fd0"));
+        CHECK(strstr(rep, "Dream<font color='#f0661c'>Dial</font>") && !strstr(rep, "#3b76c2"));
         free(rep);
         plat_set_vmu_blue(1);
         CHECK(http(&st, "GET / HTTP/1.0\r\n\r\n", 18, &rep, &rl) == 1);
-        CHECK(strstr(rep, "Dream<font color='#2f6fd0'>Dial</font>") && !strstr(rep, "#f0661c"));
+        CHECK(strstr(rep, "Dream<font color='#3b76c2'>Dial</font>") && !strstr(rep, "#f0661c"));
         free(rep);
         CHECK(http(&st, whole, strlen(whole), &rep, &rl) == 1);
-        CHECK(strstr(rep, "<td bgcolor='#2f6fd0'><a href='/whole?c=") && !strstr(rep, "#f0661c"));
+        CHECK(strstr(rep, "<td bgcolor='#3b76c2'><a href='/whole?c=") && !strstr(rep, "#f0661c"));
         free(rep);
         plat_set_vmu_blue(0);
     }

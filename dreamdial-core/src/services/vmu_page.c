@@ -177,7 +177,7 @@ static const char *pic_dir(void)
 /* the app's colour: orange, or blue like PAL Dreamcasts */
 static const char *accent(void)
 {
-    return plat_vmu_blue() ? "#2f6fd0" : "#f0661c";
+    return plat_vmu_blue() ? "#3b76c2" : "#f0661c";
 }
 
 static void dc_logo(sb_t *b)
