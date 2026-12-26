@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Flat C API for ctypes / the test harness. Handles are opaque pointers. */
 #include <stdlib.h>
+#include <stdio.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -884,6 +885,69 @@ int sv_p4d_cp(void *h, int which, int *p, uint8_t *masks)
     if (which == 0 ? !d->cpt_ok : !d->cp_ok) return 0;
     cp_to_ints(which == 0 ? &d->cpt : &d->cp, p, masks);
     return 1;
+}
+/* What the V.90 client asked of us at the start of the call, one readable line per part (softcall's detailed
+ * log; the test disc's clean / noisy starts). After phase 3: 0 INFO1a and ranging, 1 INFO1d as we sent it,
+ * 2 the DIL descriptor (Ja), 3 its Ucodes in hex, 4 our phase 3 timing. After phase 4: 5 CPt, 6 CP. Returns 0
+ * when that part does not exist. */
+static uint32_t req_sum(uint32_t h, const uint8_t *b, int n)       /* FNV-1a: "same as the last call?" */
+{
+    for (int i = 0; i < n; i++) h = (h ^ b[i]) * 16777619u;
+    return h;
+}
+static int req_cp(const cp_t *c, char *buf, size_t cap)
+{
+    size_t o = (size_t)snprintf(buf, cap, "drn %d, Sr %d, ld %d, rms %d, filter %d %d %d %d, intervals %d%d%d%d%d%d, points",
+                                c->drn, c->sr, c->ld, c->rms, c->a1, c->a2, c->b1, c->b2, c->cidx[0], c->cidx[1],
+                                c->cidx[2], c->cidx[3], c->cidx[4], c->cidx[5]);
+    for (int k = 0; k < c->nconst && k < CP_MAX_CONST && o < cap; k++) {
+        int m = 0, top = 0;
+        for (int u = 0; u < 128; u++) if (c->mask[k][u]) { m++; top = u; }
+        o += (size_t)snprintf(buf + o, cap - o, " %d (top %d, sum %08x)", m, top, (unsigned)req_sum(2166136261u, c->mask[k], 128));
+    }
+    return 1;
+}
+int sv_sess_requests(void *h, int part, char *buf, size_t cap)
+{
+    const sv_sess *s = h; const phase2 *p = &s->p2; const p3d *d = &s->p3; const dil_t *q = &d->rx.dil;
+    if (!cap) return 0;
+    buf[0] = 0;
+    if (part == 0 && p->peer1_frames > 0 && p->peer1_n == INFO1A_BITS && info1a_mode(p->peer1_bits) == INFO1A_V90_CODE) {
+        info1av_t a; info1av_unpack(&a, p->peer1_bits);
+        snprintf(buf, cap, "INFO1a: UINFO %d, upload rate %d, MD %d, frequency offset %d; round trip %ld samples, "
+                 "%d phase 2 recoveries", a.uinfo, a.sr_a2c, a.md_len, a.freq_offset, p->rtd, p->recoveries);
+        return 1;
+    }
+    if (part == 1 && p->info1_n == INFO1C_BITS) {
+        info1c_t c; info1c_unpack(&c, p->info1_bits);
+        size_t o = (size_t)snprintf(buf, cap, "our INFO1d: power reduction %d + %d, MD %d, offset %d, carrier/pre-emphasis/rate",
+                                    c.min_pwr_red, c.add_pwr_red, c.md_len, c.freq_offset);
+        for (int i = 0; i < 6 && o < cap; i++)
+            o += (size_t)snprintf(buf + o, cap - o, " %d/%d/%d", c.r[i].hi_carrier, c.r[i].preemph, c.r[i].max_rate);
+        return 1;
+    }
+    if (part == 2 && d->rx.dil_count > 0) {
+        uint32_t sg = req_sum(req_sum(2166136261u, q->sp, q->lsp), q->tp, q->ltp);
+        snprintf(buf, cap, "Ja: %d DIL segments, Lsp %d, Ltp %d, patterns %08x, H %d %d %d %d %d %d %d %d, REF %d %d %d %d "
+                 "%d %d %d %d", q->n, q->lsp, q->ltp, (unsigned)sg, q->h[0], q->h[1], q->h[2], q->h[3], q->h[4], q->h[5],
+                 q->h[6], q->h[7], q->ref[0], q->ref[1], q->ref[2], q->ref[3], q->ref[4], q->ref[5], q->ref[6], q->ref[7]);
+        return 1;
+    }
+    if (part == 3 && d->rx.dil_count > 0) {
+        size_t o = (size_t)snprintf(buf, cap, "Ja Ucodes: ");
+        for (int i = 0; i < q->n && i < DIL_MAX_N && o < cap; i++)
+            o += (size_t)snprintf(buf + o, cap - o, "%02x", (unsigned)q->ucode[i]);
+        return 1;
+    }
+    if (part == 4) {
+        snprintf(buf, cap, "phase 3: TRN1d from %ld (phase 3 at %ld, call sample mod 6 = %ld), %d Jd, %ld DIL symbols, "
+                 "%d times through, scale %.4f", d->trn1d_at, s->p3_start, (s->p3_start + d->trn1d_at) % 6, d->jd_sent,
+                 d->dil_syms, d->dil_reps, d->scale);
+        return 1;
+    }
+    if (part == 5 && s->p4.cpt_ok) return req_cp(&s->p4.cpt, buf, cap);
+    if (part == 6 && s->p4.cp_ok) return req_cp(&s->p4.cp, buf, cap);
+    return 0;
 }
 /* encoder parameters in use: [K, S, Sr, ld, M0..M5] */
 void sv_p4d_enc(void *h, int *out)

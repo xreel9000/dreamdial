@@ -235,6 +235,16 @@ static const char *retrain_err(long e, char *buf, size_t n)
     return buf;
 }
 
+/* what the client asked for at the start of the call, for comparing calls (detailed log only) */
+static void requests(softcall *sc, int from, int to)
+{
+    static const char *const cp[] = { "CPt: ", "CP: " };
+    char b[LOGLEN - 40];
+    for (int k = from; k <= to; k++)
+        if (sv_sess_requests(sc->sess, k, b, sizeof b))
+            slog(sc, LOG_DEBUG, "SoftV90: request: %s%s", k >= 5 ? cp[k - 5] : "", b);
+}
+
 static long cp_rate(void *p4)
 {
     int p[SV_CP_N];
@@ -406,6 +416,7 @@ static void check_v90(softcall *sc, long rt)
             if (sv_p4d_cp(p4, 1, cp, masks) > 0)
                 slog(sc, LOG_DEBUG, "SoftV90: client CP: drn %d (%s)", cp[SV_CP_DRN], cp[SV_CP_IS_CP] ? "CP" : "CPt");
         }
+        requests(sc, 5, 6);
         /* the speeds are on the CONNECT line (the upstream receiver may start a moment later) */
         slog(sc, LOG_TECH, "SoftV90: DATA MODE, receive SNR at MP %.1f dB -> up to %.0f bit/s",
              up[SV_UP_MP_SNR], up[SV_UP_SNR_CAP] * 2400);
@@ -560,6 +571,8 @@ static void check(softcall *sc)
                  v[35] / 10.0);
         }
         sc->p3_seen = -1;
+        if (st == 4)
+            requests(sc, 0, 4);
     }
     if (st == 3) {                          /* phase 3 step by step (line.py: where its ~8.6 s go) */
         static const char *const we[] = { "rx", "wait", "Sd", "Sd-bar", "TRN1d", "Jd", "Jd'", "DIL", "DONE", "FAILED" };

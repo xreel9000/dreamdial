@@ -8,6 +8,7 @@
 #ifndef DPC_SOFTV90_H
 #define DPC_SOFTV90_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* V.8 menu: the 13 values in this order */
@@ -74,6 +75,9 @@ void sv_p4d_info(void *h, long *out);                    /* SV_P4_INFO_N longs *
 /* the client's CP: which 0 = CPt in use, 1 = latest CP; p = 21 ints (SV_CP_*), masks = 12 x 128 */
 enum { SV_CP_IS_CP, SV_CP_DRN, SV_CP_N = 21 };
 int sv_p4d_cp(void *h, int which, int *p, uint8_t *masks);
+/* what the V.90 client asked for at the start (see api.c): parts 0-4 after phase 3, 5-6 (CPt, CP) after
+ * phase 4; 0 = not there */
+int sv_sess_requests(void *h, int part, char *buf, size_t cap);
 int sv_p4d_read(void *h, uint8_t *buf, int max);         /* data-mode bytes (rtline) */
 enum {
     SV_UP_ON, SV_UP_RATE, SV_UP_SNR, SV_UP_SYMBOLS, SV_UP_BITS, SV_UP_CHARS, SV_UP_FRAMING,
