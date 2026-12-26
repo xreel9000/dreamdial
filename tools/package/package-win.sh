@@ -74,5 +74,6 @@ python3 -I -c 'import sys, zipfile; sys.exit("DreamDial/native/dreamdial-legacy.
     echo "error: native/dreamdial-legacy.exe is missing from the package" >&2
     exit 1
 }
-mv -f "$stage/DreamDial-win64.zip" "$out/"
-echo "$out/DreamDial-win64.zip: $(du -h "$out/DreamDial-win64.zip" | cut -f1)"
+zip=$out/DreamDial-$version-win64.zip
+mv -f "$stage/DreamDial-win64.zip" "$zip"
+echo "$zip: $(du -h "$zip" | cut -f1)"

@@ -93,5 +93,6 @@ to keep them. (An earlier DreamDial kept them in the DreamDial folder of
 %APPDATA% or %LOCALAPPDATA%: copy what's in there into data to bring them.)
 TXT
 (cd "$stage" && python3 -c "import shutil, sys; n = sys.argv[1]; shutil.make_archive(n, 'zip', '.', n)" "$name")
-mv -f "$stage/$name.zip" "$out/"
-echo "$out/$name.zip: $(du -h "$out/$name.zip" | cut -f1)"
+zip=$out/DreamDial-$version-${name#DreamDial-}.zip
+mv -f "$stage/$name.zip" "$zip"
+echo "$zip: $(du -h "$zip" | cut -f1)"

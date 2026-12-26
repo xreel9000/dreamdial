@@ -59,10 +59,10 @@ DreamDial is in **beta**. Get it from the
 
 | System | Download |
 |---|---|
-| **Windows 10 and 11** | `DreamDial-win64.zip` |
-| **Linux** (64-bit) | `DreamDial-linux-x86_64.AppImage`, or the `.tar.gz` if it doesn't start |
-| **Windows XP** (experimental) | `DreamDial-winxp.zip`: the full app. Includes [Supermium](https://github.com/win32ss/supermium), a browser that still works on XP, to show it |
-| **Windows XP Lite** (experimental) | `DreamDial-winxp-lite.zip`: only the Lite app, a much smaller download without Supermium |
+| **Windows 10 and 11** | `DreamDial-VERSION-win64.zip` |
+| **Linux** (64-bit) | `DreamDial-VERSION-linux-x86_64.AppImage`, or the `.tar.gz` if it doesn't start |
+| **Windows XP** (experimental) | `DreamDial-VERSION-winxp.zip`: the full app. Includes [Supermium](https://github.com/win32ss/supermium), a browser that still works on XP, to show it |
+| **Windows XP Lite** (experimental) | `DreamDial-VERSION-winxp-lite.zip`: only the Lite app, a much smaller download without Supermium |
 
 **Windows**: extract the whole zip, then open `DreamDial.exe`. Windows may say it protected your
 PC, because the program isn't signed: choose **More info**, then **Run anyway**. If the firewall
@@ -72,7 +72,7 @@ asks about DreamDial, allow it: a phone adapter needs it.
 the modem back in:
 
 ```sh
-./DreamDial-linux-x86_64.AppImage --install-modem-rule
+./DreamDial-*-linux-x86_64.AppImage --install-modem-rule
 ```
 
 It needs glibc 2.29 or later (such as Ubuntu 20.04), GTK 3 and WebKitGTK. Without WebKitGTK,
