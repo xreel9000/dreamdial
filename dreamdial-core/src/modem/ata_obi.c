@@ -312,7 +312,7 @@ int ata_obi_provider_use(const json *cfg, const char *server_ip, char *why, size
         const char *proxy;
         int prof;
         snprintf(key, sizeof key, "VS_1_VP_1_L_%d_/Enable", n);
-        if (!same(value_of(cfg, key), "true"))
+        if (json_get(cfg, key) && !same(value_of(cfg, key), "true"))        /* doesn't say = could be on */
             continue;
         snprintf(key, sizeof key, "VS_1_VP_1_L_%d_/AuthUserName", n);
         if (!*value_of(cfg, key))
@@ -327,7 +327,7 @@ int ata_obi_provider_use(const json *cfg, const char *server_ip, char *why, size
         snprintf(key, sizeof key, "VS_1_VP_%d_SIP_/ProxyServer", prof);
         proxy = value_of(cfg, key);
         snprintf(key, sizeof key, "VS_1_VP_1_L_%d_/X_RegisterEnable", n);
-        if (*proxy && !same(proxy, server_ip) && same(value_of(cfg, key), "true")) {
+        if (*proxy && !same(proxy, server_ip) && (!json_get(cfg, key) || same(value_of(cfg, key), "true"))) {
             snprintf(why, cap, "SP%d is signed in to a phone service (%.100s).", n, proxy);
             return 1;
         }
@@ -421,6 +421,13 @@ static int read_page(obi_t *g, const char *page, json *cfg, jbuf *raw, err_t *e)
     return n ? 0 : 1;
 }
 
+/* A page that tells whether a phone company uses the adapter: without it we can't know. */
+static int read_needed(obi_t *g, const char *page, json *cfg, err_t *e)
+{
+    int r = read_page(g, page, cfg, NULL, e);
+    return r > 0 ? ata_fail(e, E_MSG, NOT_KNOWN, page) : r;
+}
+
 /* How many phone ports its menu lists. 0 with e: not a page we know. */
 static int read_menu(obi_t *g, err_t *e)
 {
@@ -469,7 +476,7 @@ static json *read_all(obi_t *g, int *ports, jbuf *raw, err_t *e)
     /* its other phone services, and who may change it from outside */
     for (n = 2; n <= 4; n++) {
         snprintf(page, sizeof page, "VS_1_VP_1_L_%d_", n);
-        if (read_page(g, page, cfg, NULL, e) < 0)
+        if (read_needed(g, page, cfg, e) < 0)
             goto fail;
     }
     for (n = 1; n <= 4; n++) {
@@ -479,16 +486,20 @@ static json *read_all(obi_t *g, int *ports, jbuf *raw, err_t *e)
             continue;
         snprintf(key, sizeof key, "VS_1_VP_1_L_%d_/X_ServProvProfile", n);
         prof = toupper((unsigned char)*value_of(cfg, key)) - 'A' + 1;
-        if (prof < 2 || prof > 4)
-            continue;
+        if (prof == 1)
+            continue;               /* read above */
+        if (prof < 1 || prof > 4) {
+            ata_fail(e, E_MSG, NOT_KNOWN, "X_ServProvProfile");
+            goto fail;
+        }
         snprintf(page, sizeof page, "VS_1_VP_%d_", prof);
-        if (read_page(g, page, cfg, NULL, e) < 0)
+        if (read_needed(g, page, cfg, e) < 0)
             goto fail;
         snprintf(page, sizeof page, "VS_1_VP_%d_SIP_", prof);
-        if (read_page(g, page, cfg, NULL, e) < 0)
+        if (read_needed(g, page, cfg, e) < 0)
             goto fail;
     }
-    if (read_page(g, PROVISIONING, cfg, NULL, e) < 0)
+    if (read_needed(g, PROVISIONING, cfg, e) < 0)
         goto fail;
     return cfg;
 fail:

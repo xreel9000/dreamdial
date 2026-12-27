@@ -978,8 +978,8 @@ def test_ata_gs(g, gs):
     del gs.cfg["P825"]         # port 2 is picked
     check("aren't the ones DreamDial knows" in ata(g, "setup", timeout=30).get("error", ""), "gs: a setting is missing")
     gs.cfg = dict(before)
-    gs.product = "HT812V2"
-    check('says "HT812V2"' in ata(g, "setup", timeout=30).get("error", ""), "gs: another model")
+    gs.product = "HT813"
+    check('says "HT813"' in ata(g, "setup", timeout=30).get("error", ""), "gs: another model")
     gs.product = "HT801V2"
     check("only has one phone port" in ata(g, "setup", timeout=30).get("error", ""), "gs: HT801 has no port 2")
     gs.product = "HT802V2"
@@ -989,6 +989,36 @@ def test_ata_gs(g, gs):
     check(f.get("profile") is None and "older" in f.get("model", ""), "gs find: older web page = written steps")
     gs.older = False
     check(gs.saves == saves, "gs: none of those changed anything")
+
+    # HT81x V2: port 2 (still picked) gets profile 2, the other ports stay as they are
+    gs.product, gs.cfg = "HT814V2", fake_gs.factory_config(True)
+    os.remove(first)            # the same network card as the HT802 above: not its backup
+    old = dict(gs.cfg)
+    r = ata(g, "report", timeout=30)
+    check(r.get("fresh") is True and r.get("ports") == 2 and "Enable port" in r.get("bad", []), "ht81x report: %s" % r)
+    r = ata(g, "setup", timeout=60)
+    want = {"P401": "1", "P747": "127.0.0.1", "P4061": "dreamcast", "P4151": "1", "P4596": "1"}
+    check(r.get("bad") == [] and all(gs.cfg[k] == v for k, v in want.items()), "ht81x setup: port 2, %s" % r)
+    check(all(gs.cfg[k] == old[k] for k in ("P47", "P271", "P4060", "P4150", "P4595", "P4062", "P4152", "P4597")),
+          "ht81x setup: the other ports untouched")
+    time.sleep(2.2)
+    r = ata(g, "report", timeout=30)
+    check(r.get("bad") == [] and r.get("fresh") is False, "ht81x report: ready, %s" % r)
+    saves = gs.saves
+    gs.cfg.update({"P271": "1", "P47": "voip.example.com", "P4062": "5551234"})     # port 3, profile 1
+    r = ata(g, "setup", timeout=30)
+    check("Profile 1 is signed in" in r.get("error", "") and gs.saves == saves, "ht81x: provider on port 3, %s" % r)
+    kept = dict(gs.cfg)
+    gs.cfg.update({"P271": "0", "P47": "", "P401": "1", "P731": "1", "P747": "voip.example.com", "P4061": ""})
+    del gs.cfg["P4152"]         # port 3 doesn't say which profile it uses
+    r = ata(g, "setup", timeout=30)
+    check("Profile 2 is signed in" in r.get("error", "") and gs.saves == saves, "ht81x: port 3, no profile, %s" % r)
+    gs.cfg = kept
+    gs.cfg.update({"P271": "0", "P47": "", "P4062": ""})
+    undone = ata(g, "undo", timeout=60)
+    check(undone.get("bad") == [] and all(gs.cfg[k] == old[k] for k in want), "ht81x undo: %s" % undone)
+    time.sleep(2.2)
+    gs.product, gs.cfg = "HT802V2", dict(before)
 
     # wrong password: one try per request, and it says so
     n = gs.logins
@@ -1081,6 +1111,16 @@ def test_ata_obi(g, obi):
     obi.cur = dict(before)
     obi.gone = {codec}
     check("aren't the ones DreamDial knows" in ata(g, "setup", timeout=30).get("error", ""), "obi: a page is missing")
+    for page in ("VS_1_VP_1_L_3_", "DM_S_"):            # another phone service, who manages it: can't tell
+        obi.gone = {page}
+        r = ata(g, "setup", timeout=30).get("error", "")
+        check("aren't the ones DreamDial knows" in r, "obi: %s is missing, %s" % (page, r))
+    obi.gone = {"VS_1_VP_3_SIP_"}
+    obi.set("VS_1_VP_1_L_3_", "X_ServProvProfile", "C")
+    obi.set("VS_1_VP_1_L_3_", "AuthUserName", "555")
+    r = ata(g, "setup", timeout=30).get("error", "")
+    check("aren't the ones DreamDial knows" in r, "obi: the page of SP3's phone service is missing, %s" % r)
+    obi.cur = dict(before)
     obi.gone = set()
     obi.set("DI_S_", "ModelName", "OBi110")
     check('says "OBi110"' in ata(g, "setup", timeout=30).get("error", ""), "obi: another model")
@@ -1117,6 +1157,13 @@ def test_ata_unlock(g, obi):
     r = ata(g, "unlock", login, timeout=30)
     check("Google Voice" in r.get("provider", "") and obi.saves == n, "obi unlock: Google Voice, left alone, %s" % r)
     obi.cur = dict(before)
+    for page in ("VS_1_VP_1_L_2_", "DM_S_"):
+        obi.gone = {page}
+        r = ata(g, "unlock", login, timeout=30)
+        check("aren't the ones DreamDial knows" in r.get("error", "") and obi.saves == n,
+              "obi unlock: %s is missing, left alone, %s" % (page, r))
+        obi.cur, obi.gone = dict(before), set()
+        time.sleep(2.2 if time.time() < obi.down_until else 0)
     obi.ignore = {"AccessFromWAN"}
     restarts = obi.restarts
     check("didn't accept" in ata(g, "unlock", login, timeout=30).get("error", "") and obi.restarts == restarts,

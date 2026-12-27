@@ -72,7 +72,7 @@ int ata_sipura_adjust(json *want, int port, int sipura, const json *cfg, const c
 int ata_web_auth(const char *challenge, const char *user, const char *pass, const char *method, const char *path,
                  char *out, size_t cap);
 
-/* ---- Grandstream HT801 V2 / HT802 V2 (ata_gs.c) ---- */
+/* ---- Grandstream HT80x V2 / HT81x V2 (ata_gs.c) ---- */
 
 typedef struct {
     const char *host, *user, *pass;

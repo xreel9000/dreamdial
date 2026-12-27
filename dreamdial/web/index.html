@@ -1004,7 +1004,7 @@ body[data-theme=classic] .sucard,body[data-theme=classic] .suph,body[data-theme=
       <p class="hp">A small box that connects a phone line to your home network, also called an <b>ATA</b> (analog telephone adapter) or <b>VoIP adapter</b>.</p>
       <p class="hp">It powers the line and connects the Dreamcast to this PC. You don't need a line inducer or USB modem.</p>
       <p class="hp"><b>Ping:</b> it can be up to double a USB modem's (around 215 ms instead of 110-155 ms).</p>
-      <p class="hp"><b>Supported models:</b> any adapter with <b>SIP</b> support. Automatic setup works with the Cisco SPA112 and SPA122. It's also available, but untested, for the Cisco ATA 191 and 192 (multiplatform firmware), the Linksys PAP2T, SPA2102 and SPA3102, the Grandstream HT801 V2 and HT802 V2, and the Obihai OBi200 and OBi202. Other models need manual setup.</p>
+      <p class="hp"><b>Supported models:</b> any adapter with <b>SIP</b> support. Automatic setup works with the Cisco SPA112 and SPA122. It's also available, but untested, for the Cisco ATA 191 and 192 (multiplatform firmware), the Linksys PAP2T, SPA2102 and SPA3102, the Grandstream HT801, HT802, HT812, HT814 and HT818 V2, and the Obihai OBi200 and OBi202. Other models need manual setup.</p>
       <p class="hp"><b>Don't use an adapter from your phone company.</b> Changing it could stop your home phone from working, including emergency calls.</p>
     </div>
     <div class="panel ata-h"><h2>Plugging it in</h2>
@@ -1518,7 +1518,7 @@ function ataView(){
 }
 function ataFound(){
   $("atafound").innerHTML=AT.found.map((f,i)=>`<label class="fr${AT.pick&&AT.pick.host===f.host?" on":""}" data-i="${i}"><input type="radio" name="atafr" ${AT.pick&&AT.pick.host===f.host?"checked":""}>
-    <div><b>${esc(f.model)}</b> · ${esc(f.host)}${f.mac?` <span class="msg" title="Hardware (MAC) address ${esc(f.mac)}, printed on the sticker underneath">· sticker ends in ${esc(f.mac.slice(-5))}</span>`:""}<br><span class="msg">${f.profile==="gs"?"Automatic setup for HT801 V2 and HT802 V2 (untested)":f.profile==="obi"?"Automatic setup for OBi200 and OBi202 (untested)":f.profile&&ataNew(f)?"Automatic setup (untested)":f.profile?"Automatic setup":"Manual setup"}</span>${f.locked?`<br><span class="msg"><b style="color:var(--ink)">Locked.</b> ${f.profile==="obi"?"DreamDial can unlock it.":"DreamDial shows you how to unlock it."}</span>`:""}${f.far?`<br><span class="msg" style="color:var(--red)">${esc(ataFar(AT.me||"?"))}</span>`:""}</div>
+    <div><b>${esc(f.model)}</b> · ${esc(f.host)}${f.mac?` <span class="msg" title="Hardware (MAC) address ${esc(f.mac)}, printed on the sticker underneath">· sticker ends in ${esc(f.mac.slice(-5))}</span>`:""}<br><span class="msg">${f.profile==="gs"?"Automatic setup for HT801, HT802, HT812, HT814 and HT818 V2 (untested)":f.profile==="obi"?"Automatic setup for OBi200 and OBi202 (untested)":f.profile&&ataNew(f)?"Automatic setup (untested)":f.profile?"Automatic setup":"Manual setup"}</span>${f.locked?`<br><span class="msg"><b style="color:var(--ink)">Locked.</b> ${f.profile==="obi"?"DreamDial can unlock it.":"DreamDial shows you how to unlock it."}</span>`:""}${f.far?`<br><span class="msg" style="color:var(--red)">${esc(ataFar(AT.me||"?"))}</span>`:""}</div>
     <span class="tag${f.profile?" ok":""}">${f.profile&&ataNew(f)?"Automatic setup (untested)":f.profile?"Automatic setup":"Written steps"}</span></label>`).join("");
   document.querySelectorAll("#atafound .fr").forEach(el=>el.onclick=()=>{AT.pick=AT.found[+el.dataset.i]; ataFound(); ataView()});
 }
@@ -1587,7 +1587,7 @@ function changeList(s,me,n,steps){
   const rows=guideRows(steps), det=rows.length?`<details class="det"><summary>Every setting and what it does</summary><div class="gcomp">${rows.map(gRow).join("")}</div></details>`:"";
   const one=s.ata_ports===1;
   if(s.ata_profile==="gs") return `<div class="hint" style="margin-top:0"><b>Not tested on a real Grandstream yet.</b></div>
-  <div class="hint">On <b>Phone ${n}</b>${one?"":" (the other port keeps its own settings)"}:</div><ul class="chg">
+  <div class="hint">On <b>Phone ${n}</b>${one?"":" (the other ports keep their own settings)"}:</div>${one?"":`<div class="hint">On an HT812, HT814 or HT818, this also changes <b>Profile ${n}</b>, which other ports may be using.</div>`}<ul class="chg">
   <li>Calls from Phone ${n} come to this PC (${esc(me||"")}); no phone company account needed. Any number the Dreamcast dials is accepted.</li>
   <li>Echo cancelling, silence removal and fax mode turned off.</li>
   <li>G.711 µ-law audio, 20 ms packets.</li>

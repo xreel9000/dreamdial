@@ -104,7 +104,7 @@ Automatic setup for phone adapters:
 
 - **Tested**: Cisco SPA112
 - **Not tested yet**: Cisco SPA122, ATA 191 and 192, Linksys PAP2T, SPA2102 and SPA3102, Grandstream
-  HT801 V2 and HT802 V2, Obihai OBi200 and OBi202
+  HT801, HT802, HT812, HT814 and HT818 (V2 models), Obihai OBi200 and OBi202
 
 Other SIP adapters can be set up by hand with the guide in the app. See the
 [full list of phone adapters](docs/PHONE-ADAPTERS.md), with what to check before buying one.

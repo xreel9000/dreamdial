@@ -203,7 +203,10 @@ static void test_gs(void)
     CHECK(ata_gs_model_of("Grandstream HT802V2 1.0.15.7", m, sizeof m) == 2 && !strcmp(m, "Grandstream HT802V2"));
     CHECK(ata_gs_model_of("Grandstream HT801V2 1.0.9.3", m, sizeof m) == 1);
     CHECK(ata_gs_model_of("Grandstream HT802 1.0.65.5", m, sizeof m) == 0 && !strcmp(m, "Grandstream HT802"));
-    CHECK(ata_gs_model_of("Grandstream HT812V2 1.0.15.7", m, sizeof m) == 0);
+    CHECK(ata_gs_model_of("Grandstream HT812V2 1.0.15.7", m, sizeof m) == 2);
+    CHECK(ata_gs_model_of("Grandstream HT818V2 1.0.15.7", m, sizeof m) == 2);
+    CHECK(ata_gs_model_of("Grandstream HT814 1.0.65.5", m, sizeof m) == 0);
+    CHECK(ata_gs_model_of("Grandstream HT813 1.0.19.6", m, sizeof m) == 0);
     CHECK(ata_gs_model_of("Cisco/SPA112-1.4.1", m, sizeof m) == -1);
     CHECK(ata_gs_uptime("21:06:47 up 22 days") == 22 * 86400L);
     CHECK(ata_gs_uptime("21:06:47 up 22 days,  3:04") == 22 * 86400L + 3 * 3600 + 240);
@@ -211,11 +214,11 @@ static void test_gs(void)
     CHECK(ata_gs_uptime("21:06:47 up 1:02") == 3720);
     CHECK(ata_gs_uptime("21:06:47") == -1);
     CHECK(ata_gs_uptime("up x") == -1 && ata_gs_uptime(NULL) == -1);
-    w = ata_gs_wanted(1, "10.0.0.5", -9, "370+620||310nF", NULL);
+    w = ata_gs_wanted(1, 0, "10.0.0.5", -9, "370+620||310nF", NULL);
     CHECK(w && !strcmp(json_get_str(w, "P47", ""), "10.0.0.5") && !strcmp(json_get_str(w, "P249", ""), "17") &&
           !strcmp(json_get_str(w, "P854", ""), "8"));
     json_free(w);
-    w = ata_gs_wanted(2, "10.0.0.5", 0, "600", NULL);
+    w = ata_gs_wanted(2, 0, "10.0.0.5", 0, "600", NULL);
     CHECK(w && !strcmp(json_get_str(w, "P747", ""), "10.0.0.5") && !json_get(w, "P47") && !json_get(w, "P763"));
     /* set up for this PC, or never set up: not a phone company */
     json_set_str(w, "P731", "1");
@@ -223,9 +226,23 @@ static void test_gs(void)
     json_set_str(w, "P747", "10.0.0.50");
     CHECK(ata_gs_provider_use(w, "10.0.0.5", why, sizeof why) && strstr(why, "Phone 2"));
     json_free(w);
+    /* HT81x V2: the account is on the phone port, which picks a profile */
+    w = ata_gs_wanted(2, 1, "10.0.0.5", 0, "600", NULL);
+    CHECK(w && !strcmp(json_get_str(w, "P4061", ""), "dreamcast") && !strcmp(json_get_str(w, "P4151", ""), "1") &&
+          !strcmp(json_get_str(w, "P4596", ""), "1") && !json_get(w, "P735") && !json_get(w, "P4060"));
+    json_set_str(w, "P731", "1");
+    json_set_str(w, "P747", "voip.example.com");
+    CHECK(ata_gs_provider_use(w, "10.0.0.5", why, sizeof why) && strstr(why, "Profile 2"));
+    json_remove(w, "P4151");                               /* it doesn't say which profile: could be this one */
+    CHECK(ata_gs_provider_use(w, "10.0.0.5", why, sizeof why) && strstr(why, "Profile 2"));
+    json_set_str(w, "P4151", "");
+    CHECK(ata_gs_provider_use(w, "10.0.0.5", why, sizeof why));
+    json_set_str(w, "P4151", "0");                          /* nobody uses profile 2 */
+    CHECK(!ata_gs_provider_use(w, "10.0.0.5", why, sizeof why));
+    json_free(w);
     c = json_new(JSON_OBJ);
     json_set_str(c, "P47", "");
-    CHECK(!ata_gs_wanted(1, "10.0.0.5", 0, "600", c));      /* lacks what we need */
+    CHECK(!ata_gs_wanted(1, 0, "10.0.0.5", 0, "600", c));      /* lacks what we need */
     json_free(c);
     CHECK(!strcmp(ata_gs_label("P283"), "Volume to the phone") && !strcmp(ata_gs_label("P1"), "P1"));
 }

@@ -230,7 +230,7 @@ static const char HELP[] =
     "SETTING IT UP\n"
     "1. Connect everything and wait a minute for the adapter to start.\n"
     "2. Press Find my adapter, or enter its address and press Use.\n"
-    "3. Cisco SPA112 / SPA122 (untested: ATA 191 / 192, PAP2T, SPA2102 / 3102, Grandstream HT801 / HT802 V2, OBi200 / OBi202): enter its login, then press "
+    "3. Cisco SPA112 / SPA122 (untested: ATA 191 / 192, PAP2T, SPA2102 / 3102, Grandstream HT801 / 802 / 812 / 814 / 818 V2, OBi200 / OBi202): enter its login, then press "
     "Set it up.\n"
     "4. Other models: press Open its web page and enter the settings listed below.\n"
     "5. Restart the adapter when asked, then press Start and dial from the Dreamcast.\n\n"

@@ -14,6 +14,7 @@ or a line voltage inducer.
 | Linksys / Cisco SPA3102 | 1 | Automatic, once unlocked (see below) | Not yet |
 | Grandstream HT801 V2 | 1 | Automatic | Not yet |
 | Grandstream HT802 V2 | 2 | Automatic | Not yet |
+| Grandstream HT812 V2, HT814 V2, HT818 V2 | 2, 4, 8 (use 1 or 2) | Automatic, see below | Not yet |
 | Obihai / Polycom OBi200 | 1 | Automatic, see below | Not yet |
 | Obihai / Polycom OBi202 | 2 | Automatic, once unlocked (see below) | Not yet |
 | Older Grandstream HT80x, HT81x | varies | By hand, with the guide in the app | Not yet |
@@ -54,6 +55,13 @@ Don't connect the adapter's LAN jack to the home router.
 
 DreamDial needs their settings page over HTTP, and they normally only allow HTTPS. In
 Administration > Management > Web Access Management, choose HTTP with port 80.
+
+## HT812 V2, HT814 V2 and HT818 V2
+
+- Plug the Dreamcast into phone jack 1 or 2. DreamDial uses Profile 1 for jack 1 and Profile 2 for
+  jack 2, so other jacks set to the same profile change too.
+- Connect the adapter's Internet (WAN) jack, NET1, to the home router. If its page doesn't open, dial `***`
+  on a phone plugged into it, then `12`, then `9`, and restart the adapter.
 
 ## OBi200 and OBi202
 

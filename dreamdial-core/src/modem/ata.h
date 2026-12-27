@@ -84,8 +84,8 @@ int ata_profile_of(const char *agent, char *model, size_t cap);
 int ata_gs_model_of(const char *agent, char *model, size_t cap);
 /* The settings we want ({"P47": value, ...}). cfg (may be NULL) = what the
  * adapter has: extras it doesn't know are left out. NULL if it lacks one we
- * can't do without. */
-json *ata_gs_wanted(int port, const char *server_ip, int gain_db, const char *impedance, const json *cfg);
+ * can't do without. profiles = an HT81x V2 (the port gets the profile of the same number). */
+json *ata_gs_wanted(int port, int profiles, const char *server_ip, int gain_db, const char *impedance, const json *cfg);
 /* "P47" -> "SIP server" (the P number itself if unknown). */
 const char *ata_gs_label(const char *key);
 int ata_gs_provider_use(const json *cfg, const char *server_ip, char *why, size_t cap);
