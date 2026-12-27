@@ -825,6 +825,21 @@ def test_ata_19x(g, spa):
         check("password" in ata(g, "report", timeout=30).get("error", ""), "192: wrong password")
 
 
+def test_ata_closed(g, spa):
+    """The models whose web page may be closed to the home network: the search says so."""
+    agent = spa.agent
+    find = lambda: (ata(g, "find", {"host": "127.0.0.1"}, timeout=40).get("found") or [{}])[0]
+    for name, closes in (("Cisco/SPA112-1.3.2(014)", False), ("Cisco/SPA122-1.4.1(002)", True),
+                         ("Cisco/ATA191-MPP-11.2.2", True), ("Cisco/ATA192-MPP-11.2.2", True),
+                         ("Linksys/SPA2102-5.2.13", True), ("Linksys/SPA3102-5.1.10", True)):
+        spa.agent = name
+        for spa.web_off in (True, False):
+            f = find()
+            check(f.get("profile") == "spa" and f.get("locked", False) is (closes and spa.web_off),
+                  "closed page: %s, off %s, %s" % (name, spa.web_off, f))
+    spa.agent = agent
+
+
 def test_ata_sipura(g, spa):
     """Linksys PAP2T / SPA2102 / SPA3102: the web page is read, the profile resynced; web server login."""
     mac = os.path.join(CONFIG, "ata", "687f74000001-original.xml")
@@ -2012,6 +2027,7 @@ def main():
             older = fake_spa.FakeSpa()
             g = Gui(exe, fake, tmp, wine, older)
             try:
+                test_ata_closed(g, older)
                 test_ata_sipura(g, older)
             finally:
                 older.close()

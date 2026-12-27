@@ -7,7 +7,7 @@ or a line voltage inducer.
 |---|---|---|---|
 | **Cisco SPA112** (recommended) | 2 | Automatic | **Yes** |
 | Cisco SPA122 | 2 | Automatic, once unlocked (see below) | Not yet |
-| Cisco ATA 191 (multiplatform firmware only) | 2 | Automatic | Not yet |
+| Cisco ATA 191 (multiplatform firmware only) | 2 | Automatic, once HTTP is on (see below) | Not yet |
 | Cisco ATA 192 (multiplatform firmware only) | 2 | Automatic, once unlocked (see below) | Not yet |
 | Linksys PAP2T | 2 | Automatic | Not yet |
 | Linksys / Cisco SPA2102 | 2 | Automatic, once unlocked (see below) | Not yet |
@@ -33,13 +33,27 @@ If you have one of these, please tell us how it went.
 ## Adapters with two network jacks
 
 The SPA122, ATA 192, SPA2102, SPA3102 and OBi202 are also small routers. Their settings page is
-normally closed on the Internet jack until it is turned on once:
+normally closed on the Internet jack until it is turned on once. **Find my adapter** says when it's
+locked, and **Unlock and set up** shows the steps for your model:
 
-1. Connect a PC to the adapter's LAN jack (Ethernet on some models) and open its settings page.
-2. Turn on access from the Internet (WAN) side. On the SPA122, change the factory password first.
-3. Connect the PC to the home router again. The adapter's Internet jack stays on the router.
+1. Connect a PC to the adapter's LAN jack (Ethernet on some models). DreamDial unlocks an OBi202
+   by itself. For the others, open the settings page in a browser:
+   - **SPA122, ATA 192:** open `192.168.15.1` and change the factory password first. Then, in
+     Administration > Management > Web Access Management, turn on Remote Management with HTTP and
+     port 80.
+   - **SPA2102, SPA3102:** open `192.168.0.1`. In Router > WAN Setup, set Enable WAN Web Server to
+     yes, with port 80.
+2. Connect the PC to the home router again. The adapter's Internet jack stays on the router.
+
+On an SPA2102 or SPA3102, a phone plugged into the adapter works too, without moving a cable: dial
+`****`, then `7932#`, then `1`.
 
 Don't connect the adapter's LAN jack to the home router.
+
+## ATA 191 and ATA 192
+
+DreamDial needs their settings page over HTTP, and they normally only allow HTTPS. In
+Administration > Management > Web Access Management, choose HTTP with port 80.
 
 ## OBi200 and OBi202
 

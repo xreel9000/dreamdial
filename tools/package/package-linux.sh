@@ -182,7 +182,7 @@ exec "$here/dreamdial-gui" "$@"
 TXT
 
 cat > "$pkg/README.txt" <<TXT
-DreamDial - DreamPi and dial-up ISP for desktop          ($version)
+DreamDial - The ultimate PC-DC setup          ($version)
 
 For 64-bit Linux (x86_64) with glibc $(cat "$w/glibc") or later.
 

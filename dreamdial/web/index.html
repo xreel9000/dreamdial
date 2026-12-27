@@ -754,7 +754,7 @@ body[data-theme=classic] .sucard,body[data-theme=classic] .suph,body[data-theme=
 <body><div class="wrap">
 <header>
   <img class="logo" id="userlogo" src="/logo?t=__TOKEN__" alt="" style="object-fit:contain" onerror="this.style.visibility='hidden'">
-  <div><h1>Dream<span>Dial</span></h1><div class="sub">DreamPi and dial-up ISP for desktop</div></div>
+  <div><h1>Dream<span>Dial</span></h1><div class="sub">The ultimate PC-DC setup</div></div>
   <nav class="nav"><button class="on" data-v="home">Home</button><button data-v="games">Games &amp; Events</button><button data-v="vmu">VMU Cloud</button><button data-v="sylverant">Sylverant</button><button data-v="settings">Settings</button></nav>
 </header>
 
@@ -1486,7 +1486,7 @@ $("discordid").onchange=()=>api("/api/settings",{discord_app_id:$("discordid").v
 // ----- Settings › Phone adapter -----
 const OBI_CODE="If calls are slow or drop, put <b>*01,,</b> before the phone number on the Dreamcast, like <b>*01,,1111111</b>. Any number works after it.";
 const AT={view:null,found:[],pick:null,report:null,busy:false,help:false,port:null};
-const ataNew=f=>f.profile==="gs"||f.profile==="obi"||/ATA 19|PAP2T|SPA[23]102/.test(f.model||"");     // not tried on a real one yet
+const ataNew=f=>f.profile==="gs"||f.profile==="obi"||/ATA 19|PAP2T|SPA[23]102|^Cisco SPA122/.test(f.model||"");     // not tried on a real one yet
 const ataFar=me=>`This PC (${me}) and the adapter must be on the same network. Check that you aren't on guest Wi-Fi or a virtual machine's NAT network.`;
 const ataAuto=p=>p==="spa"||p==="gs"||p==="obi";     // models DreamDial can set up by itself
 const fmtUp=sec=>sec==null?"":sec<120?sec+" s":sec<7200?Math.round(sec/60)+" min":sec<172800?Math.round(sec/3600)+" h":Math.round(sec/86400)+" days";
@@ -1518,7 +1518,7 @@ function ataView(){
 }
 function ataFound(){
   $("atafound").innerHTML=AT.found.map((f,i)=>`<label class="fr${AT.pick&&AT.pick.host===f.host?" on":""}" data-i="${i}"><input type="radio" name="atafr" ${AT.pick&&AT.pick.host===f.host?"checked":""}>
-    <div><b>${esc(f.model)}</b> · ${esc(f.host)}${f.mac?` <span class="msg" title="Hardware (MAC) address ${esc(f.mac)}, printed on the sticker underneath">· sticker ends in ${esc(f.mac.slice(-5))}</span>`:""}<br><span class="msg">${f.profile==="gs"?"Automatic setup for HT801 V2 and HT802 V2 (untested)":f.profile==="obi"?"Automatic setup for OBi200 and OBi202 (untested)":f.profile&&ataNew(f)?"Automatic setup (untested)":f.profile?"Automatic setup":"Manual setup"}</span>${f.locked?`<br><span class="msg"><b style="color:var(--ink)">Locked.</b> DreamDial can unlock it.</span>`:""}${f.far?`<br><span class="msg" style="color:var(--red)">${esc(ataFar(AT.me||"?"))}</span>`:""}</div>
+    <div><b>${esc(f.model)}</b> · ${esc(f.host)}${f.mac?` <span class="msg" title="Hardware (MAC) address ${esc(f.mac)}, printed on the sticker underneath">· sticker ends in ${esc(f.mac.slice(-5))}</span>`:""}<br><span class="msg">${f.profile==="gs"?"Automatic setup for HT801 V2 and HT802 V2 (untested)":f.profile==="obi"?"Automatic setup for OBi200 and OBi202 (untested)":f.profile&&ataNew(f)?"Automatic setup (untested)":f.profile?"Automatic setup":"Manual setup"}</span>${f.locked?`<br><span class="msg"><b style="color:var(--ink)">Locked.</b> ${f.profile==="obi"?"DreamDial can unlock it.":"DreamDial shows you how to unlock it."}</span>`:""}${f.far?`<br><span class="msg" style="color:var(--red)">${esc(ataFar(AT.me||"?"))}</span>`:""}</div>
     <span class="tag${f.profile?" ok":""}">${f.profile&&ataNew(f)?"Automatic setup (untested)":f.profile?"Automatic setup":"Written steps"}</span></label>`).join("");
   document.querySelectorAll("#atafound .fr").forEach(el=>el.onclick=()=>{AT.pick=AT.found[+el.dataset.i]; ataFound(); ataView()});
 }
@@ -1693,31 +1693,48 @@ async function ataReport(){
   $("atasafe").style.display=r.factory_password?"":"none";
 }
 // ----- unlocking an OBi202: its web page is closed to the home network until AccessFromWAN is
-// turned on, from its LAN jack (this PC's cable moves there for a few minutes) or by phone -----
+// turned on, from its LAN jack (this PC's cable moves there for a few minutes) or by phone.
+// The Ciscos and Linksys are opened by the user, in the browser or by phone: how their pages take
+// a change has never been seen on a real one, so DreamDial doesn't try -----
 const UL={run:0,st:"",wifi:false,phone:false,open:false,f:null,t0:0,
-  CODES:["***","0","30#","1","1#"],
-  STEP:{intro:-1,cable:0,late:0,unlock:1,login:1,provider:1,failed:1,restart:1,back:2,finding:2,notfound:2,phone:0,pwait:1,plate:1,pback:2},
-  MARK:{cable:"you",late:"you",login:"you",provider:"bad",failed:"bad",back:"you",notfound:"bad",phone:"you",plate:"bad",pback:"you"},
+  // web = where its settings page is, on the LAN jack; codes = opens it by phone; direct = no cable to move
+  kind(){const m=this.f&&this.f.model||"";
+    return this.f&&this.f.profile==="obi"?{codes:["***","0","30#","1","1#"]}
+      :/SPA[23]102/.test(m)?{web:"http://192.168.0.1",codes:["****","7932#","1"],old:true}
+      :/ATA 191/.test(m)?{web:"https://"+this.f.host,direct:true}:{web:"http://192.168.15.1"}},
+  STEP:{intro:-1,cable:0,late:0,unlock:1,login:1,web:1,provider:1,failed:1,restart:1,back:2,finding:2,notfound:2,phone:0,pwait:1,plate:1,pback:2},
+  MARK:{cable:"you",late:"you",login:"you",web:"you",provider:"bad",failed:"bad",back:"you",notfound:"bad",phone:"you",plate:"bad",pback:"you"},
   name(){return esc((this.f.model||"").replace(/^Obihai /,"")||"adapter")},
   cab(back){const bx=(t,x,or)=>`<div class="bx${or?" or":""}">${t}<br><span>${x}</span></div>`, ln=(t,mv)=>`<div class="ln${mv?" mv":""}">${t}</div>`, a=bx("Phone adapter",this.name(),1);
     return `<div class="cab h">`+(back?a+ln("Internet jack")+bx("Router","any port")+ln(this.wifi?"Wi-Fi":"network cable",!this.wifi)+bx("This PC","DreamDial")
       :bx("Router","any port")+ln("Internet jack")+a+ln("LAN jack",1)+bx("This PC",this.wifi?"Wi-Fi stays on":"network port"))+`</div>`},
-  putBack(){return this.phone?"Plug the Dreamcast back in.":this.wifi?"Unplug the extra network cable.":"Put the network cable back the way it was."},
+  putBack(){return this.kind().direct?"":this.phone?"Plug the Dreamcast back in.":this.wifi?"Unplug the extra network cable.":"Put the network cable back the way it was."},
   tick(){return `<span id="ultick">${this.secs()}</span>`},
   secs(){return Math.round((Date.now()-this.t0)/1000)+" s"},
-  codes(){return `<div class="vhint">${this.CODES.map(c=>`<code>${c}</code>`).join(" ")}</div>`},
+  codes(){return `<div class="vhint">${this.kind().codes.map(c=>`<code>${c}</code>`).join(" ")}</div>`},
   still:`<div class="hint">Leave the cables as they are.</div>`,
   untested(){return `<div class="hint"><b>Not tested on a real ${this.name()} yet.</b></div>`},
   // each screen: [title, text, buttons besides Cancel]
   view:{
-    intro:()=>["Unlock the adapter?",UL.untested()+`<div class="hint">You move one network cable for a few minutes. DreamDial does the rest.</div>
+    intro:()=>["Unlock the adapter?",UL.untested()+`<div class="hint">You move one network cable for a few minutes. ${UL.kind().web?"Then you change a setting in your browser, and DreamDial does the rest.":"DreamDial does the rest."}</div>
       <label class="f">How is this PC connected?</label>
       <div class="seg" id="ulconn"><button data-w="" class="${UL.wifi?"":"on"}">Network cable</button><button data-w="1" class="${UL.wifi?"on":""}">Wi-Fi</button></div>
-      <div class="note"><a data-ul="phone">No network cable? Unlock it with a phone instead</a></div>`,[{t:"Next",go:()=>UL.cable()}]],
+      ${UL.kind().codes?`<div class="note"><a data-ul="phone">No network cable? Unlock it with a phone instead</a></div>`:""}`,[{t:"Next",go:()=>UL.cable()}]],
     cable:()=>["Connect this PC to the adapter",UL.cab()+`<ol class="hp"><li>Leave the adapter's <b>Internet</b> jack connected to the router.</li>`
       +(UL.wifi?`<li>Plug a network cable into this PC and the adapter's <b>LAN</b> jack.</li><li>Keep Wi-Fi on.</li>`
         :`<li>Unplug this PC's network cable from the router.</li><li>Plug that end into the adapter's <b>LAN</b> jack.</li>`)
-      +`</ol><p class="sunote"><b>Don't plug the adapter's LAN jack into your router.</b></p><div class="hint">Waiting for the cable… ${UL.tick()}</div>`],
+      +`</ol><p class="sunote"><b>Don't plug the adapter's LAN jack into your router.</b></p>`+(UL.kind().web?"":`<div class="hint">Waiting for the cable… ${UL.tick()}</div>`),
+      UL.kind().web?[{t:"Next",go:()=>UL.web()}]:[]],
+    web:()=>{const k=UL.kind(), page=`<li>Open <a href="${esc(k.web)}" target="_blank" rel="noopener">${esc(k.web)}</a> in your browser`;
+      if(k.old) return ["Open its web page to your network",UL.untested()+`<ol class="hp">${page} and choose <b>Admin Login</b>.</li>
+        <li>Open <b>Router</b>, then <b>WAN Setup</b>.</li><li>Set <b>Enable WAN Web Server</b> to <b>yes</b> and <b>WAN Web Server Port</b> to <b>80</b>.</li>
+        <li>Press <b>Submit All Changes</b>.</li></ol>`,[{t:"Next",go:()=>UL.webDone()}]];
+      return [k.direct?"Let DreamDial open its web page":"Open its web page to your network",UL.untested()+`<ol class="hp">${page}.${k.direct?" If the browser warns about the certificate, continue anyway.":""}</li>
+        <li>Log in. After a factory reset it's admin&nbsp;/&nbsp;admin.</li>`
+        +(k.direct?"":`<li>In <b>Administration</b>, <b>Management</b>, <b>User List</b>, change the admin password. The adapter stays locked with the factory one.</li>`)
+        +`<li>In <b>Administration</b>, <b>Management</b>, <b>Web Access Management</b>, `+(k.direct?`choose <b>HTTP</b>, with port <b>80</b>.`:`turn on <b>Remote Management</b> and choose <b>HTTP</b>, with port <b>80</b>.`)+`</li><li>Save the page.</li></ol>
+        <label class="f" for="ulpass">The adapter's admin password now</label><input type="password" id="ulpass" autocomplete="new-password" value="${esc($("atapass").value)}">`,
+        [{t:"Next",go:()=>{$("atauser").value="admin"; $("atapass").value=$("ulpass").value; UL.webDone()}}]]},
     late:()=>["The cable isn't noticed yet",`<div class="hint">DreamDial is still waiting. Check that:</div><ul class="hp"><li>The cable clicks into place at both ends.</li>
       <li>It's in the jack marked <b>LAN</b>, not Internet.</li>${UL.wifi?"<li>The other end is in this PC's network port.</li>":""}<li>The adapter's power light is on.</li></ul>
       <div class="hint">Waiting for the cable… ${UL.tick()}</div><div class="note"><a data-ul="phone">Unlock it with a phone instead</a></div>`],
@@ -1731,19 +1748,21 @@ const UL={run:0,st:"",wifi:false,phone:false,open:false,f:null,t0:0,
     restart:()=>["Unlocking the adapter…",`<div class="hint">Restarting, up to 2 minutes… ${UL.tick()}</div>`+UL.still],
     back:()=>[UL.wifi?"Unplug the extra cable":"Put the cable back",UL.cab(1)+`<ol class="hp">`+(UL.wifi?`<li>Unplug the cable from the adapter's <b>LAN</b> jack and from this PC.</li>`
       :`<li>Unplug the cable from the adapter's <b>LAN</b> jack.</li><li>Plug it back into the router.</li>`)+`</ol><p class="sunote"><b>Leave the adapter's LAN jack empty.</b></p>
-      <div class="hint">${UL.wifi?"Waiting for the cable to come out…":"Waiting for this PC to be back on the router…"} ${UL.tick()}</div>`],
+      `+(UL.kind().web?"":`<div class="hint">${UL.wifi?"Waiting for the cable to come out…":"Waiting for this PC to be back on the router…"} ${UL.tick()}</div>`),
+      UL.kind().web?[{t:"Next",go:()=>UL.finding()}]:[]],
     finding:()=>["Finding the adapter again…",`<div class="hint">Looking on your home network… ${UL.tick()}</div>`],
-    notfound:()=>["Can't find the adapter",`<div class="hint">DreamDial can't open it from your home network yet. Check that:</div><ul class="hp"><li>The adapter's <b>Internet</b> jack goes to the router.</li>
-      <li>This PC is back on the router${UL.wifi?" (Wi-Fi)":", by its network cable"}.</li><li>The adapter's <b>LAN</b> jack is empty.</li></ul>`,[{t:"Look again",go:()=>UL.finding()}]],
+    notfound:()=>["Can't find the adapter",`<div class="hint">DreamDial can't open it from your home network yet. Check that:</div><ul class="hp">${UL.kind().web?`<li>${UL.kind().old?"<b>Enable WAN Web Server</b> is <b>yes</b>":UL.kind().direct?"<b>HTTP</b> is on":"<b>Remote Management</b> is on, with <b>HTTP</b>"}, and the port is <b>80</b>.</li>`:""}
+      ${UL.kind().direct?"":`<li>The adapter's <b>Internet</b> jack goes to the router.</li>
+      <li>This PC is back on the router${UL.wifi?" (Wi-Fi)":", by its network cable"}.</li><li>The adapter's <b>LAN</b> jack is empty.</li>`}</ul>`,[{t:"Look again",go:()=>UL.finding()},...(UL.kind().web?[{t:"Back",sec:1,go:()=>UL.intro()}]:[])]],
     phone:()=>["Unlock with a phone",UL.untested()+`<ol class="hp"><li>Unplug the Dreamcast's cord from the adapter and plug an ordinary phone in its place.</li>
-      <li>Pick up and dial these, waiting for the voice after each one:${UL.codes()}</li><li>Hang up.</li></ol>`,[{t:"I've hung up",go:()=>UL.pwait()},{t:"Back",sec:1,go:()=>UL.intro()}]],
+      <li>Pick up and dial these, waiting for the voice after each one:${UL.codes()}</li>${UL.kind().old?"<li>If the voice asks to save, press 1 again.</li>":""}<li>Hang up.</li></ol>`,[{t:"I've hung up",go:()=>UL.pwait()},{t:"Back",sec:1,go:()=>UL.intro()}]],
     pwait:()=>["Checking the adapter…",`<div class="hint">Waiting for the adapter to unlock. It may restart, up to 2 minutes. ${UL.tick()}</div>`],
     plate:()=>["The adapter is still locked",`<div class="hint">Dial the codes again, slowly. Wait for the voice after each one.</div>${UL.codes()}
       <div class="note"><a data-ul="intro">Unlock it with a network cable instead</a></div>`,[{t:"I've hung up",go:()=>UL.pwait()}]],
     pback:()=>["Plug the Dreamcast back in",`<div class="hint">The adapter is unlocked.</div><div class="hint">Unplug the phone and plug the Dreamcast's cord back in.</div>`,[{t:"Next",go:()=>UL.setUp()}]]
   },
   show(st,arg){
-    const cur=this.STEP[st], names=this.phone?["Dial the code","Unlock","Plug the Dreamcast back in","Set up"]:["Connect the cable","Unlock",this.wifi?"Unplug the cable":"Put the cable back","Set up"];
+    const direct=this.kind().direct, cur=direct?(st==="web"?0:1):this.STEP[st], names=direct?["Change a setting","Set up"]:this.phone?["Dial the code","Unlock","Plug the Dreamcast back in","Set up"]:["Connect the cable","Unlock",this.wifi?"Unplug the cable":"Put the cable back","Set up"];
     if(st!=="late") this.t0=Date.now();
     this.st=st; const [title,text,btns=[]]=this.view[st](arg);
     dlg(title,`<div class="ulk"><ul class="steps">${names.map((t,i)=>`<li class="${i<cur?"done":i===cur?this.MARK[st]||"now":""}">${t}</li>`).join("")}</ul><div>${text}</div></div>`,
@@ -1766,7 +1785,7 @@ const UL={run:0,st:"",wifi:false,phone:false,open:false,f:null,t0:0,
   // the adapter, once its page opens from the home network (its address may have changed)
   async look(wide){
     const r=await ataApi("find",wide?{}:{host:this.f.host}), f=(r.found||[]).find(x=>x.mac&&this.f.mac?x.mac===this.f.mac:x.host===this.f.host);
-    return f&&f.profile==="obi"&&!f.locked?f:null;
+    return f&&f.profile===this.f.profile&&!f.locked?f:null;
   },
   async start(){
     if(S.running){tell("Press Disconnect first","The adapter can't be changed while DreamDial is running."); return}
@@ -1777,9 +1796,11 @@ const UL={run:0,st:"",wifi:false,phone:false,open:false,f:null,t0:0,
     $("atafmsg").textContent=""; ataView();
     if(f){ this.f=f; this.setUp() } else this.intro();
   },
-  intro(){ this.run++; this.phone=false; this.show("intro") },
+  intro(){ this.run++; this.phone=false; if(this.kind().direct) this.web(); else this.show("intro") },
+  web(){ this.run++; this.show("web") },
+  webDone(){ if(this.kind().direct) this.finding(); else this.show("back") },
   dial(){ this.run++; this.phone=true; this.show("phone") },
-  async cable(){ this.run++; this.show("cable"); if(await this.until(this.lan,60000,()=>this.show("late"))) this.unlock() },
+  async cable(){ this.run++; this.show("cable"); if(this.kind().web) return; if(await this.until(this.lan,60000,()=>this.show("late"))) this.unlock() },
   async unlock(){
     const run=++this.run; this.show("unlock");
     const r=await ataApi("unlock",{user:$("atauser").value.trim()||"admin",pass:$("atapass").value});
@@ -1815,7 +1836,8 @@ const UL={run:0,st:"",wifi:false,phone:false,open:false,f:null,t0:0,
   end(msg){ this.close(); $("atafmsg").textContent=msg; ataFound(); ataView() },
   async cancel(){
     if(this.st==="intro") return this.end("");
-    const said=()=>this.st==="unlock"&&!this.open||this.st==="pwait"?"The adapter may already be unlocked. "+this.putBack():(this.open?"The adapter stays unlocked. ":"Nothing on the adapter was changed. ")+this.putBack();
+    const said=()=>this.kind().web&&!this.phone&&this.st!=="cable"?"What you changed on the adapter stays. "+(this.st==="finding"||this.st==="notfound"?"":this.putBack())
+      :this.st==="unlock"&&!this.open||this.st==="pwait"?"The adapter may already be unlocked. "+this.putBack():(this.open?"The adapter stays unlocked. ":"Nothing on the adapter was changed. ")+this.putBack();
     if(await ask("Stop unlocking?",said(),"Stop","Keep going")) this.end(said());
   }
 };

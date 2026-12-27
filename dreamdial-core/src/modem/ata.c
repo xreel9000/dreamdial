@@ -1698,6 +1698,13 @@ static int obi_lan_side(char out[16])
     return 0;
 }
 
+/* Ciscos whose web page may be closed to us: the router types keep it off on the
+ * Internet jack, and an ATA 191/192 only answers https there until told otherwise. */
+static int may_be_closed(const char *model)
+{
+    return strstr(model, "SPA122") || strstr(model, "ATA 19") || strstr(model, "SPA2102") || strstr(model, "SPA3102");
+}
+
 /* own, own_model = the adapter user/pass are for, "" = no login saved */
 static json *find(const char *only, unsigned timeout_ms, const char *own, const char *own_model, const char *user, const char *pass, char *how,
                   size_t how_cap, err_t *e)
@@ -1903,8 +1910,9 @@ static json *find(const char *only, unsigned timeout_ms, const char *own, const 
         obi_t o;
         memset(&o, 0, sizeof o);
         o.host = json_get_str(d, "host", "");
-        if (!strcmp(json_get_str(d, "profile", ""), "obi") && !strstr(json_get_str(d, "model", ""), "OBi200") &&
-            !obi_answers(&o))
+        if ((!strcmp(json_get_str(d, "profile", ""), "obi") ? !strstr(json_get_str(d, "model", ""), "OBi200")
+             : !strcmp(json_get_str(d, "profile", ""), "spa") && may_be_closed(json_get_str(d, "model", ""))) &&
+            !obi_answers(&o))       /* only "does a web page answer?": the same for every make */
             json_set_bool(d, "locked", 1);
     }
     /* our own adapter: ask it how many ports it has. The others only get our
@@ -2130,11 +2138,13 @@ json *ata_command(const char *cmd, const ata_args *a)
     } else {
         return msg_reply("unknown request");
     }
-    if (!r && e.kind == E_NET && (s.sipura == SIPURA_2102 || s.sipura == SIPURA_3102)) {
-        /* router models: the web page is closed to the Internet socket at first */
+    if (!r && e.kind == E_NET && may_be_closed(a->model)) {
+        /* the web page may be closed to us */
         char t[500];
-        snprintf(t, sizeof t, "Can't reach the adapter at %s (%s). Its web page may be off: on a phone plugged into "
-                              "it, dial ****, then 7932#, and press 1.", a->host, e.text);
+        snprintf(t, sizeof t, "Can't reach the adapter at %s (%s). %s", a->host, e.text,
+                 s.sipura ? "Its web page may be off: on a phone plugged into it, dial ****, then 7932#, and press 1."
+                 : strstr(a->model, "ATA 191") ? "In its settings, Web Access Management must allow HTTP."
+                 : "Its web page may be closed on the Internet jack. Press Change adapter and find it again to unlock it.");
         return msg_reply(t);
     }
     return r ? r : err_reply(&e, a->host);
