@@ -1,14 +1,13 @@
 # DreamDial
 
-**The Ultimate PC-DC Setup.** DreamDial is DreamPi for desktop computers. It allows the
-Dreamcast or retro dial-up hardware to connect to the internet.
+**A new way to play Dreamcast online, without a Raspberry Pi.**
 
-Plug the Dreamcast into a modem or a phone adapter, press **Start**, and dial. DreamDial
-answers the call and shares your PC's internet connection.
+DreamDial is a program for Windows and Linux. Plug the Dreamcast into a modem or a phone
+adapter, press **Start**, and dial. Your PC answers the call and shares its internet
+connection.
 
-DreamDial is based on [DreamPi](https://github.com/Kazade/dreampi) and supports the same
-servers, game fixes and modems, without the Raspberry Pi. It also works with old PCs that
-have a dial-up modem.
+It does the job of a [DreamPi](https://github.com/Kazade/dreampi), with the same servers, game
+fixes and modems. It also works with old PCs that have a dial-up modem.
 
 ![DreamDial's Home screen during a call](docs/screenshots/home.png)
 
