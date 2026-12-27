@@ -635,6 +635,8 @@ static void usage(void)
            "  --down-max BPS       cap the downstream (33600 or less = V.34 only)\n"
            "  --up-max BPS         cap the upstream the client may pick\n"
            "                       (4800-33600, steps of 2400; default 33600)\n"
+           "  --max-pwr DBM0       experiment: the loudest signal the client may ask us for\n"
+           "                       (-16 to -0.5; default -4.5)\n"
            "  --info1-add-pwr-red DB  experiment: let the client transmit up to DB (0-7) dB quieter\n"
            "  --reneg-trn2d MS     experiment: TRN2d before our MP in a rate renegotiation, ms\n"
            "                       (1-2000; default 255): a client still training on it\n"
@@ -900,6 +902,14 @@ static int parse_options(int argc, char **argv, options *o)
                 BAD("%s: seconds, 1-86400\n", a);
             call->force_at = (unsigned)n;
             call->force_kind = strcmp(a, "--retrain-at") ? 2 : 1;
+        } else if (!strcmp(a, "--max-pwr")) {
+            char *end;
+            double db;
+            NEED_VALUE();
+            db = strtod(v, &end);
+            if (end == v || *end || !(db >= -16.0 && db <= -0.5))
+                BAD("--max-pwr: -16 to -0.5 dBm0\n");
+            o->sd.call.max_pwr = db;
         } else if (!strcmp(a, "--info1-add-pwr-red")) {
             NEED_VALUE();
             if (whole_number(v, 0, 7, &n) < 0)

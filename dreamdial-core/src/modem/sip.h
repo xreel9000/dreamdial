@@ -32,6 +32,7 @@
 
 typedef struct {
     plat_sock sock;
+    plat_sock ctl;                  /* RTCP: the adapter's own reports about our audio, port + 1 */
     uint32_t remote_ip;             /* where we send (the SDP offer's media address) */
     uint16_t remote_port;
     /* received audio, waiting for rtp_read */
@@ -57,11 +58,14 @@ typedef struct {
     unsigned long skipped;          /* samples missing beyond that (the timeline jumped) */
     unsigned long discarded;        /* samples in late / duplicate packets, dropped */
     unsigned long ts_jumps;         /* timestamp gaps or overlaps between packets that follow each other */
+    unsigned long reports;          /* RTCP reports about our audio */
+    long peer_lost;                 /* our packets that never reached the adapter, as it counts them */
     unsigned long restarts;         /* a new stream (SSRC changed, or the timestamp jumped over 2 s) */
 } rtp_t;
 
 /* Feed one received UDP packet (now = plat_now_ms()). */
 void rtp_input(rtp_t *r, const uint8_t *pkt, size_t n, uint64_t now_ms);
+void rtcp_input(rtp_t *r, const uint8_t *pkt, size_t n);   /* logs when the adapter misses packets */
 size_t rtp_backlog(const rtp_t *r);
 /* n µ-law bytes if that many are waiting (returns n), else 0 and nothing taken */
 size_t rtp_read(rtp_t *r, uint8_t *out, size_t n);
