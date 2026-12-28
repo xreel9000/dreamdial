@@ -131,6 +131,11 @@ USB_LIBS   := $(shell pkg-config --libs libusb-1.0 2>/dev/null)
 ifneq ($(USB_LIBS),)
 APPLE_OBJS := $(BUILD)/modem/rtline.o
 APPLE_LIBS := $(USB_LIBS)
+APPLE_TESTS := $(BUILD)/test_apple_usb $(BUILD)/test_apple_usb_san
+$(BUILD)/test_apple_usb_san: USB_SAN := $(SAN)
+$(APPLE_TESTS): tests/test_apple_usb.c src/modem/rtline.c src/modem/applemodem.c $(HDRS) $(BUILD)/libsoftv90.a
+	$(CC) -O1 -g -std=c11 $(USB_SAN) $(USB_CFLAGS) -Wall -Wextra -Wno-unused-function -Wno-unused-variable \
+	  -Wno-unused-parameter -o $@ $< $(BUILD)/libsoftv90.a $(USB_LIBS) $(LIBS)
 $(BUILD)/modem/apple.o: src/modem/apple.c $(HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDPC_APPLE -c -o $@ $<
@@ -139,7 +144,7 @@ $(BUILD)/modem/callsound.o: src/modem/callsound.c $(HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(USB_CFLAGS) -D_DEFAULT_SOURCE -DDPC_CALLSOUND -c -o $@ $<
 # rtline.c / applemodem.c are C11 + GNU (pthreads, libusb), shared with src/hw/rtline.py's librtline.so
-$(BUILD)/modem/rtline.o: src/modem/rtline.c src/modem/applemodem.c src/modem/softv90.h
+$(BUILD)/modem/rtline.o: src/modem/rtline.c src/modem/applemodem.c src/modem/apple_timing.h src/modem/softv90.h
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -std=c11 $(HARDEN) $(USB_CFLAGS) -Wall -Wextra -Wno-unused-function -Wno-unused-variable \
 	  -Wno-unused-parameter -c -o $@ $<
@@ -270,11 +275,11 @@ $(BUILD)/test_dcnow_san: tests/test_dcnow.c $(HTTPS_SRCS) src/net/dnsq.c src/app
 $(BUILD)/test_softv90_loop: tests/test_softv90_loop.c $(BUILD)/libsoftv90.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(BUILD)/libsoftv90.a $(LIBS)
 
-$(BUILD)/test_apple: tests/test_apple.c src/modem/apple.c src/modem/apple.h src/modem/softcall.h
+$(BUILD)/test_apple: tests/test_apple.c src/modem/apple.c src/modem/apple.h src/modem/apple_timing.h src/modem/softcall.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_apple.c src/modem/apple.c -lm
 
-$(BUILD)/test_apple_san: tests/test_apple.c src/modem/apple.c src/modem/apple.h src/modem/softcall.h
+$(BUILD)/test_apple_san: tests/test_apple.c src/modem/apple.c src/modem/apple.h src/modem/apple_timing.h src/modem/softcall.h
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_apple.c src/modem/apple.c -lm
 
@@ -327,7 +332,7 @@ test: $(BUILD)/test_logs $(BUILD)/test_logs_san $(BUILD)/test_lwip_ppp $(BUILD)/
       $(BUILD)/test_saturn $(BUILD)/test_saturn_san $(BUILD)/test_callsound \
       $(BUILD)/test_dcnow $(BUILD)/test_dcnow_san $(BUILD)/test_softv90_loop \
       $(BUILD)/test_sip $(BUILD)/test_sip_san $(BUILD)/test_softcall $(BUILD)/test_softcall_san $(BUILD)/test_softcall_tsan \
-      $(BUILD)/test_apple $(BUILD)/test_apple_san \
+      $(BUILD)/test_apple $(BUILD)/test_apple_san $(APPLE_TESTS) \
       $(BUILD)/test_json $(BUILD)/test_json_san $(BUILD)/dreamdial-gui $(BUILD)/dreamdial-gui-san $(BUILD)/fake_engine \
       $(BUILD)/test_ata $(BUILD)/test_ata_san $(BUILD)/feeds_tool
 	$(BUILD)/test_plat
@@ -348,6 +353,10 @@ test: $(BUILD)/test_logs $(BUILD)/test_logs_san $(BUILD)/test_lwip_ppp $(BUILD)/
 	$(BUILD)/test_softcall_tsan
 	$(BUILD)/test_apple
 	$(BUILD)/test_apple_san
+ifneq ($(APPLE_TESTS),)
+	$(BUILD)/test_apple_usb
+	$(BUILD)/test_apple_usb_san
+endif
 	$(BUILD)/test_dcnat
 	$(BUILD)/test_dcnat_san
 	$(BUILD)/test_dcnet

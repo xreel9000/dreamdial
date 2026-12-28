@@ -3,13 +3,14 @@
  * librtline: the live call loop in C. The Apple USB Modem (applemodem.c, compiled in) and a SoftV90
  * session run in one process with no pipe and no Python in the audio or data path:
  *
- *   USB thread   libusb events only: captured samples -> rx ring, playback ring -> iso OUT transfers
- *   DSP thread   (after rt_attach) every captured chunk (~1 ms): sv_sess_run, gain, playback ring;
- *                upstream bytes -> pppd's pty, pty -> downstream queue; status snapshot every 10 ms
- *                + loop current (DAA register 12) every lc_poll_ms, read between event passes. Not a
- *                thread of its own: DAA reads from a second thread during streaming froze the modem's
+ *   USB thread   captured samples -> rx ring, playback ring -> iso OUT transfers.
+ *                Also polls DAA register 12 asynchronously every lc_poll_ms. Serialise all USB work
+ *                here: DAA reads from a second thread during streaming froze the modem's
  *                firmware 75 s into a Dreamcast call (2026-11-29); the old applemodem loop, which read
  *                them on its event thread, never hung.
+ *   Log thread   writes USB diagnostics, with no access to the device
+ *   DSP thread   (after rt_attach) every captured chunk (~1 ms): sv_sess_run, gain, playback ring;
+ *                upstream bytes -> pppd's pty, pty -> downstream queue; status snapshot every 10 ms
  *
  * Before rt_attach (dial tone, DTMF) Python reads the rx ring (rt_read) and fills the playback ring
  * (rt_write) itself, as it did through applemodem --pipe. After rt_attach Python only drains copies
@@ -27,18 +28,84 @@
 #include <errno.h>
 #include <pthread.h>
 #include <sched.h>
+#include <stdarg.h>
 #include <sys/time.h>
 
 static FILE *g_amlog;          /* applemodem's messages go to the call's -applemodem.log */
 #undef stderr
 #define stderr (g_amlog ? g_amlog : stderr)
+static void usb_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+#define AM_LOG usb_log
 #define AM_NO_MAIN
 #include "applemodem.c"
+#include "apple_timing.h"
 
 #include "softv90.h"     /* libsoftv90 (src/api/api.c) */
 
 #define LD(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
 #define ST(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELEASE)
+
+/* The line log can be on a slow disk. Only the event thread writes the
+ * nonblocking pipe. A full pipe costs diagnostics, never an audio wait. */
+static int g_logpipe[2] = {-1, -1};
+static pthread_t g_log_th;
+static unsigned long g_log_lost;
+
+static void usb_log(const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    if (!g_on_ev) {
+        vfprintf(stderr, fmt, ap);
+    } else {
+        char line[768];   /* one write, smaller than Linux PIPE_BUF */
+        int n = vsnprintf(line, sizeof line, fmt, ap);
+        if (n < 0 || (size_t)n >= sizeof line || g_logpipe[1] < 0 ||
+            write(g_logpipe[1], line, (size_t)n) != n) g_log_lost++;
+    }
+    va_end(ap);
+}
+
+static void *log_main(void *unused)
+{
+    (void)unused;
+    char buf[4096];
+    for (;;) {
+        ssize_t n = read(g_logpipe[0], buf, sizeof buf);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        fwrite(buf, 1, (size_t)n, stderr);
+    }
+    return NULL;
+}
+
+static void start_log(void)
+{
+    g_log_lost = 0;
+#ifdef __linux__
+    if (pipe2(g_logpipe, O_CLOEXEC) < 0) return;
+#else
+    if (pipe(g_logpipe) < 0) return;
+    fcntl(g_logpipe[0], F_SETFD, FD_CLOEXEC);
+    fcntl(g_logpipe[1], F_SETFD, FD_CLOEXEC);
+#endif
+    if (fcntl(g_logpipe[1], F_SETFL, O_NONBLOCK) < 0 ||
+        pthread_create(&g_log_th, NULL, log_main, NULL)) {
+        close(g_logpipe[0]); close(g_logpipe[1]);
+        g_logpipe[0] = g_logpipe[1] = -1;
+    }
+}
+
+static void stop_log(void)
+{
+    if (g_logpipe[1] >= 0) {
+        close(g_logpipe[1]);
+        pthread_join(g_log_th, NULL);
+        close(g_logpipe[0]);
+        g_logpipe[0] = g_logpipe[1] = -1;
+    }
+    if (g_log_lost) fprintf(stderr, "rtline: dropped %lu USB log messages\n", g_log_lost);
+}
 
 /* ---- rings: single writer, single reader, free-running unsigned indices ---- */
 #define RX_RING (1 << 16)                    /* captured samples (8 s) */
@@ -55,9 +122,10 @@ static pthread_cond_t g_cv_rec = PTHREAD_COND_INITIALIZER;  /* new recording cop
 static pthread_t g_usb_th, g_dsp_th;
 static struct libusb_transfer *g_tr[NXFER_MAX], *g_tp[NXFER_MAX], *g_tn;
 static int g_usb_on, g_dsp_on, g_open;
-static volatile int g_dsp_quit, g_lc_quit;
+static volatile int g_dsp_quit;
+static int g_lc_quit;  /* 1 requests shutdown, 2 acknowledges no pending control transfer */
 static int g_lc_ms;
-static volatile int g_lc_val = -1; static volatile long g_lc_seq;
+static int g_lc_val = -1; static long g_lc_seq;
 
 /* attached session */
 static void *g_sess; static double g_gain = 1.0;
@@ -76,7 +144,7 @@ static void glitch_hook(void)
     if (g_comp_play) __atomic_add_fetch(&g_slip, g_comp_play, __ATOMIC_ACQ_REL);
     if (g_comp_cap > 0) g_cap_skip += g_comp_cap;
     g_comp_events++;
-    fprintf(stderr, "glitch compensation #%ld: playback %+ld, capture -%ld\n", g_comp_events, g_comp_play, g_comp_cap > 0 ? g_comp_cap : 0);
+    usb_log("glitch compensation #%ld: playback %+ld, capture -%ld\n", g_comp_events, g_comp_play, g_comp_cap > 0 ? g_comp_cap : 0);
 }
 
 /* stats */
@@ -95,8 +163,8 @@ static snap_t g_snap; static unsigned g_snap_seq; static long g_n, g_snap_n;
 static void set_prio(int prio)
 {
     struct sched_param sp = { .sched_priority = prio };
-    if (pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp))
-        fprintf(stderr, "rtline: no SCHED_FIFO %d (%s), normal priority\n", prio, strerror(errno));
+    int error = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
+    if (error) usb_log("rtline: no SCHED_FIFO %d (%s), normal priority\n", prio, strerror(error));
 }
 
 /* capture dropouts: runs of >= 16 exact-zero samples (a live line never gives that). Each one is
@@ -111,13 +179,12 @@ static void zero_run_end(void)
             unsigned v = g_pkt_hist[i & 63];
             p += sprintf(p, " %u%s%s", (v & 0xff) / 2, (v >> 15) ? "z" : "", ((v >> 8) & 0x7f) ? "!" : "");
         }
-        fprintf(stderr, "dropout: %lu zero samples at capture sample %lu (%.3f s); last packets (samples, z = all zero, ! = error):%s; "
+        usb_log("dropout: %lu zero samples at capture sample %lu (%.3f s); last packets (samples, z = all zero, ! = error):%s; "
                 "totals: empty %llu, odd size %llu, zero %llu, bad %llu, rec xfer err %llu, play xfer err %llu, play pkt err %llu\n",
                 g_zrun, g_zero_last_at, g_zero_last_at / 8000.0, h,
                 (unsigned long long)g_rec_empty, (unsigned long long)g_rec_odd, (unsigned long long)g_rec_zero_pkts,
                 (unsigned long long)g_rec_bad, (unsigned long long)g_rec_xfer_err, (unsigned long long)g_play_xfer_err,
                 (unsigned long long)g_play_pkt_err);
-        fflush(stderr);
     }
     g_zrun = 0;
 }
@@ -138,26 +205,107 @@ static void rec_hook(const int16_t *s, unsigned n)
     pthread_mutex_lock(&g_mu); pthread_cond_broadcast(&g_cv_rx); pthread_mutex_unlock(&g_mu);
 }
 
-static void lc_poll_once(void)
+/* No extra writes on the USB thread. Save the lead-up to the first
+ * oversized zero packet of each hit and report it once streaming stops. */
+static apple_timing g_timing;
+static apple_hit g_hits[32];
+static unsigned g_hits_n;
+static int g_polling;
+
+static void timed_audio(struct libusb_transfer *t)
 {
-    int v = daa_read(12);
-    if (v >= 0) { g_lc_val = v & 0x1f; __atomic_add_fetch(&g_lc_seq, 1, __ATOMIC_RELEASE); fprintf(stderr, "lc %d fdt %d\n", v & 0x1f, (v >> 6) & 1); }
+    int kind = t->endpoint == EP_REC ? AT_RX : AT_TX;
+    uint64_t before = g_clamp_events;
+    unsigned long sample = g_cap_n;
+    double start = now_s();
+    if (kind == AT_RX) cb_rec(t);
+    else cb_play(t);
+    if (g_clamp_events != before && g_hits_n < sizeof g_hits / sizeof *g_hits)
+        g_hits[g_hits_n++] = apple_timing_hit(&g_timing, start, sample, g_polling);
+    apple_timing_add(&g_timing, kind, start, now_s());
+}
+
+/* Exactly one command in progress, always on the same thread as the
+ * audio. During the wait for a1 02 we continue servicing all endpoints.
+ * An early notification can arrive before the SEND completion. */
+enum lc_phase { LC_IDLE, LC_SEND, LC_WAIT, LC_GET };
+static struct {
+    struct libusb_transfer *transfer;
+    uint8_t buf[LIBUSB_CONTROL_SETUP_SIZE + 3];
+    enum lc_phase phase;
+    double start, due;
+} lc;
+
+static void lc_finish(void)
+{
+    double end = now_s();
+    apple_timing_add(&g_timing, AT_POLL, lc.start, end);
+    lc.phase = LC_IDLE;
+    g_polling = 0;
+    lc.due = end + g_lc_ms / 1000.0;
+}
+
+static void lc_complete(struct libusb_transfer *t)
+{
+    if (t->status != LIBUSB_TRANSFER_COMPLETED ||
+        (lc.phase == LC_SEND ? t->actual_length != 3 : t->actual_length < 1)) {
+        usb_log("lc: %s failed (status %d, length %d)\n",
+                lc.phase == LC_SEND ? "send" : "read", t->status, t->actual_length);
+        lc_finish();
+    } else if (lc.phase == LC_SEND) {
+        lc.phase = LC_WAIT;
+        lc.due = now_s() + 0.5;
+    } else {
+        int v = libusb_control_transfer_get_data(t)[0];
+        ST(g_lc_val, v & 0x1f);
+        __atomic_add_fetch(&g_lc_seq, 1, __ATOMIC_RELEASE);
+        lc_finish();
+        double start = now_s();
+        usb_log("lc %d fdt %d\n", v & 0x1f, (v >> 6) & 1);
+        apple_timing_add(&g_timing, AT_LOG, start, now_s());
+    }
+}
+
+static void lc_step(double now)
+{
+    if (lc.phase == LC_IDLE) {
+        if (now < lc.due || LD(g_lc_quit) || g_stop) return;
+        g_polling = 1;
+        lc.start = now;
+        g_resp_ready = 0;
+        lc.phase = LC_SEND;
+        libusb_fill_control_setup(lc.buf, 0x21, CDC_SEND_ENCAP, 0, IF_VENDOR, 3);
+        uint8_t *d = lc.buf + LIBUSB_CONTROL_SETUP_SIZE;
+        d[0] = 0x80; d[1] = 12; d[2] = 0;
+    } else if (lc.phase == LC_WAIT) {
+        if (!g_resp_ready && now < lc.due) return;
+        if (!g_resp_ready) usb_log("lc: no a1 02 notification, reading anyway\n");
+        g_resp_ready = 0;
+        lc.phase = LC_GET;
+        libusb_fill_control_setup(lc.buf, 0xa1, CDC_GET_ENCAP, 0, IF_VENDOR, 2);
+    } else return;
+
+    libusb_fill_control_transfer(lc.transfer, g_h, lc.buf, lc_complete, NULL, 1000);
+    int r = libusb_submit_transfer(lc.transfer);
+    if (r != 0) {
+        usb_log("lc: submit failed (%s)\n", libusb_error_name(r));
+        lc_finish();
+    }
 }
 
 static void *usb_main(void *a)
 {
     (void)a;
+    g_on_ev = 1;
     set_prio(60);
-    g_on_ev = 1;                             /* daa_read pumps events while it waits */
-    double next_lc = now_s() + g_lc_ms / 1000.0;
-    while (g_inflight > 0) {
+    lc.due = now_s() + g_lc_ms / 1000.0;
+    while (g_inflight > 0 || lc.phase != LC_IDLE) {
         struct timeval tv = { 0, 10000 };
         libusb_handle_events_timeout_completed(NULL, &tv, NULL);
-        if (g_lc_ms > 0 && !g_lc_quit && !g_stop && now_s() >= next_lc) {
-            lc_poll_once();
-            next_lc = now_s() + g_lc_ms / 1000.0;
-        }
+        if (lc.transfer) lc_step(now_s());
+        if (LD(g_lc_quit) == 1 && lc.phase == LC_IDLE) ST(g_lc_quit, 2);
     }
+    ST(g_lc_quit, 2);
     return NULL;
 }
 
@@ -294,6 +442,8 @@ static void *dsp_main(void *a)
 /* Open the modem, write DAA registers, go off-hook, start streaming and the USB / LC threads.
  * reg26 < 0: leave register 26. lc_ms 0: no loop-current polling. target: playback samples queued
  * ahead before the timeline locks. Returns 0 on success. */
+void rt_close(void);
+
 int rt_open(const char *logpath, int reg26, int lc_ms, int npkt, int nxfer, int target)
 {
     if (g_open) return -1;
@@ -309,6 +459,8 @@ int rt_open(const char *logpath, int reg26, int lc_ms, int npkt, int nxfer, int 
     PR_SET_R(g_pr_w);
     g_rx_r = LD(g_rx_w);
     g_rec_hook = rec_hook;
+    memset(&g_timing, 0, sizeof g_timing);
+    g_hits_n = 0;
     int r = libusb_init(NULL);
     if (r) { die_usb("libusb_init", r); return -2; }
     g_h = libusb_open_device_with_vid_pid(NULL, VID, PID);
@@ -321,35 +473,56 @@ int rt_open(const char *logpath, int reg26, int lc_ms, int npkt, int nxfer, int 
             for (unsigned j = 0; j < i; j++) libusb_release_interface(g_h, want[j]);
             libusb_close(g_h); libusb_exit(NULL); return -4;
         }
+    g_lc_ms = lc_ms < 0 ? 0 : lc_ms;
+    g_lc_quit = 0;
     static uint8_t nbuf[64];
     g_tn = libusb_alloc_transfer(0);
+    lc.transfer = g_lc_ms ? libusb_alloc_transfer(0) : NULL;
+    if (!g_tn || (g_lc_ms && !lc.transfer)) {
+        fprintf(stderr, "rtline: cannot allocate USB control transfers\n");
+        if (lc.transfer) { libusb_free_transfer(lc.transfer); lc.transfer = NULL; }
+        if (g_tn) { libusb_free_transfer(g_tn); g_tn = NULL; }
+        for (int i = 4; i >= 0; --i) libusb_release_interface(g_h, want[i]);
+        libusb_close(g_h); g_h = NULL;
+        libusb_exit(NULL);
+        if (g_amlog) { fclose(g_amlog); g_amlog = NULL; }
+        return -6;
+    }
     libusb_fill_interrupt_transfer(g_tn, g_h, EP_NOTIFY, nbuf, sizeof nbuf, cb_notify, NULL, 0);
     if ((r = libusb_submit_transfer(g_tn)) == 0) { g_inflight++; g_notify_running = 1; }
     int r11 = daa_read(11), r13 = daa_read(13);
     fprintf(stderr, "daa: reg 11 = 0x%02x, reg 13 = 0x%02x\n", r11 & 0xff, r13 & 0xff);
     if (reg26 >= 0) daa_write(26, (uint8_t)reg26);
     if ((r = libusb_set_interface_alt_setting(g_h, IF_REC, 1)) || (r = libusb_set_interface_alt_setting(g_h, IF_PLAY, 1))) {
-        die_usb("alt setting", r); return -5;
+        die_usb("alt setting", r);
+        if (lc.transfer) { libusb_free_transfer(lc.transfer); lc.transfer = NULL; }
+        return -5;
     }
     set_rate(EP_REC, g_rate); set_rate(EP_PLAY, g_rate);
     set_hook(HOOK_OFF);
     pump(0.3); daa_line_status("daa: after off-hook: ");
+    start_log();
     for (int i = 0; i < g_nxfer; i++) {
         struct libusb_transfer *t = g_tr[i] = libusb_alloc_transfer(g_npkt);
-        libusb_fill_iso_transfer(t, g_h, EP_REC, malloc(g_npkt * MAXPKT), g_npkt * MAXPKT, g_npkt, cb_rec, NULL, 1000);
+        libusb_fill_iso_transfer(t, g_h, EP_REC, malloc(g_npkt * MAXPKT), g_npkt * MAXPKT, g_npkt, timed_audio, NULL, 1000);
         libusb_set_iso_packet_lengths(t, MAXPKT);
         if (libusb_submit_transfer(t) == 0) g_inflight++;
     }
     for (int i = 0; i < g_nxfer; i++) {
         struct libusb_transfer *t = g_tp[i] = libusb_alloc_transfer(g_npkt);
-        libusb_fill_iso_transfer(t, g_h, EP_PLAY, malloc(g_npkt * MAXPKT), g_npkt * MAXPKT, g_npkt, cb_play, NULL, 1000);
+        libusb_fill_iso_transfer(t, g_h, EP_PLAY, malloc(g_npkt * MAXPKT), g_npkt * MAXPKT, g_npkt, timed_audio, NULL, 1000);
         fill_play(t);
         if (libusb_submit_transfer(t) == 0) g_inflight++;
     }
     g_ev_thread = 1;
-    g_lc_ms = lc_ms < 0 ? 0 : lc_ms; g_lc_quit = 0;
-    if (pthread_create(&g_usb_th, NULL, usb_main, NULL) == 0) g_usb_on = 1;
     g_open = 1;
+    r = pthread_create(&g_usb_th, NULL, usb_main, NULL);
+    if (r) {
+        fprintf(stderr, "rtline: cannot start USB thread (%s)\n", strerror(r));
+        rt_close();
+        return -7;
+    }
+    g_usb_on = 1;
     fprintf(stderr, "rtline: streaming, %d x %d ms transfers, target %u samples\n", g_nxfer, g_npkt, g_pipe_target);
     return 0;
 }
@@ -536,7 +709,7 @@ void rt_fake_glitch(int n) { __atomic_store_n(&g_fake_glitch, n, __ATOMIC_RELEAS
 void rt_clamp_zero(int on) { g_clamp_zero = on; }
 void rt_glitch_comp(long play, long cap) { g_comp_play = play; g_comp_cap = cap; g_glitch_hook = glitch_hook; }
 
-void rt_lc(int *lc, long *seq) { *seq = __atomic_load_n(&g_lc_seq, __ATOMIC_ACQUIRE); *lc = g_lc_val; }
+void rt_lc(int *current, long *seq) { *seq = LD(g_lc_seq); *current = LD(g_lc_val); }
 
 /* [underrun samples, late samples dropped, trimmed, held, armed, ring level now, level min / max
  *  while armed, DSP chunks, DSP worst ms x1000, DSP mean us, chunks > 1 ms, chunks > 4 ms,
@@ -563,7 +736,10 @@ void rt_close(void)
     if (!g_open) return;
     rt_detach();
     g_clamp_armed = 0;
-    g_lc_quit = 1;
+    /* Finish the outstanding register read before cancelling notifications. */
+    ST(g_lc_quit, 1);
+    if (g_usb_on && lc.transfer)
+        for (double t = now_s(); LD(g_lc_quit) == 1 && now_s() - t < 0.55;) usleep(1000);
     g_stop = 1;                                   /* callbacks stop resubmitting */
     for (int i = 0; i < g_nxfer; i++) {
         if (g_tr[i]) libusb_cancel_transfer(g_tr[i]);
@@ -573,7 +749,15 @@ void rt_close(void)
     if (g_usb_on) {
         for (double t1 = now_s(); g_inflight > 0 && now_s() - t1 < 2.0;) usleep(10000);
         pthread_join(g_usb_th, NULL); g_usb_on = 0;
+    } else {
+        /* Thread creation failed after the initial transfers were submitted. */
+        for (double t1 = now_s(); g_inflight > 0 && now_s() - t1 < 2.0;) {
+            struct timeval tv = { 0, 10000 };
+            libusb_handle_events_timeout_completed(NULL, &tv, NULL);
+        }
     }
+    stop_log();
+    if (lc.transfer) { libusb_free_transfer(lc.transfer); lc.transfer = NULL; }
     g_ev_thread = 0; g_notify_running = 0;
     if (g_inflight == 0) {
         for (int i = 0; i < g_nxfer; i++) {
@@ -591,6 +775,14 @@ void rt_close(void)
     for (int i = 4; i >= 0; i--) libusb_release_interface(g_h, want[i]);
     libusb_close(g_h); g_h = NULL;
     libusb_exit(NULL);
+    for (unsigned i = 0; i < g_hits_n; ++i) {
+        const apple_hit *h = &g_hits[i];
+        fprintf(stderr, "USB timing at capture block %lu (%.3f s), prior 100 ms: "
+                "max RX gap %.2f ms (%.2f ms before), TX gap %.2f ms (%.2f ms before), "
+                "longest callbacks RX %.2f TX %.2f ms, LC read %.2f ms log %.2f ms, in poll %d\n",
+                h->sample, h->sample / 8000.0, h->gap[AT_RX], h->age[AT_RX], h->gap[AT_TX], h->age[AT_TX],
+                h->duration[AT_RX], h->duration[AT_TX], h->duration[AT_POLL], h->duration[AT_LOG], h->polling);
+    }
     if (g_amlog) { fclose(g_amlog); g_amlog = NULL; }
     g_open = 0;
 }

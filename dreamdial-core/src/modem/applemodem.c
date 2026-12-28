@@ -44,6 +44,11 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+/* rtline queues callback diagnostics for a writer outside the USB loop. */
+#ifndef AM_LOG
+#define AM_LOG(...) fprintf(stderr, __VA_ARGS__)
+#endif
+
 #define VID 0x05ac
 #define PID 0x1401
 #define IF_CTRL 0
@@ -309,7 +314,7 @@ static void cb_rec(struct libusb_transfer *t)
         }
     } else if (t->status != LIBUSB_TRANSFER_CANCELLED) {
         g_rec_xfer_err++;
-        fprintf(stderr, "rec transfer status %d\n", t->status);
+        AM_LOG("rec transfer status %d\n", t->status);
     }
     if (!g_stop && t->status != LIBUSB_TRANSFER_NO_DEVICE &&
         libusb_submit_transfer(t) == 0) return;
@@ -356,7 +361,7 @@ static void cb_play(struct libusb_transfer *t)
             if (t->iso_packet_desc[i].status != LIBUSB_TRANSFER_COMPLETED) g_play_pkt_err++;
     } else if (t->status != LIBUSB_TRANSFER_CANCELLED) {
         g_play_xfer_err++;
-        fprintf(stderr, "play transfer status %d\n", t->status);
+        AM_LOG("play transfer status %d\n", t->status);
     }
     if (!g_stop && t->status != LIBUSB_TRANSFER_NO_DEVICE) {
         fill_play(t);
@@ -386,16 +391,17 @@ static void cb_notify(struct libusb_transfer *t)
         if (t->actual_length == last_len && !memcmp(last, t->buffer, last_len)) {
             reps++;
         } else {
-            char pfx[64];
-            snprintf(pfx, sizeof pfx, "[%8.3f] notify (%d B, prev x%lu):",
-                     now_s(), t->actual_length, reps);
-            hexdump(pfx, t->buffer, t->actual_length);
+            char hex[3 * sizeof last + 1];
+            for (int i = 0; i < t->actual_length; ++i)
+                sprintf(hex + 3*i, " %02x", t->buffer[i]);
+            AM_LOG("[%8.3f] notify (%d B, prev x%lu):%s\n",
+                   now_s(), t->actual_length, reps, hex);
             memcpy(last, t->buffer, t->actual_length);
             last_len = t->actual_length; reps = 0;
         }
     } else if (t->status != LIBUSB_TRANSFER_CANCELLED &&
                t->status != LIBUSB_TRANSFER_TIMED_OUT && t->status != LIBUSB_TRANSFER_COMPLETED) {
-        fprintf(stderr, "notify transfer status %d\n", t->status);
+        AM_LOG("notify transfer status %d\n", t->status);
     }
 resubmit:
     if (!g_stop && t->status != LIBUSB_TRANSFER_NO_DEVICE &&
