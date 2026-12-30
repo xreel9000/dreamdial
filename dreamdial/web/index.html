@@ -754,7 +754,7 @@ body[data-theme=classic] .sucard,body[data-theme=classic] .suph,body[data-theme=
 <body><div class="wrap">
 <header>
   <img class="logo" id="userlogo" src="/logo?t=__TOKEN__" alt="" style="object-fit:contain" onerror="this.style.visibility='hidden'">
-  <div><h1>Dream<span>Dial</span></h1><div class="sub">The ultimate PC-DC setup</div></div>
+  <div><h1>Dream<span>Dial</span></h1><div class="sub">The Ultimate PC-DC setup</div></div>
   <nav class="nav"><button class="on" data-v="home">Home</button><button data-v="games">Games &amp; Events</button><button data-v="vmu">VMU Cloud</button><button data-v="sylverant">Sylverant</button><button data-v="settings">Settings</button></nav>
 </header>
 
@@ -988,7 +988,9 @@ body[data-theme=classic] .sucard,body[data-theme=classic] .suph,body[data-theme=
       <select id="ataspeed"><option value="33600">33.6k (V.34, recommended)</option><option value="0">Highest the line allows (V.90)</option><option value="52000">52k (V.90)</option><option value="48000">48k (V.90)</option><option value="46667">46.7k (V.90)</option><option value="44000">44k (V.90)</option><option value="42667">42.7k (V.90)</option><option value="40000">40k (V.90)</option></select>
       <label class="f" for="ataup" style="margin-top:10px">Fastest upload speed to offer</label>
       <select id="ataup"><option value="0">Highest the line allows</option><option value="31200">31.2k</option><option value="28800">28.8k</option><option value="26400">26.4k (recommended)</option><option value="24000">24k</option><option value="21600">21.6k</option><option value="19200">19.2k</option></select>
-      <div class="hint">V.34 is the most stable. V.90 downloads faster but can retrain more: if it does, try a lower speed or another line type. The upload limit is for V.90 only. Changes apply the next time you press Start.</div>
+      <div class="hint">V.34 is the most stable. V.90 can download faster but may retrain more often. The upload limit applies to V.90 only. Changes apply the next time you press Start.</div>
+      <div class="tg" style="margin-top:12px"><div><label class="t" for="ataquiet">Quieter V.90 signal (test)</label><div class="d">Limit download power to −7 dBm0. Try with a 46.7k offer and 26.4k upload if calls keep retraining. A weak line may perform worse.</div></div>
+        <label class="sw"><input type="checkbox" id="ataquiet"><span></span></label></div>
       <div class="tg" style="margin-top:12px"><div><div class="t">Retrain when the speed drops (test)</div><div class="d">Retrain the line when the speed drops during a call. Interrupts the connection for about 14 seconds. For testing only.</div></div>
         <label class="sw"><input type="checkbox" id="atastep"><span></span></label></div>
     </div>
@@ -1408,7 +1410,8 @@ function renderSettings(){
   if(s.unsaved&&!unsavedTold) tell("Your settings aren't being saved","DreamDial can't write to its settings folder. The log on the Home tab says which one.");
   unsavedTold=!!s.unsaved;
   for(const g in TOGGLES) $("tg-"+g).innerHTML=TOGGLES[g].map(r=>tgRow(r,s)).join("");
-  document.querySelectorAll("#v-settings .tg input").forEach(i=>i.onchange=()=>{
+  // Adapter switches have their own save handlers. Bind only the toggles built by tgRow.
+  document.querySelectorAll("#v-settings .tg input[data-k]").forEach(i=>i.onchange=()=>{
     setSetting({[i.dataset.k]:i.checked});
   });
   const isAta=(s.modem||"auto")==="ata";
@@ -1503,6 +1506,7 @@ function ataView(){
   if(document.activeElement!==$("ataspeed")) $("ataspeed").value=String(s.ata_down_max||0);
   if(document.activeElement!==$("ataup")) $("ataup").value=String(s.ata_up_max??26400);
   $("atastep").checked=s.ata_step_retrain===true;
+  $("ataquiet").checked=s.ata_quiet_v90===true;
   // the port only means something for adapters DreamDial set up itself and that have more than one
   const portTxt=ataAuto(s.ata_profile)&&s.ata_ports!==1?", Phone "+(s.ata_port||1):"";
   $("atawhere").textContent=(s.ata_host||"")+portTxt.replace(",", " ·");
@@ -1894,6 +1898,7 @@ $("atasound").onclick=async()=>{const old={ata_gain:S.settings.ata_gain,ata_impe
     const b=await ataApi("save",old); if(b.settings) S.settings=b.settings; atasound()}
   ataReport()};
 $("atastep").onchange=()=>ataApi("save",{ata_step_retrain:$("atastep").checked}).then(r=>{if(r.settings)S.settings=r.settings});
+$("ataquiet").onchange=()=>ataApi("save",{ata_quiet_v90:$("ataquiet").checked}).then(r=>{if(r.settings)S.settings=r.settings});
 $("ataup").onchange=()=>ataApi("save",{ata_up_max:+$("ataup").value}).then(r=>{if(r.settings)S.settings=r.settings});
 $("ataspeed").onchange=()=>ataApi("save",{ata_down_max:+$("ataspeed").value}).then(r=>{if(r.settings)S.settings=r.settings});
 document.querySelectorAll("[data-help]").forEach(b=>b.onclick=()=>{AT.help=true; const m=(AT.pick||{}).model||S.settings.ata_model||""; $("atagm").value=/Grandstream/.test(m)?"Grandstream":/PAP2T|SPA[23]102/.test(m)?"Linksys PAP2T":/OBi/i.test(m)?"OBi":!m||/Cisco/.test(m)?"Cisco SPA112":"other"; ataView(); guideHelp()});
@@ -2025,7 +2030,7 @@ function renderPlayers(err){
   const arr=[...(PL[list]||[])].sort((a,b)=>fr.has(b.name.toLowerCase())-fr.has(a.name.toLowerCase()));
   $("seg-on").textContent="Online · "+PL.online.length; $("seg-off").textContent="Offline · "+PL.offline.length;
   if(err){box.innerHTML='<div class="empty">Couldn\'t load the list</div>'; return}
-  if(!arr.length){box.innerHTML=`<div class="empty">${list==="online"?"Nobody online right now":"No one here"}</div>`; return}
+  if(!arr.length){box.innerHTML=`<div class="empty">${list==="online"?"Nobody online right now":PL.offline_down?"Offline players aren't available right now":"No one here"}</div>`; return}
   box.innerHTML="";
   arr.forEach(p=>{
     const mine=me.has(p.name.toLowerCase()), isFr=fr.has(p.name.toLowerCase()), d=document.createElement("div");
@@ -2085,7 +2090,7 @@ function gamePlayers(g){
 async function loadPlayers(){
   const r=await api("/api/players").catch(e=>({error:String(e)}));
   if(r.error){renderPlayers(true); return}
-  PL={online:r.online||[],offline:r.offline||[],tracking_since:r.tracking_since||""}; renderPlayers();
+  PL={online:r.online||[],offline:r.offline||[],offline_down:!!r.offline_down,tracking_since:r.tracking_since||""}; renderPlayers();
   if(gpage==="me"&&MY) renderMe();
 }
 document.querySelectorAll(".seg button[data-l]").forEach(b=>b.onclick=()=>{

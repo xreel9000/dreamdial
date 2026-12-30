@@ -1299,7 +1299,7 @@ static void ata_save(gui_ctl *ctl, conn *c, const json *body)
 {
     static const char *const keys[] = {"ata_host", "ata_model", "ata_profile", "ata_user", "ata_port", "ata_ports",
                                        "ata_gain", "ata_impedance", "ata_down_max", "ata_up_max",
-                                       "ata_step_retrain", "modem"};
+                                       "ata_quiet_v90", "ata_step_retrain", "modem"};
     json *ch = json_new(JSON_OBJ), *v;
     const json *x;
     size_t k;
@@ -1331,6 +1331,11 @@ static void ata_save(gui_ctl *ctl, conn *c, const json *body)
             respond_error(c, 200, "unknown line type");
             return;
         }
+    }
+    if ((x = json_get(ch, "ata_quiet_v90")) != NULL && x->type != JSON_BOOL) {
+        json_free(ch);
+        respond_error(c, 200, "ata_quiet_v90: true or false");
+        return;
     }
     if ((x = json_get(ch, "ata_step_retrain")) != NULL && x->type != JSON_BOOL) {
         json_free(ch);

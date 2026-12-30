@@ -182,7 +182,7 @@ exec "$here/dreamdial-gui" "$@"
 TXT
 
 cat > "$pkg/README.txt" <<TXT
-DreamDial - The ultimate PC-DC setup          ($version)
+DreamDial - The Ultimate PC-DC setup          ($version)
 
 For 64-bit Linux (x86_64) with glibc $(cat "$w/glibc") or later.
 

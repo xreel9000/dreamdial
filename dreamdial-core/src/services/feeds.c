@@ -760,14 +760,17 @@ static void finish_player(json *pl)
 
 json *feeds_api_players(const feeds_paths *p)
 {
-    char err[200] = "";
+    char err[200] = "", uerr[200] = "";
     char *page = cached(0, FEEDS_DCNOW_LIST, "dcnow", 50, 8000, err, sizeof err);
     json *users, *online, *offline, *cards, *hist, *act, *r;
     size_t i, k;
-    if (!page)
+    /* the page and users.json fail separately: without the page there are
+     * still the online players, just no offline ones */
+    users = online_users(uerr, sizeof uerr);
+    if (!page && !users)
         return error_reply(err);
     online = json_new(JSON_ARR);
-    if ((users = online_users(err, sizeof err)) != NULL) {
+    if (users) {
         for (i = 0; i < users->len; i++) {
             const json *u = &users->items[i], *rg = u->type == JSON_OBJ ? json_get(u, "recent_games") : NULL;
             const char *cg = feeds_truthy_str(u, "current_game"), *disp = feeds_truthy_str(u, "current_game_display");
@@ -817,14 +820,13 @@ json *feeds_api_players(const feeds_paths *p)
         json_free(cards);
     }
     offline = json_new(JSON_ARR);
-    cards = feeds_page_cards(page, "offline");
+    cards = page ? feeds_page_cards(page, "offline") : NULL;
     for (i = 0; cards && i < cards->len && i < 150; i++) {
         json *pl = json_copy(&cards->items[i]);
         finish_player(pl);
         json_push(offline, pl);
     }
     json_free(cards);
-    free(page);
     plat_mutex_lock(g_hist_lock);
     hist = load_history(p);
     plat_mutex_unlock(g_hist_lock);
@@ -845,7 +847,9 @@ json *feeds_api_players(const feeds_paths *p)
     r = json_new(JSON_OBJ);
     json_set(r, "online", online);
     json_set(r, "offline", offline);
+    json_set_bool(r, "offline_down", !page);
     json_set_str(r, "tracking_since", json_get_str(hist, "since", ""));
+    free(page);
     json_free(hist);
     json_free(act);
     return r;

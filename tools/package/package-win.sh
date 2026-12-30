@@ -45,7 +45,7 @@ mkdir "$pkg/data"
 printf 'DreamDial keeps your settings, VMU saves, play history and logs in this\r\nfolder. Copy it into a newer version to keep them. Without this folder they\r\ngo in your Windows user folder instead.\r\n' > "$pkg/data/README.txt"
 sh "$here/tools/package/licences.sh" "$pkg"
 cat > "$pkg/README.txt" <<TXT
-DreamDial - The ultimate PC-DC setup          ($version)
+DreamDial - The Ultimate PC-DC setup          ($version)
 
 For Windows 10 and 11 (64-bit).
 

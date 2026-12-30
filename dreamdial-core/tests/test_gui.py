@@ -555,6 +555,21 @@ def test_failures(g):
           "ATA options")
     check(args[args.index("--down-max") + 1] == "44000", "download cap")
     check(args[args.index("--up-max") + 1] == "26400", "ATA: upload cap by default")
+    check("--max-pwr" not in args, "ATA: stock V.90 power by default")
+    check(ata(g, "save", {"ata_quiet_v90": 1}).get("error") == "ata_quiet_v90: true or false",
+          "ATA: quiet V.90 requires a boolean")
+    r = ata(g, "save", {"ata_quiet_v90": True, "ata_down_max": 46667})
+    check(r.get("settings", {}).get("ata_quiet_v90") is True, "ATA: quiet V.90 saved")
+    for cap in (46667, 0, 33600):
+        ata(g, "save", {"ata_down_max": cap})
+        g.request("POST", "/api/start", {})
+        ev.wait(lambda e: e["type"] == "state" and e["running"] is False, what="ATA power test")
+        args = g.engine_args()
+        check(("--down-max" not in args if not cap else args[args.index("--down-max") + 1] == str(cap))
+              and args[args.index("--up-max") + 1] == "26400", "ATA: quiet setting preserves speeds")
+        check(("--max-pwr" not in args if cap == 33600 else args[args.index("--max-pwr") + 1] == "-7"),
+              "ATA: lower power only for V.90")
+    ata(g, "save", {"ata_quiet_v90": False, "ata_down_max": 44000})
     check(ata(g, "save", {"ata_up_max": 27000}).get("error") == "unknown upload speed", "save refuses an odd upload speed")
     r = ata(g, "save", {"ata_up_max": 0})
     check(r.get("settings", {}).get("ata_up_max") == 0, "upload cap off")
@@ -564,6 +579,7 @@ def test_failures(g):
     g.request("POST", "/api/start", {})
     ev.wait(lambda e: e["type"] == "state" and e["running"] is False, what="ata run 2")
     check("--step-down-retrain" in g.engine_args(), "ATA: step-down retrain on")
+    check("--max-pwr" not in g.engine_args(), "ATA: quiet V.90 switched off")
     check("--up-max" not in g.engine_args(), "ATA: no upload cap when set to the highest")
     ata(g, "save", {"ata_up_max": 24000})
     check(ata(g, "save", {"ata_step_retrain": "yes"}).get("error") == "ata_step_retrain: true or false",
@@ -1638,6 +1654,7 @@ class FakeFeeds:
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         feeds = self
         self.down = False
+        self.page_down = False  # only the Dreamcast Now page, as on 2026-12-27
         self.releases = None    # GitHub's list for the update check; None = 404, like a repo without releases
         self.hits = {}
         self.profiles = {}      # Dreamcast Now ID -> {"username", "email_hash"}
@@ -1659,7 +1676,7 @@ class FakeFeeds:
             def do_GET(self):
                 name = self.path.lstrip("/")
                 feeds.hits[name] = feeds.hits.get(name, 0) + 1
-                if feeds.down:
+                if feeds.down or (feeds.page_down and name == "dcnow"):
                     return self.reply(500, "down")
                 if name.startswith("configure/"):
                     p = feeds.profile(name.split("/")[1])
@@ -1880,6 +1897,29 @@ def test_feeds(g, feeds):
     st, r = g.request("GET", "/api/events?from=2026-11-01T00:00:00Z&to=2026-11-20T00:00:00Z")
     check(len(r.get("events", [])) == 3, "events: the calendar is kept an hour")
     feeds.down = False
+
+
+def test_players_page_down(exe, fake, tmp, wine, spa, feeds):
+    """The Dreamcast Now page fails but users.json answers: the online players still show."""
+    feeds.page_down = True
+    g = Gui(exe, fake, tmp, wine, spa)
+    try:
+        st, r = g.request("GET", "/api/players")
+        check("error" not in r and [p["name"] for p in r.get("online", [])] == ["Tester_Two"]
+              and r.get("offline") == [] and r.get("offline_down") is True, "players: page down, %r" % r)
+    finally:
+        feeds.page_down = False
+        g.proc.kill()
+        g.proc.wait()
+    feeds.down = True
+    g = Gui(exe, fake, tmp, wine, spa)
+    try:
+        st, r = g.request("GET", "/api/players")
+        check(r.get("error") == "HTTP Error 500", "players: both down, %r" % r)
+    finally:
+        feeds.down = False
+        g.proc.kill()
+        g.proc.wait()
 
 
 def test_update(exe, fake, tmp, wine, spa, feeds):
@@ -2106,6 +2146,7 @@ def main():
             spa, feeds = fake_spa.FakeSpa(), FakeFeeds()
             os.environ["DREAMDIAL_TEST_FEEDS"] = feeds.base
             try:
+                test_players_page_down(exe, fake, tmp, wine, spa, feeds)
                 test_update(exe, fake, tmp, wine, spa, feeds)
             finally:
                 spa.close()

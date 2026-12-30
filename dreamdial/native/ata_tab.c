@@ -25,7 +25,7 @@ static const char *UP_NAMES[NUPS] = {"Highest", "31.2k", "28.8k", "26.4k (recomm
 
 static Ihandle *txt_host, *lst_found, *lbl_model, *txt_user, *txt_pass, *lst_port, *lbl_state, *btn_setup,
                *btn_undo, *btn_check, *lst_gain, *lst_imp, *btn_sound, *lst_speed, *lst_up, *btn_find, *btn_look,
-               *btn_web, *row_fw, *lbl_fw, *btn_fw;
+               *btn_web, *row_fw, *lbl_fw, *btn_fw, *tg_quiet;
 static cJSON *g_found, *g_report;
 static int g_busy;                      /* a check or a change is on its way */
 
@@ -138,6 +138,7 @@ void ata_sync(void)
         if ((int)jnum(g_settings, "ata_down_max") == SPEEDS[i])
             IupSetInt(lst_speed, "VALUE", i + 1);
     IupSetInt(lst_up, "VALUE", 4);
+    IupSetAttribute(tg_quiet, "VALUE", jbool(g_settings, "ata_quiet_v90") ? "ON" : "OFF");
     for (i = 0; i < NUPS; i++)
         if (cJSON_GetObjectItem(g_settings, "ata_up_max") && (int)jnum(g_settings, "ata_up_max") == UPS[i])
             IupSetInt(lst_up, "VALUE", i + 1);
@@ -737,6 +738,19 @@ static int speed_pick(Ihandle *ih, char *text, int item, int on)
     return IUP_DEFAULT;
 }
 
+static int quiet_pick(Ihandle *ih, int on)
+{
+    cJSON *b;
+    (void)ih;
+    if (g_syncing)
+        return IUP_DEFAULT;
+    b = cJSON_CreateObject();
+    cJSON_AddBoolToObject(b, "ata_quiet_v90", on);
+    save(b);
+    sync_settings();
+    return IUP_DEFAULT;
+}
+
 static int up_pick(Ihandle *ih, char *text, int item, int on)
 {
     (void)ih;
@@ -894,9 +908,13 @@ Ihandle *build_ata_tab(void)
                                       "lower speed or another line type. Applies after Disconnect, then Start.");
     lst_up = droplist(UP_NAMES, NUPS, (Icallback)up_pick);
     IupSetAttribute(lst_up, "TIP", "Only for V.90 calls. 26.4k held up better than 28.8k in our tests. Applies after Disconnect, then Start.");
+    tg_quiet = IupToggle("Quieter V.90 signal (test)", NULL);
+    IupSetCallback(tg_quiet, "ACTION", (Icallback)quiet_pick);
+    IupSetAttribute(tg_quiet, "TIP", "Limit download power to -7 dBm0. Try with a 46.7k offer and 26.4k upload. "
+                                    "A weak line may perform worse. Applies after Disconnect, then Start.");
     g3 = grid2(IupGridBox(IupLabel("Volume:"), lst_gain, IupLabel("Line type:"), lst_imp,
                           IupFill(), btn_sound, IupLabel("Top download:"), lst_speed,
-                          IupLabel("Top upload:"), lst_up, NULL));
+                          IupLabel("Top upload:"), lst_up, IupFill(), tg_quiet, NULL));
     mid = IupHbox(frame("Login and port", g2), frame("Sound and speed", g3), NULL);
     IupSetAttribute(mid, "NGAP", "8");
     IupSetAttribute(mid, "EXPANDCHILDREN", "YES");
