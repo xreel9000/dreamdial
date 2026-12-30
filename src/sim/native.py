@@ -224,6 +224,7 @@ def _load():
     lib.sv_v34_conv_y0.argtypes = [C.c_int, C.c_int]
     lib.sv_v34rx_new.restype = C.c_void_p
     lib.sv_v34rx_new.argtypes = [C.c_int, C.c_int]
+    lib.sv_v34rx_set_trellis.argtypes = [C.c_void_p, C.c_int]
     lib.sv_v34rx_run.argtypes = [C.c_void_p, dp, C.c_int, dp]
     lib.sv_v34rx_bits.argtypes = [C.c_void_p, bp, C.c_long]
     lib.sv_v34rx_bits.restype = C.c_long
@@ -1279,11 +1280,12 @@ UP_KEYS = ["on", "rate", "snr", "symbols", "bits", "chars", "framing", "bad_fram
 
 
 class V34Rx:
-    """Standalone V.34 data receiver (16-state trellis, no precoding): feed 2D equaliser outputs."""
-    def __init__(self, rate, sidx=4):
+    """Standalone V.34 data receiver (no precoding): feed 2D equaliser outputs."""
+    def __init__(self, rate, sidx=4, trellis=16):
         self.h = lib.sv_v34rx_new(int(rate), int(sidx))
         if not self.h:
             raise ValueError("unsupported rate / symbol rate")
+        lib.sv_v34rx_set_trellis(self.h, trellis)
 
     def params(self):
         o = (C.c_long * 13)()

@@ -45,9 +45,20 @@ enum { SV_V8_RUNNING, SV_V8_OK, SV_V8_NO_CM, SV_V8_NO_CJ, SV_V8_NO_COMMON };   /
 int sv_sess_v8_result(void *h, long *o, int *peer, int *sent, uint8_t *oct);
 void sv_sess_txq(void *h, long *out);                    /* [bytes queued, bytes sent] */
 void sv_sess_set_up_max(void *h, int drn);
-void sv_sess_set_down_max(void *h, int max_bps);
+void sv_sess_set_down_max(void *h, int max_bps);         /* during a call: from the next retrain on */
+void sv_sess_limit_up(void *h, int drn);                 /* x 2400, during a call: from the next renegotiation on */
+void sv_sess_set_up_trellis(void *h, int states);       /* trellis code asked of the client: 16, 32, 64 */
+void sv_sess_set_jd_lookahead(void *h, int ld);          /* spectral shaping look-ahead offered, 1-3 (0 = 1) */
+void sv_sess_p3cfg(void *h, double *out4);               /* upstream symbol rate first */
+int sv_sess_up_ceiling(void *h);                         /* x 2400: the most this V.90 call could send */
+int sv_p4d_snr_rate(double snr_db, double sym_rate);     /* upstream rate (x 2400) that SNR supports */
 /* TRN2d before MP in a rate renegotiation, samples (multiple of 6, <= 15996); 0 = 2040 */
 void sv_sess_set_rtrn2d(void *h, int len);
+/* follow slow echo changes in data mode (default off); info: size of the correction / the filter,
+ * blocks used, blocks thrown away, updates, resets */
+void sv_sess_set_ec_track(void *h, int on);
+void sv_sess_ec_track_info(void *h, double *out5);
+void sv_sess_slip_info(void *h, long *out4);
 void sv_sess_set_info1_add_pwr_red(void *h, int db);  /* INFO1d bits 15:17 (dB, 0-7) */
 void sv_sess_set_v42(void *h, int on);
 void sv_sess_set_v34_auto(void *h, int on);

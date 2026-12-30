@@ -253,6 +253,7 @@ void sv_info0d_unpack(const uint8_t *bits, int *p)
 #include "modem/phase4.h"
 #include "modem/v42bis.h"
 #include "modem/ec.h"
+#include "modem/slip.h"
 #include "modem/v34tx.h"
 #include "modem/qam.h"
 #include "modem/v34p.h"
@@ -315,7 +316,13 @@ typedef struct {
     int info1_add_pwr_red;              /* INFO1d bits 15:17: extra reduction we tolerate (experiment) */
     int info1_carrier[6];               /* INFO1d carrier per symbol rate: 0 auto, 1 low, 2 high (experiment) */
     uint32_t jd_rates;          /* downstream rates enabled in Jd (0 = all) */
+    int down_max;               /* the same limit in bit/s, for a V.34 transmitter (0 = none) */
+    int up_trellis;            /* the trellis code asked of the client: 0 = 16, 1 = 32, 2 = 64 states */
+    int jd_lookahead;           /* spectral shaping look-ahead offered in Jd (0 = 1, V.90 5.4.5.5) */
     echo_c ec; int use_ec;
+    int ec_track;           /* follow slow echo changes in data mode (ec.h) */
+    slip_t *slip;           /* with ec_track: V.90 data mode across a dropout of the line device (slip.h) */
+    double txd[8]; int txd_n;            /* its transmit part: our signal goes out txd_n (0-5) samples later */
     const double *ec_ref;   /* replay: recorded tx used as the echo reference (NULL = own output) */
     /* retrains (V.90 9.5.1): back to phase 2 on the same call instead of giving up */
     tonea_det ta;                       /* the client's Tone A during phases 3 / 4 */
@@ -364,7 +371,7 @@ static void start_retrain(sv_sess *s, int cause, int err)
     const v42 *keep = s->stage == 4 && s->p4.ec ? &s->p4.lapm : s->stage == 5 && s->v34.ec ? &s->v34.lapm : NULL;
     if (keep) {                         /* keep the error-corrected link: PPP rides through the retrain */
         if (!s->lapm_kept) s->lapm_kept = malloc(sizeof *s->lapm_kept);
-        if (s->lapm_kept) *s->lapm_kept = *keep;
+        if (s->lapm_kept) { *s->lapm_kept = *keep; s->lapm_kept->rc = 0; }   /* N400 counts afresh: the silence was the line's */
     }
     phase2_retrain(&s->p2);
     ec_init(&s->ec);                    /* the echo path may have changed (plug, extension phone); Jd retrains it */
@@ -376,6 +383,23 @@ static void start_retrain(sv_sess *s, int cause, int err)
 }
 
 /* echo canceller training window: we send Jd and the analogue modem is silent until its S */
+/* data mode: the echo canceller, with tracking and re-lock */
+static double line_ec(sv_sess *s, double x, p3rx *r, int data)
+{
+    s->ec.trk.on = s->ec.relock_on = s->ec_track && data;
+    r->rawzero = x == 0.0;                  /* before the echo canceller: dropout detection (p3rx gate) */
+    return s->use_ec ? ec_process(&s->ec, x, 0) : x;
+}
+
+/* V.90: samples to wait so that the client's 6-symbol data frames fit again */
+static int pad6(const slip_t *p) { return ((-(p->echo + p->rx_slip)) % 6 + 6) % 6; }
+
+static double tx_delay(sv_sess *s, double y)
+{
+    s->txd[s->n & 7] = y;
+    return s->txd[(s->n - s->txd_n) & 7];
+}
+
 static int ec_train_now(const p3d *p) { return p->state == P3D_JD && p->rx.n_s == p->s_base; }
 
 /* After phase 2 as the V.90 digital modem with INFO1a mode 6: phase 3 at the upstream symbol rate the
@@ -399,6 +423,7 @@ static int start_phase3(sv_sess *s)
      * picks the upstream rate read 30 dB instead of 40; the data-mode loop then trims the rest. */
     if (p->probe.ppm > -200 && p->probe.ppm < 200) s->p3.rx.fe.step *= 1.0 - p->probe.ppm * 1e-6;
     if (s->jd_rates) { s->p3.jd.rates = s->jd_rates; jd_pack(&s->p3.jd, s->p3.jd_bits); }
+    if (s->jd_lookahead) { s->p3.jd.lookahead = s->jd_lookahead; jd_pack(&s->p3.jd, s->p3.jd_bits); }
     if (s->trn1d_len >= P3D_TRN1D_LEN && s->trn1d_len <= 32000) s->p3.trn1d_len = s->trn1d_len / 6 * 6;
     return 1;
 }
@@ -433,7 +458,10 @@ static int start_v34(sv_sess *s)
     v34p_set_line(&s->v34, ans ? c.r[sa].preemph : a.r.preemph, ans ? c.md_len : a.md_len);
     /* projected rates of phase 2 (each side's L1/L2 measurement of what it receives) */
     s->v34.max_tx = ans ? c.r[sa].max_rate : a.r.max_rate;
+    s->v34.trellis = s->up_trellis;
     s->v34.max_rx = ans ? a.r.max_rate : c.r[sa].max_rate;
+    if (s->up_max >= 2 && (s->v34.max_rx <= 0 || s->v34.max_rx > s->up_max)) s->v34.max_rx = s->up_max;
+    if (s->down_max > 0 && (s->v34.max_tx <= 0 || s->v34.max_tx > s->down_max / 2400)) s->v34.max_tx = s->down_max < 4800 ? 2 : s->down_max / 2400;
     info0_t peer; info0_unpack(&peer, p->peer_bits);
     /* the INFO0 we really sent: INFO0d when the call started as V.90 (its bits 12-28 are INFO0's) */
     int my1664 = p->v90 && p->role == P2_CALL ? s->d0.base.c1664 : s->i0.c1664;
@@ -464,10 +492,11 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
 {
     sv_sess *s = h;
     for (int i = 0; i < n; i++, s->n++) {
+        double x = rx[i];
         if (s->stage == 0) {
             int st, pcm, item;
-            if (s->server) { v8_answer_run(&s->a, rx + i, tx + i, 1); st = s->a.status; pcm = s->a.sel_pcm; item = s->a.sel_item; }
-            else { v8_call_run(&s->c, rx + i, tx + i, 1); st = s->c.status; pcm = s->c.sel_pcm; item = s->c.sel_item; }
+            if (s->server) { v8_answer_run(&s->a, &x, tx + i, 1); st = s->a.status; pcm = s->a.sel_pcm; item = s->a.sel_item; }
+            else { v8_call_run(&s->c, &x, tx + i, 1); st = s->c.status; pcm = s->c.sel_pcm; item = s->c.sel_item; }
             if (st == V8_FAILED || (st == V8_DONE && !pcm && item != V8_ITEM_V34_FD)) s->stage = 2;
             else if (st == V8_DONE) {
                 int role = pcm ? (s->server ? P2_CALL : P2_ANSWER) : (s->server ? P2_ANSWER : P2_CALL);
@@ -482,7 +511,7 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
             }
         } else if (s->stage == 1) {
             if (s->retrain_request) s->retrain_request = 0;      /* already training */
-            phase2_run(&s->p2, rx + i, tx + i, 1);
+            phase2_run(&s->p2, &x, tx + i, 1);
             if (s->in_marks && s->p2.status != P2_RANGED) {
                 s->in_marks = 0;
                 if (s->p2.status == P2_FAILED && can_retrain(s)) {   /* Tone B / A: the peer retrains */
@@ -510,7 +539,7 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
             }
             else if (s->p2.status == P2_FAILED && can_retrain(s)) start_retrain(s, 2, -2);
         } else if (s->stage == 3) {
-            double rc = s->use_ec ? ec_process(&s->ec, rx[i], ec_train_now(&s->p3)) : rx[i];
+            double rc = s->use_ec ? ec_process(&s->ec, x, ec_train_now(&s->p3)) : x;
             p3d_run(&s->p3, &rc, tx + i, 1);
             tonea_push(&s->ta, rc);
             if (s->retrain_request) { s->retrain_request = 0; if (can_retrain(s)) { start_retrain(s, 2, 0); goto next; } }
@@ -522,6 +551,7 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
                  * not a fixed number (a better client/line gets more; p4d also caps by symbol rate) */
                 int upm = s->up_meas >= 2 && s->up_meas < s->up_max ? s->up_meas : s->up_max;
                 p4d_init(&s->p4, &s->p3.rx, s->p3_uinfo, s->p3.scale, s->p2.rtd, upm);
+                s->p4.up_trellis = s->up_trellis;
                 s->p4.cidx_rev = s->cidx_rev;
                 s->p4.rd_ucode = s->rd_ucode;
                 s->p4.rtrn2d_len = s->rtrn2d_len;
@@ -536,18 +566,35 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
                 s->stage = 4;
             }
         } else if (s->stage == 4) {
-            double rc = s->use_ec ? ec_process(&s->ec, rx[i], 0) : rx[i];
-            s->p3.rx.rawzero = rx[i] == 0.0; /* before the echo canceller: dropout detection (p3rx gate) */
+            double rc = line_ec(s, x, &s->p3.rx, s->p4.state == P4D_DATA);
             p4d_run(&s->p4, &rc, tx + i, 1);
+            if (s->slip && s->use_ec) {
+                if (s->p4.state != P4D_DATA || s->p4.reneg_pending) { s->p4.up_mute = 0; slip_reset(s->slip); }
+                else {
+                    slip_rx sr = { s->p4.rx, &s->p4.up, s->p4.ec ? &s->p4.lapm : NULL, &s->p4.up_fed, &s->p4.up_mute };
+                    if (slip_run(s->slip, &sr, &s->ec, x))
+                        { s->txd_n = (s->txd_n + pad6(s->slip)) % 6; s->p4.rev_base = s->p4.rx->n_rev; }
+                }
+            }
             tonea_push(&s->ta, rc);
             if (s->p4.state == P4D_DATA) s->rt_run = 0;
             if (s->retrain_request) { s->retrain_request = 0; if (can_retrain(s)) start_retrain(s, 2, 0); }
             else if (s->ta.present && can_retrain(s)) start_retrain(s, 1, 0);
             else if (s->p4.state == P4D_FAILED && s->p4.err != 4 && can_retrain(s)) start_retrain(s, 2, s->p4.err);
         } else if (s->stage == 5) {
-            double rc = s->use_ec ? ec_process(&s->ec, rx[i], s->v34.ec_train) : rx[i];
-            s->v34.rx.rawzero = rx[i] == 0.0;
+            double rc = s->v34.ec_train && s->use_ec ? ec_process(&s->ec, x, 1)
+                        : line_ec(s, x, &s->v34.rx, v34p_data(&s->v34) && !s->v34.reneg);
             v34p_run(&s->v34, &rc, tx + i, 1);
+            if (s->slip && s->use_ec) {
+                if (!v34p_data(&s->v34) || s->v34.reneg || s->v34.reneg_go || s->v34.acq_on) { s->v34.up_mute = 0; slip_reset(s->slip); }
+                else {
+                    slip_rx sr = { &s->v34.rx, &s->v34.up, s->v34.ec ? &s->v34.lapm : NULL, &s->v34.up_fed, &s->v34.up_mute };
+                    if (slip_run(s->slip, &sr, &s->ec, x)) { v34p_skip_tx(&s->v34, s->slip->tx_extra); s->v34.s_base_d = s->v34.rx.n_s; }
+                    if (slip_busy(s->slip) || s->slip->zeros) {     /* what it reads now says nothing about the line */
+                        s->v34.auto_min = 1e9; s->v34.auto_win = 0; s->v34.auto_bad = s->v34.up.nerr_frames;
+                    }
+                }
+            }
             tonea_push(&s->ta, rc);
             if (v34p_data(&s->v34) && !s->v34.reneg) s->rt_run = s->marks_run = 0;
             /* 11.5 / 11.6.2: the peer's retrain tone, our request, or a failure other than a cleardown */
@@ -564,6 +611,11 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n)
             tx[i] = 0.0;
         }
     next:
+        if (s->stage != 4) s->txd_n = 0;
+        if (s->stage < 4 && s->slip) slip_reset(s->slip);
+        if (s->txd_n) tx[i] = tx_delay(s, tx[i]);
+        else s->txd[s->n & 7] = tx[i];
+        if (s->slip) slip_tx(s->slip, s->ec_ref ? s->ec_ref[i] : tx[i]);
         ec_tx(&s->ec, s->ec_ref ? s->ec_ref[i] : tx[i]);
     }
 }
@@ -597,6 +649,7 @@ void sv_sess_free(void *h)
     p3rx_free_logs(&s->p3.rx);
     v34p_free_logs(&s->v34);
     free(s->lapm_kept);
+    free(s->slip);
     free(s);
 }
 
@@ -755,6 +808,18 @@ int sv_p3rx_bits(void *h, uint8_t *out, int max, long *base)
 void *sv_sess_p4(void *h) { return &((sv_sess *)h)->p4; }
 long sv_sess_p4_start(void *h) { return ((sv_sess *)h)->p4_start; }
 void sv_sess_set_up_max(void *h, int drn) { ((sv_sess *)h)->up_max = drn; }
+/* the same during a call, from the thread that runs the session: holds from the next renegotiation or
+ * retrain on (sv_sess_reneg / sv_sess_retrain) */
+void sv_sess_limit_up(void *h, int drn)
+{
+    sv_sess *s = h;
+    s->up_max = drn < 2 ? 2 : drn > 14 ? 14 : drn;
+    if (s->stage == 4) s->p4.up_max = s->up_meas >= 2 && s->up_meas < s->up_max ? s->up_meas : s->up_max;
+    else if (s->stage == 5) s->v34.max_rx = s->up_max;
+}
+/* states: 16, 32 or 64; before the call */
+void sv_sess_set_up_trellis(void *h, int states) { ((sv_sess *)h)->up_trellis = states == 64 ? 2 : states == 32 ? 1 : 0; }
+void sv_sess_set_jd_lookahead(void *h, int ld) { ((sv_sess *)h)->jd_lookahead = ld < 0 || ld > 3 ? 0 : ld; }
 void sv_sess_set_v34_auto(void *h, int on) { ((sv_sess *)h)->v34_auto = on; }
 /* client (V.90 analogue modem): answer INFO1d with a V.34 INFO1a, i.e. fall back to V.34 (9.2.2.1.9) */
 void sv_sess_set_client_v34(void *h, int on) { ((sv_sess *)h)->client_v34 = on; ((sv_sess *)h)->p2.v34_info1a = on; }
@@ -962,6 +1027,28 @@ double sv_p3rx_mse_all(void *h) { return ((p3rx *)h)->mse_all; }
 /* echo canceller: [d0, trained samples, ERLE dB] ; set use */
 void sv_sess_ec(void *h, double *out) { echo_c *e = &((sv_sess *)h)->ec; out[0] = e->d0; out[1] = e->trained; out[2] = ec_erle_db(e); }
 void sv_sess_use_ec(void *h, int on) { ((sv_sess *)h)->use_ec = on; }
+/* follow slow echo changes in data mode (default off) */
+void sv_sess_set_ec_track(void *h, int on)
+{
+    ((sv_sess *)h)->ec_track = on != 0;
+    if (on && !((sv_sess *)h)->slip) ((sv_sess *)h)->slip = calloc(1, sizeof(slip_t));
+}
+/* dropouts in data mode: [seen, put right, samples lost in receiving, samples the device added in sending (last one, mod 2240)] */
+void sv_sess_slip_info(void *h, long *o)
+{
+    slip_t *p = ((sv_sess *)h)->slip;
+    o[0] = p ? p->tries : 0; o[1] = p ? p->fixes : 0; o[2] = p ? p->rx_slip : 0; o[3] = p ? p->tx_extra : 0;
+}
+/* [size of the correction / size of the filter, blocks used, blocks thrown away, updates, resets] */
+void sv_sess_ec_track_info(void *h, double *out)
+{
+    const echo_c *e = &((sv_sess *)h)->ec;
+    double c = 0.0, w = 0.0;
+    for (int i = 0; i < EC_TRK; i++) c += e->trk.c[i] * e->trk.c[i];
+    for (int i = 0; i < EC_TAPS; i++) w += e->w[i] * e->w[i];
+    out[0] = w > 0 ? sqrt(c / w) : 0.0; out[1] = e->trk.blocks; out[2] = e->trk.dropped;
+    out[3] = e->trk.solves; out[4] = e->trk.resets;
+}
 /* diagnostics: the echo canceller's taps (EC_TAPS) and tap-0 delay; returns EC_TAPS */
 int sv_sess_ec_taps(void *h, double *w, int *d0) { echo_c *e = &((sv_sess *)h)->ec; memcpy(w, e->w, sizeof e->w); *d0 = e->d0; return EC_TAPS; }
 void sv_p34_ec(void *h, double *out) { echo_c *e = &((sv_p34 *)h)->ec; out[0] = e->d0; out[1] = e->trained; out[2] = ec_erle_db(e); }
@@ -976,6 +1063,7 @@ void sv_sess_set_down_max(void *h, int max_bps)
     uint32_t m = 0;
     for (int i = 0; i < JD_NRATES; i++) if (28000 + i * 8000 / 6 <= max_bps) m |= 1u << i;
     ((sv_sess *)h)->jd_rates = max_bps > 0 ? (m ? m : 1u) : 0;
+    ((sv_sess *)h)->down_max = max_bps > 0 ? max_bps : 0;
 }
 /* data mode: queue bytes to send (phase 4 DATA); returns accepted. info: [queued, sent] */
 int sv_sess_write(void *h, const uint8_t *buf, int n)
@@ -1166,6 +1254,7 @@ static long up_syms(v34rx *v, double *reim, long max, long *base)
 }
 /* standalone receiver for tests: feed 2D points in grid units divided by g */
 void *sv_v34rx_new(int rate, int sidx) { v34rx *v = calloc(1, sizeof *v); if (!v) return NULL; if (!v34rx_init(v, rate, sidx)) { free(v); return NULL; } return v; }
+void sv_v34rx_set_trellis(void *h, int states) { v34rx_set_trellis(h, states); }
 void sv_v34rx_run(void *h, const double *reim, int n, double *ref)
 {
     for (int i = 0; i < n; i++) {
@@ -1243,6 +1332,7 @@ void sv_p4d_set_up_guard(void *h, int on) { ((p4d *)h)->up_guard = on; }
 /* burst guard on/off mid-call (diagnostics) and its counters: [events, rollbacks, giveups, active] */
 void sv_p3rx_set_guard(void *h, int on) { ((p3rx *)h)->bg_on = on; }
 void sv_p3rx_guard_info(void *h, long *out) { p3rx *r = h; out[0] = r->bg_events; out[1] = r->bg_rollbacks; out[2] = r->bg_giveups; out[3] = r->bg_active; }
+int sv_sess_up_ceiling(void *h) { return p4d_up_ceiling(&((sv_sess *)h)->p4); }
 void sv_p4d_set_up_snr_floor(void *h, double db) { ((p4d *)h)->up_snr_floor = db; }
 void sv_p4d_set_up_timing(void *h, double kp, double ki) { ((p4d *)h)->up_tkp = kp; ((p4d *)h)->up_tki = ki; }
 /* fractional timing state: [total phase moved (T/2), clock correction (ppm of the T/2 rate)] */

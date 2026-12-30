@@ -20,6 +20,7 @@ typedef enum {
     LINK_END_SILENT,    /* the Dreamcast stopped answering */
     LINK_END_NO_PPP,    /* PPP never came up */
     LINK_END_STOP,      /* we were asked to stop */
+    LINK_END_IDLE,      /* idle_ms without a packet from the Dreamcast */
     LINK_END_ERROR,     /* serial port or lwIP error */
     LINK_END_NO_DCNET,  /* DCNet could not be reached */
     LINK_END_DCNET,     /* DCNet ended the call */
@@ -37,6 +38,7 @@ typedef struct {
     nat_config_t nat;           /* addresses, DNS, fixes, redirects ... */
     int require_pap;            /* ask for a PAP login (any name and password work) */
     unsigned up_timeout_ms;     /* PPP must come up within this; 0 = 60 s */
+    unsigned idle_ms;           /* end the call after this long without a packet from it; 0 = never */
     unsigned shape_bps;         /* download shaper towards the Dreamcast (shaper.h); 0 = off */
     /* DCNet (dcnet.h): pass the call on to it instead of serving PPP here */
     int dcnet;

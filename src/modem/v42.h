@@ -8,7 +8,8 @@
  * Phases (V.42 clause 7):
  *   DETECT   answerer: send marks, look for the ODP (DC1 even / DC1 odd parity, async) in the upstream
  *            characters; on 4 alternating DC1s send the ADP ("E", "C") until flags arrive. No ODP and
- *            no LAPM frame within T400 -> ASYNC. Originator (used by the tests): send the ODP, wait for
+ *            no LAPM frame within T400 of the first upstream bit, or PPP already -> ASYNC. An ODP or a
+ *            XID / SABME that comes later still starts LAPM as long as we have sent no user data. Originator (used by the tests): send the ODP, wait for
  *            two ADPs.
  *   ESTAB    LAPM protocol establishment: XID exchange (parameter negotiation, 12.2), SABME / UA.
  *   DATA     error-corrected connection: I frames (modulo 128), RR / RNR / REJ, T401 recovery.
@@ -51,6 +52,10 @@ typedef struct {
     int     ach_state, ach_bits, ach_val;
     int     odp_seen, odp_last;  /* answerer: alternating DC1s in a row; parity of the last one */
     int     odp_other;           /* answerer: other characters in a row after the ODP */
+    uint64_t rxsh;               /* answerer: the last 64 upstream bits */
+    int     odp_run;             /* bits in a row that repeat after 20: DC1s back to back, no marks between */
+    int     ppp_seen;            /* the client's characters are PPP already (7E FF 7D 23 / 7E FF 03) */
+    uint32_t chsh;               /* the last 4 characters */
     int     adp_seen, adp_prev;  /* originator: E/C characters in order */
     long    ach_total;
     uint8_t pre[4096];           /* upstream async characters received during DETECT (kept for ASYNC) */

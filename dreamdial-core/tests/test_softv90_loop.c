@@ -39,7 +39,7 @@ static void path_run(path_t *p, const double *x, double *y)
     memmove(p->buf, p->buf + BLOCK, DELAY * sizeof *p->buf);
 }
 
-static void run_call(int server_v90)
+static void run_call(int server_v90, int track, int trellis_a, int trellis_b)
 {
     int ms[SV_V8_N], mc[SV_V8_N], i0[SV_INFO0_N], d0[SV_D0_N];
     double a_rx[BLOCK] = {0}, b_rx[BLOCK] = {0}, a_tx[BLOCK], b_tx[BLOCK];
@@ -69,6 +69,10 @@ static void run_call(int server_v90)
     CHECK(a && b);
     if (!a || !b)
         return;
+    sv_sess_set_ec_track(a, track);
+    sv_sess_set_ec_track(b, track);
+    sv_sess_set_up_trellis(a, trellis_a);
+    sv_sess_set_up_trellis(b, trellis_b);
     for (n = 0; n < 40L * FS; n += BLOCK) {
         sv_sess_run(a, a_rx, a_tx, BLOCK);
         sv_sess_run(b, b_rx, b_tx, BLOCK);
@@ -105,7 +109,9 @@ static void run_call(int server_v90)
 
 int main(void)
 {
-    run_call(0);
+    run_call(0, 0, 16, 16);
+    run_call(0, 0, 64, 32); /* each end asks the other for another trellis code */
+    run_call(0, 1, 16, 16);         /* echo tracking on: nothing to follow here, must not disturb the call */
     printf("test_softv90_loop: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

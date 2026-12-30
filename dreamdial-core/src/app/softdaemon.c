@@ -146,6 +146,47 @@ static void save_call(softcall *sc, long log_from, int dropped)
     }
 }
 
+/* Testing: is there a file of this name in captures_dir? */
+static int marker(const char *name)
+{
+    char path[1000];
+    FILE *f;
+    if (!C->captures_dir || !C->captures_dir[0])
+        return 0;
+    snprintf(path, sizeof path, "%s/%s", C->captures_dir, name);
+    if (!(f = fopen(path, "rb")))
+        return 0;
+    fclose(f);
+    return 1;
+}
+
+/* Testing: a file named record-full-calls in captures_dir keeps whole calls,
+ * not just the last ring_secs, as <date>/full-call-<HH-MM-SS>.wav (the time is
+ * the call's start). They stay out of the recordings' size limit (logs.c) and
+ * go with their day's folder. No setting shows it. NULL = no */
+static const char *full_path(char *path, size_t cap)
+{
+    char day[900], date[16], hms[16];
+    time_t t = time(NULL);
+    struct tm tmv;
+    if (!C->record_all || !marker("record-full-calls"))
+        return NULL;
+#ifdef _WIN32
+    if (localtime_s(&tmv, &t) != 0)
+        return NULL;
+#else
+    if (!localtime_r(&t, &tmv))
+        return NULL;
+#endif
+    strftime(date, sizeof date, "%Y-%m-%d", &tmv);
+    strftime(hms, sizeof hms, "%H-%M-%S", &tmv);
+    snprintf(day, sizeof day, "%s/%s", C->captures_dir, date);
+    plat_mkdir(day);
+    snprintf(path, cap, "%s/full-call-%s.wav", day, hms);
+    dpc_log(LOG_TECH, "Recording the whole call: full-call-%s.wav", hms);
+    return path;
+}
+
 static saturn_call sat;             /* this call's, when a Saturn is calling */
 
 static void on_up(void *ctx)
@@ -202,14 +243,18 @@ static void apple_status(void *ctx, const char *key, const char *value)
     status(key, value);
 }
 
-/* 1 if the Apple USB Modem is on the USB bus (to tell "not plugged in" from "not allowed") */
-static int apple_present(void)
+/* 1 if the Apple USB Modem is on the USB bus; denied = this user may not use it
+ * (to tell "not plugged in" from "not allowed" and "in use") */
+static int apple_present(int *denied)
 {
     plat_usb_modem m[16];
     int n = plat_usb_modems(m, 16), i;
+    *denied = 0;
     for (i = 0; i < n; i++)
-        if (m[i].vid == 0x05ac && m[i].pid == 0x1401)
+        if (m[i].vid == 0x05ac && m[i].pid == 0x1401) {
+            *denied = m[i].denied;
             return 1;
+        }
     return 0;
 }
 
@@ -218,14 +263,22 @@ static int apple_wait(apple_cfg *ac, char *number, size_t cap)
 {
     char err[200];
     int r;
-    if (apple_open(ac, err, sizeof err) != 0) {
-        status("error", advice_apple_open(apple_present(), err));
+    r = apple_open(ac, err, sizeof err);
+    if (r == -3) {
+        dpc_log(LOG_DEBUG, "%s", err);
+        status("error", advice_apple_lost(1));
+        return 1;
+    }
+    if (r != 0) {
+        int denied, present = apple_present(&denied);
+        status("error", advice_apple_open(present, denied, err));
         return 1;
     }
     r = apple_wait_call(number, cap);
     if (r == -2 || r == -3) {
-        apple_close();
+        /* Report loss before teardown: a sick USB device can take seconds to release. */
         status("error", advice_apple_lost(r == -3));
+        apple_close();
         return 1;
     }
     if (r != 0)
@@ -291,7 +344,7 @@ int softdaemon_run(const softdaemon_config_t *cfg)
         link_end_t why = LINK_END_ERROR;
         int ran_ppp = 0, normal, disc;
         long log_from;
-        char end[160] = "";
+        char end[160] = "", full[1000];
 
         if (cfg->apple) {
             int w = apple_wait(&ac, number, sizeof number);
@@ -326,6 +379,8 @@ int softdaemon_run(const softdaemon_config_t *cfg)
             softline_apple(&line);
         } else
             softline_ata(&line, &sip);
+        sc_cfg.full_wav = full_path(full, sizeof full);
+        sc_cfg.echo_tracking = cfg->call.echo_tracking || marker("echo-tracking");    /* a test file, like the above */
         /* from here until softcall_finish the DSP thread owns the line */
         g_sc = softcall_start(&sc_cfg, &line, sp[0]);
         if (!g_sc) {

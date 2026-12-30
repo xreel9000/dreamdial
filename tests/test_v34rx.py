@@ -335,3 +335,20 @@ def test_upstream_rate_from_receive_snr(snr, sym, drn):
     lib = N.lib
     lib.sv_p4d_snr_rate.argtypes = [ctypes.c_double, ctypes.c_double]
     assert lib.sv_p4d_snr_rate(ctypes.c_double(snr), ctypes.c_double(sym)) == drn
+
+
+# ------------------------------------------------------------------ the other two codes
+@pytest.mark.parametrize("trellis", [32, 64])
+@pytest.mark.parametrize("rate,sidx", [(31200, 4), (33600, 5), (4800, 4), (21600, 3)])
+def test_decodes_32_and_64_states(trellis, rate, sidx):
+    tx = N.V34Tx(rate, sidx, trellis=trellis)
+    data = np.random.default_rng(11).integers(0, 2, 160 * 80).astype(np.uint8)
+    sym, n = tx.frames(data, 160)
+    p = tx.params()
+    rng = np.random.default_rng(5)
+    sigma = np.sqrt(p["e_avg"] / 10 ** (37 / 10) / 2)
+    rx = N.V34Rx(rate, sidx, trellis=trellis)
+    rx.run((sym + sigma * (rng.standard_normal(len(sym)) + 1j * rng.standard_normal(len(sym)))) / p["g"])
+    out = rx.bits()
+    assert len(out) > n * 0.6
+    assert np.array_equal(out[23:], data[23:len(out)])

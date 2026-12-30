@@ -30,6 +30,8 @@ typedef struct {
     const link_config_t *cfg;
     uint64_t echo_at;               /* when the echo request still unanswered was sent; 0 = none */
     unsigned long pings, ping_sum, ping_min, ping_max;      /* ms */
+    unsigned long dc_packets;       /* nat_stats_t's, and when it last changed */
+    uint64_t active_at;
 } link_t;
 
 static link_t L;
@@ -139,6 +141,18 @@ static u32_t out_cb(ppp_pcb *pcb, const void *data, u32_t n, void *ctx)
     return n;
 }
 
+/* cfg->idle_ms: 1 = the Dreamcast has sent no IP packet for that long (LCP keepalives don't count) */
+static int idle(uint64_t now)
+{
+    nat_stats_t st;
+    nat_get_stats(&st);
+    if (!L.active_at || st.dc_packets != L.dc_packets) {
+        L.dc_packets = st.dc_packets;
+        L.active_at = now;
+    }
+    return L.cfg->idle_ms && now - L.active_at >= L.cfg->idle_ms;
+}
+
 static void status_cb(ppp_pcb *pcb, int err, void *ctx)
 {
     (void)pcb;
@@ -164,6 +178,7 @@ const char *link_end_text(link_end_t why)
     case LINK_END_SILENT: return "the Dreamcast stopped answering";
     case LINK_END_NO_PPP: return "the Dreamcast never started PPP";
     case LINK_END_STOP: return "stopped";
+    case LINK_END_IDLE: return "nothing was used for a while (idle limit)";
     case LINK_END_NO_DCNET: return "couldn't reach DCNet";
     case LINK_END_DCNET: return "DCNet ended the call";
     case LINK_END_DCNET_LOGIN: return "DCNet refused the login";
@@ -177,7 +192,8 @@ const char *link_end_text(link_end_t why)
 
 int link_end_is_drop(link_end_t why)
 {
-    return why != LINK_END_HANGUP && why != LINK_END_CARRIER && why != LINK_END_NO_PPP && why != LINK_END_STOP;
+    return why != LINK_END_HANGUP && why != LINK_END_CARRIER && why != LINK_END_NO_PPP && why != LINK_END_STOP &&
+           why != LINK_END_IDLE;
 }
 
 void link_log_end(link_end_t why, uint64_t up_at)
@@ -329,6 +345,8 @@ link_end_t link_run(plat_serial *ser, const link_config_t *cfg)
             why = cfg->hung_up && cfg->hung_up(cfg->ctx) ? LINK_END_HANGUP : LINK_END_CARRIER;
         } else if (!L.up && now - start > up_timeout) {
             why = LINK_END_NO_PPP;
+        } else if (L.up && idle(now)) {
+            why = LINK_END_IDLE;
         } else {
             carrier_lost_at = 0;
             continue;
@@ -336,7 +354,7 @@ link_end_t link_run(plat_serial *ser, const link_config_t *cfg)
         closing = 1;
         closing_at = now;
         /* a stop request ends PPP politely; a dead line just drops it */
-        ppp_close(pcb, why == LINK_END_STOP ? 0 : 1);
+        ppp_close(pcb, why == LINK_END_STOP || why == LINK_END_IDLE ? 0 : 1);
     }
     if (!closing) {
         if (L.ended == PPPERR_PEERDEAD)

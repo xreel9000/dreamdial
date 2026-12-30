@@ -55,7 +55,19 @@ static int installed_rule(char *out, size_t cap)
     return -1;
 }
 
-/* 1 if a line of the rule file names this USB ID */
+/* 1 if this line gives the device to the user at the PC. Not when it names a group this
+ * PC doesn't have: udev then drops the whole line (our rule up to 0.1.1 named plugdev,
+ * which Arch, Fedora and openSUSE don't have). */
+static int gives_access(const char *line)
+{
+    const char *g = strstr(line, "GROUP=\"");
+    char name[64];
+    if (line[0] == '#' || !strstr(line, "uaccess"))
+        return 0;
+    return !g || sscanf(g, "GROUP=\"%63[^\"]", name) != 1 || getgrnam(name) != NULL;
+}
+
+/* 1 if a line of the rule file gives access to this USB ID */
 static int rule_lists(const char *path, unsigned vid, unsigned pid)
 {
     char line[512], v[40], p[40];
@@ -66,7 +78,7 @@ static int rule_lists(const char *path, unsigned vid, unsigned pid)
     snprintf(v, sizeof v, "idVendor}==\"%04x\"", vid);
     snprintf(p, sizeof p, "idProduct}==\"%04x\"", pid);
     while (!found && fgets(line, sizeof line, f))
-        found = line[0] != '#' && strstr(line, v) && strstr(line, p) && strstr(line, "uaccess");
+        found = strstr(line, v) && strstr(line, p) && gives_access(line);
     fclose(f);
     return found;
 }
@@ -104,7 +116,7 @@ static int rule_covers(const char *path, const char *port, unsigned vid, unsigne
             int found = 0;
             snprintf(want, sizeof want, "KERNEL==\"%s", kinds[i]);
             while (f && !found && fgets(line, sizeof line, f))
-                found = line[0] != '#' && strstr(line, want) && strstr(line, "uaccess");
+                found = strstr(line, want) && gives_access(line);
             if (f)
                 fclose(f);
             return found;
@@ -263,7 +275,7 @@ const char *advice_no_permission(const char *port, unsigned vid, unsigned pid)
 #endif
 }
 
-const char *advice_apple_open(int present, const char *err)
+const char *advice_apple_open(int present, int denied, const char *err)
 {
     if (!present) {
         dpc_log(LOG_ERROR, "The Apple USB Modem isn't plugged in.");
@@ -272,6 +284,7 @@ const char *advice_apple_open(int present, const char *err)
         return "No modem: Plug in the Apple USB Modem, then press Start.";
     }
 #ifdef _WIN32
+    (void)denied;
     dpc_log(LOG_ERROR, "Can't use the Apple USB Modem.");
     dpc_fix("Unplug it, plug it back in, and press Start.");
     dpc_details("%s", err);
@@ -280,30 +293,41 @@ const char *advice_apple_open(int present, const char *err)
     {
         char shipped[PATH_MAX], installed[PATH_MAX];
         int have_installed = installed_rule(installed, sizeof installed) == 0;
-        if (!have_installed) {
-            /* the Apple modem is used straight over USB: only the rule helps, a group doesn't */
+        if (denied && !(have_installed && rule_lists(installed, 0x05ac, 0x1401))) {
+            /* the Apple modem is used straight over USB: it has no port with a group to join */
             dpc_log(LOG_ERROR, "This PC doesn't let DreamDial use the Apple USB Modem yet.");
             if (shipped_rule(shipped, sizeof shipped) == 0)
                 fix_install_rule(shipped, "Then unplug the modem, plug it back in, and press Start.");
             else
                 fix_write_rule(rule_line_for(NULL, 0x05ac, 0x1401), "Then unplug the modem, plug it back in, and press Start.");
-            dpc_details("%s; rule not installed", err);
+            dpc_details("%s; rule %s", err, have_installed ? "installed is out of date" : "not installed");
             return "No permission: Install DreamDial's modem rule: the commands are in the log below.";
         }
-        dpc_log(LOG_ERROR, "Can't use the Apple USB Modem: another program has it, or this PC doesn't allow it.");
+        if (denied) {
+            dpc_log(LOG_ERROR, "This PC doesn't let DreamDial use the Apple USB Modem yet.");
+            dpc_fix("Unplug the modem and plug it back in (DreamDial's modem rule applies when it's plugged in).");
+            dpc_fix("Then press Start.");
+            /* the rule goes by who sits at the PC (logind); without that, or over ssh, by plugdev */
+            dpc_fix("Still no luck? In a terminal:");
+            dpc_fix("  sudo groupadd -f -r plugdev && sudo usermod -aG plugdev $USER && sudo udevadm control --reload");
+            dpc_fix("Then log out and back in, and plug the modem back in.");
+            dpc_details("%s; permission denied; rule %s is installed", err, installed);
+            return "No permission: Unplug the modem, plug it back in, then press Start.";
+        }
+        dpc_log(LOG_ERROR, "Can't use the Apple USB Modem: another program has it.");
         dpc_fix("Close other programs that use it (another DreamDial), unplug it, plug it back in, and press Start.");
-        dpc_details("%s%s%s", err, have_installed ? "; rule " : "", have_installed ? installed : "");
+        dpc_details("%s", err);
         return "Modem in use: Close other programs that use the modem, replug it, then press Start.";
     }
 #endif
 }
 
-/* usb_gone: its USB transfers ended (unplugged), else it sent no sound for 5 s */
+/* usb_gone: a USB command failed or transfers ended, else it sent no sound for 5 s */
 const char *advice_apple_lost(int usb_gone)
 {
     dpc_log(LOG_ERROR, usb_gone ? "The Apple USB Modem was unplugged or stopped answering on USB."
                                 : "The Apple USB Modem stopped sending sound.");
-    dpc_fix("Check its USB plug (a port on the PC, not a hub), then press Start and dial again.");
-    dpc_details(usb_gone ? "USB transfers ended" : "no USB audio for 5 s");
-    return "Modem lost: The Apple USB Modem stopped. Check its USB plug, then press Start.";
+    dpc_fix("Unplug it, wait 5 seconds, plug it back in (a port on the PC, not a hub), then press Start.");
+    dpc_details(usb_gone ? "USB command failed or transfers ended" : "no USB audio for 5 s");
+    return "Modem lost: Unplug the Apple USB Modem, plug it back in, then press Start.";
 }

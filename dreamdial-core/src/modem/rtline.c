@@ -105,6 +105,7 @@ static void stop_log(void)
         g_logpipe[0] = g_logpipe[1] = -1;
     }
     if (g_log_lost) fprintf(stderr, "rtline: dropped %lu USB log messages\n", g_log_lost);
+    g_log_lost = 0;
 }
 
 /* ---- rings: single writer, single reader, free-running unsigned indices ---- */
@@ -121,10 +122,11 @@ static pthread_cond_t g_cv_rec = PTHREAD_COND_INITIALIZER;  /* new recording cop
 
 static pthread_t g_usb_th, g_dsp_th;
 static struct libusb_transfer *g_tr[NXFER_MAX], *g_tp[NXFER_MAX], *g_tn;
-static int g_usb_on, g_dsp_on, g_open;
+static int g_usb_on, g_dsp_on, g_open, g_offhook, g_rec_alt, g_play_alt;
 static volatile int g_dsp_quit;
 static int g_lc_quit;  /* 1 requests shutdown, 2 acknowledges no pending control transfer */
 static int g_lc_ms;
+static int g_lc_pause;     /* no loop current reads for now (rt_lc_pause) */
 static int g_lc_val = -1; static long g_lc_seq;
 
 /* attached session */
@@ -269,7 +271,7 @@ static void lc_complete(struct libusb_transfer *t)
 static void lc_step(double now)
 {
     if (lc.phase == LC_IDLE) {
-        if (now < lc.due || LD(g_lc_quit) || g_stop) return;
+        if (now < lc.due || LD(g_lc_pause) || LD(g_lc_quit) || g_stop) return;
         g_polling = 1;
         lc.start = now;
         g_resp_ready = 0;
@@ -439,12 +441,12 @@ static void *dsp_main(void *a)
 
 /* ================= API ================= */
 
-/* Open the modem, write DAA registers, go off-hook, start streaming and the USB / LC threads.
+/* Claim the modem and configure the DAA. The C engine can wait for pickup before starting audio.
  * reg26 < 0: leave register 26. lc_ms 0: no loop-current polling. target: playback samples queued
  * ahead before the timeline locks. Returns 0 on success. */
 void rt_close(void);
 
-int rt_open(const char *logpath, int reg26, int lc_ms, int npkt, int nxfer, int target)
+static int prepare(const char *logpath, int reg26, int lc_ms, int npkt, int nxfer, int target)
 {
     if (g_open) return -1;
     g_amlog = logpath && *logpath ? fopen(logpath, "a") : NULL;   /* the day's, next to the session logs */
@@ -456,75 +458,160 @@ int rt_open(const char *logpath, int reg26, int lc_ms, int npkt, int nxfer, int 
     g_src = SRC_PIPE; g_pipe = 0; g_stop = 0; g_inflight = 0;
     /* a fresh playback timeline: dreamdial-core opens the modem again for every call in one process */
     g_pipe_armed = 0; g_pipe_clean = 0; g_pipe_debt = 0; g_pipe_hold = 0; g_clamp_armed = 0;
+    g_fb_r = g_fb_w;                         /* no packet sizes from the last stream */
     PR_SET_R(g_pr_w);
     g_rx_r = LD(g_rx_w);
     g_rec_hook = rec_hook;
     memset(&g_timing, 0, sizeof g_timing);
     g_hits_n = 0;
     int r = libusb_init(NULL);
-    if (r) { die_usb("libusb_init", r); return -2; }
+    if (r) { die_usb("libusb_init", r); r = -2; goto failed; }
     g_h = libusb_open_device_with_vid_pid(NULL, VID, PID);
-    if (!g_h) { fprintf(stderr, "Apple USB Modem %04x:%04x not found or no permission\n", VID, PID); libusb_exit(NULL); return -3; }
+    if (!g_h) {
+        fprintf(stderr, "Apple USB Modem %04x:%04x not found or no permission\n", VID, PID);
+        libusb_exit(NULL);
+        r = -3;
+        goto failed;
+    }
     libusb_set_auto_detach_kernel_driver(g_h, 1);
     int want[] = { IF_CTRL, IF_VENDOR, IF_AC, IF_REC, IF_PLAY };
     for (unsigned i = 0; i < sizeof want / sizeof *want; i++)
         if ((r = libusb_claim_interface(g_h, want[i]))) {
             fprintf(stderr, "claim if %d: %s\n", want[i], libusb_error_name(r));
             for (unsigned j = 0; j < i; j++) libusb_release_interface(g_h, want[j]);
-            libusb_close(g_h); libusb_exit(NULL); return -4;
+            libusb_close(g_h); g_h = NULL;
+            libusb_exit(NULL);
+            r = -4;
+            goto failed;
         }
+    g_open = 1;
     g_lc_ms = lc_ms < 0 ? 0 : lc_ms;
     g_lc_quit = 0;
+    ST(g_lc_pause, 0);
     static uint8_t nbuf[64];
     g_tn = libusb_alloc_transfer(0);
     lc.transfer = g_lc_ms ? libusb_alloc_transfer(0) : NULL;
     if (!g_tn || (g_lc_ms && !lc.transfer)) {
         fprintf(stderr, "rtline: cannot allocate USB control transfers\n");
-        if (lc.transfer) { libusb_free_transfer(lc.transfer); lc.transfer = NULL; }
-        if (g_tn) { libusb_free_transfer(g_tn); g_tn = NULL; }
-        for (int i = 4; i >= 0; --i) libusb_release_interface(g_h, want[i]);
-        libusb_close(g_h); g_h = NULL;
-        libusb_exit(NULL);
-        if (g_amlog) { fclose(g_amlog); g_amlog = NULL; }
+        rt_close();
         return -6;
     }
     libusb_fill_interrupt_transfer(g_tn, g_h, EP_NOTIFY, nbuf, sizeof nbuf, cb_notify, NULL, 0);
-    if ((r = libusb_submit_transfer(g_tn)) == 0) { g_inflight++; g_notify_running = 1; }
-    int r11 = daa_read(11), r13 = daa_read(13);
-    fprintf(stderr, "daa: reg 11 = 0x%02x, reg 13 = 0x%02x\n", r11 & 0xff, r13 & 0xff);
-    if (reg26 >= 0) daa_write(26, (uint8_t)reg26);
-    if ((r = libusb_set_interface_alt_setting(g_h, IF_REC, 1)) || (r = libusb_set_interface_alt_setting(g_h, IF_PLAY, 1))) {
-        die_usb("alt setting", r);
-        if (lc.transfer) { libusb_free_transfer(lc.transfer); lc.transfer = NULL; }
+    if ((r = libusb_submit_transfer(g_tn))) {
+        die_usb("submit notify", r);
+        rt_close();
         return -5;
     }
-    set_rate(EP_REC, g_rate); set_rate(EP_PLAY, g_rate);
-    set_hook(HOOK_OFF);
-    pump(0.3); daa_line_status("daa: after off-hook: ");
-    start_log();
-    for (int i = 0; i < g_nxfer; i++) {
-        struct libusb_transfer *t = g_tr[i] = libusb_alloc_transfer(g_npkt);
-        libusb_fill_iso_transfer(t, g_h, EP_REC, malloc(g_npkt * MAXPKT), g_npkt * MAXPKT, g_npkt, timed_audio, NULL, 1000);
-        libusb_set_iso_packet_lengths(t, MAXPKT);
-        if (libusb_submit_transfer(t) == 0) g_inflight++;
+    g_inflight++; g_notify_running = 1;
+    int r11 = daa_read(11), r13 = daa_read(13);
+    fprintf(stderr, "daa: reg 11 = 0x%02x, reg 13 = 0x%02x\n", r11 & 0xff, r13 & 0xff);
+    if (r11 < 0 || r13 < 0 || (reg26 >= 0 && daa_write(26, (uint8_t)reg26) < 0)) {
+        rt_close();
+        return -5;
     }
-    for (int i = 0; i < g_nxfer; i++) {
-        struct libusb_transfer *t = g_tp[i] = libusb_alloc_transfer(g_npkt);
-        libusb_fill_iso_transfer(t, g_h, EP_PLAY, malloc(g_npkt * MAXPKT), g_npkt * MAXPKT, g_npkt, timed_audio, NULL, 1000);
-        fill_play(t);
-        if (libusb_submit_transfer(t) == 0) g_inflight++;
+    return 0;
+
+failed:
+    if (g_amlog) { fclose(g_amlog); g_amlog = NULL; }
+    return r;
+}
+
+static int offhook(void)
+{
+    if (set_hook(HOOK_OFF) < 0) {
+        /* The modem refuses (stalls) a hook command for the state it is already in: a program that was killed
+         * left it off-hook, or it missed a hang-up right after a pickup. It isn't gone: hang up, then again. */
+        int v = daa_read(5);
+        if (v < 0) return -5;
+        fprintf(stderr, "daa: off-hook refused, reg 5 = 0x%02x: hanging up first\n", v & 255);
+        set_hook(HOOK_ON);
+        pump(0.5);
+        if (set_hook(HOOK_OFF) < 0) return -5;
+    }
+    g_offhook = 1;
+    pump(0.3);
+    int v = daa_read(12);
+    fprintf(stderr, "daa: after off-hook: reg 12 = 0x%02x, loop current %d\n", v & 255, v & 31);
+    return v < 0 ? -5 : 0;
+}
+
+/* Ready needs only the DAA and its interrupt endpoint. Leave both audio
+ * interfaces at alt 0 until the console closes the loop. The caller owns
+ * all USB events until rt_start_audio hands them to the streaming thread. */
+int rt_listen(const char *logpath, int reg26, int lc_ms, int npkt, int nxfer, int target)
+{
+    int r = prepare(logpath, reg26, lc_ms, npkt, nxfer, target);
+    if (r) return r;
+    r = offhook();
+    if (r) rt_close();
+    else fprintf(stderr, "rtline: waiting for loop current, audio idle\n");
+    return r;
+}
+
+int rt_idle_lc(void)
+{
+    if (!g_open || g_usb_on || !g_offhook) return -1;
+    pump(g_lc_ms / 1000.0);
+    if (!g_inflight) return -1;
+    int v = daa_read(12);
+    if (v < 0) return -1;
+    fprintf(stderr, "lc %d fdt %d\n", v & 31, (v >> 6) & 1);
+    return v & 31;
+}
+
+int rt_start_audio(void)
+{
+    if (!g_open || g_usb_on) return -1;
+    int r = libusb_set_interface_alt_setting(g_h, IF_REC, 1);
+    if (!r) {
+        g_rec_alt = 1;
+        r = libusb_set_interface_alt_setting(g_h, IF_PLAY, 1);
+    }
+    if (r) {
+        die_usb("alt setting", r);
+        return -5;
+    }
+    g_play_alt = 1;
+    if (set_rate(EP_REC, g_rate) < 0 || set_rate(EP_PLAY, g_rate) < 0) return -5;
+    if (!g_offhook && offhook()) return -5;
+    start_log();
+    for (int play = 0; play <= 1; play++) {
+        for (int i = 0; i < g_nxfer; i++) {
+            struct libusb_transfer *t = libusb_alloc_transfer(g_npkt);
+            if (!t) return -6;
+            unsigned char *buf = malloc(g_npkt * MAXPKT);
+            if (!buf) { libusb_free_transfer(t); return -6; }
+            (play ? g_tp : g_tr)[i] = t;
+            libusb_fill_iso_transfer(t, g_h, play ? EP_PLAY : EP_REC, buf, g_npkt * MAXPKT,
+                                     g_npkt, timed_audio, NULL, 1000);
+            if (play) fill_play(t);
+            else libusb_set_iso_packet_lengths(t, MAXPKT);
+            if ((r = libusb_submit_transfer(t))) {
+                die_usb("submit audio", r);
+                return -5;
+            }
+            g_inflight++;
+        }
     }
     g_ev_thread = 1;
-    g_open = 1;
     r = pthread_create(&g_usb_th, NULL, usb_main, NULL);
     if (r) {
         fprintf(stderr, "rtline: cannot start USB thread (%s)\n", strerror(r));
-        rt_close();
         return -7;
     }
     g_usb_on = 1;
     fprintf(stderr, "rtline: streaming, %d x %d ms transfers, target %u samples\n", g_nxfer, g_npkt, g_pipe_target);
     return 0;
+}
+
+/* The Python / measurement API always streams immediately. */
+int rt_open(const char *logpath, int reg26, int lc_ms, int npkt, int nxfer, int target)
+{
+    int r = prepare(logpath, reg26, lc_ms, npkt, nxfer, target);
+    if (r) return r;
+    r = rt_start_audio();
+    if (r) rt_close();
+    return r;
 }
 
 /* before rt_attach: captured samples (blocks up to timeout_ms for n); returns n, 0 on timeout, -1 if
@@ -709,6 +796,8 @@ void rt_fake_glitch(int n) { __atomic_store_n(&g_fake_glitch, n, __ATOMIC_RELEAS
 void rt_clamp_zero(int on) { g_clamp_zero = on; }
 void rt_glitch_comp(long play, long cap) { g_comp_play = play; g_comp_cap = cap; g_glitch_hook = glitch_hook; }
 
+/* 1 = stop the loop current reads (one under way is finished), 0 = go on */
+void rt_lc_pause(int on) { ST(g_lc_pause, on); }
 void rt_lc(int *current, long *seq) { *seq = LD(g_lc_seq); *current = LD(g_lc_val); }
 
 /* [underrun samples, late samples dropped, trimmed, held, armed, ring level now, level min / max
@@ -745,12 +834,12 @@ void rt_close(void)
         if (g_tr[i]) libusb_cancel_transfer(g_tr[i]);
         if (g_tp[i]) libusb_cancel_transfer(g_tp[i]);
     }
-    if (g_tn) libusb_cancel_transfer(g_tn);
+    if (g_notify_running) libusb_cancel_transfer(g_tn);
     if (g_usb_on) {
         for (double t1 = now_s(); g_inflight > 0 && now_s() - t1 < 2.0;) usleep(10000);
         pthread_join(g_usb_th, NULL); g_usb_on = 0;
     } else {
-        /* Thread creation failed after the initial transfers were submitted. */
+        /* Still listening, or startup failed before the thread took over. */
         for (double t1 = now_s(); g_inflight > 0 && now_s() - t1 < 2.0;) {
             struct timeval tv = { 0, 10000 };
             libusb_handle_events_timeout_completed(NULL, &tv, NULL);
@@ -766,9 +855,10 @@ void rt_close(void)
         }
         if (g_tn) { libusb_free_transfer(g_tn); g_tn = NULL; }
     }
-    set_hook(HOOK_ON);
-    libusb_set_interface_alt_setting(g_h, IF_REC, 0);
-    libusb_set_interface_alt_setting(g_h, IF_PLAY, 0);
+    if (g_offhook) set_hook(HOOK_ON);
+    if (g_rec_alt) libusb_set_interface_alt_setting(g_h, IF_REC, 0);
+    if (g_play_alt) libusb_set_interface_alt_setting(g_h, IF_PLAY, 0);
+    g_offhook = g_rec_alt = g_play_alt = 0;
     fprintf(stderr, "pipe: %llu playback underrun samples, %llu late samples dropped\n",
             (unsigned long long)g_pipe_underruns, (unsigned long long)g_pipe_dropped);
     int want[] = { IF_CTRL, IF_VENDOR, IF_AC, IF_REC, IF_PLAY };

@@ -67,6 +67,19 @@ typedef struct {
 } logent;
 #define STATUS_ENT (-1)
 
+/* audio kept around each short gap of a line.zero_gaps modem (hiccup_put) */
+#define HIC_MAX 8                   /* per call */
+#define HIC_PRE (10 * FS)
+#define HIC_LEN (35 * FS)
+#define HIC_RUN_MIN 40              /* zero samples: the Apple modem's gap is 72 (81 as it sends them) */
+#define HIC_RUN_MAX (FS / 10)       /* longer = the line is off, not a gap */
+
+typedef struct {
+    int16_t *rx, *tx;               /* HIC_LEN samples each, inside softcall.hic_mem */
+    size_t len, gap;                /* samples kept; where the gap starts */
+    double at;                      /* the same, s into the call */
+} hiccup;
+
 struct softcall {
     softcall_cfg cfg;
     softline line;
@@ -99,9 +112,22 @@ struct softcall {
     double ar_base;
     int ar_have_base, ar_low;
     long ar_last, ar_next, ar_renegs;
+    /* recovery(): the V.42 counters at the start of the 5 s window, what they said, what we did */
+    long rc_next, rc_v[32];
+    int rc_have, rc_bad, rc_dead, rc_steps, rc_ups, rc_told;
+    long rc_last, rc_clean;         /* sample of the last step; the line has been fine since */
+    double rc_snr;                  /* lowest upstream SNR since the last change */
+    int up_lim, down_lim;           /* limits after trouble: x 2400, bit/s (0 = the settings') */
+    int quick;                      /* retrains in a row, each less than QUICK_RT after the last data mode */
+    long rt_data_n;                 /* sample data mode last came up */
+    /* totals (totals()) */
+    int tot_rt_ours, tot_rt, tot_reneg;
+    double tot_snr;
+    long tot_down0;
     /* 5 s report */
-    long rep_next;
-    long guard_seen;
+    long rep_next, trk_next;
+    long guard_seen, guard_giveups;
+    long slip_seen, slip_fixed;     /* audio dropouts (slip.h) */
     /* DSP timing */
     uint64_t run_ms_max;
     unsigned long blocks_slow;
@@ -109,10 +135,19 @@ struct softcall {
     int up_shown;                   /* the speed status has the upstream */
     /* step logs (line.py _check / _check_v34 / _log_reneg, pppbridge.py V.42) */
     long v34_seen, rn_seen, v42_seen, p4t_seen;
+    int dead_link;                /* V.42 failed: end the call (sc->why says how) */
     int peer_disc;                /* V.42 released by the client's DISC: it hung up properly */
     /* the last cfg.ring_secs of line audio (softcall_save) */
     int16_t *ring_rx, *ring_tx;
     size_t ring_cap, ring_w, ring_len;
+    long ring_n;                    /* samples put in the ring so far */
+    long ring_pub;                  /* the same for the full_wav writer, once per block */
+    plat_thread *full_th;           /* writes cfg.full_wav (full_main) */
+    int full_quit, full_err;        /* full_err: 1 = could not write, 2 = fell behind the ring */
+    int16_t *hic_mem;               /* NULL = not kept */
+    hiccup hic[HIC_MAX];
+    int hic_n, hic_full;
+    unsigned zrun;                  /* zero samples in a row, up to now */
     int forced;                     /* the --retrain-at / --reneg-at test has fired */
     int reneg_asked;                /* we asked for the renegotiation under way (not the Dreamcast) */
     /* cfg.step_down_retrain */
@@ -128,6 +163,13 @@ struct softcall {
 #endif
     long spk_retry;
     softcall_spk_level spk_lv;
+    long calm_next, calm_good;      /* line.calm: next look, last time the call was healthy */
+    double calm_snr;                /* the best upload SNR since the line last trained */
+    int calm;
+    long drop_n;                    /* cfg.drop_every: sample count of the last fake dropout */
+    int shift_skip;                 /* cfg.shift_ms: playback samples still to leave out */
+    long shift_back;
+    int drop_zeros, drop_lost;      /* what is left of it */
     long report_n;                  /* line.report: sample count of the last one */
 };
 
@@ -280,6 +322,14 @@ static void v42_log(softcall *sc)
     {
         ST(sc->peer_disc, v[19] == 1);
         slog(sc, LOG_INFO, "V.42: down - released: %s", v[19] >= 0 && v[19] <= 6 ? rel[v[19]] : "?");
+        /* the link is gone for good and no data can move any more: a real modem hangs up here. After
+         * the client's DISC it is the one that hangs up */
+        if (v[19] != 1 && !LD(sc->stop) && !sc->ending) {
+            sc->dead_link = 1;
+            snprintf(sc->why, sizeof sc->why, "Error correction with the Dreamcast failed (%s)",
+                     v[19] == 2 ? "it stopped answering" : v[19] == 3 || v[19] == 4 ? "it reported a link error"
+                     : v[19] == 6 ? "compression out of step" : "could not be set up");
+        }
     }
     else
         slog(sc, LOG_DEBUG, "V.42: %s", phases[v[0]]);
@@ -346,6 +396,7 @@ static void check_v90(softcall *sc, long rt)
     /* rate renegotiation progress */
     if (pi[SV_P4_RENEGS] != sc->reneg_seen) {
         if (pi[SV_P4_RENEGS] > sc->reneg_seen) {   /* (a retrain may start the count again) */
+            sc->tot_reneg += !sc->ending;
             slog(sc, LOG_DEBUG, "SoftV90: rate renegotiation #%ld started (sending Rd)", pi[SV_P4_RENEGS]);
             sstatus(sc, "renegotiation", "%ld", pi[SV_P4_RENEGS]);
         }
@@ -396,6 +447,7 @@ static void check_v90(softcall *sc, long rt)
     sv_p4d_up_info(p4, up);
     if (sc->data && sc->data_rt != rt) {
         sc->data_rt = rt;
+        sc->rt_data_n = sc->n;
         sc->down_rate = cp_rate(p4);
         if (up[SV_UP_ON] > 0)
             sc->up_rate = (long)up[SV_UP_RATE];
@@ -407,6 +459,7 @@ static void check_v90(softcall *sc, long rt)
     if (!sc->data) {
         sc->data = 1;
         sc->data_rt = rt;
+        sc->rt_data_n = sc->n;
         sc->data_n = sc->n;
         sc->down_rate = cp_rate(p4);
         sc->up_rate = up[SV_UP_ON] > 0 ? (long)up[SV_UP_RATE] : 0;
@@ -458,6 +511,7 @@ static void check_v34(softcall *sc, long rt)
         }
     }
     if (v[SV_V34_RENEGS] != sc->v34_renegs) {
+        sc->tot_reneg += v[SV_V34_RENEGS] > sc->v34_renegs && !sc->ending;
         sc->v34_renegs = v[SV_V34_RENEGS];
         char a[24], b[24], c[24], d[24];
         slog(sc, LOG_WARN, "Renegotiation: %s / %s -> %s / %s bit/s (%s)", dpc_num(sc->down_rate, a, sizeof a),
@@ -475,12 +529,14 @@ static void check_v34(softcall *sc, long rt)
     sc->up_rate = v[SV_V34_RATE_RX];
     if (sc->data && sc->data_rt != rt) {
         sc->data_rt = rt;
+        sc->rt_data_n = sc->n;
         slog(sc, LOG_TECH, "SoftV90: back in V.34 DATA MODE after retrain #%ld, receive SNR %.1f dB", rt,
              v[SV_V34_SNR_NOW] / 100.0);
         speed(sc, "V.34", ", after retrain");
     } else if (!sc->data) {
         sc->data = 1;
         sc->data_rt = rt;
+        sc->rt_data_n = sc->n;
         sc->data_n = sc->n;
         slog(sc, LOG_TECH, "SoftV90: DATA MODE (V.34), receive SNR %.1f dB", v[SV_V34_SNR_NOW] / 100.0);
         speed(sc, "V.34", "");
@@ -547,6 +603,58 @@ static void v8_report(softcall *sc)
     sess_end(sc, why);
 }
 
+/* one speed step down each way after trouble; holds until the end of the call */
+static void lower(softcall *sc, int up, int down)
+{
+    char a[24], b[24];
+    if (up && sc->up_rate > 4800) {
+        int want = (int)(sc->up_rate / 2400) - up;
+        sc->up_lim = want < 2 ? 2 : want;
+        sv_sess_limit_up(sc->sess, sc->up_lim);
+    }
+    if (down && sc->down_rate > (sc->stage == 5 ? 4800 : 28000)) {
+        if (sc->stage == 5) {
+            sc->down_lim = (int)sc->down_rate - down * 2400;
+        } else {
+            /* the Dreamcast takes about 3 steps less than the highest speed offered: lower the offer,
+             * not the speed it chose */
+            int from = sc->down_lim ? sc->down_lim : sc->cfg.down_max ? sc->cfg.down_max : 56000;
+            if (from > sc->down_rate + 4000)
+                from = (int)sc->down_rate + 4000;
+            sc->down_lim = from - down * 8000 / 6 + 1;
+            if (sc->down_lim < 28000)
+                sc->down_lim = 28000;
+        }
+        sv_sess_set_down_max(sc->sess, sc->down_lim);
+    }
+    slog(sc, LOG_TECH, "SoftV90: speed limits from now on: download %s, upload %s bit/s",
+         sc->down_lim ? dpc_num(sc->down_lim, a, sizeof a) : "unchanged",
+         sc->up_lim ? dpc_num(sc->up_lim * 2400L, b, sizeof b) : "unchanged");
+}
+
+/* A retrain comes back with the speeds it had, and if those were the trouble the next one follows:
+ * from the second quick one on we offer less, and after QUICK_MAX the call ends with a reason. */
+#define QUICK_RT (30L * FS)
+#define QUICK_MAX 6
+static void quick_retrain(softcall *sc, int theirs)
+{
+    sc->tot_rt++;
+    sc->tot_rt_ours += !theirs;
+    if (!sc->data || sc->ending)
+        return;
+    /* (rt_data_n = 0: this one never got back to data mode either) */
+    sc->quick = !sc->rt_data_n || sc->n - sc->rt_data_n < QUICK_RT ? sc->quick + 1 : 0;
+    sc->rt_data_n = 0;
+    if (sc->cfg.no_auto_reneg)
+        return;
+    if (sc->quick >= QUICK_MAX) {
+        char why[96];
+        snprintf(why, sizeof why, "The line is too bad: %d retrains in a row did not help", sc->quick);
+        sess_end(sc, why);
+    } else if (sc->quick >= 2)
+        lower(sc, 1, 2);
+}
+
 static void check(softcall *sc)
 {
     static const char *stage_names[] = { "V.8", "phase 2 (probing / ranging)", "", "phase 3 (training)",
@@ -560,6 +668,8 @@ static void check(softcall *sc)
         if (sc->stage <= 0 && st > 0)
             v8_report(sc);
         sc->stage = st;
+        if (st == 4)
+            sc->guard_seen = sc->guard_giveups = 0;     /* a new receiver after a full retrain */
         if (st == 1 || st == 3 || st == 4)
             slog(sc, LOG_DEBUG, "SoftV90: phase %ld: %s", st == 1 ? 2L : st, stage_names[st]);
         else if (st == 5) {
@@ -590,6 +700,7 @@ static void check(softcall *sc)
         char buf[96];
         long e = i[SV_I_RETRAIN_ERR];
         sc->retrains = rt;
+        quick_retrain(sc, i[SV_I_RETRAIN_CAUSE] == 1);
         if (!sc->ending)
             slog(sc, LOG_WARN, "Retrain: %s to train again. %s", i[SV_I_RETRAIN_CAUSE] == 1 ? "the Dreamcast asked"
                  : "we asked", sc->data ? "The connection pauses for about 15 s" : "Still connecting");
@@ -674,31 +785,187 @@ static void auto_reneg(softcall *sc)
     }
 }
 
+static int flowing(softcall *sc);
+
+/* What a real server's modem does when the line goes bad and nobody else reacts (Cisco's MICA:
+ * S19 / S32): judge it by V.42's own counters, every 5 s. Two bad windows in a row, then
+ *  - a rate renegotiation, one step slower upstream if it's the upstream that breaks;
+ *  - again within 3 minutes, or the client answers nothing: a full retrain, one step slower;
+ *  - after RC_STEPS of those without 5 good minutes: leave it, V.42 ends the call if it dies.
+ * Upload again faster: once per call, when the SNR has allowed 4,800 bit/s more for 3 minutes
+ * (not for less: the Dreamcast may pick a lower download at any renegotiation).
+ * On the 40 calls logged 2026-12-20..29 two windows in a row were bad only on calls in trouble. */
+#define RC_STEPS 4
+static void recovery(softcall *sc)
+{
+    long v[32], ok, bad, rej, t401;
+    int up_bad, down_bad, done;
+    const char *what;
+    if (sc->cfg.no_auto_reneg || !sc->cfg.v42 || sc->ending || sc->ended || sc->n < sc->rc_next)
+        return;
+    if (!flowing(sc) || sc->v42_seen != 2) {
+        sc->rc_have = sc->rc_bad = sc->rc_dead = 0;
+        return;
+    }
+    sc->rc_next = sc->n + 5L * FS;
+    sv_sess_v42_info(sc->sess, v);
+    if (!sc->rc_have) {
+        memcpy(sc->rc_v, v, sizeof v);
+        sc->rc_have = 1;
+        sc->rc_clean = sc->n;
+        sc->rc_snr = 1e9;
+        return;
+    }
+    ok = v[5] - sc->rc_v[5];
+    bad = v[6] - sc->rc_v[6];
+    rej = v[11] - sc->rc_v[11];
+    t401 = v[12] - sc->rc_v[12];
+    memcpy(sc->rc_v, v, sizeof v);
+    up_bad = bad >= 5 && bad * 10 >= ok + bad;
+    down_bad = rej >= 3;
+    sc->rc_dead = t401 >= 2 && ok == 0 ? sc->rc_dead + 1 : 0;
+    if (sc->stage == 4) {
+        double up[SV_UP_N];
+        sv_p4d_up_info(sv_sess_p4(sc->sess), up);
+        if (up[SV_UP_ON] > 0 && up[SV_UP_SNR] < sc->rc_snr)
+            sc->rc_snr = up[SV_UP_SNR];
+    }
+    if (!up_bad && !down_bad && !sc->rc_dead) {
+        long rate = sc->up_rate / 2400;
+        sc->rc_bad = 0;
+        if (sc->n - sc->rc_clean > 300L * FS)
+            sc->rc_steps = sc->rc_told = 0;
+        if (sc->stage == 4 && !sc->rc_ups && !sc->up_lim && !sc->rc_steps && rate > 0 && sc->rc_snr < 1e8 &&
+            sc->n - sc->rc_clean > 180L * FS) {
+            double cfg3[4];
+            int can;
+            sv_sess_p3cfg(sc->sess, cfg3);
+            can = sv_p4d_snr_rate(sc->rc_snr, cfg3[0]);
+            if (can > sv_sess_up_ceiling(sc->sess))
+                can = sv_sess_up_ceiling(sc->sess);
+            if (can >= rate + 2) {
+                sc->rc_ups++;
+                sv_p4d_set_up_snr_floor(sv_sess_p4(sc->sess), sc->rc_snr);
+                done = sv_sess_reneg(sc->sess);
+                sc->reneg_asked = done;
+                slog(sc, LOG_INFO, "The line allows a faster upload now (SNR at least %.1f dB): asking for %ld bit/s (%s)",
+                     sc->rc_snr, can * 2400L, done ? "requested" : "not possible now");
+            }
+        }
+        return;
+    }
+    sc->rc_clean = sc->n;
+    sc->rc_snr = 1e9;
+    if (++sc->rc_bad < 2)
+        return;
+    sc->rc_bad = 0;
+    what = sc->rc_dead ? "The Dreamcast stopped answering" : up_bad ? "Upload keeps breaking" : "Download keeps breaking";
+    if (sc->rc_steps >= RC_STEPS) {
+        if (!sc->rc_told)
+            slog(sc, LOG_WARN, "%s: already tried %d times, leaving the line as it is", what, RC_STEPS);
+        sc->rc_told = 1;
+        return;
+    }
+    if (sc->rc_dead || (sc->rc_steps && sc->n - sc->rc_last < 180L * FS)) {
+        lower(sc, up_bad, down_bad);
+        done = sv_sess_retrain(sc->sess);
+        slog(sc, LOG_WARN, "%s: training the line again (%s)", what, done ? "started" : "not possible now");
+    } else {
+        if (up_bad)
+            lower(sc, 1, 0);
+        done = sv_sess_reneg(sc->sess);
+        if (done)
+            sc->reneg_asked = 1;
+        slog(sc, LOG_WARN, "%s: asking for a rate renegotiation (%s)", what, done ? "requested" : "not possible now");
+    }
+    slog(sc, LOG_TECH, "SoftV90: last 5 s: V.42 frames ok %ld, bad %ld, REJ from the client %ld, T401 %ld", ok, bad, rej, t401);
+    sc->rc_steps++;
+    sc->rc_last = sc->n;
+}
+
+/* one line at the end of a call that reached data mode, for comparing calls */
+static void totals(softcall *sc)
+{
+    long v[32], s = sc->data ? (sc->n - sc->data_n) / FS : 0;
+    char a[24], b[24], snr[48] = "";
+    if (!sc->data)
+        return;
+    sv_sess_v42_info(sc->sess, v);
+    if (sc->tot_snr < 1e8)
+        snprintf(snr, sizeof snr, ", lowest upload SNR %.1f dB", sc->tot_snr);
+    slog(sc, LOG_TECH, "Call totals: %ld:%02ld in data mode, download %s -> %s bit/s, retrains %d (%d ours), "
+         "renegotiations %d%s", s / 60, s % 60, dpc_num(sc->tot_down0, a, sizeof a), dpc_num(sc->down_rate, b, sizeof b),
+         sc->tot_rt, sc->tot_rt_ours, sc->tot_reneg, snr);
+    if (v[0] == 2 || v[0] == 4)
+        slog(sc, LOG_TECH, "Call totals: V.42 frames received %ld, damaged %ld; sent %ld, sent again %ld", v[5], v[6],
+             v[7], v[9]);
+}
+
 /* pppbridge.py's 5 s report (the same first words: tools grep them) */
 static void report(softcall *sc)
 {
+    /* Log the triggering 10 ms block on the audio clock. A five-second
+     * summary can put the burst after the client's loss of lock. */
+    if (sc->data && sc->stage == 4) {
+        long g[4];
+        sv_p3rx_guard_info(sv_p4d_rx(sv_sess_p4(sc->sess)), g);
+        if (g[0] > sc->guard_seen)
+            slog(sc, LOG_DEBUG, "upstream burst guard: detected %ld burst(s) by call %.3f s "
+                 "(total %ld, tap rollbacks %ld)", g[0] - sc->guard_seen, sc->n / (double)FS, g[0], g[1]);
+        sc->guard_seen = g[0];
+        if (g[2] > sc->guard_giveups)
+            slog(sc, LOG_DEBUG, "upstream burst guard: longer than 0.5 s at call %.3f s (total %ld)",
+                 sc->n / (double)FS, g[2]);
+        sc->guard_giveups = g[2];
+    }
+    if (sc->data && sc->cfg.echo_tracking) {
+        long d[4];
+        sv_sess_slip_info(sc->sess, d);
+        if (d[0] < sc->slip_seen)
+            sc->slip_seen = sc->slip_fixed = 0;
+        /* the frames broken by the dropout are no reason to train again (recovery()): it judges the
+         * line from after the repair, or 6 s later when there is none */
+        if (d[0] > sc->slip_seen) {
+            slog(sc, LOG_DEBUG, "audio dropout at call %.1f s: looking for the lost samples", sc->n / (double)FS);
+            sc->rc_have = sc->rc_bad = sc->rc_dead = 0;
+            sc->rc_next = sc->n + 6L * FS;
+        }
+        if (d[1] > sc->slip_fixed) {
+            sc->rc_next = sc->n + FS;
+            slog(sc, LOG_DEBUG, "audio dropout repaired at call %.1f s: %ld samples were lost in receiving, %ld added in sending",
+                 sc->n / (double)FS, d[2], d[3]);
+        }
+        sc->slip_seen = d[0];
+        sc->slip_fixed = d[1];
+    }
     if (!sc->data || sc->n < sc->rep_next)
         return;
+    if (!sc->tot_down0)
+        sc->tot_down0 = sc->down_rate;
     sc->rep_next = sc->n + 5L * FS;
+    if (sc->cfg.echo_tracking && sc->n >= sc->trk_next) {
+        double t[5];
+        sc->trk_next = sc->n + 60L * FS;
+        sv_sess_ec_track_info(sc->sess, t);
+        slog(sc, LOG_DEBUG, "echo tracking: correction %.1f %% of the echo filter, %.0f blocks used, %.0f thrown away, "
+             "%.0f resets", 100.0 * t[0], t[1], t[2], t[4]);
+    }
     v42_report(sc);
     if (sc->stage == 5) {
         long v[SV_V34_INFO_N];
         sv_v34p_info(sv_sess_v34(sc->sess), v);
+        if (v[SV_V34_SNR_NOW] / 100.0 < sc->tot_snr)
+            sc->tot_snr = v[SV_V34_SNR_NOW] / 100.0;
         slog(sc, LOG_DEBUG, "upstream %ld bit/s: SNR %.1f dB; downstream %lu B, upstream %lu B",
              v[SV_V34_RATE_RX], v[SV_V34_SNR_NOW] / 100.0, sc->down_bytes, sc->up_bytes);
     } else if (sc->stage == 4) {
         void *p4 = sv_sess_p4(sc->sess);
         double up[SV_UP_N];
-        long g[4];
-        sv_p3rx_guard_info(sv_p4d_rx(p4), g);
-        if (g[0] != sc->guard_seen) {
-            slog(sc, LOG_DEBUG, "upstream burst guard: rode through %ld burst(s) (total %ld, tap rollbacks %ld, "
-                 "longer than 0.5 s %ld)", g[0] - sc->guard_seen, g[0], g[1], g[2]);
-            sc->guard_seen = g[0];
-        }
         sv_p4d_up_info(p4, up);
         if (up[SV_UP_ON] <= 0)
             return;
+        if (up[SV_UP_SNR] < sc->tot_snr)
+            sc->tot_snr = up[SV_UP_SNR];
         slog(sc, LOG_DEBUG, "upstream %.0f bit/s: SNR %.1f dB, shell errors %.0f, %.0f chars (no stop bit %.0f); "
              "downstream %lu B, upstream %lu B",
              up[SV_UP_RATE], up[SV_UP_SNR], up[SV_UP_BAD_FRAMES], up[SV_UP_CHARS], up[SV_UP_FRAMING],
@@ -762,6 +1029,78 @@ static void forced_test(softcall *sc)
         slog(sc, LOG_INFO, "TEST: forcing a rate renegotiation %u s into the call, downstream was %ld bit/s (%s)",
              sc->cfg.force_at, sc->down_rate, ok ? "started" : "not possible now");
     }
+}
+
+/* Healthy call: tell the line it needn't look for a hang-up (the Apple modem's loop current
+ * reads are USB commands in the middle of the audio stream). V.42's DISC reports a normal one;
+ * when the signal goes bad for 3 s the line checks again. */
+static void calm(softcall *sc)
+{
+    double snr = 0;
+    int good = 0;
+    if (!sc->line.calm || sc->cfg.line_check_always || sc->n < sc->calm_next)
+        return;
+    sc->calm_next = sc->n + FS / 10;
+    if (LD(sc->peer_disc)) {            /* it said goodbye: look for the hang-up right away */
+        sc->calm_good = sc->n - 4L * FS;
+    } else if (flowing(sc) && !sc->ending && !sc->ended) {
+        if (sc->stage == 4) {
+            double up[SV_UP_N];
+            sv_p4d_up_info(sv_sess_p4(sc->sess), up);
+            snr = up[SV_UP_ON] > 0 ? up[SV_UP_SNR] : 0;
+        } else {
+            long v[SV_V34_INFO_N];
+            sv_v34p_info(sv_sess_v34(sc->sess), v);
+            snr = v[SV_V34_SNR_NOW] / 100.0;
+        }
+        if (snr > sc->calm_snr)
+            sc->calm_snr = snr;
+        good = snr > 10 && snr > sc->calm_snr - 8;
+    } else {
+        sc->calm_snr = 0;
+    }
+    if (good)
+        sc->calm_good = sc->n;
+    if (good != sc->calm && (good || sc->n - sc->calm_good > 3L * FS)) {
+        sc->calm = good;
+        sc->line.calm(sc->line.ctx, good);
+        slog(sc, LOG_DEBUG, "line check for a hang-up: %s", good ? "paused, the call is healthy" : "on again");
+    }
+}
+
+/* Test (cfg.drop_every): what the Apple modem does now and then. 72 zeros arrive, then drop_lost
+ * samples of the line are never delivered while the playback gets drop_lost + 1 extra ones.
+ * 1 = this chunk is one of the lost ones: nothing for the session. */
+static int fake_dropout(softcall *sc, double *rx, int r)
+{
+    static const double none[BLOCK];
+    if (!sc->drop_zeros && !sc->drop_lost) {
+        if (!sc->data || sc->n - (sc->drop_n ? sc->drop_n : sc->data_n) < (long)sc->cfg.drop_every * FS || !flowing(sc))
+            return 0;
+        sc->drop_n = sc->n;
+        if (sc->cfg.shift_ms) {
+            for (int i = 0; i < 320; i += 8)
+                sc->line.write(sc->line.ctx, none, 8);
+            sc->line.write(sc->line.ctx, none, 1);
+            sc->shift_back = sc->n + (long)sc->cfg.shift_ms * FS / 1000;
+            slog(sc, LOG_INFO, "TEST: playback 321 samples late for %u ms", sc->cfg.shift_ms);
+            return 0;
+        }
+        sc->drop_zeros = 72;
+        sc->drop_lost = (int)sc->cfg.drop_lost;
+        slog(sc, LOG_INFO, "TEST: faking a dropout (%d samples lost in receiving, %d added in sending)",
+             sc->drop_lost, sc->drop_lost + 1);
+    }
+    if (sc->drop_zeros > 0) {
+        memset(rx, 0, (size_t)r * sizeof *rx);
+        sc->drop_zeros = sc->drop_zeros > r ? sc->drop_zeros - r : 0;
+        return 0;
+    }
+    sc->line.write(sc->line.ctx, none, r);
+    sc->drop_lost = sc->drop_lost > r ? sc->drop_lost - r : 0;
+    if (!sc->drop_lost)
+        sc->line.write(sc->line.ctx, none, 1);
+    return 1;
 }
 
 /* A line test asked for live (plat_take_line_test: the GUI or SIGUSR1 /
@@ -914,15 +1253,29 @@ static void new_session(softcall *sc)
     if (sc->cfg.up_max < 14)
         slog(sc, LOG_INFO, "Upload speed capped at %d bit/s", sc->cfg.up_max * 2400);
     sv_sess_set_down_max(sc->sess, sc->cfg.down_max);
+    if (sc->cfg.down_max && !sc->cfg.v34_only)
+        slog(sc, LOG_DEBUG, "V.90 download offer capped at %d bit/s", sc->cfg.down_max);
     if (sc->cfg.info1_add_pwr_red > 0) {
         sv_sess_set_info1_add_pwr_red(sc->sess, sc->cfg.info1_add_pwr_red);
         slog(sc, LOG_INFO, "EXPERIMENT: INFO1d lets the client transmit up to %d dB quieter (bits 15:17)",
              sc->cfg.info1_add_pwr_red);
     }
+    if (sc->cfg.up_trellis > 16) {
+        sv_sess_set_up_trellis(sc->sess, sc->cfg.up_trellis);
+        slog(sc, LOG_INFO, "EXPERIMENT: %d-state trellis code asked for the upload (normally 16)", sc->cfg.up_trellis);
+    }
+    if (sc->cfg.jd_lookahead > 1) {
+        sv_sess_set_jd_lookahead(sc->sess, sc->cfg.jd_lookahead);
+        slog(sc, LOG_INFO, "EXPERIMENT: spectral shaping look-ahead %d offered (normally 1)", sc->cfg.jd_lookahead);
+    }
     if (sc->cfg.reneg_trn2d_ms) {
         int len = (int)sc->cfg.reneg_trn2d_ms * 8;
         sv_sess_set_rtrn2d(sc->sess, len > 15996 ? 15996 : len);    /* its limit; above it means the default */
         slog(sc, LOG_INFO, "EXPERIMENT: renegotiation TRN2d %u ms (normally 255 ms)", sc->cfg.reneg_trn2d_ms);
+    }
+    if (sc->cfg.echo_tracking) {
+        sv_sess_set_ec_track(sc->sess, 1);
+        slog(sc, LOG_TECH, "TEST: echo tracking on (the echo canceller follows slow changes of the line)");
     }
     sv_sess_set_v34_auto(sc->sess, 1);
     if (sc->cfg.v42)
@@ -1087,16 +1440,74 @@ static int16_t s16(double x)
     return (int16_t)lrint(x > 32767 ? 32767 : x < -32767 ? -32767 : x);
 }
 
+/* A gap of `run` samples ended just before ring sample ring_n - 1: open a clip
+ * with the ring's last 10 s. The memory was touched in softcall_start, so this
+ * is one short copy on the DSP thread. */
+static void hiccup_open(softcall *sc, unsigned run)
+{
+    hiccup *h;
+    size_t have = sc->ring_len, back = (size_t)run + 1 + HIC_PRE, i, j;
+    if (sc->hic_n && sc->hic[sc->hic_n - 1].len < HIC_LEN)
+        return;                         /* still inside the last clip */
+    if (sc->hic_n == HIC_MAX) {
+        if (!sc->hic_full)
+            slog(sc, LOG_DEBUG, "hiccup audio: %d kept in this call, no room for more", HIC_MAX);
+        sc->hic_full = 1;
+        return;
+    }
+    if (back > have)
+        back = have;
+    if (back < (size_t)run + 1)
+        return;
+    h = &sc->hic[sc->hic_n];
+    j = (sc->ring_w + sc->ring_cap - back) % sc->ring_cap;
+    for (i = 0; i < back; i++) {
+        h->rx[i] = sc->ring_rx[j];
+        h->tx[i] = sc->ring_tx[j];
+        if (++j == sc->ring_cap)
+            j = 0;
+    }
+    h->len = back;
+    h->gap = back - run - 1;
+    h->at = (double)(sc->ring_n - (long)run - 1) / FS;
+    sc->hic_n++;
+    slog(sc, LOG_DEBUG, "hiccup audio #%d: gap of %u samples at call %.3f s, at %.3f s in its clip",
+         sc->hic_n, run, h->at, (double)h->gap / FS);
+}
+
+/* the ring's newest sample: into the open clip, and look for the end of a gap */
+static void hiccup_put(softcall *sc, int16_t rx, int16_t tx)
+{
+    if (sc->hic_n && sc->hic[sc->hic_n - 1].len < HIC_LEN) {
+        hiccup *h = &sc->hic[sc->hic_n - 1];
+        h->rx[h->len] = rx;
+        h->tx[h->len++] = tx;
+    }
+    if (rx == 0) {
+        sc->zrun++;
+        return;
+    }
+    if (sc->data && sc->zrun >= HIC_RUN_MIN && sc->zrun <= HIC_RUN_MAX)
+        hiccup_open(sc, sc->zrun);
+    sc->zrun = 0;
+}
+
 static void ring_put(softcall *sc, const double *rx, const double *tx)
 {
     int i;
     for (i = 0; i < BLOCK; i++) {
-        sc->ring_rx[sc->ring_w] = s16(rx[i]);
-        sc->ring_tx[sc->ring_w] = s16(tx[i]);
+        int16_t r = s16(rx[i]), t = s16(tx[i]);
+        sc->ring_rx[sc->ring_w] = r;
+        sc->ring_tx[sc->ring_w] = t;
         if (++sc->ring_w == sc->ring_cap)
             sc->ring_w = 0;
+        if (sc->ring_len < sc->ring_cap)
+            sc->ring_len++;
+        sc->ring_n++;
+        if (sc->hic_mem)
+            hiccup_put(sc, r, t);
     }
-    sc->ring_len = sc->ring_len + BLOCK < sc->ring_cap ? sc->ring_len + BLOCK : sc->ring_cap;
+    ST(sc->ring_pub, sc->ring_n);
 }
 
 static void put_le(uint8_t *p, uint32_t v, int n)
@@ -1106,17 +1517,9 @@ static void put_le(uint8_t *p, uint32_t v, int n)
         p[i] = (uint8_t)(v >> (8 * i));
 }
 
-/* a 16-bit 8 kHz WAV of the ring: which = 0 line, 1 SoftV90, 2 both (stereo) */
-static int ring_wav(const softcall *sc, const char *path, int which)
+/* the 44-byte header of a 16-bit 8 kHz WAV */
+static void wav_head(uint8_t *h, unsigned ch, uint32_t bytes)
 {
-    uint8_t h[44], buf[4096];
-    unsigned ch = which == 2 ? 2 : 1;
-    uint32_t bytes = (uint32_t)(sc->ring_len * 2 * ch);
-    size_t i, k = 0, start = (sc->ring_w + sc->ring_cap - sc->ring_len) % sc->ring_cap;
-    FILE *f = fopen(path, "wb");
-    int ok;
-    if (!f)
-        return -1;
     memcpy(h, "RIFF", 4);
     put_le(h + 4, 36 + bytes, 4);
     memcpy(h + 8, "WAVEfmt ", 8);
@@ -1129,18 +1532,78 @@ static int ring_wav(const softcall *sc, const char *path, int which)
     put_le(h + 34, 16, 2);
     memcpy(h + 36, "data", 4);
     put_le(h + 40, bytes, 4);
+}
+
+/* The whole call to cfg.full_wav, from the ring, on its own ordinary thread: a
+ * slow disk only delays this file (the ring holds minutes). The header is
+ * brought up to date each time, so a killed DreamDial leaves a good file. */
+static void full_main(void *a)
+{
+    softcall *sc = a;
+    uint8_t h[44], buf[4096];
+    long done = 0;
+    int ok, last;
+    FILE *f = fopen(sc->cfg.full_wav, "wb");
+    wav_head(h, 2, 0);
+    ok = f && fwrite(h, 1, sizeof h, f) == sizeof h;
+    do {
+        long to;
+        last = LD(sc->full_quit);               /* before ring_pub: then this pass gets everything */
+        to = LD(sc->ring_pub);
+        if (ok && to > done) {
+            size_t k = 0;
+            for (; ok && done < to; done++) {
+                size_t j = (size_t)done % sc->ring_cap;
+                if (k == 0 && LD(sc->ring_pub) - done > (long)sc->ring_cap - FS) {
+                    ST(sc->full_err, 2);
+                    ok = 0;
+                    break;
+                }
+                put_le(buf + k, (uint16_t)sc->ring_rx[j], 2);
+                put_le(buf + k + 2, (uint16_t)sc->ring_tx[j], 2);
+                k += 4;
+                if (k == sizeof buf || done + 1 == to) {
+                    ok = fwrite(buf, 1, k, f) == k;
+                    k = 0;
+                }
+            }
+            wav_head(h, 2, (uint32_t)done * 4);
+            ok = ok && fseek(f, 0, SEEK_SET) == 0 && fwrite(h, 1, sizeof h, f) == sizeof h &&
+                 fseek(f, 0, SEEK_END) == 0 && fflush(f) == 0;
+        }
+        if (!last)
+            plat_sleep_ms(200);
+    } while (!last);
+    if (f && fclose(f) != 0)
+        ok = 0;
+    if (!ok && !LD(sc->full_err))
+        ST(sc->full_err, 1);
+}
+
+/* a 16-bit 8 kHz WAV of len samples from start in a ring of cap: which = 0 line, 1 SoftV90, 2 both (stereo) */
+static int ring_wav(const char *path, int which, const int16_t *rx, const int16_t *tx, size_t cap, size_t start, size_t len)
+{
+    uint8_t h[44], buf[4096];
+    unsigned ch = which == 2 ? 2 : 1;
+    uint32_t bytes = (uint32_t)(len * 2 * ch);
+    size_t i, k = 0;
+    FILE *f = fopen(path, "wb");
+    int ok;
+    if (!f)
+        return -1;
+    wav_head(h, ch, bytes);
     ok = fwrite(h, 1, sizeof h, f) == sizeof h;
-    for (i = 0; ok && i < sc->ring_len; i++) {
-        size_t j = (start + i) % sc->ring_cap;
+    for (i = 0; ok && i < len; i++) {
+        size_t j = (start + i) % cap;
         if (which != 1) {
-            put_le(buf + k, (uint16_t)sc->ring_rx[j], 2);
+            put_le(buf + k, (uint16_t)rx[j], 2);
             k += 2;
         }
         if (which != 0) {
-            put_le(buf + k, (uint16_t)sc->ring_tx[j], 2);
+            put_le(buf + k, (uint16_t)tx[j], 2);
             k += 2;
         }
-        if (k > sizeof buf - 4 || i + 1 == sc->ring_len) {
+        if (k > sizeof buf - 4 || i + 1 == len) {
             ok = fwrite(buf, 1, k, f) == k;
             k = 0;
         }
@@ -1152,12 +1615,22 @@ double softcall_save(softcall *sc, const char *prefix)
 {
     static const char *const names[] = { "rx", "tx", "both" };
     char path[1024];
-    int which;
+    int which, i;
+    size_t start;
     if (!sc->ring_cap || !sc->ring_len || !LD(sc->done))
         return 0.0;
+    for (i = 0; i < sc->hic_n; i++) {
+        const hiccup *h = &sc->hic[i];
+        snprintf(path, sizeof path, "%s-hiccup-%d-at-%.0fs-both.wav", prefix, i + 1, h->at);
+        if (ring_wav(path, 2, h->rx, h->tx, HIC_LEN, 0, h->len) != 0)
+            dpc_log(LOG_WARN, "Could not write %s", path);
+        else
+            dpc_log(LOG_TECH, "Hiccup at %.0f s: saved the audio around it", h->at);
+    }
+    start = (sc->ring_w + sc->ring_cap - sc->ring_len) % sc->ring_cap;
     for (which = 0; which < 3; which++) {
         snprintf(path, sizeof path, "%s-%s.wav", prefix, names[which]);
-        if (ring_wav(sc, path, which) != 0) {
+        if (ring_wav(path, which, sc->ring_rx, sc->ring_tx, sc->ring_cap, start, sc->ring_len) != 0) {
             dpc_log(LOG_WARN, "Could not write %s", path);
             return 0.0;
         }
@@ -1196,6 +1669,8 @@ static void dsp_main(void *a)
         }
         if (r > chunk)
             r = chunk;
+        if (sc->cfg.drop_every && fake_dropout(sc, rx, r))
+            continue;
         if (!sc->sess && sc->n >= (long)answer_n) {
             if (sc->line.drop_backlog && (dropped = sc->line.drop_backlog(sc->line.ctx)))
                 slog(sc, LOG_DEBUG, "dropped %.0f ms of queued adapter audio (at the answer) so it adds no delay",
@@ -1220,7 +1695,18 @@ static void dsp_main(void *a)
         } else {
             memset(tx, 0, (size_t)r * sizeof *tx);
         }
-        sc->line.write(sc->line.ctx, tx, r);
+        if (sc->shift_back && sc->n >= sc->shift_back) {
+            sc->shift_back = 0;
+            sc->shift_skip = 321;
+        }
+        if (sc->shift_skip) {
+            int k = sc->shift_skip < r ? sc->shift_skip : r;
+            sc->shift_skip -= k;
+            if (k < r)
+                sc->line.write(sc->line.ctx, tx + k, r - k);
+        } else {
+            sc->line.write(sc->line.ctx, tx, r);
+        }
         sc->n += r;
         /* the rest runs every 10 ms, also when the line works in smaller chunks */
         if (staged + r > BLOCK)
@@ -1251,8 +1737,10 @@ static void dsp_main(void *a)
         check(sc);
         data_io(sc);
         auto_reneg(sc);
+        recovery(sc);
         forced_test(sc);
         live_test(sc);
+        calm(sc);
         step_down_retrain(sc);
         report(sc);
         if (sc->ended && sc->end_at == 0)
@@ -1265,6 +1753,11 @@ static void dsp_main(void *a)
         if (sc->cfg.max_secs && !sc->ending && sc->n - sc->answer_n > (long)sc->cfg.max_secs * FS) {
             char why[64];
             snprintf(why, sizeof why, "%u s call limit reached", sc->cfg.max_secs);
+            if (ending(sc, why))
+                break;
+        } else if (!sc->ending && sc->dead_link) {
+            char why[sizeof sc->why];
+            snprintf(why, sizeof why, "%s", sc->why);
             if (ending(sc, why))
                 break;
         } else if (!sc->ending && sc->data_eof) {
@@ -1289,6 +1782,7 @@ static void dsp_main(void *a)
             sv_sess_txq(sc->sess, q);
         slog(sc, LOG_DEBUG, "SoftV90: %lu bytes upstream, %lu bytes queued downstream, %ld sent%s",
              sc->up_bytes, sc->down_bytes, q[1], sc->up_dropped ? " (some upstream dropped: PPP side not reading)" : "");
+        totals(sc);
         slog(sc, LOG_DEBUG, "softmodem timing: slowest %g ms block took %u ms, %lu blocks over 5 ms",
              chunk * 1000.0 / FS, (unsigned)sc->run_ms_max, sc->blocks_slow);
         sv_sess_free(sc->sess);
@@ -1316,6 +1810,7 @@ softcall *softcall_start(const softcall_cfg *cfg, const softline *line, plat_soc
         sc->cfg.max_queue = 512;
     sc->line = *line;
     sc->sock = data;
+    sc->tot_snr = 1e9;
     sc->stage = -1;
     sc->p4_seen_state = -1;
     sc->spk_fd = -1;
@@ -1326,6 +1821,15 @@ softcall *softcall_start(const softcall_cfg *cfg, const softline *line, plat_soc
         sc->ring_tx = malloc(cap * sizeof *sc->ring_tx);
         if (sc->ring_rx && sc->ring_tx) {
             sc->ring_cap = cap;
+            if (sc->line.zero_gaps && (sc->hic_mem = malloc(2u * HIC_MAX * HIC_LEN * sizeof *sc->hic_mem))) {
+                int i;
+                /* touch it now: no page faults on the DSP thread */
+                memset(sc->hic_mem, 0, 2u * HIC_MAX * HIC_LEN * sizeof *sc->hic_mem);
+                for (i = 0; i < HIC_MAX; i++) {
+                    sc->hic[i].rx = sc->hic_mem + (size_t)(2 * i) * HIC_LEN;
+                    sc->hic[i].tx = sc->hic_mem + (size_t)(2 * i + 1) * HIC_LEN;
+                }
+            }
         } else {
             free(sc->ring_rx);
             free(sc->ring_tx);
@@ -1337,9 +1841,12 @@ softcall *softcall_start(const softcall_cfg *cfg, const softline *line, plat_soc
     if (!sc->th) {
         free(sc->ring_rx);
         free(sc->ring_tx);
+        free(sc->hic_mem);
         free(sc);
         return NULL;
     }
+    if (sc->ring_cap && sc->cfg.full_wav && !(sc->full_th = plat_thread_start(full_main, sc)))
+        sc->full_err = 1;
     return sc;
 }
 
@@ -1404,10 +1911,18 @@ void softcall_finish(softcall *sc, char *why, size_t whylen)
         return;
     plat_thread_join(sc->th);
     softcall_drain(sc);
+    if (sc->full_th) {
+        ST(sc->full_quit, 1);
+        plat_thread_join(sc->full_th);
+    }
+    if (sc->full_err)
+        dpc_log(LOG_WARN, "The full call recording is not complete (%s)",
+                sc->full_err == 2 ? "the disk was too slow" : "could not write the file");
     if (why && whylen)
         snprintf(why, whylen, "%s", sc->end_why);
     free(sc->ring_rx);
     free(sc->ring_tx);
+    free(sc->hic_mem);
     free(sc);
 }
 

@@ -59,6 +59,9 @@ typedef struct {
     uint8_t down[DOWN_BUF];       /* host -> Dreamcast, not taken by lwIP yet */
     size_t down_len, down_off;
     int host_eof, dc_shut;
+    uint16_t ftp_data;            /* FTP: the port of a PORT command sent on as PASV, waiting for the reply */
+    char ftp_line[256];           /* ... the reply so far */
+    size_t ftp_n;
 } tcp_relay;
 
 typedef struct {
@@ -387,6 +390,84 @@ static void fix_dc2k2(tcp_relay *r, uint8_t *p, size_t n)
     }
 }
 
+/* ---- active FTP */
+
+/* "PORT 192,168,1,2,4,1" from the Dreamcast's side -> "PASV". Clients send one
+ * command per segment; anything else passes unchanged. */
+static struct pbuf *ftp_command(tcp_relay *r, struct tcp_pcb *pcb, struct pbuf *p)
+{
+    char line[64];
+    unsigned a[6];
+    size_t n = pbuf_copy_partial(p, line, sizeof line - 1, 0);
+    struct pbuf *q;
+    int i;
+
+    line[n] = 0;
+    if (p->tot_len >= sizeof line || n < 2 || line[n - 1] != '\n')
+        return p;
+    for (i = 0; i < 4; i++)
+        if ((line[i] & ~0x20) != "PORT"[i])
+            return p;
+    if (sscanf(line + 4, " %u,%u,%u,%u,%u,%u", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]) != 6)
+        return p;
+    for (i = 0; i < 6; i++)
+        if (a[i] > 255)
+            return p;
+    if ((a[0] << 24 | a[1] << 16 | a[2] << 8 | a[3]) != N.cfg.dc_ip || a[4] < 4)
+        return p;
+    if (!(q = pbuf_alloc(PBUF_RAW, 6, PBUF_RAM)))
+        return p;
+    pbuf_take(q, "PASV\r\n", 6);
+    if (p->tot_len > 6)
+        tcp_recved(pcb, (u16_t)(p->tot_len - 6));   /* flush_up counts only what it sends */
+    pbuf_free(p);
+    r->ftp_data = (uint16_t)(a[4] << 8 | a[5]);
+    r->ftp_n = 0;
+    return q;
+}
+
+static int ftp_open(const tcp_relay *ctl, uint16_t port);
+
+/* the server's answer to that PASV: open the data connection, and tell the
+ * Dreamcast its PORT worked. Works on r->down; a refusal passes unchanged. */
+static void ftp_reply(tcp_relay *r)
+{
+    size_t k = 0, rest;
+    const char *say;
+    unsigned a[6];
+    char *q;
+
+    while (k < r->down_len && r->ftp_n < sizeof r->ftp_line - 1) {
+        r->ftp_line[r->ftp_n++] = (char)r->down[k++];
+        if (r->ftp_line[r->ftp_n - 1] == '\n')
+            break;
+    }
+    r->ftp_line[r->ftp_n] = 0;
+    if (!r->host_eof && r->ftp_n < sizeof r->ftp_line - 1 && (!r->ftp_n || r->ftp_line[r->ftp_n - 1] != '\n')) {
+        r->down_len = 0;             /* the rest of the line is still to come */
+        return;
+    }
+    say = r->ftp_line;
+    if (!strncmp(say, "227", 3)) {
+        q = r->ftp_line + 3;
+        while (*q && (*q < '0' || *q > '9'))
+            q++;
+        say = "425 Can't open data connection.\r\n";
+        /* the address in it may be the server's private one: use the one we are connected to */
+        if (sscanf(q, "%u,%u,%u,%u,%u,%u", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]) == 6 &&
+            a[4] < 256 && a[5] < 256 && ftp_open(r, (uint16_t)(a[4] << 8 | a[5])))
+            say = "200 PORT command successful.\r\n";
+    }
+    rest = r->down_len - k;
+    if (strlen(say) + rest > sizeof r->down)
+        rest = sizeof r->down - strlen(say);         /* can't be: a server waits for the next command */
+    memmove(r->down + strlen(say), r->down + k, rest);
+    memcpy(r->down, say, strlen(say));
+    r->down_len = strlen(say) + rest;
+    r->ftp_data = 0;
+    r->ftp_n = 0;
+}
+
 static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
 {
     tcp_relay *r = arg;
@@ -396,6 +477,8 @@ static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err)
             pbuf_free(p);
         return ERR_OK;
     }
+    if (p && !r->inbound && !r->ftp_data && r->vis_port == (N.cfg.ftp_port ? N.cfg.ftp_port : 21))
+        p = ftp_command(r, pcb, p);
     if (!p) {
         char a[16];
         r->dc_fin = 1;
@@ -776,6 +859,60 @@ static err_t on_dc_connected(void *arg, struct tcp_pcb *pcb, err_t err)
     return ERR_OK;
 }
 
+/* FTP data: one connection to the server, one to the Dreamcast from the
+ * server's address, port 20, as a server would open it. */
+static int ftp_open(const tcp_relay *ctl, uint16_t port)
+{
+    tcp_relay *r = NULL;
+    struct tcp_pcb *pcb;
+    ip4_addr_t a;
+    char b[16];
+    int i;
+
+    for (i = 0; i < MAX_TCP; i++)
+        if (!N.tcp[i].used) {
+            r = &N.tcp[i];
+            break;
+        }
+    pcb = r ? tcp_new() : NULL;
+    if (!pcb)
+        return 0;
+    ip4_addr_set_u32(&a, lwip_htonl(ctl->vis_ip));
+    if (tcp_bind(pcb, &a, 20) != ERR_OK && tcp_bind(pcb, &a, 0) != ERR_OK) {
+        tcp_abort(pcb);
+        return 0;
+    }
+    memset(r, 0, sizeof *r);
+    r->s = plat_tcp_connect(ctl->real_ip, port);
+    if (r->s == PLAT_BADSOCK) {
+        tcp_abort(pcb);
+        return 0;
+    }
+    r->used = 1;
+    r->inbound = r->dc_connecting = r->connecting = 1;
+    r->pcb = pcb;
+    r->vis_ip = ctl->vis_ip;
+    r->real_ip = ctl->real_ip;
+    r->vis_port = pcb->local_port;
+    r->real_port = port;
+    r->dc_port = ctl->ftp_data;
+    r->started = N.now;
+    N.st.tcp_open++;
+    N.st.tcp_total++;
+    tcp_arg(pcb, r);
+    tcp_recv(pcb, on_recv);
+    tcp_sent(pcb, on_sent);
+    tcp_err(pcb, on_err);
+    tcp_nagle_disable(pcb);
+    ip4_addr_set_u32(&a, lwip_htonl(N.cfg.dc_ip));
+    if (tcp_connect(pcb, &a, r->dc_port, on_dc_connected) != ERR_OK) {
+        relay_abort(r);
+        return 0;
+    }
+    nlog(0, "FTP data: %s:%u to the Dreamcast's port %u", ipstr(r->real_ip, b), port, r->dc_port);
+    return 1;
+}
+
 /* A caller reached one of the game ports on the PC: open the same
  * connection to the Dreamcast, from the caller's address and port, so the
  * game sees who is really calling (peer-to-peer games check). */
@@ -885,6 +1022,8 @@ static void tcp_poll_done(tcp_relay *r, int got)
             r->down_off = 0;
             fix_dc2k2(r, r->down, r->down_len);
         }
+        if (r->ftp_data)
+            ftp_reply(r);
         push_down(r);
     }
     if (r->used)
@@ -1460,6 +1599,7 @@ int nat_ip4_input(struct pbuf *p, struct netif *inp)
 
     if (!N.ready || inp != N.netif)
         return 0;
+    N.st.dc_packets++;
     len = pbuf_copy_partial(p, ip, (u16_t)(p->tot_len < sizeof ip ? p->tot_len : sizeof ip), 0);
     if (len < 20 || (ip[0] >> 4) != 4)
         goto drop;

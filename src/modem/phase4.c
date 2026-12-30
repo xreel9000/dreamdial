@@ -129,11 +129,16 @@ int p4d_snr_rate(double snr_db, double sym_rate)
     return k < 2 ? 2 : k > 14 ? 14 : k;
 }
 
-static int up_rate_cap(const p4d *d)
+int p4d_up_ceiling(const p4d *d)
 {
     int cap = d->up_max;
     for (int i = 0; i < 6; i++)
         if (d->rx && fabs(v34_sym_rate[i] - d->rx->S) < 1.0 && up_sym_max[i] < cap) cap = up_sym_max[i];
+    return cap;
+}
+static int up_rate_cap(const p4d *d)
+{
+    int cap = p4d_up_ceiling(d);
     if (d->up_snr_cap >= 2 && d->up_snr_cap < cap) cap = d->up_snr_cap;
     return cap;
 }
@@ -150,6 +155,7 @@ static void mp_clamp(p4d *d)
     if (d->clearing) { d->mp.drn = 0; d->mp.rates = 0; return; }   /* 9.7: MP with data rate 0 = cleardown */
     int cap = up_rate_cap(d);
     d->mp.drn = cap;
+    d->mp.trellis = d->up_trellis;
     d->mp.rates = (1 << (cap - 1)) - 1;     /* 4800 .. cap * 2400 */
 }
 
@@ -583,6 +589,7 @@ static int up_hook(void *ctx, long m, cplx y, cplx *ref)
     if (d->ec) {                                   /* descrambled upstream bits -> V.42 */
         if (d->up.nout < d->up_fed) d->up_fed = 0; /* receiver restarted (renegotiation) */
         if (d->up.nout - d->up_fed > V34RX_OUT) d->up_fed = d->up.nout - V34RX_OUT;
+        if (d->up_mute) d->up_fed = d->up.nout;
         for (; d->up_fed < d->up.nout; d->up_fed++) v42_rx_bit(&d->lapm, d->up.out[d->up_fed & (V34RX_OUT - 1)]);
     }
     return r;
@@ -595,6 +602,7 @@ static void up_start(p4d *d)
     for (int i = 0; i < 6; i++) if (fabs(v34_sym_rate[i] - r->S) < 1.0) sidx = i;
     d->up_rate = p4d_up_rate(d);
     d->up_on = sidx >= 0 && d->up_rate > 0 && v34rx_init(&d->up, d->up_rate, sidx);
+    v34rx_set_trellis(&d->up, 16 << d->mp.trellis);
     d->up_m0 = r->ones20_m + 1;                /* B1 starts with the symbol after E */
     d->up_read = 0;
     d->up_starts++;

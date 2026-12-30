@@ -26,13 +26,14 @@ typedef struct {
 /* built with Apple USB Modem support? */
 int apple_supported(void);
 
-/* Off-hook and streaming. 0 = ok; else -1 and why in err. */
+/* Off-hook, ready to check loop current. Audio starts at pickup.
+ * 0 = ok, -3 = claimed but unresponsive, -1 = other error. Details in err. */
 int apple_open(const apple_cfg *cfg, char *err, size_t errcap);
 
 /* Wait for the Dreamcast: dial tone when it picks up, then its digits.
  * 0 = it dialled (number, may be empty: answered blind), -1 = stop asked,
- * -2 = the modem sent no sound for 5 s, -3 = its USB transfers ended
- * (unplugged, or gone from the bus). */
+ * -2 = the modem sent no sound for 5 s, -3 = a USB line check or audio
+ * startup failed, or transfers ended. */
 int apple_wait_call(char *number, size_t cap);
 
 /* The answered call's line for softcall_start (1 ms chunks). Call right

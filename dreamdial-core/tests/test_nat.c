@@ -68,7 +68,7 @@ typedef struct {
     size_t n;
 } pkt_t;
 
-static pkt_t rx[512];
+static pkt_t rx[1024];
 static int nrx;
 static hdlc_rx_t srv_rx;
 static ppp_pcb *pcb;
@@ -88,7 +88,7 @@ static void sink_frame(void *ctx, const uint8_t *f, size_t n)
     proto = rd_u8(&r);
     if (!(proto & 1))
         proto = (uint16_t)((proto << 8) | rd_u8(&r));
-    if (proto == 0x0021 && nrx < 512 && rd_left(&r) <= 1500) {
+    if (proto == 0x0021 && nrx < 1024 && rd_left(&r) <= 1500) {
         rx[nrx].n = rd_left(&r);
         memcpy(rx[nrx].d, r.p + r.pos, rx[nrx].n);
         nrx++;
@@ -388,6 +388,87 @@ static int svc_handle(void *ctx, const uint8_t *req, size_t n, int eof, uint8_t 
     return 0;
 }
 
+/* a small FTP server that only does PASV: RETR sends 9000 bytes, STOR keeps what it got.
+ * Its PASV reply names a private address (as behind a router) and comes in two pieces. */
+static int ftp_port, ftp_mode;            /* mode 1: refuses PASV */
+static char ftp_seen[256];
+static volatile long ftp_stored;
+static void *ftp_srv(void *arg)
+{
+    int lfd = *(int *)arg;
+    for (;;) {
+        int c = accept(lfd, NULL, NULL), dl = -1, dport = 0;
+        char line[128];
+        size_t n = 0;
+        if (c < 0)
+            return NULL;
+        while (n < sizeof line - 1 && read(c, line + n, 1) == 1) {
+            char out[128];
+            if (line[n++] != '\n')
+                continue;
+            line[n] = 0;
+            n = 0;
+            strncat(ftp_seen, line, sizeof ftp_seen - strlen(ftp_seen) - 1);
+            out[0] = 0;
+            if (!strncmp(line, "PASV", 4) && ftp_mode)
+                snprintf(out, sizeof out, "502 No PASV here.\r\n");
+            else if (!strncmp(line, "PASV", 4)) {
+                if (dl >= 0) close(dl);
+                dl = listen_tcp(&dport);
+                if (write(c, "227 Entering Pas", 16) != 16) break;
+                usleep(20000);
+                snprintf(out, sizeof out, "sive Mode (10,0,0,5,%d,%d).\r\n", dport >> 8, dport & 255);
+            } else if (!strncmp(line, "RETR", 4) || !strncmp(line, "STOR", 4)) {
+                static char big[9000];
+                int d = accept(dl, NULL, NULL);
+                memset(big, 'f', sizeof big);
+                if (write(c, "150 Go\r\n", 8) != 8) break;
+                if (line[0] == 'R') {
+                    if (write(d, big, sizeof big) != (ssize_t)sizeof big) break;
+                } else {
+                    ssize_t k;
+                    while ((k = read(d, big, sizeof big)) > 0) ftp_stored += k;
+                }
+                close(d);
+                snprintf(out, sizeof out, "226 Done\r\n");
+            } else
+                snprintf(out, sizeof out, "500 What?\r\n");
+            if (write(c, out, strlen(out)) != (ssize_t)strlen(out)) break;
+        }
+        if (dl >= 0) close(dl);
+        close(c);
+    }
+}
+
+/* until n bytes came back, 2 s at most */
+static void pump_got(dctcp *t, size_t n)
+{
+    int i;
+    for (i = 0; i < 400 && t->ngot < n; i++) {
+        pump(5);
+        usleep(4000);
+        tcp_take(t);
+    }
+}
+
+/* the server's side opens a connection to the Dreamcast's port: answer its SYN */
+static int dc_answer(dctcp *t, int mark, uint16_t port)
+{
+    int i;
+    for (i = mark; i < nrx; i++) {
+        const uint8_t *ip = rx[i].d, *tcp = ip + 20;
+        if (ip[9] == 6 && be32(ip + 12) == FAR && be16(tcp + 2) == port && (tcp[13] & 0x12) == 0x02) {
+            memset(t, 0, sizeof *t);
+            t->dst = FAR; t->sport = port; t->dport = be16(tcp);
+            t->snd_nxt = 50000; t->rcv_nxt = be32(tcp + 4) + 1; t->seen = nrx;
+            tcp_send(t, 0x12, NULL, 0);
+            pump(20);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     pthread_t th;
@@ -422,6 +503,11 @@ int main(int argc, char **argv)
             dns2_fd = -1;
         }
     }
+    {
+        static int ffd;
+        ffd = listen_tcp(&ftp_port);
+        pthread_create(&th, NULL, ftp_srv, &ffd);
+    }
     zfd = listen_tcp(&closed_port);
     close(zfd);                              /* nothing listens there now */
     local_port_allowed = (uint16_t)tcp_echo_port;
@@ -434,6 +520,7 @@ int main(int argc, char **argv)
     cfg.dns[0] = LO;
     cfg.dns[1] = dns2_fd >= 0 ? LO2 : 0;
     cfg.dns_port = (uint16_t)dns_port;
+    cfg.ftp_port = (uint16_t)ftp_port;
     cfg.public_ip = 0xC0A80A0Au;             /* 192.168.10.10 */
     cfg.fixes = 1;
     cfg.redirects = redirs;
@@ -747,6 +834,69 @@ int main(int argc, char **argv)
         }
         CHECK(found);
         close(fd);
+    }
+
+    /* --- active FTP: PORT goes out as PASV, and we open the data connection to the Dreamcast */
+    {
+        static dctcp c, d;
+        nat_stats_t st0, st;
+        char cmd[64];
+        int k, mark;
+        nat_get_stats(&st0);
+        tcp_open(&c, FAR, 1050, (uint16_t)ftp_port);
+        CHECK(c.synack);
+        for (k = 0; k < 2; k++) {            /* 0 = download, 1 = upload */
+            uint16_t port = (uint16_t)(1290 + k);
+            mark = nrx;
+            c.ngot = 0;
+            snprintf(cmd, sizeof cmd, "PORT %u,%u,%u,%u,%u,%u\r\n", (unsigned)(DC >> 24), (unsigned)(DC >> 16 & 255),
+                     (unsigned)(DC >> 8 & 255), (unsigned)(DC & 255), port >> 8, port & 255);
+            tcp_send(&c, 0x18, cmd, strlen(cmd));
+            pump_got(&c, 30);
+            CHECK(c.ngot == 30 && memcmp(c.got, "200 PORT command successful.\r\n", 30) == 0);
+            CHECK(dc_answer(&d, mark, port));
+            if (k == 0)
+                CHECK(d.dport == 20);
+            tcp_send(&c, 0x18, k ? "STOR x\r\n" : "RETR x\r\n", 8);
+            pump_got(&c, 38);
+            if (k) {
+                static char up[1000];
+                tcp_send(&d, 0x18, up, sizeof up);
+                pump(20);
+                tcp_send(&d, 0x18, up, sizeof up);
+                pump(20);
+            } else {
+                int i;
+                for (i = 0; i < 20 && !d.fin; i++) {
+                    pump(20);
+                    usleep(2000);
+                    tcp_take(&d);
+                }
+                CHECK(d.ngot == 9000 && d.got[0] == 'f' && d.got[8999] == 'f' && d.fin);
+            }
+            tcp_send(&d, 0x11, NULL, 0);
+            pump_got(&c, 48);
+            pump(50);
+            tcp_take(&d);
+            CHECK(d.fin && !d.rst);
+            CHECK(c.ngot == 30 + 8 + 10 && memcmp(c.got + 38, "226 Done\r\n", 10) == 0);
+        }
+        CHECK(ftp_stored == 2000);
+        /* a refusal reaches the Dreamcast; a PORT naming someone else is not touched */
+        ftp_mode = 1;
+        c.ngot = 0;
+        tcp_send(&c, 0x18, cmd, strlen(cmd));
+        pump_got(&c, 19);
+        CHECK(c.ngot == 19 && memcmp(c.got, "502 No PASV here.\r\n", 19) == 0);
+        c.ngot = 0;
+        tcp_send(&c, 0x18, "PORT 1,2,3,4,5,6\r\n", 18);
+        pump_got(&c, 11);
+        CHECK(strstr(ftp_seen, "PORT 1,2,3,4,5,6") != NULL && c.ngot == 11);
+        tcp_send(&c, 0x11, NULL, 0);
+        pump(100);
+        tcp_take(&c);
+        nat_get_stats(&st);
+        CHECK(c.fin && st.tcp_open == st0.tcp_open);
     }
 
     /* --- inbound TCP game port: a caller on this PC connects to :47010; lwIP
