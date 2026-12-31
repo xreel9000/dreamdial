@@ -27,8 +27,8 @@ typedef struct {
 #define WHY_CALL "Lets the Dreamcast dial without signing in first. Without it there's no dial tone."
 #define WHY_IMPEDANCE "The kind of phone line the adapter imitates. The right one keeps the Dreamcast from hearing its own " \
                       "signal back. A US Dreamcast wants 600."
-#define WHY_VOLUME "How loud this PC sounds to the Dreamcast. Too loud distorts, too quiet drowns in noise. If calls slow " \
-                   "down, try 3 dB lower or higher."
+#define WHY_VOLUME "How loud this PC sounds to the Dreamcast. Too loud distorts, too quiet drowns in noise. If V.90 " \
+                   "calls keep retraining, lower the download signal level in DreamDial instead."
 #define WHY_VOLUME_IN "How loud the Dreamcast sounds to this PC. 0 = passed on unchanged."
 #define WHY_PACKET "How much sound goes in each network packet: 20 ms, the size DreamDial uses too."
 #define WHY_JITTER "Keeps some sound in reserve so a short network hiccup isn't heard. A large reserve is safer."

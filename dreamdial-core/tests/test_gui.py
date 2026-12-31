@@ -555,21 +555,26 @@ def test_failures(g):
           "ATA options")
     check(args[args.index("--down-max") + 1] == "44000", "download cap")
     check(args[args.index("--up-max") + 1] == "26400", "ATA: upload cap by default")
-    check("--max-pwr" not in args, "ATA: stock V.90 power by default")
-    check(ata(g, "save", {"ata_quiet_v90": 1}).get("error") == "ata_quiet_v90: true or false",
-          "ATA: quiet V.90 requires a boolean")
-    r = ata(g, "save", {"ata_quiet_v90": True, "ata_down_max": 46667})
-    check(r.get("settings", {}).get("ata_quiet_v90") is True, "ATA: quiet V.90 saved")
+    check(args[args.index("--max-pwr") + 1] == "-8", "ATA: quieter V.90 signal by default")
+    for bad in (-7, 1, "-8", True, -8.5):
+        check(ata(g, "save", {"ata_level": bad}).get("error") == "unknown signal level", "ATA: signal level %r refused" % (bad,))
+    r = ata(g, "save", {"ata_level": -10, "ata_down_max": 46667})
+    check(r.get("settings", {}).get("ata_level") == -10, "ATA: signal level saved")
     for cap in (46667, 0, 33600):
         ata(g, "save", {"ata_down_max": cap})
         g.request("POST", "/api/start", {})
         ev.wait(lambda e: e["type"] == "state" and e["running"] is False, what="ATA power test")
         args = g.engine_args()
         check(("--down-max" not in args if not cap else args[args.index("--down-max") + 1] == str(cap))
-              and args[args.index("--up-max") + 1] == "26400", "ATA: quiet setting preserves speeds")
-        check(("--max-pwr" not in args if cap == 33600 else args[args.index("--max-pwr") + 1] == "-7"),
+              and args[args.index("--up-max") + 1] == "26400", "ATA: signal level preserves speeds")
+        check(("--max-pwr" not in args if cap == 33600 else args[args.index("--max-pwr") + 1] == "-10"),
               "ATA: lower power only for V.90")
-    ata(g, "save", {"ata_quiet_v90": False, "ata_down_max": 44000})
+    g.request("POST", "/api/settings", {"ata_level": -50, "ata_down_max": 0})     # not checked on this way in
+    g.request("POST", "/api/start", {})
+    ev.wait(lambda e: e["type"] == "state" and e["running"] is False, what="ATA odd level")
+    args = g.engine_args()
+    check(args[args.index("--max-pwr") + 1] == "-8", "ATA: an odd level in the file means the default")
+    ata(g, "save", {"ata_level": 0, "ata_down_max": 44000})
     check(ata(g, "save", {"ata_up_max": 27000}).get("error") == "unknown upload speed", "save refuses an odd upload speed")
     r = ata(g, "save", {"ata_up_max": 0})
     check(r.get("settings", {}).get("ata_up_max") == 0, "upload cap off")
@@ -579,7 +584,8 @@ def test_failures(g):
     g.request("POST", "/api/start", {})
     ev.wait(lambda e: e["type"] == "state" and e["running"] is False, what="ata run 2")
     check("--step-down-retrain" in g.engine_args(), "ATA: step-down retrain on")
-    check("--max-pwr" not in g.engine_args(), "ATA: quiet V.90 switched off")
+    args = g.engine_args()
+    check(args[args.index("--max-pwr") + 1] == "-4.5", "ATA: loudest signal level")
     check("--up-max" not in g.engine_args(), "ATA: no upload cap when set to the highest")
     ata(g, "save", {"ata_up_max": 24000})
     check(ata(g, "save", {"ata_step_retrain": "yes"}).get("error") == "ata_step_retrain: true or false",

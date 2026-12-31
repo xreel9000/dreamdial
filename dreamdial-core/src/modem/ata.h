@@ -28,8 +28,13 @@
 
 #define ATA_MAX_PORTS 16
 #define ATA_NUM_GAINS 5
+#define ATA_NUM_LEVELS 5
+#define ATA_LEVEL_DEFAULT (-8)
 #define ATA_NUM_IMPEDANCES 8
 extern const int ata_gains[ATA_NUM_GAINS];
+/* The loudest V.90 download signal the Dreamcast may ask for, dBm0 (0 = the standard -4.5). Louder codes
+ * overflow inside an SPA112, before its volume setting, so turning that down doesn't help. */
+extern const int ata_levels[ATA_NUM_LEVELS];
 extern const char *const ata_impedances[ATA_NUM_IMPEDANCES];
 
 /* What one request needs, copied from the settings by the event loop. */

@@ -34,6 +34,7 @@
 #include "../net/dnsq.h"
 #include "../net/https.h"
 #include "log.h"
+#include "../modem/ata.h"
 #include "../modem/callsound.h"
 #include "../modem/modem.h"
 #include "../platform/plat.h"
@@ -635,8 +636,8 @@ static void usage(void)
            "  --down-max BPS       cap the downstream (33600 or less = V.34 only)\n"
            "  --up-max BPS         cap the upstream the client may pick\n"
            "                       (4800-33600, steps of 2400; default 33600)\n"
-           "  --max-pwr DBM0       experiment: the loudest signal the client may ask us for\n"
-           "                       (-16 to -0.5; default -4.5)\n"
+           "  --max-pwr DBM0       the loudest V.90 signal the client may ask us for\n"
+           "                       (-16 to -0.5; default -4.5, with --modem ata -8)\n"
            "  --info1-add-pwr-red DB  experiment: let the client transmit up to DB (0-7) dB quieter\n"
            "  --reneg-trn2d MS     experiment: TRN2d before our MP in a rate renegotiation, ms\n"
            "                       (1-2000; default 255): a client still training on it\n"
@@ -713,7 +714,7 @@ static void set_defaults(options *o)
     nat_config_t *nc = &o->dc.link.nat;
     memset(o, 0, sizeof *o);
     /* phone adapter softmodem: the Dreamcast settings of src/hw/pppbridge.py */
-    o->sd.call.max_pwr = -4.5;
+    o->sd.call.max_pwr = 0;                 /* 0 = not given: main picks it for the modem */
     /* the adapter's digital mu-law path: the session puts out ucode_linear(u) x
      * 4000 / 8031, so gain 8031 / 4000 makes every PCM sample an exact mu-law
      * level and the adapter sends the very Ucode the Dreamcast trained on
@@ -1289,6 +1290,8 @@ int main(int argc, char **argv)
             nc->dc_ip >> 24, nc->dc_ip >> 16 & 255, nc->dc_ip >> 8 & 255, nc->dc_ip & 255);
 
     lwip_init();
+    if (!o.sd.call.max_pwr)
+        o.sd.call.max_pwr = o.use_ata ? ATA_LEVEL_DEFAULT : -4.5;
     if (o.use_ata || o.use_apple) {
         ret = run_softmodem(&o);
     } else {

@@ -22,10 +22,13 @@ static const char *SPEED_NAMES[NSPEEDS] = {"33.6k (V.34, recommended)", "Highest
 #define NUPS 7
 static const int UPS[NUPS] = {0, 31200, 28800, 26400, 24000, 21600, 19200};
 static const char *UP_NAMES[NUPS] = {"Highest", "31.2k", "28.8k", "26.4k (recommended)", "24k", "21.6k", "19.2k"};
+#define NLEVELS 5
+static const int LEVELS[NLEVELS] = {0, -6, -8, -10, -12};
+static const char *LEVEL_NAMES[NLEVELS] = {"-4.5 dBm0 (loudest)", "-6 dBm0", "-8 dBm0 (recommended)", "-10 dBm0", "-12 dBm0"};
 
 static Ihandle *txt_host, *lst_found, *lbl_model, *txt_user, *txt_pass, *lst_port, *lbl_state, *btn_setup,
                *btn_undo, *btn_check, *lst_gain, *lst_imp, *btn_sound, *lst_speed, *lst_up, *btn_find, *btn_look,
-               *btn_web, *row_fw, *lbl_fw, *btn_fw, *tg_quiet;
+               *btn_web, *row_fw, *lbl_fw, *btn_fw, *lst_level;
 static cJSON *g_found, *g_report;
 static int g_busy;                      /* a check or a change is on its way */
 
@@ -138,7 +141,10 @@ void ata_sync(void)
         if ((int)jnum(g_settings, "ata_down_max") == SPEEDS[i])
             IupSetInt(lst_speed, "VALUE", i + 1);
     IupSetInt(lst_up, "VALUE", 4);
-    IupSetAttribute(tg_quiet, "VALUE", jbool(g_settings, "ata_quiet_v90") ? "ON" : "OFF");
+    IupSetInt(lst_level, "VALUE", 3);
+    for (i = 0; i < NLEVELS; i++)
+        if (cJSON_GetObjectItem(g_settings, "ata_level") && (int)jnum(g_settings, "ata_level") == LEVELS[i])
+            IupSetInt(lst_level, "VALUE", i + 1);
     for (i = 0; i < NUPS; i++)
         if (cJSON_GetObjectItem(g_settings, "ata_up_max") && (int)jnum(g_settings, "ata_up_max") == UPS[i])
             IupSetInt(lst_up, "VALUE", i + 1);
@@ -738,15 +744,13 @@ static int speed_pick(Ihandle *ih, char *text, int item, int on)
     return IUP_DEFAULT;
 }
 
-static int quiet_pick(Ihandle *ih, int on)
+static int level_pick(Ihandle *ih, char *text, int item, int on)
 {
-    cJSON *b;
     (void)ih;
-    if (g_syncing)
+    (void)text;
+    if (g_syncing || !on || item < 1 || item > NLEVELS)
         return IUP_DEFAULT;
-    b = cJSON_CreateObject();
-    cJSON_AddBoolToObject(b, "ata_quiet_v90", on);
-    save(b);
+    save_number("ata_level", LEVELS[item - 1]);
     sync_settings();
     return IUP_DEFAULT;
 }
@@ -900,21 +904,19 @@ Ihandle *build_ata_tab(void)
     lst_imp = droplist(IMP_NAMES, NIMPS, NULL);
     IupSetAttribute(lst_imp, "TIP", "600 ohm suits North America; Europe uses 270 + 750 ohm parallel 150 nF.");
     btn_sound = button("Send to the adapter...", (Icallback)do_sound);
-    IupSetAttribute(btn_sound, "TIP", "Every phone port on this adapter shares them. Lower the volume if calls "
-                                      "keep slowing down.");
+    IupSetAttribute(btn_sound, "TIP", "Every phone port on this adapter shares them.");
     lst_speed = droplist(SPEED_NAMES, NSPEEDS, (Icallback)speed_pick);
     IupSetAttribute(lst_speed, "VISIBLECOLUMNS", NULL);     /* room for the longest: it's the usual choice */
     IupSetAttribute(lst_speed, "TIP", "V.34 is the most stable. V.90 downloads faster but can retrain more: if it does, try a "
                                       "lower speed or another line type. Applies after Disconnect, then Start.");
     lst_up = droplist(UP_NAMES, NUPS, (Icallback)up_pick);
     IupSetAttribute(lst_up, "TIP", "Only for V.90 calls. 26.4k held up better than 28.8k in our tests. Applies after Disconnect, then Start.");
-    tg_quiet = IupToggle("Quieter V.90 signal (test)", NULL);
-    IupSetCallback(tg_quiet, "ACTION", (Icallback)quiet_pick);
-    IupSetAttribute(tg_quiet, "TIP", "Limit download power to -7 dBm0. Try with a 46.7k offer and 26.4k upload. "
-                                    "A weak line may perform worse. Applies after Disconnect, then Start.");
+    lst_level = droplist(LEVEL_NAMES, NLEVELS, (Icallback)level_pick);
+    IupSetAttribute(lst_level, "TIP", "Only for V.90 calls. A loud signal gets distorted in the adapter and makes calls retrain. A "
+                                      "quieter one is steadier but can connect a bit slower. Applies after Disconnect, then Start.");
     g3 = grid2(IupGridBox(IupLabel("Volume:"), lst_gain, IupLabel("Line type:"), lst_imp,
                           IupFill(), btn_sound, IupLabel("Top download:"), lst_speed,
-                          IupLabel("Top upload:"), lst_up, IupFill(), tg_quiet, NULL));
+                          IupLabel("Top upload:"), lst_up, IupLabel("Signal level:"), lst_level, NULL));
     mid = IupHbox(frame("Login and port", g2), frame("Sound and speed", g3), NULL);
     IupSetAttribute(mid, "NGAP", "8");
     IupSetAttribute(mid, "EXPANDCHILDREN", "YES");

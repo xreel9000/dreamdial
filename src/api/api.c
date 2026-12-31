@@ -382,7 +382,6 @@ static void start_retrain(sv_sess *s, int cause, int err)
     s->p2_start = s->n + 1;
 }
 
-/* echo canceller training window: we send Jd and the analogue modem is silent until its S */
 /* data mode: the echo canceller, with tracking and re-lock */
 static double line_ec(sv_sess *s, double x, p3rx *r, int data)
 {
@@ -400,6 +399,7 @@ static double tx_delay(sv_sess *s, double y)
     return s->txd[(s->n - s->txd_n) & 7];
 }
 
+/* echo canceller training window: we send Jd and the analogue modem is silent until its S */
 static int ec_train_now(const p3d *p) { return p->state == P3D_JD && p->rx.n_s == p->s_base; }
 
 /* After phase 2 as the V.90 digital modem with INFO1a mode 6: phase 3 at the upstream symbol rate the

@@ -20,6 +20,7 @@
 #include "../util/md5.h"
 
 const int ata_gains[ATA_NUM_GAINS] = {0, -3, -6, -9, -12};
+const int ata_levels[ATA_NUM_LEVELS] = {0, -6, -8, -10, -12};
 const char *const ata_impedances[ATA_NUM_IMPEDANCES] = {
     "600", "900", "600+2.16uF", "900+2.16uF", "270+750||150nF", "220+820||120nF",
     "220+820||115nF", "370+620||310nF"};
