@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "../src/modem/apple.h"
+#include "../src/modem/apple_timing.h"
 
 static int checks, failures;
 #define CHECK(c) do { checks++; if (!(c)) { failures++; fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
@@ -76,12 +77,37 @@ static void detect(const double *x, int n, char *got, size_t cap)
     }
 }
 
+static void test_timing(void)
+{
+    apple_timing t = {0};
+    apple_hit h;
+    int i;
+    h = apple_timing_hit(&t, 200.0, 0, 0);
+    CHECK(h.gap[AT_RX] == 0 && h.gap[AT_TX] == 0);
+    /* Wrap the history, then leave an old long delay outside the 100 ms window. */
+    for (i = 0; i < 600; ++i) {
+        double now = 200.0 + i * 0.001 + (i >= 450 ? 0.030 : 0);
+        apple_timing_add(&t, AT_RX, now - 0.0001, now);
+        apple_timing_add(&t, AT_TX, now, now + 0.0002);
+    }
+    apple_timing_add(&t, AT_POLL, 200.630, 200.632);
+    apple_timing_add(&t, AT_LOG, 200.632, 200.637);
+    apple_timing_add(&t, AT_TX, 200.637, 200.6372);
+    h = apple_timing_hit(&t, 200.638, 12345, 1);
+    CHECK(h.sample == 12345 && h.polling);
+    CHECK(fabs(h.gap[AT_RX] - 9) < 1e-6 && h.age[AT_RX] == 0);
+    CHECK(fabs(h.gap[AT_TX] - 8) < 1e-6 && fabs(h.age[AT_TX] - 0.8) < 1e-6);
+    CHECK(fabs(h.duration[AT_RX] - 0.1) < 1e-6 && fabs(h.duration[AT_TX] - 0.2) < 1e-6);
+    CHECK(fabs(h.duration[AT_POLL] - 2) < 1e-6 && fabs(h.duration[AT_LOG] - 5) < 1e-6);
+}
+
 int main(void)
 {
     static double x[MAXS];
     char got[64];
     int n;
 
+    test_timing();
     /* line.py dtmf_selftest: 80 ms digits, 70 ms gaps, noise 300, dial tone echo first */
     n = make(x, "5551234#", 6000, 4500, 80, 70, 1, 300);
     detect(x, n, got, sizeof got);

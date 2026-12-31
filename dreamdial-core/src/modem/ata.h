@@ -28,8 +28,13 @@
 
 #define ATA_MAX_PORTS 16
 #define ATA_NUM_GAINS 5
+#define ATA_NUM_LEVELS 5
+#define ATA_LEVEL_DEFAULT (-8)
 #define ATA_NUM_IMPEDANCES 8
 extern const int ata_gains[ATA_NUM_GAINS];
+/* The loudest V.90 download signal the Dreamcast may ask for, dBm0 (0 = the standard -4.5). Louder codes
+ * overflow inside an SPA112, before its volume setting, so turning that down doesn't help. */
+extern const int ata_levels[ATA_NUM_LEVELS];
 extern const char *const ata_impedances[ATA_NUM_IMPEDANCES];
 
 /* What one request needs, copied from the settings by the event loop. */
@@ -37,7 +42,7 @@ typedef struct {
     char host[64];          /* "" = none set up */
     char user[64];
     char pass[128];         /* "" = "admin" */
-    char profile[16];       /* "spa" / "gs" = automatic setup */
+    char profile[16];       /* "spa" / "gs" / "obi" = automatic setup */
     char model[64];         /* as found (picks the written steps) */
     int port;               /* phone port 1.. */
     int gain;               /* dB to the Dreamcast */
@@ -46,7 +51,8 @@ typedef struct {
     char find_host[64];     /* "find": only this address ("" = whole network) */
 } ata_args;
 
-/* One command: "find", "steps", "report", "uptime", "setup", "undo".
+/* One command: "find", "steps", "report", "uptime", "setup", "undo"; "lanside"
+ * (is this PC on an OBi202's LAN jack?) and "unlock" (from there).
  * Always returns an object; problems come back as {"error": text}. */
 json *ata_command(const char *cmd, const ata_args *a);
 
@@ -83,13 +89,23 @@ int ata_profile_of(const char *agent, char *model, size_t cap);
 int ata_gs_model_of(const char *agent, char *model, size_t cap);
 /* The settings we want ({"P47": value, ...}). cfg (may be NULL) = what the
  * adapter has: extras it doesn't know are left out. NULL if it lacks one we
- * can't do without. */
-json *ata_gs_wanted(int port, const char *server_ip, int gain_db, const char *impedance, const json *cfg);
+ * can't do without. profiles = an HT81x V2 (the port gets the profile of the same number). */
+json *ata_gs_wanted(int port, int profiles, const char *server_ip, int gain_db, const char *impedance, const json *cfg);
 /* "P47" -> "SIP server" (the P number itself if unknown). */
 const char *ata_gs_label(const char *key);
 int ata_gs_provider_use(const json *cfg, const char *server_ip, char *why, size_t cap);
 /* "21:06:47 up 22 days, 3:04" -> seconds, -1 if unknown. */
 long ata_gs_uptime(const char *text);
+/* Obihai: as ata_gs_model_of. */
+int ata_obi_model_of(const char *agent, char *model, size_t cap);
+/* One of its XML pages into cfg (see ata_obi.c). How many settings, -1 = no memory. */
+int ata_obi_parse(json *cfg, const char *page, const char *s, size_t n);
+/* {"PAGE/Name": value}. NULL + *missing: a setting it should have and doesn't. */
+json *ata_obi_wanted(int port, const char *server_ip, int gain_db, const char *impedance, const json *cfg,
+                     const char **missing);
+int ata_obi_provider_use(const json *cfg, const char *server_ip, char *why, size_t cap);
+/* " 2 Days 17:07:14    (4)" -> seconds, -1 if unknown. */
+long ata_obi_uptime(const char *text);
 /* Setting it up by hand: [{title, text, set: [{name, value, why}]}], with the
  * names this model's web page uses (ata_guide.c). */
 json *ata_guide(const char *model, int port, const char *me, int gain_db, const char *impedance);

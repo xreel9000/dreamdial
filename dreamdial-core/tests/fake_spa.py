@@ -70,6 +70,7 @@ class FakeSpa:
         self.resyncs = 0
         self.logins = 0             # tries, right or wrong
         self.fetch_ok = True        # False: never fetch (a firewall on the PC)
+        self.web_off = False        # its web page is closed on the Internet jack
         self.in_url = False         # an ATA 192 without the login page: ...&xuser=..&xpassword=..
         self.sipura, self.basic, self.pstn_proxy = "", False, ""     # "PAP2T" etc: the older web pages
         self.lock = threading.Lock()
@@ -119,6 +120,9 @@ class FakeSpa:
 
             def do_GET(self):
                 url, asked = self.path, False
+                if spa.web_off:
+                    self.close_connection = True
+                    return None
                 if spa.in_url:
                     url, _, who = url.partition("&xuser=")
                     asked = who == "%s&xpassword=%s" % (spa.user, urllib.parse.quote(spa.password, safe=""))

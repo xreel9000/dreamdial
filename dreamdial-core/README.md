@@ -60,6 +60,7 @@ Headers are included by relative path (`"../util/json.h"`), so no `-I` is needed
 | `ata.c` | phone adapter setup (Cisco SPA112 / SPA122 / ATA 191 / ATA 192): find it, back up and change its settings |
 | `ata_sipura.c` | the same setup for Linksys PAP2T / SPA2102 / SPA3102 (settings read off their web page) |
 | `ata_gs.c` | the same setup for Grandstream HT801 V2 / HT802 V2 |
+| `ata_obi.c` | the same setup for Obihai OBi200 / OBi202 |
 | `ata_guide.c` | every setting explained, for setting up any other adapter by hand |
 
 ### `src/net/`: PPP and the internet connection

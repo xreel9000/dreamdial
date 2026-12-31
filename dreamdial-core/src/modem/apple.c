@@ -113,10 +113,13 @@ char apple_dtmf_feed(apple_dtmf *d, const double *block)
 #include <unistd.h>
 
 /* rtline.c (with applemodem.c inside): the USB side */
-int rt_open(const char *logpath, int reg26, int lc_ms, int npkt, int nxfer, int target);
+int rt_listen(const char *logpath, int reg26, int lc_ms, int npkt, int nxfer, int target);
+int rt_idle_lc(void);
+int rt_start_audio(void);
 int rt_read(short *buf, int n, int timeout_ms);
 int rt_write(const short *buf, int n);
 void rt_lc(int *lc, long *seq);
+void rt_lc_pause(int on);
 int rt_rx_backlog(void);
 int rt_rx_skip(int n);
 void rt_answer(void);
@@ -137,6 +140,12 @@ enum { ST_UNDERRUN = 0, ST_DROPPED = 1, ST_TRIMMED = 2, ST_HELD = 3, ST_LEVEL_MI
 #define RT_LC_MS 200
 #define RT_REG26 0xC2
 
+/* The console hanging up leaves the line open, and the modem then delivers one full-scale value
+ * (-31703) without end. No signal does that. Needs no USB command, so it works while the loop
+ * current checks are paused. Breaks of 0.17 s were seen in a call that went on. */
+#define PIN_LEVEL 30000
+#define PIN_HUNG FS                 /* 1 s */
+
 typedef enum { W_WAIT, W_STALE, W_DIALTONE, W_DIGITS } wstate;
 
 static struct {
@@ -154,6 +163,8 @@ static struct {
     /* the call (softline) */
     long call_seq;
     int call_off, hung, dead;
+    short pin_v;                    /* the last sample received, and how often in a row it came */
+    long pin_n;
     /* the call's USB news (softline report, as rtline.py report()): counters at the last report */
     long st_last[ST_N], st_now[ST_N], st_base[ST_N];   /* base: at the answer */
     long st_conn[ST_N];             /* at the connection (apple_connected): what the Dreamcast heard in data mode */
@@ -172,10 +183,25 @@ static void status(const char *key, const char *value)
         A.cfg.status(A.cfg.ctx, key, value);
 }
 
+static void to_s16(const double *x, short *out, int n);
+
+/* one block onto the line */
+static void play(const double *tx, int n)
+{
+    short out[BLOCK];
+    to_s16(tx, out, n);
+    rt_write(out, n);
+}
+
+static int listen_for_current(void)
+{
+    return rt_listen(A.cfg.log_path, RT_REG26, RT_LC_MS, RT_NPKT, RT_XFERS, RT_CUSHION);
+}
+
 int apple_open(const apple_cfg *cfg, char *err, size_t errcap)
 {
     double amp;
-    int i, r, lc;
+    int i, r;
     if (A.open)
         return 0;
     memset(&A, 0, sizeof A);
@@ -187,16 +213,14 @@ int apple_open(const apple_cfg *cfg, char *err, size_t errcap)
         A.tone[i] = cfg->dial_tone ? amp * (sin(2 * PI * cfg->f1 * t) + (cfg->f2 > 0 ? sin(2 * PI * cfg->f2 * t) : 0.0))
                                    : 0.0;
     }
-    r = rt_open(cfg->log_path, RT_REG26, RT_LC_MS, RT_NPKT, RT_XFERS, RT_CUSHION);
+    r = listen_for_current();
     if (r) {
         snprintf(err, errcap, r == -3 ? "Apple USB Modem not found, or no permission to use it"
                                       : "could not start the Apple USB Modem (error %d)", r);
-        return -1;
+        return r == -5 ? -3 : -1;  /* claimed, but USB setup failed */
     }
     A.open = 1;
-    rt_lc(&lc, &A.seen_seq);
-    apple_dtmf_init(&A.dtmf);
-    dpc_log(LOG_DEBUG, "hook: off-hook (Apple modem), streaming in 1 ms USB packets");
+    dpc_log(LOG_DEBUG, "hook: off-hook (Apple modem), checking loop current with audio idle");
     return 0;
 }
 
@@ -285,14 +309,8 @@ void apple_close(void)
 }
 
 /* a new loop-current reading (every 200 ms): line.py DreamcastAnswer._poll_lc */
-static void poll_lc(void)
+static void line_current(int lc, int early)
 {
-    int lc;
-    long seq;
-    rt_lc(&lc, &seq);
-    if (seq == A.seen_seq || lc < 0)
-        return;
-    A.seen_seq = seq;
     if (lc > 0) {
         A.on_count++;
         A.off_count = 0;
@@ -300,7 +318,7 @@ static void poll_lc(void)
         A.off_count++;
         A.on_count = 0;
     }
-    if (A.st == W_WAIT && A.n < 2 * FS && lc > 0) {
+    if (A.st == W_WAIT && early && lc > 0) {
         /* current within 2 s of going off-hook: the Dreamcast is still off-hook from the
          * last call (its modem may still be retraining). Not a new call: wait for it to hang up. */
         A.st = W_STALE;
@@ -344,12 +362,45 @@ static void to_s16(const double *x, short *out, int n)
     }
 }
 
+/* No audio clock while waiting. Only the stale-call guard needs elapsed
+ * time here. Dial tone and digits still use sample time. */
+static int wait_pickup(uint64_t start)
+{
+    int lc, r, misses = 0;
+    while (!plat_stop_requested()) {
+        lc = rt_idle_lc();
+        if (plat_stop_requested())
+            break;
+        if (lc < 0) {
+            A.on_count = A.off_count = 0;
+            if (++misses < 2)
+                continue;
+            dpc_log(LOG_DEBUG, "Apple modem: no reply to two idle line checks");
+            return -3;
+        }
+        misses = 0;
+        line_current(lc, plat_now_ms() - start < 2000);
+        if (A.st != W_DIALTONE)
+            continue;
+        rt_lc(&lc, &A.seen_seq);
+        r = rt_start_audio();
+        if (r) {
+            dpc_log(LOG_DEBUG, "Apple modem: could not start USB audio (%d)", r);
+            return -3;
+        }
+        dpc_log(LOG_DEBUG, "Apple modem: streaming in 1 ms USB packets");
+        return 0;
+    }
+    return -1;
+}
+
 int apple_wait_call(char *number, size_t cap)
 {
     const double digit_gap = 2.0, blind_after = 15.0;
-    short in[BLOCK], out[BLOCK];
+    short in[BLOCK];
     double rx[BLOCK], tx[BLOCK];
     int i, misses = 0;
+    uint64_t start = plat_now_ms();
     if (!A.open)
         return -2;
     A.st = W_WAIT;
@@ -363,7 +414,14 @@ int apple_wait_call(char *number, size_t cap)
     status("state", "listening");
     while (!plat_stop_requested()) {
         char d;
-        int r = rt_read(in, BLOCK, 1000);
+        int r, lc;
+        long seq;
+        if (A.st == W_WAIT) {
+            r = wait_pickup(start);
+            if (r)
+                return r;
+        }
+        r = rt_read(in, BLOCK, 1000);
         if (r < 0)
             return -3;                      /* no transfers left: the modem went away */
         if (r == 0) {
@@ -376,34 +434,38 @@ int apple_wait_call(char *number, size_t cap)
         misses = 0;
         for (i = 0; i < BLOCK; i++)
             rx[i] = in[i];
-        poll_lc();
+        rt_lc(&lc, &seq);
+        if (seq != A.seen_seq && lc >= 0) {
+            A.seen_seq = seq;
+            line_current(lc, 0);
+        }
+        if (A.off_count >= 5) {                 /* 1 s without current: hung up before dialling */
+            dpc_log(LOG_INFO, "Dreamcast hung up before dialling");
+            spk_close(1);
+            rt_close();
+            if (listen_for_current() != 0)
+                return -3;
+            A.st = W_WAIT;
+            A.on_count = A.off_count = A.pulse_breaks = 0;
+            A.break_n = 0;
+            A.digits[0] = 0;
+            apple_dtmf_init(&A.dtmf);
+            continue;
+        }
+        d = apple_dtmf_feed(&A.dtmf, rx);
+        if (d) {
+            size_t len = strlen(A.digits);
+            if (!len)
+                dpc_log(LOG_INFO, "Hearing digits (dial tone stopped)");
+            if (len + 1 < sizeof A.digits) {
+                A.digits[len] = d;
+                A.digits[len + 1] = 0;
+            }
+            A.last_digit_n = A.n;
+            dpc_log(LOG_DEBUG, "  DTMF '%c' at %.1f dBFS -> number so far %s", d, A.dtmf.last_level, A.digits);
+            A.st = W_DIGITS;
+        }
         memset(tx, 0, sizeof tx);
-        if (A.st == W_DIALTONE || A.st == W_DIGITS) {
-            if (A.off_count >= 5) {                 /* 1 s without current: hung up before dialling */
-                dpc_log(LOG_INFO, "Dreamcast hung up before dialling");
-                spk_close(1);
-                A.st = W_WAIT;
-                A.on_count = 0;
-                A.break_n = 0;
-                A.digits[0] = 0;
-                apple_dtmf_init(&A.dtmf);
-            }
-        }
-        if (A.st == W_DIALTONE || A.st == W_DIGITS) {
-            d = apple_dtmf_feed(&A.dtmf, rx);
-            if (d) {
-                size_t len = strlen(A.digits);
-                if (!len)
-                    dpc_log(LOG_INFO, "Hearing digits (dial tone stopped)");
-                if (len + 1 < sizeof A.digits) {
-                    A.digits[len] = d;
-                    A.digits[len + 1] = 0;
-                }
-                A.last_digit_n = A.n;
-                dpc_log(LOG_DEBUG, "  DTMF '%c' at %.1f dBFS -> number so far %s", d, A.dtmf.last_level, A.digits);
-                A.st = W_DIGITS;
-            }
-        }
         if (A.st == W_DIALTONE) {
             if (blind_after > 0 && A.n - A.offhook_n > (long)(blind_after * FS)) {
                 dpc_log(LOG_INFO, "No digits after %.0f s off-hook (pulse dialing? %d loop breaks seen); answering anyway",
@@ -426,10 +488,8 @@ int apple_wait_call(char *number, size_t cap)
                 return 0;
             }
         }
-        if (A.st == W_DIALTONE || A.st == W_DIGITS)
-            spk_feed(rx, tx);
-        to_s16(tx, out, BLOCK);
-        rt_write(out, BLOCK);
+        spk_feed(rx, tx);
+        play(tx, BLOCK);
         A.n += BLOCK;
     }
     return -1;
@@ -460,19 +520,23 @@ static int ap_read(void *ctx, double *rx, int n, int timeout_ms)
         A.dead = 1;
         return -1;
     }
-    for (i = 0; i < k; i++)
+    for (i = 0; i < k; i++) {
         rx[i] = buf[i];
+        if (buf[i] != A.pin_v || (buf[i] < PIN_LEVEL && buf[i] > -PIN_LEVEL))
+            A.pin_n = 0;
+        A.pin_v = buf[i];
+        if (++A.pin_n >= PIN_HUNG)
+            A.hung = 1;             /* the next read ends the call */
+    }
     return k;
 }
 
 static void ap_write(void *ctx, const double *tx, int n)
 {
-    short buf[BLOCK];
     (void)ctx;
     if (n > BLOCK)
         n = BLOCK;
-    to_s16(tx, buf, n);
-    rt_write(buf, n);
+    play(tx, n);
 }
 
 static const char *ap_ended(void *ctx)
@@ -483,6 +547,13 @@ static const char *ap_ended(void *ctx)
     if (A.dead)
         return "the Apple USB Modem stopped sending audio (unplugged?)";
     return NULL;
+}
+
+static void ap_calm(void *ctx, int on)
+{
+    (void)ctx;
+    A.call_off = 0;
+    rt_lc_pause(on);
 }
 
 static size_t ap_drop_backlog(void *ctx)
@@ -577,7 +648,10 @@ void softline_apple(softline *out)
     out->hang_up = ap_hang_up;
     out->report = ap_report;
     out->chunk = CHUNK;
+    out->zero_gaps = 1;
+    out->calm = ap_calm;
     A.hung = A.dead = A.call_off = 0;
+    A.pin_n = A.pin_v = 0;
     rt_stats(A.st_last);                    /* the call's news only (not the wait's dropouts) */
     memcpy(A.st_base, A.st_last, sizeof A.st_base);
     A.st_step = 0;

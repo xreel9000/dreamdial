@@ -42,6 +42,7 @@ void take_settings(cJSON *reply);       /* a reply's "settings" replace ours */
 void save_setting(const char *key, cJSON *value);                  /* takes value */
 void sync_settings(void);
 void welcome_line(const char *a, const char *key, int colour, const char *b);     /* one more, key in colour */
+void welcome_update(const char *version);
 void refill_log(void);                  /* after the log layout changed */
 cJSON *player_named(const char *name);  /* from the last player list, or NULL */
 void show_tab(int n);

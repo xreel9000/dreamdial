@@ -269,6 +269,7 @@ void v8_answer_run(v8_answer *a, const double *rx, double *tx, int n)
         case A_ANSAM:
             v8_ansam_tx_run(&a->ansam, &y, 1);
             a->t++;
+            a->heard += a->rx.carrier;
             if (a->seq.identical >= 2 && !a->seq.cj) {
                 uint8_t o[V8_MAX_OCT];
                 v8_menu_from_octets(&a->peer, a->seq.last, a->seq.last_n);
@@ -298,6 +299,7 @@ void v8_answer_run(v8_answer *a, const double *rx, double *tx, int n)
             break;
         case A_FINAL:
             if (++a->t >= T_SIGNAL_GAP) {
+                a->exchanged = 1;
                 v8_select(&a->sent, &a->sel_pcm, &a->sel_item);
                 a->status = (a->sel_pcm || a->sel_item >= 0) ? V8_DONE : V8_FAILED;
                 a->state = A_DONE;

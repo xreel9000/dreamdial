@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* V.34 primary-channel data receiver (V.34 clauses 8-9) for the upstream direction of V.90: decodes
- * what the analogue modem sends after E (B1, then data), as configured by our MP: trellis 16-state,
+ * what the analogue modem sends after E (B1, then data), as configured by our MP: trellis 16-state (or 32, 64),
  * no precoding (MP type 0, so c(n) = p(n) = 0 and y = u = x), Θ = 0 (no non-linear encoder), minimum
  * constellation shaping, no auxiliary channel (V.90 6.1).
  *
@@ -28,7 +28,9 @@
 #include <stdint.h>
 #include "modem/qam.h"
 
-#define V34RX_TB 24              /* Viterbi traceback depth, 4D symbols */
+#define V34RX_TB 24              /* Viterbi traceback depth, 4D symbols (16 states; 32: 32, 64: 48) */
+#define V34RX_TBM 48             /* ... the largest */
+#define V34RX_NS 64              /* most states */
 #define V34RX_OUT 65536          /* output bit ring (power of two) */
 #define V34RX_CH 4096            /* async character ring (power of two) */
 #define V34RX_ZLOG 8192          /* diagnostic ring of received points, grid units (power of two) */
@@ -49,11 +51,13 @@ typedef struct {
     cplx    z0;                  /* first point of the current 4D symbol (grid units) */
     double  mse;                 /* tentative decision error (grid units^2, smoothed) */
     double  mse_v;               /* error against the Viterbi decisions (grid units^2, smoothed) */
+    double  ve_sum;              /* the same, summed since the start (slip.c takes differences) */
     /* Viterbi */
-    double  pm[16];
+    int     ns, tb;              /* states of the code (16, 32, 64), traceback depth */
+    double  pm[V34RX_NS];
     long    m;                   /* 4D symbols processed */
-    uint8_t prev[V34RX_TB + 1][16];
-    int16_t pt[V34RX_TB + 1][16][4];   /* x0, y0, x1, y1 of the survivor branch */
+    uint8_t prev[V34RX_TBM + 1][V34RX_NS];
+    int16_t pt[V34RX_TBM + 1][V34RX_NS][4];   /* x0, y0, x1, y1 of the survivor branch */
     long    dec_m;               /* 4D symbols handed to the demapper */
     long    dly_sum, dly_n;      /* decision delay (4D symbols) summed over decisions, for the log */
     /* demapper */
@@ -73,6 +77,8 @@ typedef struct {
 
 /* rate in bit/s (2400 .. 33 600), Sidx 0..5 (2400 2743 2800 3000 3200 3429). Returns 0 if invalid. */
 int  v34rx_init(v34rx *v, int rate, int Sidx);
+/* after v34rx_init: the code our MP asked for, 16 (default), 32 or 64 states (v34tx.h) */
+void v34rx_set_trellis(v34rx *v, int states);
 /* one 2D equaliser output (p3rx units); returns 1 with *ref = tentative decision in the same units */
 int  v34rx_sym(v34rx *v, cplx y, cplx *ref);
 double v34rx_snr(const v34rx *v);         /* SNR (dB) against the Viterbi decisions */

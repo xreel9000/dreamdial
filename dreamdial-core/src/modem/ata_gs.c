@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* ata_gs.c - automatic setup of the Grandstream HT801 V2 / HT802 V2.
+/* ata_gs.c - automatic setup of the Grandstream HT801 V2, HT802 V2,
+ * HT812 V2, HT814 V2 and HT818 V2.
  *
  * Settings are numbered "P-values"; the numbers and their meaning come from
  * Grandstream's own configuration template (config-template.zip,
- * ht80x_v2_config_1.0.15.7.txt). The web page of these models talks to
+ * ht80x_v2_config_1.0.15.7.txt and ht81x_v2_config_1.0.15.7.txt). The web page of these models talks to
  * /cgi-bin/ with small JSON replies:
  *
  *   POST dologin           username, P2 = base64(password)
@@ -13,7 +14,12 @@
  *   POST api.values.post   P47=..&apply=1 -> saved; may hand out a new token
  *   POST rs                restart
  *
- * The first HT801/HT802 (and older software) has another web page we have no
+ * The HT81x V2 uses the same numbers, but there they belong to two "profiles",
+ * and each phone port says which one it uses. DreamDial does ports 1 and 2:
+ * port 1 with profile 1, port 2 with profile 2. Their web page answers on the
+ * Internet jack as long as the address there is a private one (P190 = auto).
+ *
+ * The first HT801/HT802/HT81x (and older software) has another web page we have no
  * confirmed way to save settings through: those get written steps.
  *
  * NOT TRIED ON A REAL ADAPTER YET (2026-12-22): written from the template and
@@ -34,47 +40,52 @@
 /* the settings                                                        */
 /* ------------------------------------------------------------------ */
 
-enum { V_TEXT, V_SERVER, V_GAIN, V_LINE };
+enum { V_TEXT, V_SERVER, V_GAIN, V_LINE, V_PROFILE };
+enum { ANY, HT80, HT81 };        /* which models have it */
 typedef struct {
-    const char *key[2];         /* phone port 1, 2 */
+    const char *key[2];         /* phone port (HT81x: profile) 1, 2 */
     int kind;
     const char *value;
     int must;                   /* no calls without it: refuse an adapter that lacks it */
     const char *label;
+    int models;
 } setting;
 
 static const setting settings[] = {
-    {{"P271", "P401"}, V_TEXT, "1", 1, "Account active"},
-    {{"P47", "P747"}, V_SERVER, NULL, 1, "SIP server"},
-    {{"P48", "P748"}, V_TEXT, "", 0, "Outbound proxy"},
-    {{"P35", "P735"}, V_TEXT, "dreamcast", 1, "SIP user ID"},
-    {{"P31", "P731"}, V_TEXT, "0", 1, "SIP registration"},
-    {{"P109", "P813"}, V_TEXT, "1", 1, "Calls without registration"},
-    {{"P52", "P730"}, V_TEXT, "0", 0, "NAT traversal"},
-    {{"P130", "P830"}, V_TEXT, "0", 1, "SIP transport"},
-    {{"P20501", "P20502"}, V_TEXT, "0", 0, "Random SIP port"},
-    {{"P29", "P729"}, V_TEXT, "0", 0, "Early dial"},
-    {{"P4200", "P4201"}, V_TEXT, "{ x+ | \\+x+ | *x+ | *xx*x+ }", 1, "Dial plan"},
-    {{"P57", "P757"}, V_TEXT, "0", 1, "Codec 1"},    /* 0 = PCMU (G.711 u-law) */
-    {{"P58", "P758"}, V_TEXT, "0", 0, "Codec 2"},
-    {{"P59", "P759"}, V_TEXT, "0", 0, "Codec 3"},
-    {{"P60", "P760"}, V_TEXT, "0", 0, "Codec 4"},
-    {{"P61", "P761"}, V_TEXT, "0", 0, "Codec 5"},
-    {{"P62", "P762"}, V_TEXT, "0", 0, "Codec 6"},
-    {{"P46", "P814"}, V_TEXT, "0", 0, "Codec 7"},    /* P763 is not a codec (Tel URI) */
-    {{"P98", "P815"}, V_TEXT, "0", 0, "Codec 8"},
-    {{"P37", "P737"}, V_TEXT, "2", 1, "Voice frames per packet"},   /* 20 ms */
-    {{"P50", "P750"}, V_TEXT, "0", 1, "Silence suppression (VAD)"},
-    {{"P228", "P710"}, V_TEXT, "1", 1, "Fax mode"},  /* pass-through: never switch to T.38 */
-    {{"P4416", "P4417"}, V_TEXT, "0", 0, "Re-INVITE after fax tone"},
-    {{"P133", "P831"}, V_TEXT, "0", 1, "Jitter buffer type"},       /* fixed */
-    {{"P132", "P832"}, V_TEXT, "2", 1, "Jitter buffer length"},     /* high */
-    {{"P183", "P443"}, V_TEXT, "0", 1, "SRTP"},
-    {{"P824", "P825"}, V_TEXT, "1", 1, "Line echo canceller"},      /* 1 = off */
-    {{"P4441", "P4442"}, V_TEXT, "1", 0, "Network echo suppressor"},        /* 1 = off */
-    {{"P854", "P864"}, V_LINE, NULL, 1, "Line type"},
-    {{"P247", "P248"}, V_TEXT, "0", 1, "Volume from the phone"},
-    {{"P249", "P283"}, V_GAIN, NULL, 1, "Volume to the phone"},
+    {{"P271", "P401"}, V_TEXT, "1", 1, "Account active", ANY},
+    {{"P47", "P747"}, V_SERVER, NULL, 1, "SIP server", ANY},
+    {{"P48", "P748"}, V_TEXT, "", 0, "Outbound proxy", ANY},
+    {{"P35", "P735"}, V_TEXT, "dreamcast", 1, "SIP user ID", HT80},
+    {{"P4060", "P4061"}, V_TEXT, "dreamcast", 1, "SIP user ID", HT81},
+    {{"P4150", "P4151"}, V_PROFILE, NULL, 1, "Profile ID", HT81},
+    {{"P4595", "P4596"}, V_TEXT, "1", 1, "Enable port", HT81},
+    {{"P31", "P731"}, V_TEXT, "0", 1, "SIP registration", ANY},
+    {{"P109", "P813"}, V_TEXT, "1", 1, "Calls without registration", ANY},
+    {{"P52", "P730"}, V_TEXT, "0", 0, "NAT traversal", ANY},
+    {{"P130", "P830"}, V_TEXT, "0", 1, "SIP transport", ANY},
+    {{"P20501", "P20502"}, V_TEXT, "0", 0, "Random SIP port", ANY},
+    {{"P29", "P729"}, V_TEXT, "0", 0, "Early dial", ANY},
+    {{"P4200", "P4201"}, V_TEXT, "{ x+ | \\+x+ | *x+ | *xx*x+ }", 1, "Dial plan", ANY},
+    {{"P57", "P757"}, V_TEXT, "0", 1, "Codec 1", ANY},    /* 0 = PCMU (G.711 u-law) */
+    {{"P58", "P758"}, V_TEXT, "0", 0, "Codec 2", ANY},
+    {{"P59", "P759"}, V_TEXT, "0", 0, "Codec 3", ANY},
+    {{"P60", "P760"}, V_TEXT, "0", 0, "Codec 4", ANY},
+    {{"P61", "P761"}, V_TEXT, "0", 0, "Codec 5", ANY},
+    {{"P62", "P762"}, V_TEXT, "0", 0, "Codec 6", ANY},
+    {{"P46", "P814"}, V_TEXT, "0", 0, "Codec 7", ANY},    /* P763 is not a codec (Tel URI) */
+    {{"P98", "P815"}, V_TEXT, "0", 0, "Codec 8", ANY},
+    {{"P37", "P737"}, V_TEXT, "2", 1, "Voice frames per packet", ANY},   /* 20 ms */
+    {{"P50", "P750"}, V_TEXT, "0", 1, "Silence suppression (VAD)", ANY},
+    {{"P228", "P710"}, V_TEXT, "1", 1, "Fax mode", ANY},  /* pass-through: never switch to T.38 */
+    {{"P4416", "P4417"}, V_TEXT, "0", 0, "Re-INVITE after fax tone", ANY},
+    {{"P133", "P831"}, V_TEXT, "0", 1, "Jitter buffer type", ANY},       /* fixed */
+    {{"P132", "P832"}, V_TEXT, "2", 1, "Jitter buffer length", ANY},     /* high */
+    {{"P183", "P443"}, V_TEXT, "0", 1, "SRTP", ANY},
+    {{"P824", "P825"}, V_TEXT, "1", 1, "Line echo canceller", ANY},      /* 1 = off */
+    {{"P4441", "P4442"}, V_TEXT, "1", 0, "Network echo suppressor", ANY},        /* 1 = off */
+    {{"P854", "P864"}, V_LINE, NULL, 1, "Line type", ANY},
+    {{"P247", "P248"}, V_TEXT, "0", 1, "Volume from the phone", ANY},
+    {{"P249", "P283"}, V_GAIN, NULL, 1, "Volume to the phone", ANY},
 };
 #define NUM_SETTINGS (sizeof settings / sizeof settings[0])
 
@@ -103,7 +114,7 @@ static const char *line_code(const char *impedance)
     return "0";
 }
 
-json *ata_gs_wanted(int port, const char *server_ip, int gain_db, const char *impedance, const json *cfg)
+json *ata_gs_wanted(int port, int profiles, const char *server_ip, int gain_db, const char *impedance, const json *cfg)
 {
     json *w = json_new(JSON_OBJ);
     size_t k;
@@ -111,6 +122,8 @@ json *ata_gs_wanted(int port, const char *server_ip, int gain_db, const char *im
     for (k = 0; w && k < NUM_SETTINGS; k++) {
         const setting *s = &settings[k];
         const char *key = s->key[which], *v = s->value;
+        if (s->models == (profiles ? HT80 : HT81))
+            continue;
         if (cfg && !json_get(cfg, key)) {
             if (!s->must)
                 continue;
@@ -123,6 +136,8 @@ json *ata_gs_wanted(int port, const char *server_ip, int gain_db, const char *im
             v = gain_code(gain_db);
         else if (s->kind == V_LINE)
             v = line_code(impedance);
+        else if (s->kind == V_PROFILE)
+            v = which ? "1" : "0";
         if (json_set_str(w, key, v) < 0) {
             json_free(w);
             return NULL;
@@ -162,12 +177,19 @@ static int has_nocase(const char *text, const char *what)
     return 0;
 }
 
-/* "HT802V2" -> 2 phone ports; 0 = not one we can set up. */
+/* HT812 V2, HT814 V2, HT818 V2: settings in two profiles. */
+static int has_profiles(const char *product)
+{
+    return !strncmp(product, "HT812V2", 7) || !strncmp(product, "HT814V2", 7) || !strncmp(product, "HT818V2", 7);
+}
+
+/* "HT802V2" -> 2 phone ports; 0 = not one we can set up. The HT814 and HT818
+ * have more, but only two profiles: DreamDial uses the first two ports. */
 static int ports_of(const char *product)
 {
     if (!strncmp(product, "HT801V2", 7))
         return 1;
-    if (!strncmp(product, "HT802V2", 7))
+    if (!strncmp(product, "HT802V2", 7) || has_profiles(product))
         return 2;
     return 0;
 }
@@ -190,6 +212,25 @@ int ata_gs_model_of(const char *agent, char *model, size_t cap)
     return n == 7 ? ports_of(p) : 0;
 }
 
+/* Has profile n (0, 1) an account? On an HT81x they're on the phone ports. A port
+ * that doesn't say which profile it uses could be using this one. */
+static int has_account(const json *cfg, int n, const char *user_key)
+{
+    int p;
+    if (*json_get_str(cfg, user_key, ""))
+        return 1;
+    for (p = 0; p < 8; p++) {
+        char user[8], profile[8];
+        const char *uses;
+        snprintf(user, sizeof user, "P%d", 4060 + p);
+        snprintf(profile, sizeof profile, "P%d", 4150 + p);
+        uses = json_get_str(cfg, profile, "");
+        if (*json_get_str(cfg, user, "") && strcmp(uses, n ? "0" : "1"))
+            return 1;
+    }
+    return 0;
+}
+
 int ata_gs_provider_use(const json *cfg, const char *server_ip, char *why, size_t cap)
 {
     static const char *const keys[2][4] = {{"P271", "P31", "P35", "P47"}, {"P401", "P731", "P735", "P747"}};
@@ -198,10 +239,11 @@ int ata_gs_provider_use(const json *cfg, const char *server_ip, char *why, size_
     for (n = 0; n < 2; n++) {
         const char *server = json_get_str(cfg, keys[n][3], "");
         size_t l = strcspn(server, ":");
-        if (!strcmp(json_get_str(cfg, keys[n][0], ""), "1") && !strcmp(json_get_str(cfg, keys[n][1], ""), "1") &&
-            *json_get_str(cfg, keys[n][2], "") && *server &&
+        if (strcmp(json_get_str(cfg, keys[n][0], ""), "0") && strcmp(json_get_str(cfg, keys[n][1], ""), "0") &&
+            has_account(cfg, n, keys[n][2]) && *server &&
             (l != strlen(server_ip) || strncmp(server, server_ip, l))) {
-            snprintf(why, cap, "Phone %d is signed in to a phone service (%.80s).", n + 1, server);
+            snprintf(why, cap, "%s %d is signed in to a phone service (%.80s).",
+                     *json_get_str(cfg, keys[n][2], "") ? "Phone" : "Profile", n + 1, server);
             return 1;
         }
     }
@@ -474,8 +516,8 @@ static json *read_status(gs_t *g, err_t *e)
         char m[40];
         snprintf(m, sizeof m, "%.30s", json_get_str(body, "P89", ""));
         json_free(body);
-        ata_fail(e, E_MSG, "DreamDial can only set up the HT801 V2 and HT802 V2 by itself (this one says \"%s\"). Press "
-                           "Change adapter, pick it again and choose \"Show the steps instead\".", m);
+        ata_fail(e, E_MSG, "DreamDial can only set up the V2 models of the HT801, HT802, HT812, HT814 and HT818 by "
+                           "itself (this one says \"%s\"). Press Change adapter, pick it again and choose \"Show the steps instead\".", m);
         return NULL;
     }
     return body;
@@ -538,9 +580,9 @@ static json *no_memory(err_t *e)
     return NULL;
 }
 
-static json *want_for(int port, const char *me, int gain, const char *imp, const json *cfg, err_t *e)
+static json *want_for(int port, const json *st, const char *me, int gain, const char *imp, const json *cfg, err_t *e)
 {
-    json *w = ata_gs_wanted(port, me, gain, imp, cfg);
+    json *w = ata_gs_wanted(port, has_profiles(json_get_str(st, "P89", "")), me, gain, imp, cfg);
     if (!w)
         ata_fail(e, E_MSG, "This adapter's settings aren't the ones DreamDial knows, so nothing was changed. Press "
                            "Change adapter, pick it again and choose \"Show the steps instead\".", NULL);
@@ -576,7 +618,7 @@ json *gs_report(gs_t *g, int port, const char *me, int gain, const char *imp, er
     if (login(g, e) < 0 || !(st = read_status(g, e)))
         return NULL;
     ports = ports_of(json_get_str(st, "P89", ""));
-    if (!(cfg = read_config(g, NULL, e)) || !(want = want_for(port > ports ? 1 : port, me, gain, imp, cfg, e)))
+    if (!(cfg = read_config(g, NULL, e)) || !(want = want_for(port > ports ? 1 : port, st, me, gain, imp, cfg, e)))
         goto done;
     if (!(bad = ata_check(want, cfg)) || !(out = json_new(JSON_OBJ))) {
         json_free(bad);
@@ -650,7 +692,7 @@ json *gs_setup(gs_t *g, int port, const char *me, int gain, const char *imp, con
         ata_fail(e, E_MSG, "DreamDial won't change this adapter: it is in use by a phone company. %s", why);
         goto done;
     }
-    if (!(want = want_for(port, me, gain, imp, cfg, e)))
+    if (!(want = want_for(port, st, me, gain, imp, cfg, e)))
         goto done;
     mac_name(g, cfg, st, mac, sizeof mac);
     if (ata_backup(dir, mac, before, e) == 0)

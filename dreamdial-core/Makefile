@@ -131,6 +131,11 @@ USB_LIBS   := $(shell pkg-config --libs libusb-1.0 2>/dev/null)
 ifneq ($(USB_LIBS),)
 APPLE_OBJS := $(BUILD)/modem/rtline.o
 APPLE_LIBS := $(USB_LIBS)
+APPLE_TESTS := $(BUILD)/test_apple_usb $(BUILD)/test_apple_usb_san
+$(BUILD)/test_apple_usb_san: USB_SAN := $(SAN)
+$(APPLE_TESTS): tests/test_apple_usb.c src/modem/rtline.c src/modem/applemodem.c $(HDRS) $(BUILD)/libsoftv90.a
+	$(CC) -O1 -g -std=c11 $(USB_SAN) $(USB_CFLAGS) -Wall -Wextra -Wno-unused-function -Wno-unused-variable \
+	  -Wno-unused-parameter -o $@ $< $(BUILD)/libsoftv90.a $(USB_LIBS) $(LIBS)
 $(BUILD)/modem/apple.o: src/modem/apple.c $(HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DDPC_APPLE -c -o $@ $<
@@ -139,7 +144,7 @@ $(BUILD)/modem/callsound.o: src/modem/callsound.c $(HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(USB_CFLAGS) -D_DEFAULT_SOURCE -DDPC_CALLSOUND -c -o $@ $<
 # rtline.c / applemodem.c are C11 + GNU (pthreads, libusb), shared with src/hw/rtline.py's librtline.so
-$(BUILD)/modem/rtline.o: src/modem/rtline.c src/modem/applemodem.c src/modem/softv90.h
+$(BUILD)/modem/rtline.o: src/modem/rtline.c src/modem/applemodem.c src/modem/apple_timing.h src/modem/softv90.h
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -std=c11 $(HARDEN) $(USB_CFLAGS) -Wall -Wextra -Wno-unused-function -Wno-unused-variable \
 	  -Wno-unused-parameter -c -o $@ $<
@@ -151,7 +156,7 @@ $(BUILD)/libdpcore.a: $(OBJS) $(APPLE_OBJS)
 
 # dreamdial-gui: the app's backend (serves dreamdial/web/index.html, runs dreamdial-core)
 FEEDS_SRCS := src/services/feeds.c src/services/feeds_util.c src/services/feeds_sites.c src/services/feeds_games.c src/services/feeds_events.c src/services/feeds_play.c src/services/feeds_news.c src/services/feeds_update.c
-GUI_SRCS := src/util/json.c src/util/file.c src/util/logs.c src/modem/ata.c src/modem/ata_gs.c src/modem/ata_sipura.c src/modem/ata_guide.c $(FEEDS_SRCS) src/services/playlog.c src/services/dcnow_site.c src/util/md5.c src/gui/speaker.c src/gui/gui_ctl.c src/gui/gui_http.c src/gui/gui_main.c
+GUI_SRCS := src/util/json.c src/util/file.c src/util/logs.c src/modem/ata.c src/modem/ata_gs.c src/modem/ata_obi.c src/modem/ata_sipura.c src/modem/ata_guide.c $(FEEDS_SRCS) src/services/playlog.c src/services/dcnow_site.c src/util/md5.c src/gui/speaker.c src/gui/gui_ctl.c src/gui/gui_http.c src/gui/gui_main.c
 GUI_INFO := $(shell git log -1 --format='%h %cd' --date=short 2>/dev/null)
 GUI_DEFS := -DGUI_BUILD_INFO='"$(GUI_INFO)"'
 # changes with the commit, so Settings > About never names an older one
@@ -176,7 +181,7 @@ $(BUILD)/fake_engine: tests/fake_engine.c
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/fake_engine.c
 
-ATA_TEST_SRCS := src/modem/ata.c src/modem/ata_gs.c src/modem/ata_sipura.c src/modem/ata_guide.c src/util/file.c src/util/md5.c src/util/json.c src/net/http.c src/platform/plat_posix.c
+ATA_TEST_SRCS := src/modem/ata.c src/modem/ata_gs.c src/modem/ata_obi.c src/modem/ata_sipura.c src/modem/ata_guide.c src/util/file.c src/util/md5.c src/util/json.c src/net/http.c src/platform/plat_posix.c
 
 $(BUILD)/test_ata: tests/test_ata.c $(ATA_TEST_SRCS) $(HDRS)
 	@mkdir -p $(BUILD)
@@ -267,14 +272,28 @@ $(BUILD)/test_dcnow_san: tests/test_dcnow.c $(HTTPS_SRCS) src/net/dnsq.c src/app
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) $(MBEDTLS_INC) -o $@ tests/test_dcnow.c $(HTTPS_SRCS) src/net/dnsq.c src/app/log.c src/platform/plat_posix.c $(BUILD)/libmbedtls.a $(LIBS)
 
+$(BUILD)/test_ec: tests/test_ec.c ../src/modem/ec.c ../src/modem/ec.h
+	$(CC) $(CFLAGS) -I../src $(LDFLAGS) -o $@ tests/test_ec.c ../src/modem/ec.c $(LIBS)
+
+$(BUILD)/test_ec_san: tests/test_ec.c ../src/modem/ec.c ../src/modem/ec.h
+	$(CC) -std=c99 -O1 -g $(SAN) -I../src -o $@ tests/test_ec.c ../src/modem/ec.c $(LIBS)
+
+$(BUILD)/test_slip: tests/test_slip.c $(BUILD)/libsoftv90.a
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(BUILD)/libsoftv90.a $(LIBS)
+
 $(BUILD)/test_softv90_loop: tests/test_softv90_loop.c $(BUILD)/libsoftv90.a
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $< $(BUILD)/libsoftv90.a $(LIBS)
 
-$(BUILD)/test_apple: tests/test_apple.c src/modem/apple.c src/modem/apple.h src/modem/softcall.h
+$(BUILD)/test_apple_wait_san: WAIT_SAN := $(SAN)
+$(BUILD)/test_apple_wait $(BUILD)/test_apple_wait_san: tests/test_apple_wait.c src/modem/apple.c $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(WAIT_SAN) $(LDFLAGS) -o $@ $< -lm
+
+$(BUILD)/test_apple: tests/test_apple.c src/modem/apple.c src/modem/apple.h src/modem/apple_timing.h src/modem/softcall.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_apple.c src/modem/apple.c -lm
 
-$(BUILD)/test_apple_san: tests/test_apple.c src/modem/apple.c src/modem/apple.h src/modem/softcall.h
+$(BUILD)/test_apple_san: tests/test_apple.c src/modem/apple.c src/modem/apple.h src/modem/apple_timing.h src/modem/softcall.h
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_apple.c src/modem/apple.c -lm
 
@@ -304,6 +323,15 @@ $(BUILD)/test_logs_san: tests/test_logs.c src/util/logs.c src/util/logs.h src/pl
 	@mkdir -p $(BUILD)
 	$(CC) -std=c99 -O1 -g $(SAN) -DLOGS_MAX_REC_BYTES=3000 -o $@ tests/test_logs.c src/util/logs.c src/platform/plat_posix.c $(LIBS)
 
+ADVICE_DEPS := tests/test_advice.c src/app/advice.c src/app/log.c src/platform/plat_posix.c
+$(BUILD)/test_advice: $(ADVICE_DEPS) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_advice.c src/app/log.c src/platform/plat_posix.c $(LIBS)
+
+$(BUILD)/test_advice_san: $(ADVICE_DEPS) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) -std=c99 -O1 -g $(SAN) -o $@ tests/test_advice.c src/app/log.c src/platform/plat_posix.c $(LIBS)
+
 $(BUILD)/test_modem: tests/test_modem.c src/modem/modem.c src/app/log.c src/platform/plat_posix.c
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tests/test_modem.c src/modem/modem.c src/app/log.c src/platform/plat_posix.c $(LIBS)
 
@@ -312,14 +340,14 @@ $(BUILD)/test_plat: tests/test_plat.c src/platform/plat_posix.c src/platform/pla
 
 # Every test program rebuilds when any header changes (several rules above
 # list only some headers, which let a stale test pass).
-TEST_BINS := $(addprefix $(BUILD)/,test_logs test_logs_san test_lwip_ppp test_lwip_ppp_san test_nat test_nat_san \
+TEST_BINS := $(addprefix $(BUILD)/,test_advice test_advice_san test_logs test_logs_san test_lwip_ppp test_lwip_ppp_san test_nat test_nat_san \
       test_daemon test_daemon_san test_plat test_vmu test_vmu_san test_upnp test_upnp_san test_shaper test_shaper_san \
       test_http test_http_san test_https test_https_san test_dcnat test_dcnat_san test_dcnet test_dcnet_san test_saturn test_saturn_san test_callsound test_dcnow test_dcnow_san \
       test_softv90_loop test_sip test_sip_san test_softcall test_softcall_san test_softcall_tsan test_apple \
       test_apple_san test_json test_json_san fake_engine test_ata test_ata_san feeds_tool)
 $(TEST_BINS): $(HDRS) $(SV_HDRS)
 
-test: $(BUILD)/test_logs $(BUILD)/test_logs_san $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUILD)/test_nat_san \
+test: $(BUILD)/test_slip $(BUILD)/test_ec $(BUILD)/test_ec_san $(BUILD)/test_advice $(BUILD)/test_advice_san $(BUILD)/test_logs $(BUILD)/test_logs_san $(BUILD)/test_lwip_ppp $(BUILD)/test_lwip_ppp_san $(BUILD)/test_nat $(BUILD)/test_nat_san \
       $(BUILD)/test_daemon $(BUILD)/test_daemon_san $(BUILD)/test_plat $(BUILD)/test_modem $(BUILD)/dreamdial-core \
       $(BUILD)/test_vmu $(BUILD)/test_vmu_san $(BUILD)/test_upnp $(BUILD)/test_upnp_san \
       $(BUILD)/test_shaper $(BUILD)/test_shaper_san $(BUILD)/test_http $(BUILD)/test_http_san \
@@ -327,11 +355,16 @@ test: $(BUILD)/test_logs $(BUILD)/test_logs_san $(BUILD)/test_lwip_ppp $(BUILD)/
       $(BUILD)/test_saturn $(BUILD)/test_saturn_san $(BUILD)/test_callsound \
       $(BUILD)/test_dcnow $(BUILD)/test_dcnow_san $(BUILD)/test_softv90_loop \
       $(BUILD)/test_sip $(BUILD)/test_sip_san $(BUILD)/test_softcall $(BUILD)/test_softcall_san $(BUILD)/test_softcall_tsan \
-      $(BUILD)/test_apple $(BUILD)/test_apple_san \
+      $(BUILD)/test_apple $(BUILD)/test_apple_san $(BUILD)/test_apple_wait $(BUILD)/test_apple_wait_san $(APPLE_TESTS) \
       $(BUILD)/test_json $(BUILD)/test_json_san $(BUILD)/dreamdial-gui $(BUILD)/dreamdial-gui-san $(BUILD)/fake_engine \
       $(BUILD)/test_ata $(BUILD)/test_ata_san $(BUILD)/feeds_tool
 	$(BUILD)/test_plat
+	$(BUILD)/test_slip
+	$(BUILD)/test_ec
+	$(BUILD)/test_ec_san
 	$(BUILD)/test_modem
+	$(BUILD)/test_advice ../dreamdial/60-dreampi-modems.rules
+	$(BUILD)/test_advice_san ../dreamdial/60-dreampi-modems.rules
 	$(BUILD)/test_logs
 	$(BUILD)/test_logs_san
 	$(BUILD)/test_json
@@ -348,6 +381,12 @@ test: $(BUILD)/test_logs $(BUILD)/test_logs_san $(BUILD)/test_lwip_ppp $(BUILD)/
 	$(BUILD)/test_softcall_tsan
 	$(BUILD)/test_apple
 	$(BUILD)/test_apple_san
+	$(BUILD)/test_apple_wait
+	$(BUILD)/test_apple_wait_san
+ifneq ($(APPLE_TESTS),)
+	$(BUILD)/test_apple_usb
+	$(BUILD)/test_apple_usb_san
+endif
 	$(BUILD)/test_dcnat
 	$(BUILD)/test_dcnat_san
 	$(BUILD)/test_dcnet

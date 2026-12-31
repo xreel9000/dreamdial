@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "modem/v34rx.h"
+#include "modem/v34tx.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -215,8 +216,15 @@ int v34rx_init(v34rx *v, int rate, int Sidx)
     }
     v->g = sqrt(v->e_avg);         /* training points have unit magnitude, same average power */
     v->mse = v->mse_v = v->e_avg * 1e-3;
+    v34rx_set_trellis(v, 16);
     v34_scr_init(&v->dscr, 1);     /* GPA (V.90 6.5) */
     return 1;
+}
+
+void v34rx_set_trellis(v34rx *v, int states)
+{
+    v->ns = states;
+    v->tb = states == 64 ? V34RX_TBM : states == 32 ? 32 : V34RX_TB;
 }
 
 /* SNR against the Viterbi decisions: the tentative slicer's error saturates at a uniform residual
@@ -330,6 +338,7 @@ static void demap_4d(v34rx *v, const int16_t *p)
         const float *z = v->zlog[(2 * md + h) & (V34RX_ZLOG - 1)];
         double ex = z[0] - p[2 * h], ey = z[1] - p[2 * h + 1];
         v->mse_v += 0.005 * (ex * ex + ey * ey - v->mse_v);
+        v->ve_sum += ex * ex + ey * ey;
     }
     int j = (int)(md & 3);
     v->fp[2 * j][0] = p[0]; v->fp[2 * j][1] = p[1];
@@ -347,27 +356,27 @@ static void viterbi(v34rx *v, cplx z0, cplx z1)
         d0[s] = slice_sub(v, z0, s, &p0[s][0], &p0[s][1]);
         d1[s] = slice_sub(v, z1, s, &p1[s][0], &p1[s][1]);
     }
-    /* best subset pair per (U0, Y2Y1) */
-    double bm[2][4]; int ba[2][4], bb[2][4];
-    for (int u = 0; u < 2; u++) for (int i = 0; i < 4; i++) bm[u][i] = 1e30;
+    /* best subset pair per (U0, Y4..Y1) */
+    double bm[2][16]; int ba[2][16], bb[2][16];
+    const int ymask = v->ns == 64 ? 15 : v->ns == 32 ? 11 : 3;       /* the bits of Y4..Y1 this code looks at */
+    for (int u = 0; u < 2; u++) for (int i = 0; i < 16; i++) bm[u][i] = 1e30;
     for (int a = 0; a < 8; a++)
         for (int b = 0; b < 8; b++) {
-            int u = (a ^ b) & 1, i = t13[a][b] & 3;
+            int u = (a ^ b) & 1, i = t13[a][b] & ymask;
             double d = d0[a] + d1[b];
             if (d < bm[u][i]) { bm[u][i] = d; ba[u][i] = a; bb[u][i] = b; }
         }
     int V0 = 0;
     long hf = 2L * v->P;
     if (m % hf == 0) V0 = v->inv[(int)((m / hf + v->ninv - 2) % v->ninv)];
-    int slot = (int)(m % (V34RX_TB + 1));
-    double npm[16];
-    for (int s = 0; s < 16; s++) npm[s] = 1e300;
-    for (int s = 0; s < 16; s++) {
-        int s1 = s & 1, s2 = (s >> 1) & 1, s3 = (s >> 2) & 1, Y0 = (s >> 3) & 1;
-        int u = Y0 ^ V0;
-        for (int i = 0; i < 4; i++) {
-            int Y1 = i & 1, Y2 = i >> 1;
-            int ns = Y0 | ((s1 ^ Y2 ^ Y0) << 1) | ((s2 ^ Y2) << 2) | ((s3 ^ Y1) << 3);
+    int slot = (int)(m % (V34RX_TBM + 1));
+    double npm[V34RX_NS];
+    for (int s = 0; s < v->ns; s++) npm[s] = 1e300;
+    for (int s = 0; s < v->ns; s++) {
+        int u = v34_conv_y0(v->ns, s) ^ V0;
+        for (int i = 0; i < 16; i++) {
+            if ((i & ~ymask) || bm[u][i] >= 1e29) continue;     /* (low rates: not every subset has points) */
+            int ns = v34_conv_next(v->ns, s, i);
             double c = v->pm[s] + bm[u][i];
             if (c < npm[ns]) {
                 npm[ns] = c;
@@ -379,23 +388,23 @@ static void viterbi(v34rx *v, cplx z0, cplx z1)
         }
     }
     int best = 0;
-    for (int s = 1; s < 16; s++) if (npm[s] < npm[best]) best = s;
+    for (int s = 1; s < v->ns; s++) if (npm[s] < npm[best]) best = s;
     double mn = npm[best];
-    for (int s = 0; s < 16; s++) v->pm[s] = npm[s] - mn;
+    for (int s = 0; s < v->ns; s++) v->pm[s] = npm[s] - mn;
     v->m++;
-    /* Early decisions (latency): walk all 16 survivors back together; where they meet in one state
+    /* Early decisions (latency): walk all survivors back together; where they meet in one state
      * at 4D symbol t, every later traceback passes through it too, so symbols dec_m..t are final and
      * leave now, not V34RX_TB symbols later (~15 ms at 3200 baud). On a clean line they meet a few
      * symbols back. If they have not met within V34RX_TB, the oldest symbol is forced from the best
      * state as before. Same decisions as a traceback of unlimited depth wherever they merge. */
-    unsigned cur = 0xFFFF;
+    uint64_t cur = v->ns == 64 ? ~(uint64_t)0 : ((uint64_t)1 << v->ns) - 1;
     for (long t = m; t >= v->dec_m; t--) {
         if (!(cur & (cur - 1))) {                    /* one state left at the end of symbol t */
-            int st = __builtin_ctz(cur);
-            const int16_t *path[V34RX_TB + 1];
+            int st = __builtin_ctzll(cur);
+            const int16_t *path[V34RX_TBM + 1];
             int k = 0;
             for (long u = t; u >= v->dec_m; u--) {
-                int sl = (int)(u % (V34RX_TB + 1));
+                int sl = (int)(u % (V34RX_TBM + 1));
                 path[k++] = v->pt[sl][st];
                 st = v->prev[sl][st];
             }
@@ -403,16 +412,16 @@ static void viterbi(v34rx *v, cplx z0, cplx z1)
             while (k > 0) demap_4d(v, path[--k]);
             return;
         }
-        unsigned nx = 0;
-        int sl = (int)(t % (V34RX_TB + 1));
-        for (unsigned c = cur; c; c &= c - 1) nx |= 1u << v->prev[sl][__builtin_ctz(c)];
+        uint64_t nx = 0;
+        int sl = (int)(t % (V34RX_TBM + 1));
+        for (uint64_t c = cur; c; c &= c - 1) nx |= (uint64_t)1 << v->prev[sl][__builtin_ctzll(c)];
         cur = nx;
     }
-    if (m - v->dec_m >= V34RX_TB) {
+    if (m - v->dec_m >= v->tb) {
         int st = best;
-        for (long t = m; t > v->dec_m; t--) st = v->prev[t % (V34RX_TB + 1)][st];
+        for (long t = m; t > v->dec_m; t--) st = v->prev[t % (V34RX_TBM + 1)][st];
         v->dly_sum += m - v->dec_m; v->dly_n++;
-        demap_4d(v, v->pt[v->dec_m % (V34RX_TB + 1)][st]);
+        demap_4d(v, v->pt[v->dec_m % (V34RX_TBM + 1)][st]);
     }
 }
 

@@ -72,7 +72,7 @@ mkdir "$pkg/data"
 printf 'DreamDial keeps your settings, VMU saves, play history and logs in this\r\nfolder. Copy it into a newer version to keep them. Without this folder they\r\ngo in your Windows user folder instead.\r\n' > "$pkg/data/README.txt"
 sh "$here/tools/package/licences.sh" "$pkg"
 cat > "$pkg/README.txt" <<TXT
-DreamDial - DreamPi and dial-up ISP for desktop          ($version)
+DreamDial - The Ultimate PC-DC setup          ($version)
 
 Needs $needs
 
@@ -93,5 +93,6 @@ to keep them. (An earlier DreamDial kept them in the DreamDial folder of
 %APPDATA% or %LOCALAPPDATA%: copy what's in there into data to bring them.)
 TXT
 (cd "$stage" && python3 -c "import shutil, sys; n = sys.argv[1]; shutil.make_archive(n, 'zip', '.', n)" "$name")
-mv -f "$stage/$name.zip" "$out/"
-echo "$out/$name.zip: $(du -h "$out/$name.zip" | cut -f1)"
+zip=$out/DreamDial-$version-${name#DreamDial-}.zip
+mv -f "$stage/$name.zip" "$zip"
+echo "$zip: $(du -h "$zip" | cut -f1)"

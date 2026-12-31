@@ -42,7 +42,7 @@ void v42_init(v42 *v, int originator)
 {
     memset(v, 0, sizeof *v);
     v->originator = originator;
-    v->t400 = originator ? 0.75 : 1.5;      /* answerer: our upstream bits start a little after data mode */
+    v->t400 = originator ? 0.75 : 3.0;      /* answerer: from the first upstream bit; PPP ends it sooner */
     v->t401 = 1.5;                          /* RTT ~0.3 s + the peer's queued frames (Appendix IV) */
     v->n400 = 10;                           /* Appendix III.2: large */
     v->want_n401 = 256;
@@ -92,8 +92,15 @@ static void go_async(v42 *v)
 static void go_hdlc(v42 *v)
 {
     if (v->t_hdlc == 0) v->t_hdlc = v->now > 0 ? v->now : 1e-9;
-    if (v->phase == V42_DETECT) v->phase = V42_ESTAB;
+    if (v->phase == V42_DETECT || v->phase == V42_ASYNC) v->phase = V42_ESTAB;
     if (v->tx_mode != 2) { v->tx_mode = 2; v->tx_flag = 0; v->in_frame = 0; v->flags_sent = 0; }
+}
+
+/* after the fallback to ASYNC: may LAPM still start? Only while we have sent the client nothing it
+ * could have used (a LAPM client drops such characters anyway) */
+static int late_ok(const v42 *v)
+{
+    return !v->originator && !v->monitor && v->phase == V42_ASYNC && !v->ppp_seen && v->bytes_out == 0;
 }
 
 static void release(v42 *v, int why)
@@ -552,13 +559,18 @@ static void rx_i(v42 *v, const uint8_t *p, int n, int is_cmd)
 
 static void frame_in(v42 *v, const uint8_t *p, int n)
 {
-    if (n < 4 || fcs16_update(0xFFFF, p, n) != 0xF0B8) { v->frames_bad++; return; }
+    if (n < 4 || fcs16_update(0xFFFF, p, n) != 0xF0B8) { v->frames_bad += v->phase != V42_ASYNC; return; }
     n -= 2;
     v->frames_ok++;
     int addr = p[0];
     if (addr != 0x01 && addr != 0x03) return;               /* DLCI 0, one-octet address only */
     if (v->phase == V42_DETECT) go_hdlc(v);                 /* start of the protocol phase (7.2.1.3) */
-    if (v->phase == V42_ASYNC) return;
+    if (v->phase == V42_ASYNC) {                            /* the client's XID / SABME after we gave up */
+        int u = p[1] & ~U_PF;
+        if (!late_ok(v) || addr != ADDR_RESP(v) || (u != U_XID && u != U_SABME)) return;
+        v->rxr_tail = v->rxr_head;                          /* what we took for characters was LAPM */
+        go_hdlc(v);
+    }
     int is_cmd = addr == ADDR_RESP(v);                      /* the peer's commands carry our response address */
     int c = p[1];
     if ((c & 1) == 0) {
@@ -577,7 +589,7 @@ static void hdlc_flag(v42 *v)
         int nb = v->rx_nbits - 7;                           /* the flag's own 0 + six 1s were collected */
         if (nb <= 0) v->rx_flags_run++;
         else {
-            if (nb % 8 || v->rx_too_long) v->frames_bad++;
+            if (nb % 8 || v->rx_too_long) v->frames_bad += v->phase != V42_ASYNC;
             else frame_in(v, v->rx_buf, nb / 8);
             v->rx_flags_run = 0;
         }
@@ -610,6 +622,25 @@ static void hdlc_rx(v42 *v, int b)
 static void async_char(v42 *v, int c)
 {
     v->ach_total++;
+    if (!v->originator) {
+        v->chsh = v->chsh << 8 | (uint32_t)c;
+        if (v->chsh == 0x7EFF7D23u || (v->chsh & 0xFFFFFF) == 0x7EFF03u) {   /* a PPP frame starts: no V.42 */
+            v->ppp_seen = 1;
+            if (v->phase == V42_DETECT) { if (v->npre < (int)sizeof v->pre) v->pre[v->npre++] = (uint8_t)c; go_async(v); return; }
+        }
+        if (late_ok(v)) {                                   /* an ODP after we gave up: detection again */
+            int par = c >> 7, dc1 = c == 0x11 || c == 0x91;
+            v->odp_seen = !dc1 ? 0 : v->odp_seen && par != v->odp_last ? v->odp_seen + 1 : 1;
+            v->odp_last = par;
+            if (v->odp_seen >= 4) {
+                v->phase = V42_DETECT;
+                v->rxr_tail = v->rxr_head;
+                v->tx_mode = 1; make_pattern(v); v->pat_reps = 0;
+                v->odp_other = 0; v->t_start = v->now;
+                return;
+            }
+        }
+    }
     if (v->phase == V42_ASYNC) {
         if (v->rxr_head - v->rxr_tail < V42_RING) { v->rxr[v->rxr_head++ & (V42_RING - 1)] = (uint8_t)c; v->bytes_in++; }
         return;
@@ -626,8 +657,10 @@ static void async_char(v42 *v, int c)
         } else {
             v->odp_seen = 0;
             /* after the ODP, a run of ordinary characters means the originator gave up on V.42 and
-             * went async (its flags would be found first: 3 flags = 24 bits vs 16 characters) */
-            if (v->tx_mode == 1 && ++v->odp_other >= 16) go_async(v);
+             * went async (its flags would be found first: 3 flags = 24 bits vs 16 characters). Not the
+             * Dreamcast's DC1s back to back, which it sends for a while when it hasn't heard our ADP
+             * yet: they come out misframed here (2026-12-29 00:20, V.42 lost for the whole call) */
+            if (v->tx_mode == 1 && v->odp_run < 40 && ++v->odp_other >= 16) go_async(v);
         }
     } else {                                                /* ADP: "E" "C" from two adjacent patterns */
         if (c == 0x45) v->adp_prev = 'E';
@@ -641,7 +674,12 @@ static void async_char(v42 *v, int c)
 
 void v42_rx_bit(v42 *v, int b)
 {
-    v->bits_rx++;
+    if (v->bits_rx++ == 0 && v->phase == V42_DETECT && !v->originator) v->t_start = v->now;
+    if (v->phase == V42_DETECT && !v->originator) {
+        int rep = (int)(v->rxsh >> 19 & 1) == b;
+        v->rxsh = v->rxsh << 1 | (uint64_t)b;
+        v->odp_run = !rep || (v->rxsh & 0xFFFFF) == 0xFFFFF ? 0 : v->odp_run + 1;
+    }
     if (v->phase == V42_DETECT || v->phase == V42_ASYNC) {   /* V.14 character framing */
         if (v->ach_state == 0) {
             if (b == 0) { v->ach_state = 1; v->ach_val = 0; v->ach_bits = 0; }
@@ -653,7 +691,7 @@ void v42_rx_bit(v42 *v, int b)
             else { v->ach_val = 0; v->ach_bits = 0; }       /* deleted stop bit: next start */
         }
     }
-    if (v->phase == V42_ASYNC) return;
+    if (v->phase == V42_ASYNC && !late_ok(v)) return;
     hdlc_rx(v, b);
     if (v->phase == V42_DETECT && !v->originator && v->rx_flags_run >= 3) go_hdlc(v);   /* continuous flags */
 }
@@ -668,7 +706,7 @@ void v42_set_time(v42 *v, double t)
         if (v->originator) {
             if (v->tx_mode == 0) { v->tx_mode = 1; make_pattern(v); }
             if (el > v->t400) go_async(v);
-        } else if (v->tx_mode == 0 ? el > v->t400 : el > v->t400 + 5.0) {
+        } else if (v->tx_mode == 0 ? el > v->t400 + (v->bits_rx ? 0.0 : 5.0) : el > v->t400 + 5.0) {
             go_async(v);                                    /* no ODP (or no flags after our ADP) */
         }
         return;

@@ -100,6 +100,37 @@ def test_fallback_to_async_without_odp():
     assert bytes(out) == b"from pppd"
 
 
+def _chars(cs, marks=0):
+    return [b for c in cs for b in [0] + [(c >> i) & 1 for i in range(8)] + [1] + [1] * marks]
+
+
+def test_dreamcast_back_to_back_dc1s_keep_the_adp_coming():
+    """2026-12-29 00:20: 0.85 s of ODP, then DC1s with no marks between them for 0.34 s, cut in mid-character.
+    We took those for data and went async in the middle of them. (No PPP follows here: the end is the timeout.)"""
+    a = V42(0)
+    stream = [1] * 400 + _chars([0x11, 0x91], 9) * 700 + [0, 1, 0] + _chars([0x11, 0x91]) * 500
+    t, i, n = 0.0, 0, 312
+    while i < len(stream):
+        a.set_time(t); a.rx_bits(np.array(stream[i:i + n], np.uint8)); a.tx_bits(520); i += n; t += DT
+    assert a.info()["phase"] == "detect"
+    a.rx_bits(np.array([1] * 300 + _chars([0x7E, 0xFF, 0x7D, 0x23, 0xC0]), np.uint8))     # PPP: at once
+    assert a.info()["phase"] == "async"
+    assert a.read().endswith(bytes([0x7E, 0xFF, 0x7D, 0x23, 0xC0]))
+
+
+def test_late_originator_still_gets_lapm():
+    """an ODP that starts long after our detection time ran out"""
+    o, a = Ours(1), Ours(0)
+    t = 0.0
+    while t < 6.0:
+        a.set_time(t); a.rx_bits(np.ones(312, np.uint8)); a.tx_bits(520); t += DT
+    assert a.phase() == "async"
+    for _ in range(300):
+        o.set_time(t); a.set_time(t)
+        a.rx_bits(o.tx_bits(312)); o.rx_bits(a.tx_bits(520)); t += DT
+    assert (o.phase(), a.phase()) == ("data", "data")
+
+
 def test_disconnect_reaches_peer():
     o, a = Ours(1), Ours(0)
     link(o, a, 2.0)

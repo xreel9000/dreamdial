@@ -24,6 +24,16 @@ int ata_card(uint32_t ip, uint8_t mac[6]);
 int ata_parse_ip(const char *s, uint32_t *ip);
 /* key=value, URL-encoded, with a & in between. */
 void ata_form_add(jbuf *b, const char *key, const char *v);
+/* HTML/XML entities undone (malloc'd). */
+char *ata_unescape(const char *s, size_t n);
+/* One request to the adapter's web page (ata.c); who may be NULL. */
+typedef struct web_login web_login;
+int ata_http_req(web_login *who, const char *host, const char *method, const char *path, const char *ctype,
+                 const char *data, unsigned timeout_ms, char **body, err_t *e);
+/* Reading tags (ata_sipura.c): the '>' of the tag opened at i, or n; an
+ * attribute's value in the tag's text after its name (0 = not there). */
+size_t ata_tag_end(const char *s, size_t n, size_t i);
+int ata_attr(const char *s, size_t n, const char *want, const char **val, size_t *vl);
 /* A port number from the environment (tests), else dflt. */
 uint16_t ata_test_port(const char *env, uint16_t dflt);
 /* Saves text as <dir>/<mac>-last.xml, and as <mac>-original.xml if there is
@@ -44,10 +54,10 @@ const char *ata_gs_line_name(const char *impedance);
 enum { SIPURA_PAP2T = 1, SIPURA_2102, SIPURA_3102 };
 
 /* The login for a web server that asks with HTTP authentication. */
-typedef struct {
+struct web_login {
     const char *user, *pass;
     int asked;                  /* it did ask */
-} web_login;
+};
 
 /* settings these get on top of the SPA112's, per phone port */
 #define SIPURA_EXTRAS 3
@@ -62,7 +72,7 @@ int ata_sipura_adjust(json *want, int port, int sipura, const json *cfg, const c
 int ata_web_auth(const char *challenge, const char *user, const char *pass, const char *method, const char *path,
                  char *out, size_t cap);
 
-/* ---- Grandstream HT801 V2 / HT802 V2 (ata_gs.c) ---- */
+/* ---- Grandstream HT80x V2 / HT81x V2 (ata_gs.c) ---- */
 
 typedef struct {
     const char *host, *user, *pass;
@@ -79,5 +89,24 @@ int gs_answers(gs_t *g);
 /* A device at ip with a Grandstream network card: model gets a name. 1 = its
  * web page is the kind we can set up, 0 = the older kind, -1 = not Grandstream. */
 int gs_probe(const char *host, char *model, size_t cap);
+
+/* ---- Obihai OBi200 / OBi202 (ata_obi.c) ---- */
+
+typedef struct {
+    const char *host, *user, *pass;
+    int reached;                /* its web page has answered */
+} obi_t;
+
+json *obi_report(obi_t *g, int port, const char *me, int gain, const char *imp, err_t *e);
+json *obi_setup(obi_t *g, int port, const char *me, int gain, const char *imp, const char *dir, err_t *e);
+json *obi_undo(obi_t *g, const char *dir, err_t *e);
+int obi_answers(const obi_t *g);
+/* From its LAN jack: opens its web page to the home network and restarts it.
+ * {"already" or "restarting"}, or {"provider": why}: in use, nothing changed. */
+json *obi_unlock(obi_t *g, err_t *e);
+/* 1 = the device at host has an Obihai network card. */
+int obi_probe(const char *host);
+/* The impedance as an OBi lists it. */
+const char *ata_obi_line(const char *imp);
 
 #endif

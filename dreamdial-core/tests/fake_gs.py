@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-"""fake_gs.py - a pretend Grandstream HT802 V2 on 127.0.0.1, for test_gui.py.
+"""fake_gs.py - a pretend Grandstream HT802 V2 (or HT81x V2) on 127.0.0.1, for test_gui.py.
 
 Not checked against a real one: it follows what src/modem/ata_gs.c says about
 its web page (JSON replies under /cgi-bin/), with the strict parts on purpose:
@@ -21,7 +21,7 @@ from xml.sax.saxutils import escape
 TLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tls")
 
 
-def factory_config():
+def factory_config(profiles=False):
     c = {"P237": "fm.grandstream.com/gs", "P4503": "https://acs.gdms.cloud", "P1409": "1", "P763": "0", "P85": "4"}
     dial = "{ x+ | \\+x+ | *x+ | *xx*x+ }"
     for keys in ("271 47 48 35 31 109 52 130 20501 29 4200 57 58 59 60 61 62 46 98 37 50 228 4416 133 132 183 824 "
@@ -31,6 +31,10 @@ def factory_config():
         vals = ["0", "", "", "", "1", "1", "0", "0", "1", "0", dial, "0", "8", "4", "18", "2", "97", "123", "9", "2",
                 "0", "0", "1", "1", "1", "0", "0", "0", "0", "6"]
         c.update(zip(["P" + k for k in keys.split()], vals))
+    if profiles:                # HT81x V2: the accounts are on the 8 phone ports, not in the profiles
+        del c["P35"], c["P735"]
+        for p in range(8):
+            c.update({"P%d" % (4060 + p): "", "P%d" % (4150 + p): "0", "P%d" % (4595 + p): "0"})
     return c
 
 

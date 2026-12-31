@@ -67,6 +67,11 @@ ap.add_argument("--reg26", default="0xC2",
 ap.add_argument("--gain", type=float, default=2.0,
                 help="scale SoftV90 output before the line (2.0: no intersample overshoot past full scale on the "
                      "52k set, coarse-set calls error-free; 2.5 overloads on top Ucodes, see staircase.py)")
+ap.add_argument("--boost", type=float, default=0.0, metavar="DB",
+                help="experiment: lift the band edge (3.3-4 kHz) before the Apple modem, at most DB, to undo half of "
+                     "the round-trip roll-off seen in its echo (tools/scratch/apple_echo_resp.py); 0 = off")
+ap.add_argument("--boost-share", type=float, default=0.5, metavar="X",
+                help="with --boost: how much of the round-trip roll-off to undo (0.5 = the DAC's assumed half, 1 = all)")
 ap.add_argument("--am-arg", action="append", default=[],
                 help="extra applemodem argument, repeatable (e.g. --am-arg=--reg-write --am-arg=26=0x00)")
 ap.add_argument("--lenovo-at", action="append", default=[],
@@ -368,7 +373,33 @@ class LenovoCaller(Caller):
         for c in ("AT&V1", "AT#UG"): self.p.cmd(c, timeout=5.0)
 
 
+# Apple modem round trip (DAC, line, ADC) from recording 15, dB relative to 1 kHz. Assumption: the DAC does half of it.
+EDGE_HZ = (0, 3200, 3400, 3500, 3600, 3700, 3800, 3900, 3950, 4000)
+EDGE_DB = (0, 0, -2.1, -4.4, -8.0, -12.3, -19.2, -26.9, -31.9, -33.0)
+
+
+class EdgeBoost:
+    """Linear-phase FIR (delay TAPS // 2 samples), streaming, unity gain in the passband."""
+    TAPS = 63
+
+    def __init__(self, max_db, share=0.5):
+        n = 1024
+        f = np.arange(n // 2 + 1) * FS / n
+        g = 10 ** (np.minimum(-np.interp(f, EDGE_HZ, EDGE_DB) * share, max_db) / 20)
+        h = np.roll(np.fft.irfft(g, n), self.TAPS // 2)[:self.TAPS] * np.hanning(self.TAPS + 2)[1:-1]
+        self.h, self.hist = h / h.sum(), np.zeros(self.TAPS - 1)
+
+    def __call__(self, x):
+        buf = np.concatenate((self.hist, x))
+        self.hist = buf[-(self.TAPS - 1):]
+        return np.convolve(buf, self.h, "valid")
+
+
 def main():
+    boost = EdgeBoost(ARGS.boost, ARGS.boost_share) if ARGS.boost > 0 else None
+    clipped = 0
+    if boost:
+        log(f"EXPERIMENT: band edge boosted by up to {ARGS.boost:g} dB")
     lenovo = LenovoCaller() if ARGS.caller == "lenovo" else None
     cfg = LineConfig(wait=ARGS.wait, dial_tone=not ARGS.no_dial_tone, dt_dbm0=ARGS.dt_dbm0,
                      digit_gap=ARGS.digit_gap, answer_delay=ARGS.answer_delay, blind_after=ARGS.blind_after)
@@ -410,6 +441,9 @@ def main():
             if ARGS.down_max: log(f"downstream capped at {ARGS.down_max} bit/s (Jd rate mask)")
             if ARGS.cidx_rev: log("EXPERIMENT: CP constellation indices applied in reverse interval order")
         tx = sess.process(rx) * ARGS.gain if sess else caller.tx(rx, n)
+        if boost:
+            tx = boost(tx)
+        clipped += int(np.count_nonzero(np.abs(tx) > 32767))
         am.write(tx)
         rx_all.append(raw); tx_all.append(tx)
         n += BLOCK
@@ -480,6 +514,7 @@ def main():
         combine(f"{ARGS.out}-rx.wav", f"{ARGS.out}-tx.wav", f"{ARGS.out}-both.wav")
     except Exception as e:  # never lose the call over the extra file
         log(f"could not write {ARGS.out}-both.wav: {e}")
+    log(f"samples clipped at the Apple modem's input: {clipped}")
     if sess:
         log(f"final SoftV90 state: {sess.info()} | V.8: {v8dbg(sess)}")
         if sess.info()["stage"] == 4:

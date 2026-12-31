@@ -8,6 +8,7 @@
 #ifndef DPC_SOFTV90_H
 #define DPC_SOFTV90_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* V.8 menu: the 13 values in this order */
@@ -36,11 +37,28 @@ void sv_sess_run(void *h, const double *rx, double *tx, int n);
 void sv_sess_info(void *h, long *out);
 int sv_sess_write(void *h, const uint8_t *buf, int n);   /* data mode only; bytes taken */
 int sv_sess_read(void *h, uint8_t *buf, int max);
+/* how V.8 went (see api.c): o = SV_V8R_N longs, peer / sent = the client's CM and our JM as
+ * SV_V8_N menu values, oct = room for SV_V8_OCT; returns the CM's octet count */
+enum { SV_V8R_RESULT, SV_V8R_HEARD_MS, SV_V8R_CMS, SV_V8R_IDENTICAL, SV_V8R_V90, SV_V8R_ITEM, SV_V8R_N };
+enum { SV_V8_RUNNING, SV_V8_OK, SV_V8_NO_CM, SV_V8_NO_CJ, SV_V8_NO_COMMON };   /* SV_V8R_RESULT */
+#define SV_V8_OCT 32
+int sv_sess_v8_result(void *h, long *o, int *peer, int *sent, uint8_t *oct);
 void sv_sess_txq(void *h, long *out);                    /* [bytes queued, bytes sent] */
 void sv_sess_set_up_max(void *h, int drn);
-void sv_sess_set_down_max(void *h, int max_bps);
+void sv_sess_set_down_max(void *h, int max_bps);         /* during a call: from the next retrain on */
+void sv_sess_limit_up(void *h, int drn);                 /* x 2400, during a call: from the next renegotiation on */
+void sv_sess_set_up_trellis(void *h, int states);       /* trellis code asked of the client: 16, 32, 64 */
+void sv_sess_set_jd_lookahead(void *h, int ld);          /* spectral shaping look-ahead offered, 1-3 (0 = 1) */
+void sv_sess_p3cfg(void *h, double *out4);               /* upstream symbol rate first */
+int sv_sess_up_ceiling(void *h);                         /* x 2400: the most this V.90 call could send */
+int sv_p4d_snr_rate(double snr_db, double sym_rate);     /* upstream rate (x 2400) that SNR supports */
 /* TRN2d before MP in a rate renegotiation, samples (multiple of 6, <= 15996); 0 = 2040 */
 void sv_sess_set_rtrn2d(void *h, int len);
+/* follow slow echo changes in data mode (default off); info: size of the correction / the filter,
+ * blocks used, blocks thrown away, updates, resets */
+void sv_sess_set_ec_track(void *h, int on);
+void sv_sess_ec_track_info(void *h, double *out5);
+void sv_sess_slip_info(void *h, long *out4);
 void sv_sess_set_info1_add_pwr_red(void *h, int db);  /* INFO1d bits 15:17 (dB, 0-7) */
 void sv_sess_set_v42(void *h, int on);
 void sv_sess_set_v34_auto(void *h, int on);
@@ -68,6 +86,9 @@ void sv_p4d_info(void *h, long *out);                    /* SV_P4_INFO_N longs *
 /* the client's CP: which 0 = CPt in use, 1 = latest CP; p = 21 ints (SV_CP_*), masks = 12 x 128 */
 enum { SV_CP_IS_CP, SV_CP_DRN, SV_CP_N = 21 };
 int sv_p4d_cp(void *h, int which, int *p, uint8_t *masks);
+/* what the V.90 client asked for at the start (see api.c): parts 0-4 after phase 3, 5-6 (CPt, CP) after
+ * phase 4; 0 = not there */
+int sv_sess_requests(void *h, int part, char *buf, size_t cap);
 int sv_p4d_read(void *h, uint8_t *buf, int max);         /* data-mode bytes (rtline) */
 enum {
     SV_UP_ON, SV_UP_RATE, SV_UP_SNR, SV_UP_SYMBOLS, SV_UP_BITS, SV_UP_CHARS, SV_UP_FRAMING,

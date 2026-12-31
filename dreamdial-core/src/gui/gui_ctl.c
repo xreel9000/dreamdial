@@ -17,6 +17,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "../modem/ata.h"
 #include "../services/dcnow.h"
 #include "../services/dcnow_site.h"
 #include "../services/feeds.h"
@@ -81,6 +82,7 @@ static const sdef DEFAULTS[] = {
     {"ata_impedance", S_STR, "600", 0},
     {"ata_down_max", S_INT, NULL, 33600},    /* V.34: steadier than V.90 through an adapter; 0 = no cap */
     {"ata_up_max", S_INT, NULL, 26400},      /* 28,800 renegotiates and drops more through an adapter */
+    {"ata_level", S_INT, NULL, ATA_LEVEL_DEFAULT},   /* loudest V.90 download signal, dBm0 (ata_levels) */
     {"ata_step_retrain", S_BOOL, NULL, 0},   /* speed step-down -> full retrain (test; off: 14 s gaps, no gain) */
     {"hear_retrains", S_BOOL, NULL, 0},      /* the speaker plays a retrain's training, like an old modem */
     {"log_layout", S_STR, "list", 0},        /* list, under (tech lines under their event), grouped (per call) */
@@ -1174,7 +1176,7 @@ char **ctl_core_args(gui_ctl *c)
 {
     argv_t a = {NULL, 0, 0};
     char num[32];
-    long long up;
+    long long up, down;
     arg(&a, c->paths.core);
     arg(&a, "--gui");
     if (c->session_log[0]) {
@@ -1219,10 +1221,22 @@ char **ctl_core_args(gui_ctl *c)
             arg(&a, "--up-max");
             arg(&a, num);
         }
-        if (json_get_int(c->settings, "ata_down_max", 0)) {
-            snprintf(num, sizeof num, "%lld", (long long)json_get_int(c->settings, "ata_down_max", 0));
+        down = (long long)json_get_int(c->settings, "ata_down_max", 0);
+        if (down) {
+            snprintf(num, sizeof num, "%lld", down);
             arg(&a, "--down-max");
             arg(&a, num);
+        }
+        if (!down || down > 33600) {            /* V.90 only */
+            long long level = (long long)json_get_int(c->settings, "ata_level", ATA_LEVEL_DEFAULT);
+            size_t k = 0;
+            while (k < ATA_NUM_LEVELS && ata_levels[k] != level)
+                k++;
+            if (k == ATA_NUM_LEVELS)            /* a settings file changed by hand */
+                level = ATA_LEVEL_DEFAULT;
+            snprintf(num, sizeof num, "%lld", level);
+            arg(&a, "--max-pwr");
+            arg(&a, level ? num : "-4.5");
         }
         if (B(c, "ata_step_retrain"))
             arg(&a, "--step-down-retrain");

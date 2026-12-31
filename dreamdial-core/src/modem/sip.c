@@ -204,10 +204,43 @@ void rtp_report(const rtp_t *r, char *out, size_t outlen)
              r->concealed, r->skipped, r->discarded, r->ts_jumps, r->restarts, r->tx_pkts, r->tx_err);
 }
 
+static uint32_t be32(const uint8_t *p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+/* RTCP (RFC 3550 6.4): sender and receiver reports, several in one packet */
+void rtcp_input(rtp_t *r, const uint8_t *p, size_t n)
+{
+    while (n >= 8 && (p[0] >> 6) == 2) {
+        size_t len = 4 * ((size_t)(p[2] << 8 | p[3]) + 1), at = p[1] == 200 ? 28 : 8;
+        int k, count = p[0] & 31;
+        if (len > n)
+            return;
+        for (k = 0; (p[1] == 200 || p[1] == 201) && k < count && at + 24 <= len; k++, at += 24) {
+            const uint8_t *b = p + at;
+            long lost = (long)(b[5] & 0x7F) << 16 | (long)b[6] << 8 | b[7];
+            if (b[5] & 0x80)
+                lost -= 0x800000;               /* 24 bits, signed: duplicates count down */
+            if (be32(b) != r->ssrc)
+                continue;
+            if (!r->reports++)
+                dpc_log(LOG_DEBUG, "The adapter reports on the audio it gets (RTCP)");
+            if (lost != r->peer_lost)
+                dpc_log(LOG_TECH, "The adapter missed %ld audio packets (%ld in this call), jitter %.1f ms",
+                        lost - r->peer_lost, lost, be32(b + 12) / 8.0);
+            r->peer_lost = lost;
+        }
+        p += len;
+        n -= len;
+    }
+}
+
 static void rtp_reset(rtp_t *r)
 {
     memset(r, 0, sizeof *r);
     r->sock = PLAT_BADSOCK;
+    r->ctl = PLAT_BADSOCK;
     r->seq = (uint16_t)plat_random32();
     r->ts = plat_random32();
     r->ssrc = plat_random32();
@@ -583,6 +616,14 @@ static void sdp(sip_t *s, uint32_t towards, char *out, size_t cap)
              s->sdp_ver, me, me, (unsigned)s->rtp_port);
 }
 
+/* the adapter's own count for the call, in its BYE or its answer to ours */
+static void adapter_stats(const msg_t *m)
+{
+    const char *v = hget(m, "p-rtp-stat");
+    if (*v)
+        dpc_log(LOG_TECH, "The adapter's count for this call: %.300s (PL = packets lost)", v);
+}
+
 static void end_call(sip_t *s, const char *why)
 {
     char rep[512];
@@ -591,6 +632,9 @@ static void end_call(sip_t *s, const char *why)
     rtp_report(&s->rtp, rep, sizeof rep);
     dpc_log(LOG_INFO, "Call ended: %s", why);
     dpc_log(LOG_DEBUG, "%s", rep);
+    if (s->rtp.reports)
+        dpc_log(LOG_DEBUG, "RTCP: %lu reports from the adapter, %ld of our packets missed", s->rtp.reports,
+                s->rtp.peer_lost);
     if (s->rtp.tx_err)
         dpc_log(LOG_WARN, "%lu audio packets to the adapter could not be sent: the Dreamcast heard gaps. "
                 "Check the network cable between this PC and the adapter", s->rtp.tx_err);
@@ -605,6 +649,9 @@ static void end_call(sip_t *s, const char *why)
                 s->rtp.odd_size);
     plat_close(s->rtp.sock);
     s->rtp.sock = PLAT_BADSOCK;
+    if (s->rtp.ctl != PLAT_BADSOCK)
+        plat_close(s->rtp.ctl);
+    s->rtp.ctl = PLAT_BADSOCK;
     s->state = SIP_IDLE;
     s->ok_len = 0;
     s->ev_end = 1;
@@ -669,6 +716,8 @@ static void invite(sip_t *s, const msg_t *m, const uint8_t *raw, size_t n, uint3
         dpc_log(LOG_ERROR, "Can't open the audio port %u (in use by another program?)", (unsigned)s->rtp_port);
         return;
     }
+    if (s->rtp_port && s->rtp_port < 65535)
+        s->rtp.ctl = plat_udp_open((uint16_t)(s->rtp_port + 1), NULL);   /* only for the log: fine without */
     reply(s, m, 100, "Trying", ip, port, NULL, NULL);
     s->rtp.remote_ip = mip;
     s->rtp.remote_port = mport;
@@ -716,8 +765,11 @@ void sip_input(sip_t *s, const uint8_t *raw, size_t n, uint32_t ip, uint16_t por
         dpc_log(LOG_DEBUG, "Unreadable SIP message ignored");
         return;
     }
-    if (!m.is_request)
-        return;                                 /* e.g. the answer to our BYE */
+    if (!m.is_request) {                        /* e.g. the answer to our BYE */
+        if (!strcmp(hget(&m, "call-id"), s->call_id))
+            adapter_stats(&m);
+        return;
+    }
     if (!strcmp(m.method, "REGISTER")) {
         char extra[400];
         const char *exp = *hget(&m, "expires") ? hget(&m, "expires") : "3600";
@@ -747,8 +799,10 @@ void sip_input(sip_t *s, const uint8_t *raw, size_t n, uint32_t ip, uint16_t por
         }
     } else if (!strcmp(m.method, "BYE")) {
         reply(s, &m, 200, "OK", ip, port, NULL, NULL);
-        if (same_call(s, &m))
+        if (same_call(s, &m)) {
+            adapter_stats(&m);
             end_call(s, "caller hung up");
+        }
     } else {
         reply(s, &m, 501, "Not Implemented", ip, port, NULL, NULL);
     }
@@ -844,6 +898,12 @@ size_t sip_poll_fill(sip_t *s, plat_pollent *e, size_t max, int *timeout_ms)
         e[n].got = 0;
         n++;
     }
+    if (s->state != SIP_IDLE && s->rtp.ctl != PLAT_BADSOCK && n < max) {
+        e[n].s = s->rtp.ctl;
+        e[n].want = PLAT_READ;
+        e[n].got = 0;
+        n++;
+    }
     if (s->ok_len && timeout_ms) {
         uint64_t now = plat_now_ms();
         int left = s->ok_due > now ? (int)(s->ok_due - now) : 0;
@@ -875,6 +935,15 @@ void sip_poll_done(sip_t *s, const plat_pollent *e, size_t n, uint64_t now)
                    (r = plat_recvfrom(s->rtp.sock, buf, sizeof buf, &ip, &port)) > 0) {
                 if (ip == s->rtp.remote_ip || ip == s->ata_ip)   /* only the adapter's audio */
                     rtp_input(&s->rtp, buf, (size_t)r, now);
+            }
+        } else if (s->state != SIP_IDLE && e[i].s == s->rtp.ctl) {
+            long r;
+            uint32_t ip;
+            uint16_t port;
+            while (rounds++ < 16 && s->rtp.ctl != PLAT_BADSOCK &&
+                   (r = plat_recvfrom(s->rtp.ctl, buf, sizeof buf, &ip, &port)) > 0) {
+                if (ip == s->rtp.remote_ip || ip == s->ata_ip)
+                    rtcp_input(&s->rtp, buf, (size_t)r);
             }
         }
     }

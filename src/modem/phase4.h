@@ -159,6 +159,7 @@ typedef struct {
     /* upstream data receiver (V.34 data mode after E) */
     v34rx   up;
     int     up_on, up_rate;          /* receiver running; upstream rate in bit/s */
+    int     up_trellis;              /* code asked for in MP: 0 = 16, 1 = 32, 2 = 64 states */
     long    up_m0;                   /* p3rx symbol index of the first B1 symbol */
     long    up_read;                 /* async characters consumed by p4d_read */
     long    up_starts;               /* times the receiver was (re)started */
@@ -171,8 +172,10 @@ typedef struct {
     int     ec;
     long    v42_n0;                  /* V.42 clock = (n + v42_n0) / 8000 s: stays monotonic across retrains */
     long    up_fed;                  /* upstream bits handed to the V.42 receiver */
+    int     up_mute;                 /* none for now: slip.c is handing over the right ones */
     v42     lapm;
 } p4d;
+int  p4d_up_ceiling(const p4d *d);   /* upstream drn the settings and the symbol rate allow, whatever the SNR */
 void p4d_init(p4d *d, p3rx *rx, int uinfo, double scale, long rtd, int up_max);
 void p4d_run(p4d *d, const double *rx, double *tx, int n);
 /* upstream rate after CP / MP: the highest rate enabled in both masks up to the MP maximum (9.4.2.4) */

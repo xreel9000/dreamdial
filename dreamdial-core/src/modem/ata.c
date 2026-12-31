@@ -20,6 +20,7 @@
 #include "../util/md5.h"
 
 const int ata_gains[ATA_NUM_GAINS] = {0, -3, -6, -9, -12};
+const int ata_levels[ATA_NUM_LEVELS] = {0, -6, -8, -10, -12};
 const char *const ata_impedances[ATA_NUM_IMPEDANCES] = {
     "600", "900", "600+2.16uF", "900+2.16uF", "270+750||150nF", "220+820||120nF",
     "220+820||115nF", "370+620||310nF"};
@@ -83,7 +84,7 @@ static void ip_text(uint32_t ip, char out[16])
 }
 
 /* html.unescape for what these pages use: named basics + numeric. */
-static char *unescape(const char *s, size_t n)
+char *ata_unescape(const char *s, size_t n)
 {
     char *out = malloc(n + 1);
     size_t i = 0, o = 0;
@@ -144,7 +145,7 @@ static int set_kv(json *obj, const char *name, size_t nl, const char *val, size_
         return 0;               /* no real setting is that long: skip it */
     memcpy(key, name, nl);
     key[nl] = 0;
-    if (!(v = unescape(val, vl)))
+    if (!(v = ata_unescape(val, vl)))
         return -1;
     r = json_set_str(obj, key, v);
     free(v);
@@ -653,7 +654,7 @@ static int send_all(plat_sock s, const char *p, size_t n, uint64_t deadline)
 /* One request; *body gets the reply (malloc'd, NUL-terminated). Follows up to
  * 3 redirects on the same adapter (as urllib does; a POST becomes a GET).
  * who (may be NULL): the login, if the adapter's web server asks for one. */
-static int http_req_as(web_login *who, const char *host, const char *method, const char *path, const char *ctype,
+int ata_http_req(web_login *who, const char *host, const char *method, const char *path, const char *ctype,
                        const char *data, unsigned timeout_ms, char **body, err_t *e)
 {
     char cur_path[HTTP_PATH_MAX + 1];
@@ -771,7 +772,7 @@ static int http_req_as(web_login *who, const char *host, const char *method, con
 static int http_req(const char *host, const char *method, const char *path, const char *ctype,
                     const char *data, unsigned timeout_ms, char **body, err_t *e)
 {
-    return http_req_as(NULL, host, method, path, ctype, data, timeout_ms, body, e);
+    return ata_http_req(NULL, host, method, path, ctype, data, timeout_ms, body, e);
 }
 
 /* ------------------------------------------------------------------ */
@@ -944,7 +945,7 @@ static json *sipura_page(spa_t *s, char **raw, err_t *e)
         json *cfg;
         s->web.user = s->user;
         s->web.pass = s->pass;
-        if (http_req_as(&s->web, s->host, "GET", paths[k ^ first], NULL, NULL, 10000, &t, e) < 0) {
+        if (ata_http_req(&s->web, s->host, "GET", paths[k ^ first], NULL, NULL, 10000, &t, e) < 0) {
             if (e->kind == E_NET && !strcmp(e->text, "HTTP Error 404"))
                 continue;
             return NULL;
@@ -1196,7 +1197,7 @@ static json *spa_resync(spa_t *s, const json *params, const char *server_ip, err
             for (ask = 0; ask < 3 && !ok; ask++) {
                 uint64_t until;
                 err_t e2;
-                if (http_req_as(s->sipura ? &s->web : NULL, s->host, "GET", target, NULL, NULL, 15000, &reply,
+                if (ata_http_req(s->sipura ? &s->web : NULL, s->host, "GET", target, NULL, NULL, 15000, &reply,
                                 ask ? &e2 : e) < 0) {
                     if (!ask)
                         break;
@@ -1516,10 +1517,10 @@ static uint32_t lan_ip(const char *towards)
 
 int ata_card(uint32_t ip, uint8_t mac[6])
 {
-    const char *t = getenv("DREAMDIAL_TEST_ATA_MAC");   /* tests: 127.0.0.1 has no network card */
+    const char *t = getenv("DREAMDIAL_TEST_ATA_MAC");   /* tests: 127.x has no network card */
     unsigned m[6];
     int k;
-    if (!t || ip != 0x7f000001u)
+    if (!t || (ip >> 24) != 127)
         return plat_arp_mac(ip, mac);
     if (sscanf(t, "%2x:%2x:%2x:%2x:%2x:%2x", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) != 6)
         return -1;
@@ -1660,6 +1661,51 @@ static void find_by_web(json *found, const char *only, const plat_lan *lans, int
             plat_close(pe[k].s);
 }
 
+/* A router-type OBi's address on its LAN jack, if this PC is plugged into it:
+ * the first address of one of this PC's networks, with an Obihai network card
+ * and its web page open. 1 = there. */
+static int obi_lan_side(char out[16])
+{
+    const char *test = getenv("DREAMDIAL_TEST_ATA_LAN");
+    plat_lan all[16];
+    int n = test ? 1 : plat_lans(all, 16), k;
+    for (k = 0; k < n; k++) {
+        uint32_t ip;
+        uint8_t card[6];
+        obi_t o;
+        if (test) {
+            if (ata_parse_ip(test, &ip) < 0)
+                return 0;
+        } else {
+            ip = (all[k].ip & all[k].mask) + 1;
+            if (ip == all[k].ip)
+                continue;
+            if (ata_card(ip, card) < 0) {       /* never talked to it: a packet makes the PC learn its card */
+                uint16_t port = 0;
+                plat_sock s = plat_udp_open(0, &port);
+                if (s == PLAT_BADSOCK)
+                    continue;
+                plat_sendto(s, "", 1, ip, 9);
+                plat_sleep_ms(300);
+                plat_close(s);
+            }
+        }
+        ip_text(ip, out);
+        memset(&o, 0, sizeof o);
+        o.host = out;
+        if (obi_probe(out) && obi_answers(&o))
+            return 1;
+    }
+    return 0;
+}
+
+/* Ciscos whose web page may be closed to us: the router types keep it off on the
+ * Internet jack, and an ATA 191/192 only answers https there until told otherwise. */
+static int may_be_closed(const char *model)
+{
+    return strstr(model, "SPA122") || strstr(model, "ATA 19") || strstr(model, "SPA2102") || strstr(model, "SPA3102");
+}
+
 /* own, own_model = the adapter user/pass are for, "" = no login saved */
 static json *find(const char *only, unsigned timeout_ms, const char *own, const char *own_model, const char *user, const char *pass, char *how,
                   size_t how_cap, err_t *e)
@@ -1785,10 +1831,14 @@ static json *find(const char *only, unsigned timeout_ms, const char *own, const 
             json_set_int(d, "ports", ata_sipura_of(model) == SIPURA_3102 ? 1 : 2);
         } else {
             int gs = ata_gs_model_of(agent, model, sizeof model);
-            json_set_str(d, "model", gs >= 0 ? model : agent[0] ? agent : "SIP device");
+            int obi = gs >= 0 ? -1 : ata_obi_model_of(agent, model, sizeof model);
+            json_set_str(d, "model", gs >= 0 || obi >= 0 ? model : agent[0] ? agent : "SIP device");
             if (gs > 0) {
                 json_set_str(d, "profile", "gs");
                 json_set_int(d, "ports", gs);
+            } else if (obi > 0) {
+                json_set_str(d, "profile", "obi");
+                json_set_int(d, "ports", obi);
             } else {
                 json_set_null(d, "profile");
                 json_set_null(d, "ports");
@@ -1808,7 +1858,7 @@ static json *find(const char *only, unsigned timeout_ms, const char *own, const 
         snprintf(how, how_cap, "asked %u address%s (%u not sent), %u on the network, %u repl%s, %u web page%s, %.1f s", asked,
                  asked == 1 ? "" : "es", unsent, there, replies, replies == 1 ? "y" : "ies", web, web == 1 ? "" : "s",
                  (double)(plat_now_ms() - t0) / 1000);
-    /* A new Grandstream doesn't answer SIP until a phone account is turned on.
+    /* A new Grandstream or OBi doesn't answer SIP until a phone account is turned on.
      * Our probes made the PC learn everybody's network card: look for theirs. */
     for (l = 0; l < nlans; l++) {
         uint32_t first = hosts_one, last = hosts_one, h, me = lans[l].ip;
@@ -1816,20 +1866,24 @@ static json *find(const char *only, unsigned timeout_ms, const char *own, const 
             lan_range(&lans[l], &first, &last);
         for (h = first; h <= last && h >= first && found->len < 254; h++) {
             char hs[16], model[64];
-            int known = 0, kind;
+            int known = 0, kind = -1, obi;
             json *d;
             ip_text(h, hs);
             for (k = 0; k < found->len; k++)
                 known |= !strcmp(json_get_str(&found->items[k], "host", ""), hs);
-            if (known || (!*only && h == me) || (kind = gs_probe(hs, model, sizeof model)) < 0)
+            if (known || (!*only && h == me))
+                continue;
+            if ((obi = obi_probe(hs)) != 0)
+                snprintf(model, sizeof model, "Obihai OBi adapter");
+            else if ((kind = gs_probe(hs, model, sizeof model)) < 0)
                 continue;
             if (!(d = json_new(JSON_OBJ)))
                 break;
             json_set_str(d, "host", hs);
             json_set_str(d, "agent", "");
             json_set_str(d, "model", model);
-            if (kind)
-                json_set_str(d, "profile", "gs");
+            if (obi || kind > 0)
+                json_set_str(d, "profile", obi ? "obi" : "gs");
             else
                 json_set_null(d, "profile");
             json_set_null(d, "ports");
@@ -1850,6 +1904,17 @@ static json *find(const char *only, unsigned timeout_ms, const char *own, const 
         } else {
             json_set_null(&found->items[k], "mac");
         }
+    }
+    /* an OBi202's web page is closed to the home network at first (OBi200s have one jack) */
+    for (k = 0; k < found->len; k++) {
+        json *d = &found->items[k];
+        obi_t o;
+        memset(&o, 0, sizeof o);
+        o.host = json_get_str(d, "host", "");
+        if ((!strcmp(json_get_str(d, "profile", ""), "obi") ? !strstr(json_get_str(d, "model", ""), "OBi200")
+             : !strcmp(json_get_str(d, "profile", ""), "spa") && may_be_closed(json_get_str(d, "model", ""))) &&
+            !obi_answers(&o))       /* only "does a web page answer?": the same for every make */
+            json_set_bool(d, "locked", 1);
     }
     /* our own adapter: ask it how many ports it has. The others only get our
      * login if the user picks one and types it: the model table will do */
@@ -1946,6 +2011,28 @@ json *ata_command(const char *cmd, const ata_args *a)
         }
         return v;
     }
+    if (!strcmp(cmd, "lanside") || !strcmp(cmd, "unlock")) {
+        char host[16] = "";
+        int there = obi_lan_side(host);
+        obi_t o;
+        if (!strcmp(cmd, "lanside")) {
+            if ((v = json_new(JSON_OBJ)) != NULL)
+                json_set_bool(v, "there", there);
+            return v;
+        }
+        if (!there)
+            return msg_reply("This PC isn't connected to the adapter's LAN jack.");
+        memset(&o, 0, sizeof o);
+        o.host = host;
+        o.user = user;
+        o.pass = pass;
+        if ((r = obi_unlock(&o, &e)) != NULL)
+            return r;
+        r = err_reply(&e, host);
+        if (r && strstr(e.text, "refused the user name"))
+            json_set_bool(r, "login", 1);
+        return r;
+    }
     if (!a->host[0] && strcmp(cmd, "steps"))        /* the guide can be read before */
         return msg_reply("No phone adapter (ATA) set up yet.");
     ip_text(lan_ip(a->host), me);
@@ -1980,6 +2067,32 @@ json *ata_command(const char *cmd, const ata_args *a)
             r = gs_setup(&g, a->port, me, a->gain, a->impedance, a->backup_dir, &e);
         } else if (!strcmp(cmd, "undo")) {
             r = gs_undo(&g, me, a->backup_dir, &e);
+        } else {
+            return msg_reply("unknown request");
+        }
+        return r ? r : err_reply(&e, a->host);
+    }
+    if (!strcmp(a->profile, "obi")) {
+        obi_t o;
+        memset(&o, 0, sizeof o);
+        o.host = a->host;
+        o.user = user;
+        o.pass = pass;
+        if (!strcmp(cmd, "report")) {
+            r = obi_report(&o, a->port, me, a->gain, a->impedance, &e);
+            if (r)
+                json_set_str(r, "me", me);
+        } else if (!strcmp(cmd, "uptime")) {    /* only "back yet?", as above */
+            r = json_new(JSON_OBJ);
+            if (r && obi_answers(&o))
+                json_set_int(r, "uptime", 0);
+            else if (r)
+                json_set_null(r, "uptime");
+            return r;
+        } else if (!strcmp(cmd, "setup")) {
+            r = obi_setup(&o, a->port, me, a->gain, a->impedance, a->backup_dir, &e);
+        } else if (!strcmp(cmd, "undo")) {
+            r = obi_undo(&o, a->backup_dir, &e);
         } else {
             return msg_reply("unknown request");
         }
@@ -2026,11 +2139,13 @@ json *ata_command(const char *cmd, const ata_args *a)
     } else {
         return msg_reply("unknown request");
     }
-    if (!r && e.kind == E_NET && (s.sipura == SIPURA_2102 || s.sipura == SIPURA_3102)) {
-        /* router models: the web page is closed to the Internet socket at first */
+    if (!r && e.kind == E_NET && may_be_closed(a->model)) {
+        /* the web page may be closed to us */
         char t[500];
-        snprintf(t, sizeof t, "Can't reach the adapter at %s (%s). Its web page may be off: on a phone plugged into "
-                              "it, dial ****, then 7932#, and press 1.", a->host, e.text);
+        snprintf(t, sizeof t, "Can't reach the adapter at %s (%s). %s", a->host, e.text,
+                 s.sipura ? "Its web page may be off: on a phone plugged into it, dial ****, then 7932#, and press 1."
+                 : strstr(a->model, "ATA 191") ? "In its settings, Web Access Management must allow HTTP."
+                 : "Its web page may be closed on the Internet jack. Press Change adapter and find it again to unlock it.");
         return msg_reply(t);
     }
     return r ? r : err_reply(&e, a->host);

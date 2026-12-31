@@ -4,6 +4,9 @@
  *
  *  TCP:  lwIP ends each Dreamcast connection; we open an ordinary socket to
  *        the real destination and relay bytes both ways.
+ *        Active FTP (the server connects back) can't get through a home
+ *        router, so PORT is turned into PASV on its way to the server, and
+ *        we open the data connection both ways ourselves.
  *  UDP:  one PC socket per Dreamcast source port (bound to the same port when
  *        possible, so peer-to-peer games see the port they expect).
  *  ICMP: echo through a Linux ping socket (Windows: IcmpSendEcho).
@@ -59,6 +62,7 @@ typedef struct {
     uint32_t dc_ip;             /* the Dreamcast */
     uint32_t dns[2];            /* upstream DNS servers (dns[1] may be 0) */
     uint16_t dns_port;          /* 0 = 53 (tests use another port) */
+    uint16_t ftp_port;          /* 0 = 21 (tests use another port) */
     uint32_t public_ip;         /* for the Planet Ring voice fix; 0 = unknown */
     int fixes;                  /* dc2k2 + dcvoip packet fixes */
     const nat_redirect_t *redirects;
@@ -85,6 +89,7 @@ typedef struct {
 typedef struct {
     unsigned tcp_open, udp_open;
     unsigned long tcp_total, tcp_failed, tcp_inbound, udp_rx, udp_tx, icmp_tx, icmp_rx, dropped;
+    unsigned long dc_packets;   /* everything the Dreamcast sent (IP) */
 } nat_stats_t;
 
 int nat_init(const nat_config_t *cfg, struct netif *dc_netif, uint64_t now_ms);

@@ -86,6 +86,8 @@ typedef struct {
     v8_seq_rx   seq;
     uint8_t     bits[10 + 10 + 8 * V8_MAX_OCT + 10 * V8_MAX_OCT];
     int         nbits, pos;
+    int         exchanged;       /* CM, JM and CJ all went through */
+    long        heard;           /* samples with the caller's V.21 carrier on during ANSam */
     int         cm_lost;         /* caller's V.21 carrier dropped while we send JM */
 } v8_answer;
 void v8_answer_init(v8_answer *a, const v8_menu *caps, double ansam_amp, double fsk_amp);

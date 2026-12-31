@@ -99,6 +99,7 @@ typedef struct {
     char bus[8];            /* "USB", "PCI", "" = other (serial port, ISA ...) */
     unsigned vid, pid;      /* USB vendor/product, PCI vendor/device; 0 = unknown */
     int has_driver;
+    int denied;             /* Linux, USB: this user may not use the USB device itself */
     int is_modem;           /* the system or its USB class says modem: not just any serial adapter */
 } plat_usb_modem;
 int plat_usb_modems(plat_usb_modem *out, int max);     /* count found */

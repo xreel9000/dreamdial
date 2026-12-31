@@ -27,8 +27,8 @@ typedef struct {
 #define WHY_CALL "Lets the Dreamcast dial without signing in first. Without it there's no dial tone."
 #define WHY_IMPEDANCE "The kind of phone line the adapter imitates. The right one keeps the Dreamcast from hearing its own " \
                       "signal back. A US Dreamcast wants 600."
-#define WHY_VOLUME "How loud this PC sounds to the Dreamcast. Too loud distorts, too quiet drowns in noise. If calls slow " \
-                   "down, try 3 dB lower or higher."
+#define WHY_VOLUME "How loud this PC sounds to the Dreamcast. Too loud distorts, too quiet drowns in noise. If V.90 " \
+                   "calls keep retraining, lower the download signal level in DreamDial instead."
 #define WHY_VOLUME_IN "How loud the Dreamcast sounds to this PC. 0 = passed on unchanged."
 #define WHY_PACKET "How much sound goes in each network packet: 20 ms, the size DreamDial uses too."
 #define WHY_JITTER "Keeps some sound in reserve so a short network hiccup isn't heard. A large reserve is safer."
@@ -141,18 +141,27 @@ static const row sipura[] = {
     STEP("Save", "Press Submit All Changes and wait for the adapter to restart."),
 };
 
-/* Obihai OBi200 / OBi202: by hand only. Names from the OBi Device
+/* Obihai OBi200 / OBi202. Names from the OBi Device
  * Administration Guide. */
 static const row obi[] = {
-    STEP("Save a copy first", "Open the adapter's web page and log in as admin (on a new one the password is admin). Back up "
+    STEP("Open its web page", "Type the adapter's address in a browser. An OBi202 keeps this page closed at first: connect "
+         "a PC to its LAN jack, open 192.168.10.1, log in and turn on AccessFromWAN (or, on a phone plugged into it, dial "
+         "***, then 0, then 30#, and set it to 1). If it was used before, reset it to "
+         "factory settings first."),
+    STEP("Save a copy first", "Log in as admin (on a new one the password is admin). Back up "
          "its configuration under System Management. For each setting below you may have to untick Default next to it."),
+    STEP("Kind of service", "Open Service Providers, ITSP Profile A, General."),
+    {"SignalingProtocol", "SIP", "Plain SIP calls, not Google Voice."},
     STEP("Where calls go", "Open Service Providers, ITSP Profile A, SIP."),
     {"ProxyServer", "{me}", WHY_PROXY},
     {"ProxyServerPort", "5060", "The door DreamDial listens at."},
+    {"ProxyServerTransport", "UDP", "The way DreamDial listens."},
+    {"OutboundProxy", "", "Another server on the way. Calls go straight to this PC."},
     STEP("The service", "Open Voice Services, SP1 Service."),
     {"Enable", "checked", "Turns the service on."},
     {"X_ServProvProfile", "A", "Uses the profile you just set."},
     {"X_RegisterEnable", "unchecked", WHY_REGISTER},
+    {"X_NoRegNoCall", "unchecked", "Lets it call without being signed in anywhere."},
     {"AuthUserName", "dreamcast", "A name for the calls. Any name works, but the adapter wants one."},
     {"X_CodecProfile", "A", "Uses the sound settings below."},
     STEP("Sound", "Open Codec Profiles, Codec Profile A, G711U Codec. Untick Enable for every other codec."),
@@ -167,6 +176,9 @@ static const row obi[] = {
     {"ChannelRxGain", "0", WHY_VOLUME_IN},
     {"ChannelTxGain", "{gain}", WHY_VOLUME},
     STEP("Save and restart", "Press Submit on each page, then reboot the adapter."),
+    STEP("Dialing", "An OBi can't turn its echo canceller off for good, only for one call. If calls are slow or drop, have "
+         "the Dreamcast dial *01 and two commas before the number (*01,,1111111; any number works after it). *01 is Modem Call in the adapter's "
+         "Star Codes list; older firmware may not have it."),
 };
 
 static const row any[] = {
@@ -229,20 +241,6 @@ static void text_of(const char *t, const fill *f, char *out, size_t cap)
     out[o] = 0;
 }
 
-/* The impedance as an OBi lists it. */
-static const char *obi_line(const char *imp)
-{
-    static const char *const names[][2] = {
-        {"600+2.16uF", "600+2.16 uF"}, {"900+2.16uF", "900+2.16 uF"}, {"270+750||150nF", "270+(750||150 nF)"},
-        {"220+820||120nF", "220+(820||120 nF)"}, {"220+820||115nF", "220+(820||115 nF)"},
-        {"370+620||310nF", "370+(620||310 nF)"}};
-    size_t k;
-    for (k = 0; k < sizeof names / sizeof *names; k++)
-        if (!strcmp(imp, names[k][0]))
-            return names[k][1];
-    return imp;
-}
-
 json *ata_guide(const char *model, int port, const char *me, int gain, const char *impedance)
 {
     int gs = strstr(model, "Grandstream") != NULL, old = ata_sipura_of(model), ob = strstr(model, "OBi") != NULL;
@@ -256,7 +254,7 @@ json *ata_guide(const char *model, int port, const char *me, int gain, const cha
     f.me = me;
     f.gain = gain;
     f.port = port > 0 ? port : 1;
-    f.line = gs ? ata_gs_line_name(impedance) : ob ? obi_line(impedance)
+    f.line = gs ? ata_gs_line_name(impedance) : ob ? ata_obi_line(impedance)
              : spa ? ata_spa_impedance(impedance, strstr(model, "ATA 19") != NULL) : impedance;
     for (k = 0; steps && k <= n; k++) {
         json *o;

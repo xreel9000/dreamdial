@@ -603,6 +603,13 @@ int plat_usb_modems(plat_usb_modem *out, int max)
         }
         if (!(comm || (vid == 0x05ac && pid == 0x1401)))
             continue;
+        {
+            char bus[16], num[16], node[48];
+            if (!read_line(dev, "busnum", bus, sizeof bus) && !read_line(dev, "devnum", num, sizeof num)) {
+                snprintf(node, sizeof node, "/dev/bus/usb/%03d/%03d", atoi(bus), atoi(num));
+                m.denied = access(node, R_OK | W_OK) != 0 && errno == EACCES;
+            }
+        }
         read_line(dev, "product", prod, sizeof prod);
         read_line(dev, "manufacturer", mfr, sizeof mfr);
         if (prod[0] && mfr[0] && strncmp(prod, mfr, strlen(mfr)))
@@ -773,11 +780,29 @@ int plat_vmu_blue(void)
     return g_vmu_blue != 0;
 }
 
+/* fgets() on a plain descriptor; a longer line comes in pieces, as there. 0 = end */
+static int stdin_line(int fd, char *line, size_t cap)
+{
+    size_t n = 0;
+    while (n + 1 < cap) {
+        ssize_t r = read(fd, line + n, 1);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            break;
+        if (line[n++] == '\n')
+            break;
+    }
+    line[n] = 0;
+    return n > 0;
+}
+
 static void *stdin_reader(void *arg)
 {
     char line[256];
     (void)arg;
-    while (fgets(line, sizeof line, stdin)) {
+    /* never through stdin's FILE: exit() waits for its lock, and a blocked fgets holds it */
+    while (stdin_line(0, line, sizeof line)) {
         if (strncmp(line, "stop", 4) == 0)
             break;
         if (strncmp(line, "dead-sites ", 11) == 0)

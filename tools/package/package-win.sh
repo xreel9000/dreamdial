@@ -45,7 +45,7 @@ mkdir "$pkg/data"
 printf 'DreamDial keeps your settings, VMU saves, play history and logs in this\r\nfolder. Copy it into a newer version to keep them. Without this folder they\r\ngo in your Windows user folder instead.\r\n' > "$pkg/data/README.txt"
 sh "$here/tools/package/licences.sh" "$pkg"
 cat > "$pkg/README.txt" <<TXT
-DreamDial - DreamPi and dial-up ISP for desktop          ($version)
+DreamDial - The Ultimate PC-DC setup          ($version)
 
 For Windows 10 and 11 (64-bit).
 
@@ -74,5 +74,6 @@ python3 -I -c 'import sys, zipfile; sys.exit("DreamDial/native/dreamdial-legacy.
     echo "error: native/dreamdial-legacy.exe is missing from the package" >&2
     exit 1
 }
-mv -f "$stage/DreamDial-win64.zip" "$out/"
-echo "$out/DreamDial-win64.zip: $(du -h "$out/DreamDial-win64.zip" | cut -f1)"
+zip=$out/DreamDial-$version-win64.zip
+mv -f "$stage/DreamDial-win64.zip" "$zip"
+echo "$zip: $(du -h "$zip" | cut -f1)"

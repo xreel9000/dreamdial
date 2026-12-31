@@ -270,6 +270,30 @@ static void test_call(void)
         CHECK(S.rtp.tx_len == 80);
     }
 
+    /* the adapter's own report on our audio (RTCP): a sender report about us, then somebody else's */
+    {
+        uint8_t p[52 + 32];
+        int j;
+        memset(p, 0, sizeof p);
+        p[0] = 0x81, p[1] = 200, p[3] = 12;
+        for (j = 0; j < 4; j++)
+            p[28 + j] = (uint8_t)(S.rtp.ssrc >> (24 - 8 * j));
+        p[35] = 7;
+        p[52] = 0x81, p[53] = 201, p[55] = 7;
+        p[60] = (uint8_t)~p[28], p[67] = 99;
+        plat_sendto(ata_rtp, p, sizeof p, LO, (uint16_t)(S.rtp_port + 1));
+        pump(40);
+        CHECK(S.rtp.reports == 1 && S.rtp.peer_lost == 7);
+        rtcp_input(&S.rtp, p, 51);                  /* cut off: ignored */
+        CHECK(S.rtp.reports == 1);
+        p[33] = p[34] = p[35] = 0xFF;               /* -1 */
+        rtcp_input(&S.rtp, p, 52);
+        CHECK(S.rtp.reports == 2 && S.rtp.peer_lost == -1);
+        p[0] = 0x9F;                                /* claims 31 reports, holds one */
+        rtcp_input(&S.rtp, p, 52);
+        CHECK(S.rtp.reports == 3);
+    }
+
     /* the Dreamcast hangs up */
     clear();
     simple("BYE", "c-1", S.tag);

@@ -63,7 +63,7 @@
 #define MSCHAP_SUPPORT              0
 #define EAP_SUPPORT                 0
 #define CCP_SUPPORT                 0
-#define VJ_SUPPORT                  0    /* later, after its own tests */
+#define VJ_SUPPORT                  1    /* TCP headers 40 -> ~4 bytes when the client asks (pppd did it too) */
 #define LCP_ECHOINTERVAL            10   /* like dreamdial_engine.py's pppd */
 #define LCP_MAXECHOFAILS            3
 #define PPP_NOTIFY_PHASE            1

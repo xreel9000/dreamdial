@@ -161,7 +161,7 @@ static void mp_build(v34p *p)
     int ack = p->mp.ack;
     memset(&p->mp, 0, sizeof p->mp);
     p->mp.ack = ack;
-    p->mp.trellis = 0;                             /* what v34rx decodes: 16 states, no precoding, ... */
+    p->mp.trellis = p->trellis;                    /* what v34rx decodes: any code, no precoding, ... */
     p->mp.asym = 1;
     p->mp.rates = 0x3FFF;
     if (p->test_sym) p->mp.asym = 0;
@@ -362,6 +362,7 @@ static int is_rot(int v, int pat)
 static void feed_v42(v34p *p)
 {
     if (!p->ec) return;
+    if (p->up_mute) p->up_fed = p->up.nout;
     if (p->up.nout - p->up_fed > V34RX_OUT) p->up_fed = p->up.nout - V34RX_OUT;
     for (; p->up_fed < p->up.nout; p->up_fed++) v42_rx_bit(&p->lapm, p->up.out[p->up_fed & (V34RX_OUT - 1)]);
 }
@@ -427,6 +428,7 @@ static void up_start(v34p *p)
     work_out_rates(p);
     p->up_on = p->rate_rx > 0 && v34rx_init(&p->up, p->rate_rx, p->sidx_rx);
     if (!p->up_on) { fail(p, 6); return; }
+    v34rx_set_trellis(&p->up, 16 << p->mp.trellis);
     if (p->role == V34P_ANSWER) v34_scr_init(&p->up.dscr, 0);   /* a call modem scrambles with GPC */
     p->up_m0 = p->e_m + 1;
     p->up_fed = p->up_read = 0;                    /* v34rx_init restarted its counters */
@@ -502,7 +504,7 @@ static void auto_check(v34p *p)
     p->auto_bad = p->up.nerr_frames;
     /* up when the SNR allows it; down only if it is also costing frames (the offset is a margin) */
     if ((2400 * k > p->rate_rx || (2400 * k < p->rate_rx && bad >= 2)) && v34p_reneg(p)) {
-        p->auto_done++; p->snr_data = m; p->snr_set = 1;
+        p->auto_done++; p->auto_at = p->n; p->snr_data = m; p->snr_set = 1;
     }
 }
 
@@ -601,6 +603,11 @@ void v34p_enable_v42(v34p *p, int comp)
     v42_set_comp(&p->lapm, comp, 0, 0);
 }
 
+void v34p_skip_tx(v34p *p, int n)
+{
+    if (p->tstate == V34T_DATA) while (n-- > 0) (void)qam_tx_sample(&p->tx);
+}
+
 void v34p_run(v34p *p, const double *rx, double *tx, int n)
 {
     if (p->ec && p->tstate == V34T_DATA) v42_set_time(&p->lapm, (p->n + p->v42_n0) / 8000.0);
@@ -648,6 +655,7 @@ void v34p_run(v34p *p, const double *rx, double *tx, int n)
             if (p->reneg && p->tstate == V34T_DATA && p->data_at > p->reneg_at && p->up_on && p->peer_e && !p->reneg_rx) {
                 p->reneg = 0; p->reneg_at = 0; p->renegs++;   /* both directions in data mode again */
             }
+            if (p->auto_done && p->n - p->auto_at > V34P_AUTO_AGAIN) { p->auto_done--; p->auto_at = p->n; }
             if (p->auto_up && p->tstate == V34T_DATA && p->up_on && !p->reneg && p->auto_done < p->auto_max)
                 auto_check(p);
         }

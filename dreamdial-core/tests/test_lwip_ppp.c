@@ -14,6 +14,7 @@
 #include "lwip/tcp.h"
 #include "lwip/timeouts.h"
 #include "netif/ppp/pppos.h"
+#include "netif/ppp/vj.h"
 
 #include "../src/util/buf.h"
 #include "../src/net/hdlc.h"
@@ -115,7 +116,7 @@ static void sink_frame(void *ctx, const uint8_t *f, size_t n)
     fr->proto = rd_u8(&r);
     if (!(fr->proto & 1))
         fr->proto = (uint16_t)((fr->proto << 8) | rd_u8(&r));
-    if (fr->proto == 0x0021) {
+    if (fr->proto == 0x0021 || fr->proto == 0x002D || fr->proto == 0x002F) {
         fr->len = rd_left(&r);
         memcpy(fr->data, r.p + r.pos, fr->len);
         return;
@@ -237,6 +238,29 @@ static size_t mk_tcp(uint8_t *b, uint32_t src, uint32_t dst, uint16_t sport, uin
     return mk_ip(b, 6, src, dst, t, sizeof t);
 }
 
+/* a data segment without options, as VJ wants it */
+static size_t mk_data(uint8_t *b, uint32_t src, uint32_t dst, uint16_t sport, uint16_t dport,
+                      uint32_t seq, uint32_t ack, const uint8_t *pl, size_t n)
+{
+    uint8_t t[600], ph[12];
+    wr_t w = wr_init(t, sizeof t);
+    uint32_t s;
+    uint16_t c;
+    size_t i;
+    wr_u16(&w, sport); wr_u16(&w, dport); wr_u32(&w, seq); wr_u32(&w, ack);
+    wr_u8(&w, 5 << 4); wr_u8(&w, 0x10); wr_u16(&w, 8192); wr_u16(&w, 0); wr_u16(&w, 0);
+    if (n)
+        wr_bytes(&w, pl, n);
+    n = w.len;
+    w = wr_init(ph, sizeof ph);
+    wr_u32(&w, src); wr_u32(&w, dst); wr_u8(&w, 0); wr_u8(&w, 6); wr_u16(&w, (uint16_t)n);
+    for (s = 0, i = 0; i < 12; i += 2)
+        s += (uint32_t)(ph[i] << 8 | ph[i + 1]);
+    c = csum(t, n, s);
+    t[16] = (uint8_t)(c >> 8); t[17] = (uint8_t)c;
+    return mk_ip(b, 6, src, dst, t, n);
+}
+
 /* ------------------------------------------------------------------ test */
 
 #define LOCAL 0x0AFAFA01u
@@ -244,9 +268,25 @@ static size_t mk_tcp(uint8_t *b, uint32_t src, uint32_t dst, uint16_t sport, uin
 
 static int accepted;
 static u32_t accepted_local;
+static struct tcp_pcb *conn;
+static uint8_t tcp_got[4096];
+static size_t tcp_ngot;
+static err_t on_recv(void *arg, struct tcp_pcb *t, struct pbuf *p, err_t err)
+{
+    (void)arg; (void)err;
+    if (p) {
+        tcp_ngot += pbuf_copy_partial(p, tcp_got + tcp_ngot, (u16_t)(sizeof tcp_got - tcp_ngot), 0);
+        tcp_recved(t, p->tot_len);
+        pbuf_free(p);
+    }
+    return ERR_OK;
+}
+
 static err_t on_accept(void *arg, struct tcp_pcb *newpcb, err_t err)
 {
     (void)arg; (void)err;
+    conn = newpcb;
+    tcp_recv(newpcb, on_recv);
     accepted++;
     accepted_local = lwip_ntohl(ip4_addr_get_u32(&newpcb->local_ip));
     return ERR_OK;
@@ -314,7 +354,7 @@ int main(int argc, char **argv)
 
     /* --- IPCP: ask for 0.0.0.0 + DNS, expect a Nak with our values */
     {
-        static const uint8_t opts[] = { 3, 6, 0, 0, 0, 0, 129, 6, 0, 0, 0, 0, 131, 6, 0, 0, 0, 0 };
+        static const uint8_t opts[] = { 2, 6, 0, 0x2D, 15, 1, 3, 6, 0, 0, 0, 0, 129, 6, 0, 0, 0, 0, 131, 6, 0, 0, 0, 0 };
         frame_t *nak, *req;
         advance(50);
         mark = nsent;
@@ -327,15 +367,17 @@ int main(int argc, char **argv)
             CHECK(memcmp(nak->data, "\x03\x06\x0a\xfa\xfa\x02", 6) == 0);
             CHECK(memcmp(nak->data + 6, "\x81\x06\x2e\x65\x5b\x7b", 6) == 0);
             CHECK(memcmp(nak->data + 12, "\x83\x06\xd1\x32\x32\x81", 6) == 0);
+            uint8_t again[24] = { 2, 6, 0, 0x2D, 15, 1 };   /* VJ was fine: not in the Nak */
+            memcpy(again + 6, nak->data, 18);
             mark = nsent;
-            dc_ctl(0x8021, 1, 2, nak->data, nak->len);
+            dc_ctl(0x8021, 1, 2, again, sizeof again);
             advance(50);
             CHECK(find(0x8021, 2, mark) != NULL);
         }
         req = find(0x8021, 1, 0);
         CHECK(req != NULL);
         if (req) {
-            CHECK(req->len >= 6 && memcmp(req->data, "\x03\x06\x0a\xfa\xfa\x01", 6) == 0);
+            CHECK(req->len >= 12 && memcmp(req->data, "\x02\x06\x00\x2d\x0f\x01\x03\x06\x0a\xfa\xfa\x01", 12) == 0);
             dc_ctl(0x8021, 2, req->id, req->data, req->len);
         }
         advance(50);
@@ -391,6 +433,88 @@ int main(int argc, char **argv)
                 advance(20);
             }
         }
+    }
+
+    /* --- Van Jacobson header compression on that connection, both ways: the Dreamcast's end is a
+     *     second compressor / decompressor of our own */
+    if (conn && f) {
+        static struct vjcompress vj;
+        rd_t r = rd_init(f->data + 24, 4);
+        uint32_t srv = rd_u32(&r) + 1, seq = 1001;
+        uint8_t msg[40], down[600];
+        int comp_up = 0, comp_dn = 0, k;
+        size_t ndown = 0;
+        vj_compress_init(&vj);
+        mark = nsent;                       /* its ACKs carry VJ headers too: decompress them all below */
+        for (k = 0; k < 40; k++)
+            msg[k] = (uint8_t)(k * 5 + 1);
+        for (k = 0; k < 600; k++)
+            down[k] = (uint8_t)(k * 11);
+        for (k = 0; k < 6; k++) {           /* upstream: 6 packets of 40 bytes */
+            struct pbuf *p, *q;
+            uint8_t vb[128];
+            int type, m;
+            n = mk_data(ipbuf, PEER, 0x5DB8D822u, 1025, 80, seq, srv, msg, sizeof msg);
+            seq += sizeof msg;
+            p = q = pbuf_alloc(PBUF_RAW, (u16_t)n, PBUF_RAM);
+            CHECK(p && pbuf_take(p, ipbuf, (u16_t)n) == ERR_OK);
+            type = vj_compress_tcp(&vj, &q);
+            m = pbuf_copy_partial(q, vb, sizeof vb, 0);
+            CHECK(type == TYPE_COMPRESSED_TCP || type == TYPE_UNCOMPRESSED_TCP);
+            comp_up += type == TYPE_COMPRESSED_TCP && m <= 40 + 9;
+            if (k == 3) {                   /* a damaged frame: ours must drop VJ frames until a full header */
+                static const uint8_t junk[] = { 0x7E, 0xFF, 0x03, 0x00, 0x2D, 1, 2, 3, 4, 5, 6, 0x7E };
+                pppos_input(pcb, junk, sizeof junk);
+                seq -= sizeof msg;
+                if (q != p) pbuf_free(q);
+                pbuf_free(p);
+                continue;
+            }
+            dc_raw(type == TYPE_COMPRESSED_TCP ? 0x002D : 0x002F, vb, (size_t)m);
+            if (q != p)
+                pbuf_free(q);
+            pbuf_free(p);
+            advance(20);
+        }
+        CHECK(tcp_ngot == 5 * sizeof msg);
+        for (k = 0; k < 5; k++)
+            CHECK(!memcmp(tcp_got + 40 * k, msg, 40));
+        CHECK(comp_up >= 3);
+        for (k = 0; k < 3; k++) {           /* downstream: 3 packets of 200 bytes */
+            CHECK(tcp_write(conn, down + 200 * k, 200, TCP_WRITE_FLAG_COPY) == ERR_OK);
+            tcp_output(conn);
+            advance(20);
+            for (; mark < nsent; mark++) {
+                struct pbuf *p;
+                uint8_t vb[700];
+                int l = -1;
+                f = &sent[mark];
+                if (f->proto != 0x002D && f->proto != 0x002F)
+                    continue;
+                p = pbuf_alloc(PBUF_RAW, (u16_t)f->len, PBUF_POOL);
+                CHECK(p && pbuf_take(p, f->data, (u16_t)f->len) == ERR_OK);
+                if (f->proto == 0x002D) {
+                    comp_dn++;
+                    CHECK(f->len < 200 + 10);
+                    l = vj_uncompress_tcp(&p, &vj);
+                } else {
+                    l = vj_uncompress_uncomp(p, &vj);
+                }
+                CHECK(l >= 0);
+                l = pbuf_copy_partial(p, vb, sizeof vb, 0);
+                pbuf_free(p);
+                CHECK(l >= 40 && csum(vb, 20, 0) == 0);
+                if (l > 40 && ndown + (size_t)l - 40 <= sizeof down) {
+                    CHECK(!memcmp(vb + 40, down + ndown, (size_t)l - 40));
+                    ndown += (size_t)l - 40;
+                }
+            }
+            n = mk_data(ipbuf, PEER, 0x5DB8D822u, 1025, 80, seq, srv + (uint32_t)ndown, NULL, 0);
+            dc_raw(0x0021, ipbuf, n);       /* the ACK, plain */
+            advance(20);
+        }
+        CHECK(ndown == 600 && comp_dn >= 1);
+        printf("VJ: %d of 5 packets compressed up, %d down\n", comp_up, comp_dn);
     }
 
     /* --- the Dreamcast hangs up */

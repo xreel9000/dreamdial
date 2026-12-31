@@ -68,6 +68,7 @@ int v34mp_parse(const uint8_t *bits, int avail, v34mp_t *m);     /* length if va
 /* auto up-shift: data mode this long before measuring (live Lenovo 2026-11-30: data-mode SNR climbed
  * 34 -> 44 dB over the first ~4 s as the decision-directed equaliser converged) */
 #define V34P_AUTO_SETTLE 32000
+#define V34P_AUTO_AGAIN (600L * 8000)   /* 10 min */
 #define V34P_AUTO_WIN  20       /* ... then the lowest of this many 100 ms SNR readings decides */
 /* data receiver start: hold this many symbols, fit scale / rotation to the lattice, then decode them
  * (live Lenovo 33 600 at 3429 baud arrived 3 % larger and 1 deg rotated against our power model; at
@@ -138,6 +139,7 @@ typedef struct {
     long    p4_at, e_at, data_at, b1_at;   /* samples */
 
     /* ---- limits for our MP (owner, before phase 4; x 2400) ---- */
+    int     trellis;            /* code asked for in MP: 0 = 16, 1 = 32, 2 = 64 states */
     int     max_rx, max_tx;     /* 0 = by symbol rate only */
     int     c1664;              /* rates above 12 * 2400 allowed (INFO0 bit 25 of both) */
     double  snr_rx;             /* receive SNR when our MP was built */
@@ -161,6 +163,7 @@ typedef struct {
      * the phase 4 estimate gave - or a lower one while frames arrive bad - renegotiate (at most
      * auto_max times per call) */
     int     auto_up, auto_max, auto_done;
+    long    auto_at;            /* when the last one began: V34P_AUTO_AGAIN later it no longer counts */
     double  auto_min;           /* lowest SNR seen in the current window */
     long    auto_next, auto_win;
     long    auto_bad;           /* the data receiver's bad frames at the start of the window */
@@ -183,6 +186,7 @@ typedef struct {
     int     ec;                 /* V.42 between the bit streams and read / write */
     v42     lapm;
     long    up_fed, up_read;
+    int     up_mute;            /* no bits to V.42 for now: slip.c is handing over the right ones */
     long    v42_n0;             /* samples to add to n for V.42's clock (a link carried over a retrain) */
     cplx    acq[V34P_ACQ];      /* first data symbols, held for the scale / rotation fit */
     int     acq_n, acq_on;
@@ -207,6 +211,7 @@ int  v34p_write(v34p *p, const uint8_t *buf, int n);
 int  v34p_read(v34p *p, uint8_t *buf, int max);
 long v34p_queued(const v34p *p);
 int  v34p_failed(const v34p *p);
+void v34p_skip_tx(v34p *p, int n);   /* data mode: n samples of our signal never go out (slip.h) */
 int  v34p_data(const v34p *p);       /* both directions in data mode */
 /* data mode only: start a rate renegotiation (11.6.1.1) / a cleardown (11.7.1); 1 if started */
 int  v34p_reneg(v34p *p);

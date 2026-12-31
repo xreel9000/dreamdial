@@ -16,8 +16,9 @@ const char *advice_modem_lost(const char *port, const char *err);
 const char *advice_no_modem(void);
 /* Linux: the port exists but this user may not open it. vid/pid 0 = unknown. */
 const char *advice_no_permission(const char *port, unsigned vid, unsigned pid);
-/* The Apple USB Modem couldn't be opened; present = seen on USB. */
-const char *advice_apple_open(int present, const char *err);
+/* The Apple USB Modem couldn't be opened; present = seen on USB,
+ * denied = this user may not use its USB device (Linux). */
+const char *advice_apple_open(int present, int denied, const char *err);
 /* The Apple USB Modem stopped sending sound. */
 const char *advice_apple_lost(int usb_gone);
 

@@ -59,10 +59,10 @@ DreamDial is in **beta**. Get it from the
 
 | System | Download |
 |---|---|
-| **Windows 10 and 11** | `DreamDial-win64.zip` |
-| **Linux** (64-bit) | `DreamDial-linux-x86_64.AppImage`, or the `.tar.gz` if it doesn't start |
-| **Windows XP** (experimental) | `DreamDial-winxp.zip`: the full app. Includes [Supermium](https://github.com/win32ss/supermium), a browser that still works on XP, to show it |
-| **Windows XP Lite** (experimental) | `DreamDial-winxp-lite.zip`: only the Lite app, a much smaller download without Supermium |
+| **Windows 10 and 11** | `DreamDial-VERSION-win64.zip` |
+| **Linux** (64-bit) | `DreamDial-VERSION-linux-x86_64.AppImage`, or the `.tar.gz` if it doesn't start |
+| **Windows XP** (experimental) | `DreamDial-VERSION-winxp.zip`: the full app. Includes [Supermium](https://github.com/win32ss/supermium), a browser that still works on XP, to show it |
+| **Windows XP Lite** (experimental) | `DreamDial-VERSION-winxp-lite.zip`: only the Lite app, a much smaller download without Supermium |
 
 **Windows**: extract the whole zip, then open `DreamDial.exe`. Windows may say it protected your
 PC, because the program isn't signed: choose **More info**, then **Run anyway**. If the firewall
@@ -72,7 +72,7 @@ asks about DreamDial, allow it: a phone adapter needs it.
 the modem back in:
 
 ```sh
-./DreamDial-linux-x86_64.AppImage --install-modem-rule
+./DreamDial-*-linux-x86_64.AppImage --install-modem-rule
 ```
 
 It needs glibc 2.29 or later (such as Ubuntu 20.04), GTK 3 and WebKitGTK. Without WebKitGTK,
@@ -102,11 +102,12 @@ a modem: around 215 ms instead of 110-155 ms in our tests.
 
 Automatic setup for phone adapters:
 
-- **Tested**: Cisco SPA112 (the SPA122 uses the same setup)
-- **Not tested yet**: Cisco ATA 191 and 192, Linksys PAP2T, SPA2102 and SPA3102, Grandstream
-  HT801 V2 and HT802 V2
+- **Tested**: Cisco SPA112
+- **Not tested yet**: Cisco SPA122, ATA 191 and 192, Linksys PAP2T, SPA2102 and SPA3102, Grandstream
+  HT801, HT802, HT812, HT814 and HT818 (V2 models), Obihai OBi200 and OBi202
 
-Other SIP adapters can be set up by hand with the guide in the app.
+Other SIP adapters can be set up by hand with the guide in the app. See the
+[full list of phone adapters](docs/PHONE-ADAPTERS.md), with what to check before buying one.
 
 ## SoftV90
 
@@ -143,7 +144,7 @@ SoftV90 is still in development. Some calls may slow down or retrain.
 ## Planned features
 
 - **Discord status**: show your friends the Dreamcast game you're playing
-- **More hardware**: more phone adapters with automatic setup (Obihai next), 28.8k modems, other
+- **More hardware**: more phone adapters with automatic setup, 28.8k modems, other
   softmodems and a DIY phone adapter
 - **SoftV90**: faster, steadier calls through a phone adapter
 - **Line stats** for the curious, with buttons to retrain the modem

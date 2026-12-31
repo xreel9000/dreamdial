@@ -27,7 +27,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     (void)ata_gs_model_of(z, model, sizeof model);
     (void)ata_gs_uptime(z);
     (void)ata_gs_provider_use(s, "10.0.0.5", why, sizeof why);
-    json_free(ata_gs_wanted(2, "10.0.0.5", -6, "600", s));
+    json_free(ata_gs_wanted(2, size & 1, "10.0.0.5", -6, "600", s));
     (void)ata_ports_in(f);
     (void)ata_provider_use(f, "10.0.0.5", why, sizeof why);
     w = ata_wanted(1, "10.0.0.5", -6, "600");
@@ -53,6 +53,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     json_free(f);
     json_free(s);
     json_free(ata_parse_web(t, size));
+    {   /* an OBi's pages */
+        const char *missing;
+        json *o = json_new(JSON_OBJ);
+        if (!o || ata_obi_parse(o, "VS_1_CODEC_1_", t, size) < 0)
+            abort();
+        json_free(ata_obi_wanted(1, "10.0.0.5", -6, "600", o, &missing));
+        (void)ata_obi_provider_use(o, "10.0.0.5", why, sizeof why);
+        (void)ata_obi_model_of(z, model, sizeof model);
+        (void)ata_obi_uptime(z);
+        json_free(o);
+    }
     {   /* a login question */
         char auth[1024];
         (void)ata_web_auth(z, "admin", "x", "GET", "/", auth, sizeof auth);

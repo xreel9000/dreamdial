@@ -27,12 +27,20 @@ typedef struct {
     double max_pwr;             /* INFO0d max transmit power, dBm0 (Dreamcast -4.5) */
     double gain;                /* SoftV90 output scale onto the line; 0 = 1.4 (Dreamcast) */
     int v42, v42bis;            /* V.42 error correction / + V.42bis compression */
-    int no_auto_reneg;          /* don't renegotiate after an upstream collapse */
+    int no_auto_reneg;          /* don't renegotiate / retrain by ourselves when the line gets bad */
+    int up_trellis;             /* test: ask the client for the 32- or 64-state trellis code (0 = 16) */
+    int jd_lookahead;           /* test: spectral shaping look-ahead offered to the client, 2 or 3 (0 = 1) */
     int info1_add_pwr_red;      /* INFO1d bits 15:17: extra power reduction the client may apply (dB, 0-7) */
     unsigned force_at;          /* test: force_kind this many seconds after data mode first came up; 0 = off */
     int force_kind;             /* 1 = full retrain, 2 = rate renegotiation; once per call */
     unsigned reneg_trn2d_ms;    /* TRN2d in a rate renegotiation, ms (<= 2000); 0 = SoftV90's 255 ms */
     int step_down_retrain;      /* the client stepped the speed down: full retrain (new echo canceller) */
+    int line_check_always;      /* test: keep asking the line for a hang-up (softline.calm) during a healthy call */
+    unsigned drop_every;        /* test: fake a modem audio dropout every this many seconds of data mode; 0 = off */
+    unsigned shift_ms;          /* test, with drop_every: nothing is lost, but the playback moves by 321 samples and
+                                 * back again this many ms later (how long can the client stand it?) */
+    unsigned drop_lost;         /* its lost samples (a multiple of 8); the playback gets one more than that */
+    int echo_tracking;          /* the echo canceller follows slow changes of the line in data mode (test) */
     unsigned answer_delay_ms;   /* silence after the adapter answered; 0 = 2500 */
     unsigned max_secs;          /* call limit after answering; 0 = none */
     unsigned max_queue;         /* downstream bytes queued in SoftV90; 0 = 512 */
@@ -40,6 +48,8 @@ typedef struct {
     int listen_always;          /* keep it on for the whole call, not just the handshake */
     int listen_continues;       /* the line already writes to listen (the Apple modem's dial tone): no fade-in */
     unsigned ring_secs;         /* keep the last this many seconds of line audio for softcall_save; 0 = none */
+    const char *full_wav;       /* with ring_secs: also write the whole call here while it runs (stereo like
+                                 * softcall_save's -both.wav); must stay valid until softcall_finish. NULL = no */
 
     void *ctx;
     /* machine-readable status, called from softcall_drain (owner's thread):
@@ -66,6 +76,12 @@ typedef struct {
      * return is its level (LOG_TECH or up: LOG_WARN for real trouble); call
      * again for the next; 0 = nothing more. Must not block. */
     int (*report)(void *ctx, char *buf, size_t cap);
+    /* 1 = a short run of exact zeros is a fault of the modem (a live analog line
+     * never gives one): with cfg.ring_secs, keep the audio around each */
+    int zero_gaps;
+    /* optional, DSP thread: 1 = data flows and the signal is good, so the line needn't be checked for a
+     * hang-up; 0 = check it again (3 s after it went bad) */
+    void (*calm)(void *ctx, int on);
 } softline;
 
 typedef struct softcall softcall;
@@ -88,7 +104,9 @@ void softcall_stop(softcall *sc, const char *why);   /* end it (V.34: cleardown 
 int softcall_drain(softcall *sc);
 /* After softcall_done: write the ring (cfg.ring_secs) as PREFIX-rx.wav (the
  * line), PREFIX-tx.wav (SoftV90) and PREFIX-both.wav (stereo: left = line,
- * right = SoftV90), like line.py's save_ring. Returns the seconds written,
+ * right = SoftV90), like line.py's save_ring. Each gap of a zero_gaps line
+ * also gets PREFIX-hiccup-N-at-Ss-both.wav (10 s before it, 25 s after; the
+ * first 8 of the call), however long the call was. Returns the seconds written,
  * 0 = nothing (no ring, or a file could not be written). */
 double softcall_save(softcall *sc, const char *prefix);
 /* Wait for the end (call softcall_stop first to force it), drain, free.

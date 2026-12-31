@@ -182,15 +182,15 @@ exec "$here/dreamdial-gui" "$@"
 TXT
 
 cat > "$pkg/README.txt" <<TXT
-DreamDial - DreamPi and dial-up ISP for desktop          ($version)
+DreamDial - The Ultimate PC-DC setup          ($version)
 
 For 64-bit Linux (x86_64) with glibc $(cat "$w/glibc") or later.
 
 1. AppImage: make it executable (file properties, or
-   chmod +x DreamDial-linux-x86_64.AppImage), then double-click it.
+   chmod +x DreamDial-$version-linux-x86_64.AppImage), then double-click it.
    tar.gz: extract it, then start DreamDial from the folder.
 2. USB modem: let your account use it, one time only. In a terminal:
-     ./DreamDial-linux-x86_64.AppImage --install-modem-rule
+     ./DreamDial-$version-linux-x86_64.AppImage --install-modem-rule
    or, from the tar.gz folder:
      ./DreamDial --install-modem-rule
    It asks for your password. Then unplug the modem and plug it back in.
@@ -218,7 +218,7 @@ for f in dreamdial-gui dreamdial-core native/dreamdial-web native/dreamdial-lega
     [ -s "$pkg/$f" ] || { echo "error: $f is missing from the package" >&2; exit 1; }
 done
 
-tar -C "$w" --sort=name --owner=0 --group=0 --numeric-owner -czf "$w/DreamDial-linux-x86_64.tar.gz" DreamDial
+tar -C "$w" --sort=name --owner=0 --group=0 --numeric-owner -czf "$w/DreamDial-$version-linux-x86_64.tar.gz" DreamDial
 
 # --- the AppImage: the same folder plus a menu entry and an icon ---
 mv "$pkg/DreamDial" "$pkg/AppRun"
@@ -238,9 +238,9 @@ cp "$pkg/logo.png" "$pkg/dreamdial.png"
 ln -s dreamdial.png "$pkg/.DirIcon"
 # (it downloads the small AppImage starter itself, unless APPIMAGE_RUNTIME names a file)
 ARCH=x86_64 "$tool" --no-appstream ${APPIMAGE_RUNTIME:+--runtime-file "$APPIMAGE_RUNTIME"} \
-    "$pkg" "$w/DreamDial-linux-x86_64.AppImage" > "$w/appimage.log" 2>&1 || build_failed "$w/appimage.log"
-chmod 755 "$w/DreamDial-linux-x86_64.AppImage"
-for f in DreamDial-linux-x86_64.AppImage DreamDial-linux-x86_64.tar.gz; do
+    "$pkg" "$w/DreamDial-$version-linux-x86_64.AppImage" > "$w/appimage.log" 2>&1 || build_failed "$w/appimage.log"
+chmod 755 "$w/DreamDial-$version-linux-x86_64.AppImage"
+for f in "DreamDial-$version-linux-x86_64.AppImage" "DreamDial-$version-linux-x86_64.tar.gz"; do
     cp "$w/$f" "$out/$f.new"            # a copy of the old one may be running: replace, don't overwrite
     mv -f "$out/$f.new" "$out/$f"
     echo "$out/$f: $(du -h "$out/$f" | cut -f1)"

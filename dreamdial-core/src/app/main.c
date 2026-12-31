@@ -34,6 +34,7 @@
 #include "../net/dnsq.h"
 #include "../net/https.h"
 #include "log.h"
+#include "../modem/ata.h"
 #include "../modem/callsound.h"
 #include "../modem/modem.h"
 #include "../platform/plat.h"
@@ -635,14 +636,26 @@ static void usage(void)
            "  --down-max BPS       cap the downstream (33600 or less = V.34 only)\n"
            "  --up-max BPS         cap the upstream the client may pick\n"
            "                       (4800-33600, steps of 2400; default 33600)\n"
+           "  --max-pwr DBM0       the loudest V.90 signal the client may ask us for\n"
+           "                       (-16 to -0.5; default -4.5, with --modem ata -8)\n"
            "  --info1-add-pwr-red DB  experiment: let the client transmit up to DB (0-7) dB quieter\n"
            "  --reneg-trn2d MS     experiment: TRN2d before our MP in a rate renegotiation, ms\n"
            "                       (1-2000; default 255): a client still training on it\n"
            "                       may not read the MP\n"
+           "  --idle-timeout MIN   end the call after MIN minutes without traffic from the Dreamcast\n"
+           "                       (default: never)\n"
+           "  --no-line-recovery   don't renegotiate or retrain when the line gets bad during a call\n"
+           "  --up-trellis N       experiment: ask for the 32- or 64-state trellis code (default 16)\n"
+           "  --jd-lookahead N     experiment: offer spectral shaping look-ahead 1-3 (default 1)\n"
+           "  --echo-tracking      test: the echo canceller follows slow changes of the line during the call\n"
            "  --step-down-retrain  when the client steps the speed down, retrain fully instead\n"
            "                       (new echo canceller; at most 3 a call, 60 s apart)\n"
            "  --retrain-at SECS    test: force one full retrain SECS seconds into each call\n"
            "  --reneg-at SECS      test: force one rate renegotiation SECS seconds into each call\n"
+           "  --fake-dropout SECS[:LOST]  test: fake an Apple modem audio dropout every SECS\n"
+           "                       seconds (LOST samples, default 320)\n"
+           "  --fake-shift MS      test: with --fake-dropout: only move the playback, and back after MS\n"
+           "  --line-check-always  test: Apple modem: keep reading the loop current in a healthy call\n"
            "  --listen FIFO        softmodem: write the call's handshake audio (8 kHz mono s16;\n"
            "                       Apple modem: from the dial tone) to this FIFO (Windows: named\n"
            "                       pipe), like a modem speaker (the GUI plays it)\n"
@@ -701,7 +714,7 @@ static void set_defaults(options *o)
     nat_config_t *nc = &o->dc.link.nat;
     memset(o, 0, sizeof *o);
     /* phone adapter softmodem: the Dreamcast settings of src/hw/pppbridge.py */
-    o->sd.call.max_pwr = -4.5;
+    o->sd.call.max_pwr = 0;                 /* 0 = not given: main picks it for the modem */
     /* the adapter's digital mu-law path: the session puts out ucode_linear(u) x
      * 4000 / 8031, so gain 8031 / 4000 makes every PCM sample an exact mu-law
      * level and the adapter sends the very Ucode the Dreamcast trained on
@@ -776,6 +789,9 @@ static int parse_options(int argc, char **argv, options *o)
         { "--no-redirects", &o->use_redirects, 0 },
         { "--no-dcnow", &o->use_dcnow, 0 },
         { "--step-down-retrain", &call->step_down_retrain, 1 },
+        { "--no-line-recovery", &call->no_auto_reneg, 1 },
+        { "--line-check-always", &call->line_check_always, 1 },
+        { "--echo-tracking", &call->echo_tracking, 1 },
         { "--listen-always", &call->listen_always, 1 },
         { "--record-calls", &o->sd.record_all, 1 },
         { "-v", &g_verbose, 1 },
@@ -894,12 +910,55 @@ static int parse_options(int argc, char **argv, options *o)
             if (whole_number(v, 1, 2000, &n) < 0)
                 BAD("--reneg-trn2d: 1 to 2000 (ms)\n");
             call->reneg_trn2d_ms = (unsigned)n;
+        } else if (!strcmp(a, "--up-trellis")) {
+            NEED_VALUE();
+            if (whole_number(v, 16, 64, &n) < 0 || (n != 16 && n != 32 && n != 64))
+                BAD("--up-trellis: 16, 32 or 64\n");
+            call->up_trellis = (int)n;
+        } else if (!strcmp(a, "--jd-lookahead")) {
+            NEED_VALUE();
+            if (whole_number(v, 1, 3, &n) < 0)
+                BAD("--jd-lookahead: 1 to 3\n");
+            call->jd_lookahead = (int)n;
+        } else if (!strcmp(a, "--idle-timeout")) {
+            NEED_VALUE();
+            if (whole_number(v, 0, 1440, &n) < 0)
+                BAD("--idle-timeout: minutes, 0 (never) to 1440\n");
+            o->dc.link.idle_ms = (unsigned)n * 60000u;
         } else if (!strcmp(a, "--retrain-at") || !strcmp(a, "--reneg-at")) {
             NEED_VALUE();
             if (whole_number(v, 1, 86400, &n) < 0)
                 BAD("%s: seconds, 1-86400\n", a);
             call->force_at = (unsigned)n;
             call->force_kind = strcmp(a, "--retrain-at") ? 2 : 1;
+        } else if (!strcmp(a, "--fake-dropout")) {
+            const char *colon;
+            char secs[12];
+            NEED_VALUE();
+            colon = strchr(v, ':');
+            snprintf(secs, sizeof secs, "%.*s", colon ? (int)(colon - v) : (int)strlen(v), v);
+            if (whole_number(secs, 5, 86400, &n) < 0)
+                BAD("--fake-dropout: SECS[:LOST], SECS 5-86400\n");
+            call->drop_every = (unsigned)n;
+            n = 320;
+            if (colon && (whole_number(colon + 1, 8, 2232, &n) < 0 || n % 8))
+                BAD("--fake-dropout: LOST is a multiple of 8, 8-2232\n");
+            call->drop_lost = (unsigned)n;
+        } else if (!strcmp(a, "--fake-shift")) {
+            NEED_VALUE();
+            if (whole_number(v, 50, 10000, &n) < 0)
+                BAD("--fake-shift: 50-10000 ms\n");
+            call->shift_ms = (unsigned)n;
+            if (!call->drop_every)
+                call->drop_every = 20;
+        } else if (!strcmp(a, "--max-pwr")) {
+            char *end;
+            double db;
+            NEED_VALUE();
+            db = strtod(v, &end);
+            if (end == v || *end || !(db >= -16.0 && db <= -0.5))
+                BAD("--max-pwr: -16 to -0.5 dBm0\n");
+            o->sd.call.max_pwr = db;
         } else if (!strcmp(a, "--info1-add-pwr-red")) {
             NEED_VALUE();
             if (whole_number(v, 0, 7, &n) < 0)
@@ -1231,6 +1290,8 @@ int main(int argc, char **argv)
             nc->dc_ip >> 24, nc->dc_ip >> 16 & 255, nc->dc_ip >> 8 & 255, nc->dc_ip & 255);
 
     lwip_init();
+    if (!o.sd.call.max_pwr)
+        o.sd.call.max_pwr = o.use_ata ? ATA_LEVEL_DEFAULT : -4.5;
     if (o.use_ata || o.use_apple) {
         ret = run_softmodem(&o);
     } else {

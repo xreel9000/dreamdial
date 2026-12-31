@@ -1299,7 +1299,7 @@ static void ata_save(gui_ctl *ctl, conn *c, const json *body)
 {
     static const char *const keys[] = {"ata_host", "ata_model", "ata_profile", "ata_user", "ata_port", "ata_ports",
                                        "ata_gain", "ata_impedance", "ata_down_max", "ata_up_max",
-                                       "ata_step_retrain", "modem"};
+                                       "ata_level", "ata_step_retrain", "modem"};
     json *ch = json_new(JSON_OBJ), *v;
     const json *x;
     size_t k;
@@ -1329,6 +1329,16 @@ static void ata_save(gui_ctl *ctl, conn *c, const json *body)
         if (!ok) {
             json_free(ch);
             respond_error(c, 200, "unknown line type");
+            return;
+        }
+    }
+    if ((x = json_get(ch, "ata_level")) != NULL) {
+        int ok = 0;
+        for (k = 0; k < ATA_NUM_LEVELS; k++)
+            ok |= is_whole(x, ata_levels[k], ata_levels[k]);
+        if (!ok) {
+            json_free(ch);
+            respond_error(c, 200, "unknown signal level");
             return;
         }
     }
@@ -1403,14 +1413,14 @@ static void ata_route(gui_server *s, conn *c, const char *cmd, const json *body)
         return;
     }
     if (strcmp(cmd, "find") && strcmp(cmd, "steps") && strcmp(cmd, "report") && strcmp(cmd, "uptime") &&
-        strcmp(cmd, "setup") && strcmp(cmd, "undo")) {
+        strcmp(cmd, "setup") && strcmp(cmd, "undo") && strcmp(cmd, "lanside") && strcmp(cmd, "unlock")) {
         respond_error(c, 200, "unknown request");
         return;
     }
     /* a small adapter stops its sound for up to 150 ms while it serves its web pages:
      * enough for the Dreamcast to slow down or hang up (seen on an SPA112) */
     if (ctl_in_call(ctl) && !strcmp(json_get_str(set, "modem", ""), "ata") &&
-        (!strcmp(cmd, "find") || !strcmp(cmd, "report") || !strcmp(cmd, "uptime"))) {
+        (!strcmp(cmd, "find") || !strcmp(cmd, "report") || !strcmp(cmd, "uptime") || !strcmp(cmd, "lanside"))) {
         respond_error(c, 200, "A call is on. Check again after it: reading the adapter now would disturb the call.");
         return;
     }
@@ -1423,13 +1433,18 @@ static void ata_route(gui_server *s, conn *c, const char *cmd, const json *body)
     if (!strcmp(cmd, "find"))
         copy_trim(j->args.find_host, sizeof j->args.find_host, bh);
     ata_job_settings(j, ctl);
+    if (!strcmp(cmd, "unlock")) {       /* before it's picked: the login comes along, saved with the setup */
+        copy_trim(j->args.user, sizeof j->args.user, json_get_str(body, "user", ""));
+        if (json_get_str(body, "pass", "")[0])      /* empty = the saved one, as for the setup */
+            snprintf(j->args.pass, sizeof j->args.pass, "%s", json_get_str(body, "pass", ""));
+    }
     if (!strcmp(cmd, "steps")) {        /* the guide can be read for any model */
         if (json_get(body, "model"))
             snprintf(j->args.model, sizeof j->args.model, "%s", json_get_str(body, "model", ""));
         j->args.port = (int)json_get_int(body, "port", j->args.port);
     }
 
-    changing = j->args.host[0] && (!strcmp(cmd, "setup") || !strcmp(cmd, "undo"));
+    changing = (j->args.host[0] && (!strcmp(cmd, "setup") || !strcmp(cmd, "undo"))) || !strcmp(cmd, "unlock");
     if (changing && ctl_running(ctl)) {
         free(j);
         respond_error(c, 200, "Press Disconnect first: changing the adapter would cut a call.");
